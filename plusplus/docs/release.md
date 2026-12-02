@@ -323,6 +323,29 @@ built from, so keep the schedule running while a sync is planned. The report car
 `schemaVersion` (2 today) and the hotspot check rejects any other, so after a schema change run a
 fresh dry run on `main` before opening a sync PR.
 
+### Measuring syncs against history
+
+`scripts/upstream-replay.ts` replays each sync in `plusplus/sync-history.json` that records its refs and
+counts where a three-way merge would stop. It reads git history only, so it needs a full clone
+(`git fetch --unshallow`) and no network once the clone is complete.
+
+```sh
+node scripts/upstream-replay.ts baseline          # text tables
+node scripts/upstream-replay.ts baseline --json   # same figures as JSON
+```
+
+For each sync the base is `previousUpstreamRef`, theirs is `upstreamRef`, and ours is the fork parent of the
+merge commit whose second parent is `upstreamRef`. A unit is a path both sides changed. Each unit
+runs a ladder: git-like (touching hunks conflict), zero-fuzz diff3 (only intersecting hunks
+conflict), then token (the same rule on token diffs). The output also lists the seamed units that
+still conflict at the token rung, with their hunks. `misses` counts recorded conflicts the git-like rung
+failed to flag; it should stay 0. Under the `recorded on units X of Y` line, each
+`not a unit:` row names a recorded path that was not a unit.
+
+`node scripts/upstream-replay.ts resolver` is a stub until #164 lands. It fails now.
+
+Run `baseline` before and after a resolver change and quote both in the PR.
+
 ### Sync runbook
 
 Work through the phases in order. Each phase refuses to run when the state the previous phase owes
