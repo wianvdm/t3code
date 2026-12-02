@@ -22,11 +22,11 @@ import ts from "typescript-legacy";
 
 import * as Effect from "effect/Effect";
 
-import { DIVERGENT_ERRORS_FILE_ENV } from "../packages/plusplus/src/testing/divergentTestsReporter.ts";
 import { vitePlusCommand } from "./check-changed-command.ts";
 import { SEAM_REGISTRY_PATH, parseSeamRegistry, type DivergentTest } from "./seamRegistry.ts";
 
 const RUN_DIVERGENT_TESTS_ENV = "T3_RUN_DIVERGENT_TESTS";
+const DIVERGENT_ERRORS_FILE_ENV = "T3_DIVERGENT_ERRORS_FILE";
 export const BROWSER_LIST_PATH = "packages/plusplus/src/testing/divergentTests.generated.ts";
 
 // Each package's vitest run writes here, relative to its own root (CI passes it as --outputFile.json).

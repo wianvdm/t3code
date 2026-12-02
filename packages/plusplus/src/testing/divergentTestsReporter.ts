@@ -5,7 +5,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-export const DIVERGENT_ERRORS_FILE_ENV = "T3_DIVERGENT_ERRORS_FILE";
+const DIVERGENT_ERRORS_FILE_ENV = "T3_DIVERGENT_ERRORS_FILE";
 
 interface ErrorLike {
   readonly message: string;
@@ -35,7 +35,7 @@ const firstLine = (message: string): string =>
     .find((line) => line.trim() !== "")
     ?.trim() ?? "(no message)";
 
-export function collectRunErrors(
+function collectRunErrors(
   testModules: ReadonlyArray<ModuleLike>,
   unhandledErrors: ReadonlyArray<ErrorLike>,
 ): Array<RecordedRunError> {
@@ -58,6 +58,7 @@ export function collectRunErrors(
   return recorded;
 }
 
+/** @public */
 export default class DivergentTestsReporter {
   onTestRunEnd(
     testModules: ReadonlyArray<ModuleLike>,

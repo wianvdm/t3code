@@ -184,6 +184,11 @@
       "entry": ["graphql.config.ts"],
       "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
     },
+    "packages/plusplus": {
+      "includeEntryExports": true,
+      // vitest loads the reporter by path from its config.
+      "entry": ["src/testing/divergentTestsReporter.ts"],
+    },
     "packages/provider-core": {
       "includeEntryExports": true,
       // CONTEXT_BRIDGE_CATALOG and clampPercent stay re-exported as intentional
