@@ -36,6 +36,7 @@ import type { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { getClientSettings, mergeEnvironmentSettings } from "../../hooks/useSettings";
 import { m } from "../../i18n/messages";
+import { openUpstreamSyncDialog } from "../upstreamSync/upstreamSyncState";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readDesktopUpdateState } from "../../state/desktopUpdate";
@@ -64,9 +65,6 @@ const MERGE_DRAFT_INCOMPLETE_MESSAGE = msg(
 );
 
 export type NewThreadRunner = ReturnType<typeof useNewThreadHandler>;
-interface StartUpstreamMergeOptions {
-  readonly newThread?: NewThreadRunner;
-}
 
 let activeNewThreadRunner: NewThreadRunner | null = null;
 let upstreamMergeStartInFlight = false;
@@ -134,23 +132,17 @@ export function useUpstreamRelease(): UpstreamReleaseResult | null {
   return useAtomValue(upstreamReleaseStateAtom);
 }
 
-export async function startUpstreamMerge(
-  tag: string,
-  options?: StartUpstreamMergeOptions,
-): Promise<void> {
+export async function startUpstreamMerge(tag: string): Promise<void> {
   if (upstreamMergeStartInFlight) return;
   upstreamMergeStartInFlight = true;
   try {
-    await startUpstreamMergeUnchecked(tag, options);
+    await startUpstreamMergeUnchecked(tag);
   } finally {
     upstreamMergeStartInFlight = false;
   }
 }
 
-async function startUpstreamMergeUnchecked(
-  tag: string,
-  options?: StartUpstreamMergeOptions,
-): Promise<void> {
+async function startUpstreamMergeUnchecked(tag: string): Promise<void> {
   if (shouldDeferUpstreamMerge(readDesktopUpdateState())) {
     toastManager.add(
       stackedThreadToast({
@@ -162,7 +154,7 @@ async function startUpstreamMergeUnchecked(
     return;
   }
 
-  const runner = options?.newThread ?? activeNewThreadRunner;
+  const runner = activeNewThreadRunner;
   const projectRef = pickForkProject(readProjects());
 
   if (!projectRef) {
@@ -387,16 +379,14 @@ export async function runManualUpstreamCheck(): Promise<void> {
         title: m(msg("Upstream {tag} is ready to merge"), { tag: result.tag }),
         ...(shouldDeferMerge
           ? {
-              description: m(
-                msg("Update the fork first, then create a local upstream merge draft."),
-              ),
+              description: m(msg("Update the fork first, then merge upstream.")),
             }
           : {
               actionProps: {
-                children: m(msg("Create local upstream merge draft")),
+                children: m(msg("Merge upstream")),
                 onClick: () => {
                   toastManager.close(toastId);
-                  void startUpstreamMerge(result.tag);
+                  openUpstreamSyncDialog();
                 },
               },
             }),

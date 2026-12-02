@@ -1,8 +1,6 @@
 import { useGT } from "gt-react";
 
-import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import {
-  startUpstreamMerge,
   useUpstreamMergeEligible,
   useUpstreamRelease,
   useUpstreamReleasePolling,
@@ -11,6 +9,8 @@ import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { cn } from "../../lib/utils";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { statusLabel } from "../upstreamSync/UpstreamSyncDialog";
+import { openUpstreamSyncDialog, useForkUpstreamSync } from "../upstreamSync/upstreamSyncState";
 import {
   isUpstreamReleaseNotificationBuild,
   shouldDeferUpstreamMerge,
@@ -20,34 +20,40 @@ function SidebarUpstreamReleasePillContent() {
   const gt = useGT();
   useUpstreamReleasePolling();
   const eligible = useUpstreamMergeEligible();
-  const newThread = useNewThreadHandler();
   const result = useUpstreamRelease();
   const desktopUpdateState = useDesktopUpdateState();
+  const { run } = useForkUpstreamSync(eligible);
 
-  if (!eligible || result?.kind !== "unmerged") {
+  if (!eligible || (run === null && result?.kind !== "unmerged")) {
     return null;
   }
 
-  const { tag } = result;
-  const deferred = shouldDeferUpstreamMerge(desktopUpdateState);
-  const title = deferred
-    ? gt("Upstream {tag} ready, install fork update first", { tag })
-    : gt("Upstream {tag} ready to merge", { tag });
-  const description = deferred
-    ? gt(
-        "Upstream release {tag} is not yet merged into main. Install the pending fork update before merging upstream.",
-        { tag },
-      )
-    : gt(
-        "Upstream release {tag} is not yet merged into main. Click to create a local merge draft thread in your fork checkout. Nothing is pushed.",
-        { tag },
-      );
+  const tag = run?.tag ?? (result?.kind === "unmerged" ? result.tag : "");
+  const deferred = run === null && shouldDeferUpstreamMerge(desktopUpdateState);
+  const title =
+    run !== null
+      ? gt("Upstream {tag} merge: {status}", { tag, status: statusLabel(run.status, gt) })
+      : deferred
+        ? gt("Upstream {tag} ready, install fork update first", { tag })
+        : gt("Upstream {tag} ready to merge", { tag });
+  const description =
+    run !== null
+      ? gt("Open the upstream {tag} merge to see its progress. Nothing is pushed.", { tag })
+      : deferred
+        ? gt(
+            "Upstream release {tag} is not yet merged into main. Install the pending fork update before merging upstream.",
+            { tag },
+          )
+        : gt(
+            "Upstream release {tag} is not yet merged into main. Click to merge it in its own worktree. Nothing is pushed.",
+            { tag },
+          );
 
   const handleClick = () => {
     if (deferred) {
       return;
     }
-    void startUpstreamMerge(tag, { newThread });
+    openUpstreamSyncDialog();
   };
 
   return (
