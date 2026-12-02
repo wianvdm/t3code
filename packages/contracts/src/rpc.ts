@@ -1,4 +1,5 @@
 import { TokenEfficiencyRpcs } from "./plusplus/tokenEfficiency.ts";
+import { UpstreamSyncRpcs } from "./plusplus/upstreamSync.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -2485,6 +2486,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 
 export const WsRpcGroup = RpcGroup.make(
   ...TokenEfficiencyRpcs,
+  ...UpstreamSyncRpcs,
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,

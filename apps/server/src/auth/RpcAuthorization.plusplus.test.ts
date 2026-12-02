@@ -1,5 +1,11 @@
-import { AuthOrchestrationReadScope, AuthSettingsWriteScope, WsRpcGroup } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthSettingsWriteScope,
+  WsRpcGroup,
+} from "@t3tools/contracts";
 import { TOKEN_EFFICIENCY_WS_METHODS } from "@t3tools/contracts/plusplus/tokenEfficiency";
+import { UPSTREAM_SYNC_WS_METHODS } from "@t3tools/contracts/plusplus/upstreamSync";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -69,3 +75,23 @@ it.effect("refuses a refresh from a read-only token before its handler runs", ()
     expect(handled).toBe(0);
   }).pipe(Effect.scoped),
 );
+
+it("guards upstream sync reads with orchestration-read and every run change with orchestration-operate", () => {
+  for (const method of [
+    UPSTREAM_SYNC_WS_METHODS.current,
+    UPSTREAM_SYNC_WS_METHODS.status,
+    UPSTREAM_SYNC_WS_METHODS.subscribe,
+  ]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+  }
+  for (const method of [
+    UPSTREAM_SYNC_WS_METHODS.start,
+    UPSTREAM_SYNC_WS_METHODS.cancel,
+    UPSTREAM_SYNC_WS_METHODS.resume,
+    UPSTREAM_SYNC_WS_METHODS.rerun,
+    UPSTREAM_SYNC_WS_METHODS.finish,
+    UPSTREAM_SYNC_WS_METHODS.discard,
+  ]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+  }
+});

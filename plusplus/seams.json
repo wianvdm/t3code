@@ -56,6 +56,10 @@
     "token-efficiency": {
       "title": "Opt-in token-efficiency project instructions",
       "issue": 72
+    },
+    "upstream-sync": {
+      "title": "Upstream sync service",
+      "issue": 168
     }
   },
   "files": {
@@ -786,7 +790,7 @@
       "legacy": true
     },
     "apps/server/src/auth/RpcAuthorization.ts": {
-      "delta": [3, 0],
+      "delta": [5, 0],
       "legacy": true
     },
     "apps/server/src/binCli.ts": {
@@ -923,7 +927,7 @@
       "legacy": true
     },
     "apps/server/src/mcp/McpHttpServer.ts": {
-      "delta": [1, 0],
+      "delta": [9, 0],
       "legacy": true
     },
     "apps/server/src/mcp/linkOrigin.test.ts": {
@@ -943,7 +947,7 @@
       "legacy": true
     },
     "apps/server/src/observability/RpcInstrumentation.ts": {
-      "delta": [3, 0],
+      "delta": [5, 0],
       "legacy": true
     },
     "apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts": {
@@ -1071,7 +1075,7 @@
       "legacy": true
     },
     "apps/server/src/provider/AgentContextBudget.test.ts": {
-      "delta": [4, 0],
+      "delta": [6, 0],
       "legacy": true
     },
     "apps/server/src/provider/ClaudeProvider.ts": {
@@ -1227,7 +1231,7 @@
       "legacy": true
     },
     "apps/server/src/server.ts": {
-      "delta": [12, 0],
+      "delta": [19, 0],
       "legacy": true
     },
     "apps/server/src/serverOwnership.ts": {
@@ -1266,11 +1270,11 @@
       "legacy": true
     },
     "apps/server/src/ws.test.ts": {
-      "delta": [4, 0],
+      "delta": [6, 0],
       "legacy": true
     },
     "apps/server/src/ws.ts": {
-      "delta": [6, 1],
+      "delta": [8, 1],
       "seams": [
         {
           "id": "usage-limits.ws-import",
@@ -1333,6 +1337,27 @@
             "text": "const handlers = ServerWsRpcGroup.of({"
           },
           "reason": "Issue #76 composes the thin token-efficiency handlers into the server RPC group.",
+          "fingerprint": "sha256:9918677a4ed36546"
+        },
+        {
+          "id": "upstream-sync.ws-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "anchor": {
+            "text": "import * as SourceControlSignIn from \"./sourceControl/SourceControlSignIn.ts\";"
+          },
+          "reason": "Issue #168 exposes the upstream sync service through WebSocket RPC handlers.",
+          "fingerprint": "sha256:55d3127acf0fc008"
+        },
+        {
+          "id": "upstream-sync.ws-handlers",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "anchor": {
+            "symbol": "layerWsRpc",
+            "text": "const handlers = ServerWsRpcGroup.of({"
+          },
+          "reason": "Issue #168 composes the thin upstream sync handlers into the server RPC group.",
           "fingerprint": "sha256:9918677a4ed36546"
         }
       ]
@@ -1985,6 +2010,32 @@
         }
       ]
     },
+    "evals/mcp-tool-use/run.ts": {
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "upstream-sync.eval-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "anchor": {
+            "text": "import { WorktreeToolkit } from \"../../apps/server/src/mcp/toolkits/worktree/tools.ts\";"
+          },
+          "reason": "Issue #168 puts the upstream sync tools in front of the MCP tool-use eval.",
+          "fingerprint": "sha256:ca23885e827465a9"
+        },
+        {
+          "id": "upstream-sync.eval-toolkit",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "anchor": {
+            "symbol": "t3SourceTools",
+            "text": "WorktreeToolkit,"
+          },
+          "reason": "Issue #168 lists the upstream sync toolkit among the tools the eval advertises.",
+          "fingerprint": "sha256:76c69e32e3401410"
+        }
+      ]
+    },
     "evals/package.json": {
       "delta": [1, 0],
       "seams": [
@@ -2040,7 +2091,7 @@
       "legacy": true
     },
     "packages/contracts/package.json": {
-      "delta": [4, 0],
+      "delta": [8, 0],
       "seams": [
         {
           "id": "token-efficiency.contracts-subpath",
@@ -2051,11 +2102,21 @@
           },
           "reason": "Server, web and mobile import the ++ schemas through a narrow contracts subpath.",
           "fingerprint": "sha256:d0ee87b0c1e5701e"
+        },
+        {
+          "id": "upstream-sync.contracts-subpath",
+          "feature": "upstream-sync",
+          "mechanism": "config",
+          "anchor": {
+            "key": "exports"
+          },
+          "reason": "Server and clients import the upstream sync schemas through a narrow contracts subpath.",
+          "fingerprint": "sha256:d0ee87b0c1e5701e"
         }
       ]
     },
     "packages/contracts/src/clientRpcPermissions.ts": {
-      "delta": [2, 0],
+      "delta": [4, 0],
       "seams": [
         {
           "id": "token-efficiency.guarded-scopes-import",
@@ -2077,6 +2138,27 @@
           },
           "reason": "Issue #76 guards inspection with orchestration-read and refresh with settings-write at the destination environment.",
           "fingerprint": "sha256:875cad6d43d0d1fd"
+        },
+        {
+          "id": "upstream-sync.guarded-scopes-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "anchor": {
+            "text": "import { WS_METHODS } from \"./rpc.ts\";"
+          },
+          "reason": "Issue #168 shares the upstream sync operate scopes with client and server authorization.",
+          "fingerprint": "sha256:18ff22636a958ff4"
+        },
+        {
+          "id": "upstream-sync.guarded-scopes",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "anchor": {
+            "symbol": "CLIENT_GUARDED_RPC_SCOPES",
+            "text": "[WS_METHODS.providerAuthRemoveMethod]:"
+          },
+          "reason": "Issue #168 guards the upstream sync operate methods with orchestration-operate.",
+          "fingerprint": "sha256:875cad6d43d0d1fd"
         }
       ]
     },
@@ -2095,7 +2177,7 @@
       "reason": "The only ++ contract data dual-written next to the typed plusplus sidecar carrier are the four released legacy seam groups: SEAM-185 contextBridge on ServerSettings and its patch, SEAM-181 startedAt on PendingBackgroundTask, SEAM-182 monetaryUsage on ServerProviderUsageLimits, and SEAM-183 usageAccounts on ServerProvider. Released clients and stored payloads read those fields directly, so writers keep emitting them while sidecar-first reads prefer the typed carrier. All future ++ data must be sidecar-only; no new direct ++ fields may be added to upstream structs."
     },
     "packages/contracts/src/rpc.ts": {
-      "delta": [10, 0],
+      "delta": [12, 0],
       "legacy": true
     },
     "packages/contracts/src/server.test.ts": {
