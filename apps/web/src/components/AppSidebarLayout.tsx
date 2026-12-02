@@ -46,7 +46,7 @@ import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
-import { UpstreamReleaseNewThreadRunner } from "~/plusplus/UpstreamReleaseNewThreadRunner";
+import { UpstreamSyncDialog } from "~/plusplus/upstreamSync/UpstreamSyncDialog";
 import {
   clampThreadSidebarWidth,
   resolveInitialThreadSidebarWidth,
@@ -503,7 +503,7 @@ export function AppSidebarLayout({
         ) : null}
         {children}
         <BackgroundThreadAnnouncer />
-        <UpstreamReleaseNewThreadRunner />
+        <UpstreamSyncDialog />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>

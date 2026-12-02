@@ -69,18 +69,6 @@ export function isUpstreamCacheEntryFresh(entry: UpstreamReleaseCacheEntry, now:
   return age < UPSTREAM_CHECK_STALE_AFTER_MS;
 }
 
-export function buildUpstreamMergePrompt(tag: string): string {
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- agent prompt; agents get English
-  return `Merge upstream release ${tag} (https://github.com/pingdotgg/t3code/releases/tag/${tag}) into this fork.
-
-1. Run \`node scripts/upstream-sync.ts --tag ${tag} prepare\`. Let the script create \`sync/upstream-${tag}\` and handle the \`git merge ${tag}\` mechanics; the final commit must be a real merge commit (no squash, no rebase).
-2. Resolve any semantic conflicts yourself so the fork's own behavior survives. Review the fork-only commit list printed by the prepare step and check each fork change still works after the merge. Use your judgment to run only targeted tests for files touched while resolving conflicts; no repo-wide checks.
-3. Run \`node scripts/upstream-sync.ts --tag ${tag} verify\` and address any failures.
-4. Ask for explicit confirmation before running finish or creating any commit. After confirmation, run \`node scripts/upstream-sync.ts --tag ${tag} finish\` to create the real merge commit.
-
-Do not push, tag, or open a pull request. Finish with a report: conflicts and how you resolved them, tests run and their results, and anything you are unsure about.`;
-}
-
 interface ScoredProject {
   readonly project: EnvironmentProject;
   readonly index: number;
