@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { UpstreamSyncRun } from "@t3tools/contracts/plusplus/upstreamSync";
 import { T, useGT } from "gt-react";
@@ -21,11 +18,7 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
-import {
-  startUpstreamMerge,
-  useUpstreamMergeEligible,
-  useUpstreamRelease,
-} from "../state/upstreamRelease";
+import { useUpstreamMergeEligible, useUpstreamRelease } from "../state/upstreamRelease";
 import { shouldDeferUpstreamMerge } from "../upstreamRelease.logic";
 import {
   deriveUpstreamSyncView,
@@ -34,7 +27,9 @@ import {
   type UpstreamSyncStopRow,
   upstreamSyncActions,
 } from "./upstreamSync.logic";
+import { UpstreamSyncHandoffPanel } from "./UpstreamSyncHandoffPanel";
 import {
+  failureMessage,
   upstreamSyncCommands,
   upstreamSyncDialogOpenAtom,
   useForkUpstreamSync,
@@ -233,23 +228,16 @@ function RunSummary({ run }: { readonly run: UpstreamSyncRun }) {
   );
 }
 
-function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0], fallback: string) {
-  const error = squashAtomCommandFailure(result);
-  return error instanceof Error ? error.message : fallback;
-}
-
 function RunActions(props: {
   readonly environmentId: EnvironmentId;
   readonly run: UpstreamSyncRun;
   readonly integrated: boolean;
-  readonly onClose: () => void;
   readonly onError: (message: string | null) => void;
 }) {
   const gt = useGT();
   const { environmentId, run } = props;
   const actions = upstreamSyncActions(run);
   const canOperate = useAtomValue(upstreamSyncCommands.start.permissionAtom(environmentId));
-  const deferred = shouldDeferUpstreamMerge(useDesktopUpdateState());
   const [confirming, setConfirming] = useState<PendingConfirmation | null>(null);
   const [busy, setBusy] = useState(false);
   const cancel = useAtomCommand(upstreamSyncCommands.cancel, { reportFailure: false });
@@ -268,12 +256,6 @@ function RunActions(props: {
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return true;
     props.onError(failureMessage(result, gt("The command failed.")));
     return false;
-  };
-
-  const discardAndCreateDraft = async () => {
-    if (!(await perform(discard))) return;
-    props.onClose();
-    void startUpstreamMerge(run.tag);
   };
 
   const retry = actions.retry === "rerun" ? rerun : resume;
@@ -342,15 +324,6 @@ function RunActions(props: {
           }
         >
           <T>Discard</T>
-        </Button>
-      ) : null}
-      {actions.discardAndCreateDraft ? (
-        <Button
-          variant="outline"
-          disabled={busy || !canOperate || deferred}
-          onClick={() => void discardAndCreateDraft()}
-        >
-          <T>Discard and create merge draft</T>
         </Button>
       ) : null}
       {actions.retry === null ? null : (
@@ -430,7 +403,7 @@ function StartPanel(props: {
   );
 }
 
-/** Mounted once from the ++ runner so the pill, the settings row and the toast action share it. */
+/** Mounted once from the sidebar layout so the pill, the settings row and the toast action share it. */
 export function UpstreamSyncDialog() {
   const gt = useGT();
   const open = useAtomValue(upstreamSyncDialogOpenAtom);
@@ -468,12 +441,16 @@ export function UpstreamSyncDialog() {
           <>
             <DialogPanel>
               <RunSummary run={run} />
+              <UpstreamSyncHandoffPanel
+                environmentId={projectRef.environmentId}
+                run={run}
+                onNavigate={close}
+              />
             </DialogPanel>
             <RunActions
               environmentId={projectRef.environmentId}
               run={run}
               integrated={integrated}
-              onClose={close}
               onError={setActionError}
             />
           </>
