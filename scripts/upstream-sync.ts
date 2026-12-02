@@ -14,6 +14,12 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import {
+  identityAllowedPaths,
+  renderIdentityHits,
+  scanTrackedSource,
+  unallowedIdentityHits,
+} from "./identityScan.ts";
+import {
   SEAM_REGISTRY_PATH,
   SYNC_HISTORY_PATH,
   SeamMechanism,
@@ -1085,6 +1091,29 @@ const requireWorkflowGate = Effect.fn("upstream-sync.requireWorkflowGate")(funct
   return yield* new UpstreamSyncError({ message: renderWorkflowGateHalt(tag, issues) });
 });
 
+const requireIdentityGate = Effect.fn("upstream-sync.requireIdentityGate")(function* (input: {
+  readonly cwd: string;
+  readonly tag: string;
+  readonly stagedTree: string;
+  readonly registry: SeamRegistry;
+}) {
+  const { cwd, tag, stagedTree, registry } = input;
+  const hits = unallowedIdentityHits(
+    yield* scanTrackedSource(cwd, stagedTree).pipe(
+      Effect.mapError((message) => new UpstreamSyncError({ message })),
+    ),
+    identityAllowedPaths(registry),
+  );
+  if (hits.length === 0) return;
+  return yield* new UpstreamSyncError({
+    message: [
+      `Identity gate (halt ④): the merge of ${tag} points the fork at upstream.`,
+      indentLines(renderIdentityHits(hits).split("\n")),
+      `Clear each on this branch: replace the upstream reference with the fork's, or list the path in identityAllowList in ${SEAM_REGISTRY_PATH} (a file with an override seam is already allowed). Then run verify --tag ${tag}.`,
+    ].join("\n"),
+  });
+});
+
 const FORGE_WORKFLOW_STATES_JQ = '.workflows[] | "\\(.path)\\t\\(.state)"';
 const ACTIVE_WORKFLOW_STATE = "active";
 
@@ -1270,6 +1299,7 @@ export const verifyUpstreamSync = Effect.fn("upstream-sync.verify")(function* (
       workflows,
     ),
   );
+  yield* requireIdentityGate({ cwd, tag, stagedTree: state.tree, registry: stagedRegistry });
   yield* requireForgeWorkflowsDisabled(cwd, workflows);
   yield* writeVerifiedMergeRecord(cwd, state);
   yield* Console.log(`Verified pending merge of ${tag} at ${state.mergeHead}.`);

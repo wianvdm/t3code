@@ -680,7 +680,11 @@ function boundaryFixture(registryOverride?: string) {
     // a null drops one.
     writeRegistry(
       files: Record<string, RegistryFile | null>,
-      options: { siblings?: ReadonlyArray<Sibling>; upstreamRef?: string } = {},
+      options: {
+        siblings?: ReadonlyArray<Sibling>;
+        upstreamRef?: string;
+        identityAllowList?: ReadonlyArray<string>;
+      } = {},
     ) {
       const current = JSON.parse(
         NodeFS.readFileSync(NodePath.join(root, SEAM_REGISTRY_PATH), "utf8"),
@@ -697,6 +701,9 @@ function boundaryFixture(registryOverride?: string) {
           upstreamRef: options.upstreamRef ?? current.upstreamRef,
           files: merged,
           siblings: options.siblings ?? current.siblings,
+          ...(options.identityAllowList === undefined
+            ? {}
+            : { identityAllowList: options.identityAllowList }),
         }),
       );
     },
@@ -1228,6 +1235,89 @@ describe("checkForkBoundaries", () => {
           const empty = yield* tempDir("t3-not-a-repo-");
           const repoError = yield* runFail(empty, "HEAD");
           assert.isTrue(repoError.includes("cannot resolve base ref HEAD"), repoError);
+        }),
+      ),
+  );
+});
+
+describe("checkForkBoundaries identity scan", () => {
+  const LEAK_PATH = "docs/upstream-link.md";
+  // Split so this test file does not itself need an identityAllowList entry.
+  const LEAK_TEXT = `Releases live at https://github.com/${"pingdotgg"}/t3code\n`;
+
+  it.live("check 6: a changed file inlining the upstream repository is a violation", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(LEAK_PATH, LEAK_TEXT);
+        const leaked = yield* runCheck(project.root, project.base);
+        const finding = leaked.findings.find(({ verdict }) => verdict === "IDENTITY_UPSTREAM");
+        assert.strictEqual(finding?.path, LEAK_PATH);
+        assert.isTrue(isViolation(finding!));
+        assert.include(finding?.detail, "[upstream-repository]");
+
+        project.writeRegistry({}, { identityAllowList: [LEAK_PATH] });
+        yield* runOk(project.root, project.base);
+      }),
+    ),
+  );
+
+  it.live("check 6: a designated sync PR is scanned and its allow-list growth reported", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.writeRegistry({}, { identityAllowList: ["docs/a.md"] });
+        const listedBase = project.commit("allow-list");
+        project.mergeUpstream(project.upstreamRef);
+        project.write(LEAK_PATH, LEAK_TEXT);
+        project.writeRegistry({}, { identityAllowList: ["docs/a.md", "docs/b.md"] });
+        const sync = yield* runCheck(project.root, listedBase, { exempt: true });
+        assert.strictEqual(sync.mode, "exempt");
+        const identity = sync.findings.filter(({ verdict }) => verdict.startsWith("IDENTITY_"));
+        assert.deepStrictEqual(
+          identity.map(({ path, verdict }) => [path, verdict]),
+          [
+            ["docs/b.md", "IDENTITY_ALLOWLIST_ADDED"],
+            [LEAK_PATH, "IDENTITY_UPSTREAM"],
+          ],
+        );
+        assert.isTrue(identity.every(isViolation));
+      }),
+    ),
+  );
+
+  it.live("check 6: an added identityAllowList entry is reported, a removed one is free", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.writeRegistry({}, { identityAllowList: ["docs/a.md", "docs/b.md"] });
+        const listedBase = project.commit("allow-list");
+
+        project.writeRegistry({}, { identityAllowList: ["docs/a.md", "docs/b.md", "docs/c.md"] });
+        const added = yield* runCheck(project.root, listedBase);
+        const ratchet = added.findings.filter(
+          ({ verdict }) => verdict === "IDENTITY_ALLOWLIST_ADDED",
+        );
+        assert.deepStrictEqual(
+          ratchet.map(({ path }) => path),
+          ["docs/c.md"],
+        );
+        assert.isTrue(isViolation(ratchet[0]!));
+
+        project.writeRegistry({}, { identityAllowList: ["docs/a.md"] });
+        yield* runOk(project.root, listedBase);
+      }),
+    ),
+  );
+
+  it.live(
+    "check 6: the base without an allow-list is the bootstrap, so nothing counts as added",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const project = yield* withFixture();
+          project.writeRegistry({}, { identityAllowList: ["docs/a.md"] });
+          yield* runOk(project.root, project.base);
         }),
       ),
   );
