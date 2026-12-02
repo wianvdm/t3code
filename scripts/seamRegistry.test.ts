@@ -260,8 +260,10 @@ describe("validateSeamRegistry", () => {
     } as SeamRegistry;
   };
 
-  it("accepts a valid registry", () => {
+  it("accepts a valid registry, with or without a workflows section", () => {
     assert.deepStrictEqual(validateSeamRegistry(baseRegistry()), []);
+    const workflows = { disabled: ["release.yml"], allowed: ["ci.yml"] };
+    assert.deepStrictEqual(validateSeamRegistry({ ...baseRegistry(), workflows }), []);
   });
 
   it("rejects each rule violation by name", () => {
@@ -319,6 +321,21 @@ describe("validateSeamRegistry", () => {
             ],
           },
           "unknown feature ghost",
+        ],
+        [
+          "workflow on both lists",
+          { ...baseRegistry(), workflows: { disabled: ["a.yml"], allowed: ["a.yml"] } },
+          "a.yml is both disabled and allowed",
+        ],
+        [
+          "unsorted workflow list",
+          { ...baseRegistry(), workflows: { disabled: ["b.yml", "a.yml"], allowed: [] } },
+          "workflows.disabled must be unique and sorted",
+        ],
+        [
+          "workflow path instead of file name",
+          { ...baseRegistry(), workflows: { disabled: [], allowed: [".github/workflows/ci.yml"] } },
+          "workflows.allowed: .github/workflows/ci.yml is not a workflow file name",
         ],
       ];
     for (const [name, registry, expected] of cases) {
