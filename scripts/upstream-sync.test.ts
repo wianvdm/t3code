@@ -1182,6 +1182,58 @@ describe("workflow gate", () => {
   );
 });
 
+describe("identity gate", () => {
+  const LEAKING_PATH = "docs/upstream-link.md";
+  const leakingFiles = {
+    [LEAKING_PATH]: "Releases live at https://github.com/pingdotgg/t3code\n",
+  };
+
+  it.live("verify halts when upstream adds a file inlining the upstream repository", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({
+          variant: "clean",
+          extraUpstreamFiles: leakingFiles,
+        });
+        const spawner = yield* localFetchSpawner(fixture);
+        const options = { tag: TAG, cwd: fixture.cwd };
+
+        yield* withSpawner(spawner)(prepareUpstreamSync(options));
+        const halted = yield* Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options)));
+        assert.instanceOf(halted, UpstreamSyncError);
+        assert.include(halted.message, "Identity gate (halt ④)");
+        assert.include(halted.message, `${LEAKING_PATH}:1: [upstream-repository]`);
+        assert.include(halted.message, "identityAllowList");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("verify passes once the file is on identityAllowList", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({
+          variant: "clean",
+          extraUpstreamFiles: leakingFiles,
+        });
+        const spawner = yield* localFetchSpawner(fixture);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const options = { tag: TAG, cwd: fixture.cwd };
+
+        yield* withSpawner(spawner)(prepareUpstreamSync(options));
+        const cleared = { ...fixture.registry, identityAllowList: [LEAKING_PATH] };
+        yield* fs.writeFileString(
+          path.join(fixture.cwd, SEAM_REGISTRY_PATH),
+          serializeRegistry(cleared),
+        );
+        yield* fixture.git(["add", SEAM_REGISTRY_PATH]);
+        const verified = yield* withSpawner(spawner)(verifyUpstreamSync(options));
+        assert.equal(verified.mergeHead, fixture.upstreamHead);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("upstream-sync dry-run helpers", () => {
   it("selects the greatest strict stable tag and rejects everything else", () => {
     assert.isUndefined(selectLatestUpstreamTag([]));

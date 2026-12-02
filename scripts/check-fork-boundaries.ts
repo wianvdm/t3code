@@ -15,6 +15,12 @@ import * as Path from "effect/Path";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
+  addedAllowListEntries,
+  identityAllowedPaths,
+  scanText,
+  upstreamMentioningPaths,
+} from "./identityScan.ts";
+import {
   SEAM_REGISTRY_PATH,
   collectStreamAsString,
   compareText,
@@ -33,6 +39,7 @@ import {
   type Seam,
   type Sibling,
 } from "./seamRegistry.ts";
+import { replayIdentity, type IdentityInput } from "./seamReplay.ts";
 
 export const DEFAULT_BASE_REF = "origin/main";
 
@@ -57,7 +64,9 @@ export type BoundaryVerdict =
   | "UPSTREAM_DELETED"
   | "LEGACY_ADDED"
   | "ANCHOR_BROKEN"
-  | "SYNC_REGISTRY_INCONSISTENT";
+  | "REPLAY_MISMATCH"
+  | "SYNC_REGISTRY_INCONSISTENT"
+  | "IDENTITY_UPSTREAM";
 
 export interface BoundaryFinding {
   readonly path: string;
@@ -230,6 +239,24 @@ export function seamAnchorProblems(
   });
 }
 
+const STOP_MARKS = ["①", "②", "③"] as const;
+
+export function replayIdentityProblems(input: IdentityInput): Array<string> {
+  const result = replayIdentity(input);
+  if (result._tag === "Halted") {
+    return result.results
+      .filter((seam) => seam.outcome === "halted")
+      .map(
+        (seam) =>
+          `replay identity: ${seam.seamId} halted ${STOP_MARKS[(seam.stop ?? 1) - 1]}: ${seam.reason}`,
+      );
+  }
+  if (result._tag !== "Differs") return [];
+  return [
+    `replay identity: line ${result.line} is not produced by any op: fork \`${result.fork}\`, replay \`${result.replayed}\``,
+  ];
+}
+
 export function siblingAnchorProblem(
   sibling: Sibling,
   upstreamText: string | undefined,
@@ -268,6 +295,7 @@ export interface PathFacts {
   readonly forkPointEntry: RegistryFile | undefined;
   readonly delta: Delta | undefined;
   readonly anchorProblems: ReadonlyArray<string>;
+  readonly replayProblems: ReadonlyArray<string>;
 }
 
 const deltaText = ([added, removed]: Delta): string => `+${added} -${removed}`;
@@ -331,6 +359,7 @@ export function classifyPath(facts: PathFacts): Array<BoundaryFinding> {
   const legacyProblem = legacyAddedProblem(entry, baseEntry, forkPointEntry);
   if (legacyProblem !== undefined) fail("LEGACY_ADDED", legacyProblem);
   for (const problem of facts.anchorProblems) fail("ANCHOR_BROKEN", problem);
+  for (const problem of facts.replayProblems) fail("REPLAY_MISMATCH", problem);
 
   if (failures.length > 0) return failures;
   return entry === undefined
@@ -344,7 +373,13 @@ export function classifyPath(facts: PathFacts): Array<BoundaryFinding> {
       ];
 }
 
-export type RegistryChangeKind = "added" | "raised" | "new seam" | "new sibling" | "changed";
+export type RegistryChangeKind =
+  | "added"
+  | "raised"
+  | "new seam"
+  | "new sibling"
+  | "changed"
+  | "allow-list";
 
 export interface RegistryChange {
   readonly path: string;
@@ -430,6 +465,7 @@ const KIND_ORDER: Record<RegistryChangeKind, number> = {
   "new seam": 2,
   "new sibling": 3,
   changed: 4,
+  "allow-list": 5,
 };
 
 function siblingChanges(
@@ -648,6 +684,50 @@ const syncParentProblems = Effect.fn("forkBoundaries.syncParentProblems")(functi
     : [`upstreamRef ${registry.upstreamRef} is not the merge's upstream parent ${parent}`];
 });
 
+// Check 6: a changed file, or a file whose allow-list entry the PR removes, may not point at
+// upstream unless it is allowed. Every allow-list entry the PR adds is listed for review but
+// does not fail. A base without the list is the bootstrap that introduces it, so nothing
+// counts as added.
+const identityCheck = Effect.fn("forkBoundaries.identityCheck")(function* (input: {
+  readonly cwd: string;
+  readonly headTree: string;
+  readonly changes: ReadonlyArray<BoundaryChange>;
+  readonly registries: { readonly base: SeamRegistry; readonly head: SeamRegistry };
+}) {
+  const { cwd, headTree, changes, registries } = input;
+  const allowed = identityAllowedPaths(registries.head);
+  const headList = registries.head.identityAllowList ?? [];
+  const baseList = registries.base.identityAllowList ?? [];
+  const removedEntries = baseList.filter((path) => !headList.includes(path));
+  const candidates = new Set([
+    ...changes.filter(({ status }) => status !== "D").map(({ path }) => path),
+    ...removedEntries,
+  ]);
+  const findings: Array<BoundaryFinding> = [];
+  // One tree-wide grep keeps a sync PR with thousands of changed files from reading each one.
+  const mentioning = new Set(yield* upstreamMentioningPaths(cwd, headTree));
+  for (const path of [...candidates].sort(compareText)) {
+    if (allowed.has(path) || !mentioning.has(path)) continue;
+    const text = yield* git(cwd, ["show", `${headTree}:${path}`]);
+    for (const hit of scanText(path, text)) {
+      findings.push({
+        path,
+        verdict: "IDENTITY_UPSTREAM",
+        detail: `line ${hit.line} [${hit.pattern}] ${hit.text}; fix it or add the path to identityAllowList`,
+      });
+    }
+  }
+  const additions: Array<RegistryChange> =
+    registries.base.identityAllowList === undefined
+      ? []
+      : addedAllowListEntries(baseList, headList).map((path) => ({
+          path,
+          kind: "allow-list",
+          detail: "new identityAllowList entry; the allow-list only shrinks without review",
+        }));
+  return { findings, additions };
+});
+
 const upstreamTextOf = (cwd: string, upstreamRef: string, path: string) =>
   readFileAt(cwd, upstreamRef, path).pipe(
     Effect.map(Option.getOrUndefined),
@@ -656,6 +736,7 @@ const upstreamTextOf = (cwd: string, upstreamRef: string, path: string) =>
 
 interface RegistryContext {
   readonly cwd: string;
+  readonly headTree: string;
   readonly upstreamRef: string;
   readonly upstreamPaths: ReadonlySet<string>;
   readonly deltas: ReadonlyMap<string, Delta>;
@@ -663,6 +744,25 @@ interface RegistryContext {
   readonly forkPointRegistry: SeamRegistry | undefined;
   readonly headRegistry: SeamRegistry;
 }
+
+const replayProblemsOf = Effect.fn("forkBoundaries.replayProblemsOf")(function* (
+  context: RegistryContext,
+  file: {
+    readonly path: string;
+    readonly seams: ReadonlyArray<Seam>;
+    readonly upstream: string | undefined;
+  },
+) {
+  const { path, seams, upstream } = file;
+  if (upstream === undefined || seams.length === 0 || seams.some((seam) => seam.op === undefined)) {
+    return [];
+  }
+  const fork = yield* readFileAt(context.cwd, context.headTree, path).pipe(
+    Effect.map(Option.getOrUndefined),
+    Effect.mapError(registryError),
+  );
+  return fork === undefined ? [] : replayIdentityProblems({ path, upstream, fork, seams });
+});
 
 const classifyTouched = Effect.fn("forkBoundaries.classifyTouched")(function* (
   context: RegistryContext,
@@ -686,6 +786,10 @@ const classifyTouched = Effect.fn("forkBoundaries.classifyTouched")(function* (
         forkPointEntry: forkPointRegistry && entryOf(forkPointRegistry, path),
         delta: deltas.get(path),
         anchorProblems: seams.length === 0 ? [] : seamAnchorProblems(path, upstreamText, seams),
+        replayProblems:
+          change === "D"
+            ? []
+            : yield* replayProblemsOf(context, { path, seams, upstream: upstreamText }),
       }),
     );
   }
@@ -771,12 +875,25 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
       )),
       ...recordedDeltaProblems(headRegistry, deltas),
     ];
-    const findings = problems.map((detail) => ({
+    const inconsistent = problems.map((detail) => ({
       path: SEAM_REGISTRY_PATH,
       verdict: "SYNC_REGISTRY_INCONSISTENT" as const,
       detail,
     }));
-    return { ...run, findings } satisfies BoundaryRun;
+    // Upstream files only ever arrive through a sync PR, so check 6 cannot be skipped here.
+    const identity = yield* identityCheck({
+      cwd,
+      headTree,
+      changes: collectChanges(
+        yield* git(cwd, ["diff", "--name-status", "--no-renames", "-z", forkPoint, headTree]),
+      ),
+      registries: { base: baseRegistry, head: headRegistry },
+    });
+    return {
+      ...run,
+      registryChanges: identity.additions,
+      findings: sortFindings([...inconsistent, ...identity.findings]),
+    } satisfies BoundaryRun;
   }
 
   if (headRegistry.upstreamRef !== baseRegistry.upstreamRef) {
@@ -801,6 +918,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
   const findings = yield* classifyTouched(
     {
       cwd,
+      headTree,
       upstreamRef: baseRegistry.upstreamRef,
       upstreamPaths,
       deltas,
@@ -810,10 +928,19 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     },
     changes,
   );
+  const identity = yield* identityCheck({
+    cwd,
+    headTree,
+    changes,
+    registries: { base: baseRegistry, head: headRegistry },
+  });
   return {
     ...run,
-    registryChanges: summarizeRegistryChanges(baseRegistry, headRegistry, deltas),
-    findings: sortFindings(findings),
+    registryChanges: [
+      ...summarizeRegistryChanges(baseRegistry, headRegistry, deltas),
+      ...identity.additions,
+    ],
+    findings: sortFindings([...findings, ...identity.findings]),
   } satisfies BoundaryRun;
 });
 

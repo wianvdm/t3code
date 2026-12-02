@@ -19,6 +19,7 @@ import {
   parseArguments,
   parseNameStatusZ,
   renderReport,
+  replayIdentityProblems,
   seamAnchorProblems,
   summarizeRegistryChanges,
   touchedPaths,
@@ -36,9 +37,11 @@ import {
   type RegistryFile,
   type Seam,
   type SeamAnchor,
+  type SeamOp,
   type SeamRegistry,
   type Sibling,
 } from "./seamRegistry.ts";
+import { replaySeams } from "./seamReplay.ts";
 
 const WRONG_FINGERPRINT = "sha256:0000000000000000";
 const UPSTREAM_REF = "a".repeat(40);
@@ -102,6 +105,7 @@ const baseFacts: PathFacts = {
   forkPointEntry: undefined,
   delta: undefined,
   anchorProblems: [],
+  replayProblems: [],
 };
 
 describe("classifyPath", () => {
@@ -680,7 +684,11 @@ function boundaryFixture(registryOverride?: string) {
     // a null drops one.
     writeRegistry(
       files: Record<string, RegistryFile | null>,
-      options: { siblings?: ReadonlyArray<Sibling>; upstreamRef?: string } = {},
+      options: {
+        siblings?: ReadonlyArray<Sibling>;
+        upstreamRef?: string;
+        identityAllowList?: ReadonlyArray<string>;
+      } = {},
     ) {
       const current = JSON.parse(
         NodeFS.readFileSync(NodePath.join(root, SEAM_REGISTRY_PATH), "utf8"),
@@ -697,6 +705,9 @@ function boundaryFixture(registryOverride?: string) {
           upstreamRef: options.upstreamRef ?? current.upstreamRef,
           files: merged,
           siblings: options.siblings ?? current.siblings,
+          ...(options.identityAllowList === undefined
+            ? {}
+            : { identityAllowList: options.identityAllowList }),
         }),
       );
     },
@@ -751,6 +762,56 @@ const MAIN_PATH = "apps/server/src/main.ts";
 const mainEntry = (delta: Delta): RegistryFile => ({
   delta,
   seams: [seam("main", MAIN_ANCHOR, fingerprintAt("main.ts", UPSTREAM_MAIN, MAIN_ANCHOR))],
+});
+
+const HOOK_OP: SeamOp = { kind: "insertStatement", text: "const hook = 1;", position: "after" };
+const SHARED_ANCHOR: SeamAnchor = { node: { symbol: "shared", kind: "NumericLiteral", text: "1" } };
+
+const hookSeam = (op?: SeamOp): Seam => ({
+  ...seam("shared", SHARED_ANCHOR, fingerprintAt("main.ts", UPSTREAM_MAIN, SHARED_ANCHOR)),
+  ...(op === undefined ? {} : { op }),
+});
+
+const replayedMain = replaySeams({
+  path: "main.ts",
+  base: UPSTREAM_MAIN,
+  theirs: UPSTREAM_MAIN,
+  seams: [hookSeam(HOOK_OP)],
+}).text;
+
+describe("replayIdentityProblems", () => {
+  const input = (fork: string, seams: ReadonlyArray<Seam>) => ({
+    path: "main.ts",
+    upstream: UPSTREAM_MAIN,
+    fork,
+    seams,
+  });
+
+  it("passes a fork that is the replay of upstream", () => {
+    assert.isDefined(replayedMain);
+    assert.deepStrictEqual(
+      replayIdentityProblems(input(replayedMain ?? "", [hookSeam(HOOK_OP)])),
+      [],
+    );
+  });
+
+  it("skips a file whose seam has no op", () => {
+    assert.deepStrictEqual(replayIdentityProblems(input(EDITED_MAIN, [hookSeam()])), []);
+  });
+
+  it("names the seam that halted", () => {
+    const missing = { ...hookSeam(HOOK_OP), anchor: { text: "nowhere" } };
+    const [problem] = replayIdentityProblems(input(UPSTREAM_MAIN, [missing]));
+    assert.include(problem, "replay identity: demo.shared halted ①:");
+  });
+
+  it("names the first line no op produces", () => {
+    const [problem] = replayIdentityProblems(
+      input(`${replayedMain ?? ""}const extra = 2;\n`, [hookSeam(HOOK_OP)]),
+    );
+    assert.include(problem, "line 5 is not produced by any op");
+    assert.include(problem, "fork `const extra = 2;`");
+  });
 });
 
 describe("checkForkBoundaries", () => {
@@ -972,6 +1033,27 @@ describe("checkForkBoundaries", () => {
         );
         const goodSibling = yield* runOk(project.root, project.base);
         assert.isTrue(goodSibling.registryChanges.some(({ kind }) => kind === "new sibling"));
+      }),
+    ),
+  );
+
+  it.live("check 4: a fork line no op covers fails replay identity", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        const opSeam = hookSeam(HOOK_OP);
+        const forkText = replayedMain ?? "";
+        project.write(MAIN_PATH, forkText);
+        project.writeRegistry({ [MAIN_PATH]: { delta: [1, 0], seams: [opSeam] } });
+        yield* runOk(project.root, project.base);
+
+        project.write(MAIN_PATH, `${forkText}const extra = 2;\n`);
+        project.writeRegistry({ [MAIN_PATH]: { delta: [2, 0], seams: [opSeam] } });
+        const mismatch = yield* runCheck(project.root, project.base);
+        assert.deepStrictEqual(verdictsByPath(mismatch.findings), {
+          [MAIN_PATH]: ["REPLAY_MISMATCH"],
+          [SEAM_REGISTRY_PATH]: ["ALLOW_OWNED"],
+        });
       }),
     ),
   );
@@ -1228,6 +1310,104 @@ describe("checkForkBoundaries", () => {
           const empty = yield* tempDir("t3-not-a-repo-");
           const repoError = yield* runFail(empty, "HEAD");
           assert.isTrue(repoError.includes("cannot resolve base ref HEAD"), repoError);
+        }),
+      ),
+  );
+});
+
+describe("checkForkBoundaries identity scan", () => {
+  const LEAK_PATH = "docs/upstream-link.md";
+  // Split so this test file does not itself need an identityAllowList entry.
+  const LEAK_TEXT = `Releases live at https://github.com/${"pingdotgg"}/t3code\n`;
+
+  it.live("check 6: a changed file inlining the upstream repository is a violation", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(LEAK_PATH, LEAK_TEXT);
+        const leaked = yield* runCheck(project.root, project.base);
+        const finding = leaked.findings.find(({ verdict }) => verdict === "IDENTITY_UPSTREAM");
+        assert.strictEqual(finding?.path, LEAK_PATH);
+        assert.isTrue(isViolation(finding!));
+        assert.include(finding?.detail, "[upstream-repository]");
+
+        project.writeRegistry({}, { identityAllowList: [LEAK_PATH] });
+        yield* runOk(project.root, project.base);
+      }),
+    ),
+  );
+
+  it.live("check 6: a designated sync PR is scanned and its allow-list growth reported", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.writeRegistry({}, { identityAllowList: ["docs/a.md"] });
+        const listedBase = project.commit("allow-list");
+        project.mergeUpstream(project.upstreamRef);
+        project.write(LEAK_PATH, LEAK_TEXT);
+        project.writeRegistry({}, { identityAllowList: ["docs/a.md", "docs/b.md"] });
+        const sync = yield* runCheck(project.root, listedBase, { exempt: true });
+        assert.strictEqual(sync.mode, "exempt");
+        const identity = sync.findings.filter(({ verdict }) => verdict.startsWith("IDENTITY_"));
+        assert.deepStrictEqual(
+          identity.map(({ path, verdict }) => [path, verdict]),
+          [[LEAK_PATH, "IDENTITY_UPSTREAM"]],
+        );
+        assert.isTrue(identity.every(isViolation));
+        assert.deepStrictEqual(
+          sync.registryChanges.map(({ path, kind }) => [path, kind]),
+          [["docs/b.md", "allow-list"]],
+        );
+      }),
+    ),
+  );
+
+  it.live("check 6: an added identityAllowList entry is reported, a removed one is free", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.writeRegistry({}, { identityAllowList: ["docs/a.md", "docs/b.md"] });
+        const listedBase = project.commit("allow-list");
+
+        project.writeRegistry({}, { identityAllowList: ["docs/a.md", "docs/b.md", "docs/c.md"] });
+        const added = yield* runCheck(project.root, listedBase);
+        assert.deepStrictEqual(
+          added.registryChanges.map(({ path, kind }) => [path, kind]),
+          [["docs/c.md", "allow-list"]],
+        );
+        assert.isFalse(added.findings.some(isViolation));
+
+        project.writeRegistry({}, { identityAllowList: ["docs/a.md"] });
+        yield* runOk(project.root, listedBase);
+      }),
+    ),
+  );
+
+  it.live("check 6: removing an allow-list entry whose file still has the hit is a violation", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(LEAK_PATH, LEAK_TEXT);
+        project.writeRegistry({}, { identityAllowList: [LEAK_PATH] });
+        const listedBase = project.commit("allowed leak");
+
+        project.writeRegistry({}, { identityAllowList: ["docs/a.md"] });
+        const removed = yield* runCheck(project.root, listedBase);
+        const finding = removed.findings.find(({ verdict }) => verdict === "IDENTITY_UPSTREAM");
+        assert.strictEqual(finding?.path, LEAK_PATH);
+        assert.isTrue(isViolation(finding!));
+      }),
+    ),
+  );
+
+  it.live(
+    "check 6: the base without an allow-list is the bootstrap, so nothing counts as added",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const project = yield* withFixture();
+          project.writeRegistry({}, { identityAllowList: ["docs/a.md"] });
+          yield* runOk(project.root, project.base);
         }),
       ),
   );
