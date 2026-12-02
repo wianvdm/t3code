@@ -65,9 +65,6 @@ const MERGE_DRAFT_INCOMPLETE_MESSAGE = msg(
 );
 
 export type NewThreadRunner = ReturnType<typeof useNewThreadHandler>;
-interface StartUpstreamMergeOptions {
-  readonly newThread?: NewThreadRunner;
-}
 
 let activeNewThreadRunner: NewThreadRunner | null = null;
 let upstreamMergeStartInFlight = false;
@@ -135,23 +132,17 @@ export function useUpstreamRelease(): UpstreamReleaseResult | null {
   return useAtomValue(upstreamReleaseStateAtom);
 }
 
-export async function startUpstreamMerge(
-  tag: string,
-  options?: StartUpstreamMergeOptions,
-): Promise<void> {
+export async function startUpstreamMerge(tag: string): Promise<void> {
   if (upstreamMergeStartInFlight) return;
   upstreamMergeStartInFlight = true;
   try {
-    await startUpstreamMergeUnchecked(tag, options);
+    await startUpstreamMergeUnchecked(tag);
   } finally {
     upstreamMergeStartInFlight = false;
   }
 }
 
-async function startUpstreamMergeUnchecked(
-  tag: string,
-  options?: StartUpstreamMergeOptions,
-): Promise<void> {
+async function startUpstreamMergeUnchecked(tag: string): Promise<void> {
   if (shouldDeferUpstreamMerge(readDesktopUpdateState())) {
     toastManager.add(
       stackedThreadToast({
@@ -163,7 +154,7 @@ async function startUpstreamMergeUnchecked(
     return;
   }
 
-  const runner = options?.newThread ?? activeNewThreadRunner;
+  const runner = activeNewThreadRunner;
   const projectRef = pickForkProject(readProjects());
 
   if (!projectRef) {

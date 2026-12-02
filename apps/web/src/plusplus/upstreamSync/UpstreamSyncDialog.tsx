@@ -75,22 +75,22 @@ function phaseLabel(phase: UpstreamSyncPhaseRow["phase"], gt: Translate): string
     case "verify":
       return gt("Verify");
     case "finish":
-      return gt("Finish");
+      return gt("Finish", { $context: "name of the last phase of an upstream merge" });
   }
 }
 
 function phaseStateLabel(state: UpstreamSyncPhaseRow["state"], gt: Translate): string {
   switch (state) {
     case "pending":
-      return gt("Waiting");
+      return gt("Waiting", { $context: "phase has not started yet" });
     case "active":
       return gt("In progress");
     case "completed":
-      return gt("Done");
+      return gt("Done", { $context: "phase completed" });
     case "failed":
       return gt("Failed");
     case "stopped":
-      return gt("Stopped");
+      return gt("Stopped", { $context: "phase was stopped before it finished" });
   }
 }
 
@@ -114,6 +114,7 @@ function PhaseList({ phases }: { readonly phases: ReadonlyArray<UpstreamSyncPhas
 function StopRow({ row }: { readonly row: UpstreamSyncStopRow }) {
   return (
     <li className="flex flex-col gap-0.5 text-sm">
+      {row.numeral === "" ? null : <span className="font-medium">{row.numeral}</span>}
       {row.path === undefined ? null : <span className="font-mono break-all">{row.path}</span>}
       {row.seamId === undefined ? null : (
         <span className="font-mono text-xs text-muted-foreground">{row.seamId}</span>
@@ -127,7 +128,10 @@ function StopGroups({ groups }: { readonly groups: ReadonlyArray<UpstreamSyncSto
   const gt = useGT();
   if (groups.length === 0) return null;
   return (
-    <section aria-label={gt("Stops")} className="space-y-3">
+    <section
+      aria-label={gt("Stops", { $context: "list of places the merge stopped for review" })}
+      className="space-y-3"
+    >
       <h3 className="text-sm font-medium text-destructive">
         <T>Needs inference</T>
       </h3>
@@ -138,7 +142,7 @@ function StopGroups({ groups }: { readonly groups: ReadonlyArray<UpstreamSyncSto
           </p>
           <ul className="space-y-2">
             {group.rows.map((row) => (
-              <StopRow key={`${row.path ?? ""}:${row.reason}`} row={row} />
+              <StopRow key={row.key} row={row} />
             ))}
           </ul>
         </div>
@@ -151,13 +155,16 @@ function FlagList({ flags }: { readonly flags: ReadonlyArray<UpstreamSyncStopRow
   const gt = useGT();
   if (flags.length === 0) return null;
   return (
-    <section aria-label={gt("Flags")} className="space-y-1.5">
+    <section
+      aria-label={gt("Flags", { $context: "list of merge findings that do not stop the sync" })}
+      className="space-y-1.5"
+    >
       <h3 className="text-sm font-medium text-warning-foreground">
-        <T>Flags</T>
+        <T context="list of merge findings that do not stop the sync">Flags</T>
       </h3>
       <ul className="space-y-2">
         {flags.map((row) => (
-          <StopRow key={`${row.stop}:${row.path ?? ""}:${row.seamId ?? ""}`} row={row} />
+          <StopRow key={row.key} row={row} />
         ))}
       </ul>
     </section>
@@ -194,8 +201,16 @@ function RunSummary({ run }: { readonly run: UpstreamSyncRun }) {
           ))}
         </ul>
       )}
-      {run.haltReason === undefined ? null : (
-        <p className="text-sm text-destructive">{run.haltReason}</p>
+      {view.haltReason === undefined ? null : (
+        <p
+          className={
+            run.status === "halted" || run.status === "failed"
+              ? "text-sm text-destructive"
+              : "text-sm text-muted-foreground"
+          }
+        >
+          {view.haltReason}
+        </p>
       )}
       <StopGroups groups={view.stopGroups} />
       <FlagList flags={view.flags} />
@@ -205,7 +220,7 @@ function RunSummary({ run }: { readonly run: UpstreamSyncRun }) {
             <T>The merge is committed locally. Push and open the pull request yourself:</T>
           </p>
           <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">
-            {view.pushCommands.join("\n")}
+            {[...view.pushCommands, ...view.pullRequestCommands].join("\n")}
           </pre>
           <p className="text-xs text-muted-foreground">
             <T>
@@ -226,15 +241,17 @@ function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0], 
 function RunActions(props: {
   readonly environmentId: EnvironmentId;
   readonly run: UpstreamSyncRun;
+  readonly integrated: boolean;
   readonly onClose: () => void;
+  readonly onError: (message: string | null) => void;
 }) {
   const gt = useGT();
   const { environmentId, run } = props;
   const actions = upstreamSyncActions(run);
   const canOperate = useAtomValue(upstreamSyncCommands.start.permissionAtom(environmentId));
+  const deferred = shouldDeferUpstreamMerge(useDesktopUpdateState());
   const [confirming, setConfirming] = useState<PendingConfirmation | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const cancel = useAtomCommand(upstreamSyncCommands.cancel, { reportFailure: false });
   const resume = useAtomCommand(upstreamSyncCommands.resume, { reportFailure: false });
   const rerun = useAtomCommand(upstreamSyncCommands.rerun, { reportFailure: false });
@@ -244,12 +261,12 @@ function RunActions(props: {
 
   const perform = async (command: typeof cancel): Promise<boolean> => {
     setBusy(true);
-    setError(null);
+    props.onError(null);
     setConfirming(null);
     const result = await command(commandInput);
     setBusy(false);
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return true;
-    setError(failureMessage(result, gt("The command failed.")));
+    props.onError(failureMessage(result, gt("The command failed.")));
     return false;
   };
 
@@ -261,7 +278,9 @@ function RunActions(props: {
 
   const retry = actions.retry === "rerun" ? rerun : resume;
   const retryLabel =
-    run.status === "interrupted" || run.status === "cancelled" ? gt("Resume") : gt("Re-run");
+    run.status === "interrupted" || run.status === "cancelled"
+      ? gt("Resume", { $context: "button that continues an interrupted sync" })
+      : gt("Re-run");
 
   if (confirming === "finish") {
     return (
@@ -284,10 +303,14 @@ function RunActions(props: {
   if (confirming === "discard-finished") {
     return (
       <DialogFooter>
-        <p className="mr-auto text-sm">
-          {gt("Discard removes {branch} and its worktree from this checkout. Push it first.", {
-            branch: run.branch,
-          })}
+        <p className="mr-auto text-sm text-warning-foreground">
+          {props.integrated
+            ? gt("Discard removes {branch} and its worktree from this checkout.", {
+                branch: run.branch,
+              })
+            : gt("Discard removes {branch} and its worktree from this checkout. Push it first.", {
+                branch: run.branch,
+              })}
         </p>
         <Button variant="outline" disabled={busy} onClick={() => setConfirming(null)}>
           <T>Back</T>
@@ -301,7 +324,6 @@ function RunActions(props: {
 
   return (
     <DialogFooter>
-      {error === null ? null : <p className="mr-auto text-sm text-destructive">{error}</p>}
       {actions.cancel ? (
         <Button
           variant="outline"
@@ -325,7 +347,7 @@ function RunActions(props: {
       {actions.discardAndCreateDraft ? (
         <Button
           variant="outline"
-          disabled={busy || !canOperate}
+          disabled={busy || !canOperate || deferred}
           onClick={() => void discardAndCreateDraft()}
         >
           <T>Discard and create merge draft</T>
@@ -353,13 +375,13 @@ function StartPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly tag: string | null;
+  readonly onError: (message: string | null) => void;
 }) {
   const gt = useGT();
   const deferred = shouldDeferUpstreamMerge(useDesktopUpdateState());
   const canOperate = useAtomValue(upstreamSyncCommands.start.permissionAtom(props.environmentId));
   const start = useAtomCommand(upstreamSyncCommands.start, { reportFailure: false });
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const { tag } = props;
 
   if (tag === null) {
@@ -374,14 +396,14 @@ function StartPanel(props: {
 
   const handleStart = async () => {
     setBusy(true);
-    setError(null);
+    props.onError(null);
     const result = await start({
       environmentId: props.environmentId,
       input: { projectId: props.projectId, tag },
     });
     setBusy(false);
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
-    setError(failureMessage(result, gt("Could not start the merge.")));
+    props.onError(failureMessage(result, gt("Could not start the merge.")));
   };
 
   return (
@@ -398,7 +420,6 @@ function StartPanel(props: {
             <T>Update the fork app first, then start the merge.</T>
           </p>
         ) : null}
-        {error === null ? null : <p className="text-sm text-destructive">{error}</p>}
       </DialogPanel>
       <DialogFooter>
         <Button disabled={busy || deferred || !canOperate} onClick={() => void handleStart()}>
@@ -416,9 +437,16 @@ export function UpstreamSyncDialog() {
   const eligible = useUpstreamMergeEligible();
   const { projectRef, run } = useForkUpstreamSync(eligible);
   const release = useUpstreamRelease();
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const close = () => appAtomRegistry.set(upstreamSyncDialogOpenAtom, false);
+  const close = () => {
+    setActionError(null);
+    appAtomRegistry.set(upstreamSyncDialogOpenAtom, false);
+  };
   const unmergedTag = release?.kind === "unmerged" ? release.tag : null;
+  const newerTag = run?.status === "finished" && unmergedTag !== run.tag ? unmergedTag : null;
+  const startTag = run === null ? unmergedTag : newerTag;
+  const integrated = release?.kind === "merged" && release.tag === run?.tag;
 
   return (
     <Dialog open={open && eligible} onOpenChange={(next) => (next ? undefined : close())}>
@@ -433,19 +461,29 @@ export function UpstreamSyncDialog() {
               : statusLabel(run.status, gt)}
           </DialogDescription>
         </DialogHeader>
+        {actionError === null ? null : (
+          <p className="px-6 text-sm text-destructive">{actionError}</p>
+        )}
         {run !== null && projectRef !== null ? (
           <>
             <DialogPanel>
               <RunSummary run={run} />
             </DialogPanel>
-            <RunActions environmentId={projectRef.environmentId} run={run} onClose={close} />
+            <RunActions
+              environmentId={projectRef.environmentId}
+              run={run}
+              integrated={integrated}
+              onClose={close}
+              onError={setActionError}
+            />
           </>
         ) : null}
-        {run === null && projectRef !== null ? (
+        {(run === null || newerTag !== null) && projectRef !== null ? (
           <StartPanel
             environmentId={projectRef.environmentId}
             projectId={projectRef.projectId}
-            tag={unmergedTag}
+            tag={startTag}
+            onError={setActionError}
           />
         ) : null}
       </DialogPopup>

@@ -7,6 +7,8 @@ import type {
   UpstreamSyncStreamItem,
 } from "@t3tools/contracts/plusplus/upstreamSync";
 
+import { FORK_REPOSITORY } from "../upstreamRelease.logic";
+
 const UPSTREAM_SYNC_PHASES: ReadonlyArray<UpstreamSyncPhase> = [
   "preflight",
   "setup",
@@ -20,6 +22,7 @@ const STOP_NUMERALS = ["①", "②", "③", "④", "⑤", "⑥"] as const;
 const FLAG_STOP_NUMBERS: ReadonlyArray<number> = [5, 6];
 const FLAGGED_SEAM_OUTCOME = "flagged";
 const UNNUMBERED_STOP = 0;
+const SYNC_PULL_REQUEST_LABEL = "upstream-sync";
 
 export type UpstreamSyncPhaseState = "pending" | "active" | "completed" | "failed" | "stopped";
 
@@ -35,6 +38,7 @@ export interface UpstreamSyncGateRow {
 }
 
 export interface UpstreamSyncStopRow {
+  readonly key: string;
   readonly stop: number;
   readonly numeral: string;
   readonly path: string | undefined;
@@ -57,9 +61,11 @@ export interface UpstreamSyncView {
   readonly phases: ReadonlyArray<UpstreamSyncPhaseRow>;
   readonly gates: ReadonlyArray<UpstreamSyncGateRow>;
   readonly lanes: UpstreamSyncLanes | null;
+  readonly haltReason: string | undefined;
   readonly stopGroups: ReadonlyArray<UpstreamSyncStopGroup>;
   readonly flags: ReadonlyArray<UpstreamSyncStopRow>;
   readonly pushCommands: ReadonlyArray<string>;
+  readonly pullRequestCommands: ReadonlyArray<string>;
 }
 
 export interface UpstreamSyncActions {
@@ -148,6 +154,7 @@ function seamIdByPath(events: ReadonlyArray<UpstreamSyncEvent>): ReadonlyMap<str
 
 function stopRow(stop: UpstreamSyncStop, seams: ReadonlyMap<string, string>): UpstreamSyncStopRow {
   return {
+    key: "",
     stop: stop.stop,
     numeral: stopNumeral(stop.stop),
     path: stop.path,
@@ -164,6 +171,7 @@ function flaggedSeamRows(
     if (event._tag !== "seamOutcome" || event.outcome !== FLAGGED_SEAM_OUTCOME) continue;
     const stop = event.stop ?? UNNUMBERED_STOP;
     rows.push({
+      key: "",
       stop,
       numeral: stop === UNNUMBERED_STOP ? "" : stopNumeral(stop),
       path: event.path,
@@ -172,6 +180,19 @@ function flaggedSeamRows(
     });
   }
   return rows;
+}
+
+/** Keys rows by their content, numbering repeats, so a list never keys on its position. */
+function withUniqueKeys(
+  rows: ReadonlyArray<UpstreamSyncStopRow>,
+): ReadonlyArray<UpstreamSyncStopRow> {
+  const seen = new Map<string, number>();
+  return rows.map((row) => {
+    const base = [row.stop, row.path, row.seamId, row.reason].join(":");
+    const occurrence = (seen.get(base) ?? 0) + 1;
+    seen.set(base, occurrence);
+    return { ...row, key: `${base}#${occurrence}` };
+  });
 }
 
 function groupByStop(
@@ -197,26 +218,38 @@ function deriveLanes(
   return { conflicted, mergedClean: Math.max(0, started.pathCount - conflicted) };
 }
 
+/** Runbook steps 4 and 5, built from the run. The app only shows them; it never runs them. */
+function pullRequestCommands(run: UpstreamSyncRun): ReadonlyArray<string> {
+  return [
+    `gh pr create --repo ${FORK_REPOSITORY} --base main --head ${run.branch} --title "Merge upstream ${run.tag}" --label ${SYNC_PULL_REQUEST_LABEL}`,
+    `gh pr merge ${run.branch} --repo ${FORK_REPOSITORY} --merge`,
+  ];
+}
+
 export function deriveUpstreamSyncView(run: UpstreamSyncRun): UpstreamSyncView {
   const seams = seamIdByPath(run.events);
-  const allRows = run.stops.map((stop) => stopRow(stop, seams));
+  const allRows = withUniqueKeys(run.stops.map((stop) => stopRow(stop, seams)));
   const haltingRows = allRows.filter((row) => !FLAG_STOP_NUMBERS.includes(row.stop));
-  const flagRows = [
+  const flagRows = withUniqueKeys([
     ...allRows.filter((row) => FLAG_STOP_NUMBERS.includes(row.stop)),
     ...flaggedSeamRows(run.events),
-  ];
+  ]);
   const latestPhases = latestPhaseEvents(run.events);
   const finished = run.events.findLast((event) => event._tag === "syncFinished");
+  const gates = deriveGates(run.events);
+  const haltReasonShownByGate = gates.some((gate) => gate.detail === run.haltReason);
   return {
     phases: UPSTREAM_SYNC_PHASES.map((phase) => ({
       phase,
       state: phaseState(latestPhases.get(phase), run.status),
     })),
-    gates: deriveGates(run.events),
+    gates,
     lanes: deriveLanes(run.events, haltingRows),
+    haltReason: haltReasonShownByGate ? undefined : run.haltReason,
     stopGroups: groupByStop(haltingRows),
     flags: flagRows,
     pushCommands: finished?.pushCommands ?? [],
+    pullRequestCommands: finished === undefined ? [] : pullRequestCommands(run),
   };
 }
 

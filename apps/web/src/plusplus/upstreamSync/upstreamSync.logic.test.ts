@@ -7,7 +7,6 @@ import type {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import stateSource from "./upstreamSyncState.ts?raw";
 import {
   activeUpstreamSyncRun,
   applyUpstreamSyncStreamItem,
@@ -92,13 +91,6 @@ describe("applyUpstreamSyncStreamItem", () => {
   });
 });
 
-describe("upstream sync state", () => {
-  it("follows the run through the stream and keeps no polling timer", () => {
-    expect(stateSource).not.toMatch(/setInterval|refreshIntervalMs/);
-    expect(stateSource).toContain("UPSTREAM_SYNC_WS_METHODS.subscribe");
-  });
-});
-
 describe("activeUpstreamSyncRun", () => {
   it("hides a discarded run", () => {
     expect(activeUpstreamSyncRun(makeRun({ status: "discarded" }))).toBeNull();
@@ -160,6 +152,19 @@ describe("deriveUpstreamSyncView", () => {
     expect(stopGroups[1]?.rows[0]?.seamId).toBeUndefined();
   });
 
+  it("gives repeated rows distinct keys without using their position", () => {
+    const repeated = { stop: 3, path: "a.ts", reason: "Merge conflict" };
+    const run = makeRun({
+      status: "halted",
+      stops: [repeated, repeated, { stop: 5, reason: "x" }],
+    });
+    const view = deriveUpstreamSyncView(run);
+    const keys = [...view.stopGroups.flatMap((group) => group.rows), ...view.flags].map(
+      (row) => row.key,
+    );
+    expect(new Set(keys).size).toBe(3);
+  });
+
   it("lists stops 5 and 6 and flagged ops as flags, not stops", () => {
     const run = makeRun({
       status: "halted",
@@ -204,6 +209,41 @@ describe("deriveUpstreamSyncView", () => {
 
   it("has no lanes before the sync reports its path count", () => {
     expect(deriveUpstreamSyncView(makeRun()).lanes).toBeNull();
+  });
+
+  it("shows a halt reason once when a failed gate already carries it", () => {
+    const reason = "prepare failed: no origin remote";
+    const run = makeRun({
+      status: "halted",
+      haltReason: reason,
+      events: [{ _tag: "gateResult", gate: "prepare", status: "failed", detail: reason }],
+    });
+    const view = deriveUpstreamSyncView(run);
+    expect(view.gates.map((gate) => gate.detail)).toEqual([reason]);
+    expect(view.haltReason).toBeUndefined();
+    expect(
+      deriveUpstreamSyncView(makeRun({ status: "halted", haltReason: reason })).haltReason,
+    ).toBe(reason);
+  });
+
+  it("builds the pull request commands for a finished sync without running them", () => {
+    const run = makeRun({
+      status: "finished",
+      events: [
+        {
+          _tag: "syncFinished",
+          branch: "sync/upstream-v0.1.13",
+          pushCommands: ["git push origin sync/upstream-v0.1.13"],
+        },
+      ],
+    });
+    const { pullRequestCommands } = deriveUpstreamSyncView(run);
+    expect(pullRequestCommands[0]).toContain("gh pr create");
+    expect(pullRequestCommands[0]).toContain("--head sync/upstream-v0.1.13");
+    expect(pullRequestCommands[0]).toContain("--label upstream-sync");
+    expect(pullRequestCommands[1]).toContain("gh pr merge sync/upstream-v0.1.13");
+    expect(pullRequestCommands[1]).toContain("--merge");
+    expect(deriveUpstreamSyncView(makeRun({ status: "ready" })).pullRequestCommands).toEqual([]);
   });
 
   it("exposes the push commands of a finished sync", () => {

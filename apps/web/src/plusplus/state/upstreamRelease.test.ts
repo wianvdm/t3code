@@ -202,6 +202,7 @@ vi.mock("../../state/threads", () => ({ threadEnvironment: { startTurn: state.st
 import {
   runManualUpstreamCheck,
   startUpstreamMerge,
+  registerNewThreadRunner,
   useUpstreamMergeEligible,
   useUpstreamReleasePolling,
   upstreamReleaseStateAtom,
@@ -230,6 +231,7 @@ function setup() {
     draftId: state.draftId,
     threadId: state.draft.threadId,
   });
+  registerNewThreadRunner(state.newThread);
   state.buildUpstreamMergePrompt.mockReset().mockReturnValue(state.prompt);
   state.deriveThreadTitleSeed.mockReset().mockReturnValue(state.title);
   state.newMessageId.mockReset().mockReturnValue(state.messageId);
@@ -375,7 +377,7 @@ describe("startUpstreamMerge", () => {
     state.readProjects.mockReturnValue([]);
     state.pickForkProject.mockReturnValue(null);
 
-    await startUpstreamMerge(state.tag, { newThread: state.newThread });
+    await startUpstreamMerge(state.tag);
 
     expect(state.readUpstreamMergeAccess).not.toHaveBeenCalled();
     expect(state.newThread).not.toHaveBeenCalled();
@@ -391,7 +393,7 @@ describe("startUpstreamMerge", () => {
     setup();
     state.readUpstreamMergeAccess.mockResolvedValue(false);
 
-    await startUpstreamMerge(state.tag, { newThread: state.newThread });
+    await startUpstreamMerge(state.tag);
 
     expect(state.readUpstreamMergeAccess).toHaveBeenCalledWith(state.projectRef.environmentId);
     expect(state.newThread).not.toHaveBeenCalled();
@@ -406,7 +408,7 @@ describe("startUpstreamMerge", () => {
     setup();
     state.readUpstreamMergeAccess.mockResolvedValue(undefined);
 
-    await startUpstreamMerge(state.tag, { newThread: state.newThread });
+    await startUpstreamMerge(state.tag);
 
     expect(state.newThread).not.toHaveBeenCalled();
     expect(state.runAtomCommand).not.toHaveBeenCalled();
@@ -425,8 +427,8 @@ describe("startUpstreamMerge", () => {
       }),
     );
 
-    const first = startUpstreamMerge(state.tag, { newThread: state.newThread });
-    await startUpstreamMerge(state.tag, { newThread: state.newThread });
+    const first = startUpstreamMerge(state.tag);
+    await startUpstreamMerge(state.tag);
 
     expect(state.readUpstreamMergeAccess).toHaveBeenCalledTimes(1);
     expect(state.newThread).not.toHaveBeenCalled();
@@ -440,7 +442,7 @@ describe("startUpstreamMerge", () => {
     setup();
     state.shouldDeferUpstreamMerge.mockReturnValue(true);
 
-    await startUpstreamMerge(state.tag, { newThread: state.newThread });
+    await startUpstreamMerge(state.tag);
 
     expect(state.newThread).not.toHaveBeenCalled();
     expect(state.runAtomCommand).not.toHaveBeenCalled();
@@ -456,7 +458,7 @@ describe("startUpstreamMerge", () => {
     setup();
     state.readEnvironmentScope.mockReturnValue(false);
 
-    await startUpstreamMerge(state.tag, { newThread: state.newThread });
+    await startUpstreamMerge(state.tag);
 
     expect(state.readEnvironmentScope).toHaveBeenCalledWith(
       state.projectRef.environmentId,
@@ -474,7 +476,7 @@ describe("startUpstreamMerge", () => {
 
   it("starts the merge with the prompt, thread creation, and local-base worktree preparation", async () => {
     setup();
-    await startUpstreamMerge(state.tag, { newThread: state.newThread });
+    await startUpstreamMerge(state.tag);
 
     expect(state.newThread).toHaveBeenCalledWith(state.projectRef, {
       envMode: "worktree",
@@ -536,7 +538,7 @@ describe("startUpstreamMerge", () => {
       selectedModelSelection: state.defaultModelSelection,
     });
 
-    await startUpstreamMerge(state.tag, { newThread: state.newThread });
+    await startUpstreamMerge(state.tag);
 
     expect(state.getComposerPromptInjectionState).toHaveBeenCalledWith(state.prompt);
     expect(state.getClientSettings).toHaveBeenCalledTimes(1);
@@ -575,7 +577,7 @@ describe("startUpstreamMerge", () => {
     state.squashAtomCommandFailure.mockReturnValue(error);
     state.wasBootstrapThreadDeleted.mockReturnValue(true);
 
-    await startUpstreamMerge(state.tag, { newThread: state.newThread });
+    await startUpstreamMerge(state.tag);
 
     expect(state.draftStore.setPrompt).toHaveBeenCalledWith(state.draftId, state.prompt);
     expect(state.squashAtomCommandFailure).toHaveBeenCalledWith(failure);
@@ -597,7 +599,7 @@ describe("startUpstreamMerge", () => {
     // First check (before the runner) passes; the re-check right before dispatch defers.
     state.shouldDeferUpstreamMerge.mockReturnValueOnce(false).mockReturnValue(true);
 
-    await startUpstreamMerge(state.tag, { newThread: state.newThread });
+    await startUpstreamMerge(state.tag);
 
     expect(state.newThread).toHaveBeenCalledTimes(1);
     expect(state.draftStore.setPrompt).toHaveBeenCalledWith(state.draftId, state.prompt);

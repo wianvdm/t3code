@@ -1,14 +1,15 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { UpstreamSyncEvent, UpstreamSyncRun } from "@t3tools/contracts/plusplus/upstreamSync";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
+import * as Cause from "effect/Cause";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -21,6 +22,13 @@ const server = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   return {
     run: null as unknown,
+    release: { kind: "unmerged", tag: "v0.1.13" } as unknown,
+    update: null as unknown,
+    discardFails: false,
+    calls: [] as string[],
+    reads: { current: 0, stream: 0 },
+    queryOptions: [] as unknown[],
+    realUseForkUpstreamSync: null as null | ((eligible: boolean) => unknown),
     listeners,
     startUpstreamMerge: vi.fn(),
     emit() {
@@ -39,23 +47,63 @@ vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: ((command: { readonly execute: () => unknown }) => async () =>
     command.execute()) as never,
 }));
-vi.mock(import("~/state/desktopUpdate"), () => ({ useDesktopUpdateState: () => null }));
+vi.mock(import("~/state/desktopUpdate"), () => ({
+  useDesktopUpdateState: () => server.update as never,
+}));
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  useProjects: (() => []) as never,
+}));
 vi.mock(import("../state/upstreamRelease"), () => ({
   useUpstreamMergeEligible: () => true,
-  useUpstreamRelease: () => ({ kind: "unmerged", tag: TAG }),
+  useUpstreamRelease: () => server.release as never,
   startUpstreamMerge: server.startUpstreamMerge,
 }));
+vi.mock(import("../upstreamRelease.logic"), async (original) => ({
+  ...(await original()),
+  pickForkProject: () => ({ environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID }),
+}));
+// The real state module runs on fake query and stream atoms that count their reads, so a test
+// can see whether anything re-reads `current` over time.
+vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
+  const countingFamily = (counter: "current" | "stream") => (options: unknown) => {
+    server.queryOptions.push(options);
+    const atoms = Atom.family((key: string) =>
+      Atom.make(() => {
+        server.reads[counter] += 1;
+        return AsyncResult.success(server.run) as never;
+      }).pipe(Atom.withLabel(key)),
+    );
+    return (target: unknown) => atoms(JSON.stringify(target));
+  };
+  return {
+    ...(await original()),
+    createEnvironmentRpcQueryAtomFamily: countingFamily("current") as never,
+    createEnvironmentRpcSubscriptionAtomFamily: countingFamily("stream") as never,
+    createEnvironmentRpcCommand: (() => ({ permissionAtom: () => Atom.make(true) })) as never,
+  };
+});
 vi.mock(import("./upstreamSyncState"), async (original) => {
   const real = await original();
-  const fakeCommand = (execute: () => unknown) => ({
-    execute,
+  server.realUseForkUpstreamSync = real.useForkUpstreamSync;
+  const fakeCommand = (name: string, execute: () => unknown) => ({
+    execute: () => {
+      server.calls.push(name);
+      return execute();
+    },
     permissionAtom: () => Atom.make(true),
   });
-  const succeed = (next: () => UpstreamSyncRun | null) =>
-    fakeCommand(() => {
+  const succeed = (name: string, next: () => UpstreamSyncRun | null) =>
+    fakeCommand(name, () => {
       setRun(next());
       return { _tag: "Success" };
     });
+  const failDiscard = () => {
+    const stored = server.run;
+    setRun(null);
+    setRun(stored as UpstreamSyncRun);
+    return AsyncResult.failure(Cause.fail(new Error("Could not remove the worktree.")));
+  };
   return {
     ...real,
     useForkUpstreamSync: () => ({
@@ -69,12 +117,14 @@ vi.mock(import("./upstreamSyncState"), async (original) => {
       ),
     }),
     upstreamSyncCommands: {
-      start: fakeCommand(() => ({ _tag: "Success" })),
-      cancel: succeed(() => ({ ...currentRun(), status: "cancelled" })),
-      resume: succeed(() => ({ ...currentRun(), status: "running" })),
-      rerun: succeed(() => ({ ...currentRun(), status: "running", stops: [] })),
-      finish: succeed(() => ({ ...currentRun(), status: "running" })),
-      discard: succeed(() => null),
+      start: fakeCommand("start", () => ({ _tag: "Success" })),
+      cancel: succeed("cancel", () => ({ ...currentRun(), status: "cancelled" })),
+      resume: succeed("resume", () => ({ ...currentRun(), status: "running" })),
+      rerun: succeed("rerun", () => ({ ...currentRun(), status: "running", stops: [] })),
+      finish: succeed("finish", () => ({ ...currentRun(), status: "running" })),
+      discard: fakeCommand("discard", () =>
+        server.discardFails ? failDiscard() : (setRun(null), { _tag: "Success" }),
+      ),
     } as never,
   };
 });
@@ -132,6 +182,16 @@ const click = async (name: string) => {
   await act(async () => (button.element() as HTMLElement).click());
 };
 
+const UPDATE_PENDING = { status: "available", availableVersion: "9.9.9", downloadedVersion: null };
+
+function setup() {
+  server.release = { kind: "unmerged", tag: TAG };
+  server.update = null;
+  server.discardFails = false;
+  server.calls.length = 0;
+  server.startUpstreamMerge.mockReset();
+}
+
 function renderDialog() {
   return render(
     <AppAtomRegistryProvider>
@@ -140,7 +200,14 @@ function renderDialog() {
   );
 }
 
+const finishedRun = () =>
+  makeRun({
+    status: "finished",
+    events: [startedEvent, { _tag: "syncFinished", branch: BRANCH, pushCommands: [PUSH_COMMAND] }],
+  });
+
 it("walks a sync from running through a halt and a re-run to a confirmed finish", async () => {
+  setup();
   setRun(makeRun({}));
   await using _screen = await renderDialog();
   await openDialog();
@@ -153,11 +220,13 @@ it("walks a sync from running through a halt and a re-run to a confirmed finish"
   await expect.element(page.getByText("Stopped for review")).toBeVisible();
   await expect.element(page.getByText("③ Stop 3")).toBeVisible();
   await expect.element(page.getByText("feature.seam-a")).toBeVisible();
-  await expect.element(page.getByText("Flags")).toBeVisible();
+  await expect.element(page.getByText("Flags", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("⑤", { exact: true })).toBeVisible();
   await expect.element(page.getByText("1 conflicted")).toBeVisible();
   await expect.element(page.getByText("11 merged clean")).toBeVisible();
 
   await click("Re-run");
+  expect(server.calls).toEqual(["rerun"]);
   await expect.element(page.getByText("Running")).toBeVisible();
   await expect.element(page.getByText("③ Stop 3")).not.toBeInTheDocument();
 
@@ -169,40 +238,38 @@ it("walks a sync from running through a halt and a re-run to a confirmed finish"
   await expect.element(page.getByText("Ready to finish")).toBeVisible();
   await click("Finish merge");
   await expect.element(page.getByText(/Finish commits the verified merge on/)).toBeVisible();
+  expect(server.calls).not.toContain("finish");
   await click("Confirm finish");
+  expect(server.calls).toEqual(["rerun", "finish"]);
 
-  await act(async () =>
-    setRun(
-      makeRun({
-        status: "finished",
-        events: [
-          startedEvent,
-          { _tag: "syncFinished", branch: BRANCH, pushCommands: [PUSH_COMMAND] },
-        ],
-      }),
-    ),
-  );
+  await act(async () => setRun(finishedRun()));
   await expect.element(page.getByText("Finished", { exact: true })).toBeVisible();
-  await expect.element(page.getByText(PUSH_COMMAND)).toBeVisible();
+  await expect.element(page.getByText(/git push origin/)).toBeVisible();
+  await expect.element(page.getByText(/gh pr create .*--label upstream-sync/)).toBeVisible();
+  await expect.element(page.getByText(/gh pr merge sync\/upstream-v0.1.13/)).toBeVisible();
 });
 
-it("shows the same stops when a halted run is reopened", async () => {
+it("shows the same stops when a halted run is reopened from the stored run", async () => {
+  setup();
   setRun(haltedRun);
   await using _screen = await renderDialog();
 
   await openDialog();
   await expect.element(page.getByText("③ Stop 3")).toBeVisible();
   await closeDialog();
-  await expect.element(page.getByText("③ Stop 3")).not.toBeInTheDocument();
-
+  setRun(null);
   await openDialog();
+  await expect.element(page.getByText("③ Stop 3")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Start merge" })).toBeVisible();
+
+  await act(async () => setRun(haltedRun));
   await expect.element(page.getByText("③ Stop 3")).toBeVisible();
-  await expect.element(page.getByText("apps/web/src/a.ts")).toBeVisible();
+  await expect.element(page.getByText("apps/web/src/a.ts", { exact: true }).first()).toBeVisible();
   await expect.element(page.getByText("Merge conflict")).toBeVisible();
 });
 
 it("discards a halted run and then creates the merge draft", async () => {
-  server.startUpstreamMerge.mockReset();
+  setup();
   setRun(haltedRun);
   await using _screen = await renderDialog();
   await openDialog();
@@ -212,10 +279,127 @@ it("discards a halted run and then creates the merge draft", async () => {
   expect(server.run).toBeNull();
 });
 
+it("disables discard-and-draft while a fork update is pending", async () => {
+  setup();
+  server.update = UPDATE_PENDING;
+  setRun(haltedRun);
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  const button = page.getByRole("button", { name: "Discard and create merge draft" });
+  await expect.element(button).toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "Discard", exact: true })).toBeEnabled();
+});
+
 it("offers to start a merge when no run exists", async () => {
+  setup();
   setRun(null);
   await using _screen = await renderDialog();
   await openDialog();
 
   await expect.element(page.getByRole("button", { name: "Start merge" })).toBeVisible();
+});
+
+it("offers the newer release next to a finished run", async () => {
+  setup();
+  server.release = { kind: "unmerged", tag: "v0.1.14" };
+  setRun(finishedRun());
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await expect.element(page.getByText(/git push origin/)).toBeVisible();
+  await expect.element(page.getByText(/Upstream v0.1.14 is not yet merged/)).toBeVisible();
+  await click("Start merge");
+  expect(server.calls).toEqual(["start"]);
+});
+
+it("does not offer a start for the tag a finished run already merged", async () => {
+  setup();
+  setRun(finishedRun());
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await expect.element(page.getByRole("button", { name: "Start merge" })).not.toBeInTheDocument();
+});
+
+it("does not ask to push an already integrated finished run before discarding it", async () => {
+  setup();
+  server.release = { kind: "merged", tag: TAG };
+  setRun(finishedRun());
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await click("Discard");
+  await expect.element(page.getByText(/Discard removes sync\/upstream-v0.1.13/)).toBeVisible();
+  expect(document.body.textContent).not.toContain("Push it first");
+
+  server.release = { kind: "unmerged", tag: TAG };
+  await closeDialog();
+  await openDialog();
+  await click("Back");
+  await click("Discard");
+  expect(document.body.textContent).toContain("Push it first");
+});
+
+it("keeps a failed discard visible while the run snapshot flips", async () => {
+  setup();
+  server.discardFails = true;
+  setRun(haltedRun);
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await click("Discard");
+  expect(server.calls).toEqual(["discard"]);
+  await expect.element(page.getByText("Could not remove the worktree.")).toBeVisible();
+  await expect.element(page.getByText("③ Stop 3")).toBeVisible();
+});
+
+it("shows a halt reason once when a failed gate already carries it", async () => {
+  setup();
+  const reason = "prepare failed: no origin remote";
+  setRun(
+    makeRun({
+      status: "halted",
+      haltReason: reason,
+      events: [{ _tag: "gateResult", gate: "prepare", status: "failed", detail: reason }],
+    }),
+  );
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await expect.element(page.getByText("prepare failed", { exact: false }).first()).toBeVisible();
+  expect(document.body.textContent?.split(reason).length).toBe(2);
+});
+
+it("reads the current run once and keeps no polling timer", async () => {
+  setup();
+  setRun(makeRun({}));
+  server.reads.current = 0;
+  server.reads.stream = 0;
+  using _timers = fakeTimers();
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  function Probe() {
+    (server.realUseForkUpstreamSync as (eligible: boolean) => unknown)(true);
+    return null;
+  }
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <Probe />
+      <UpstreamSyncDialog />
+    </AppAtomRegistryProvider>,
+  );
+  await openDialog();
+  const readsAfterMount = { ...server.reads };
+  expect(readsAfterMount.current).toBeGreaterThan(0);
+
+  await act(async () => {
+    vi.advanceTimersByTime(10 * 60_000);
+  });
+
+  expect(server.reads).toEqual(readsAfterMount);
+  expect(intervals).not.toHaveBeenCalled();
+  expect(
+    server.queryOptions.every((options) => !("refreshIntervalMs" in (options as object))),
+  ).toBe(true);
+  intervals.mockRestore();
 });
