@@ -85,6 +85,12 @@ describe("upstream sync contract", () => {
     }
   });
 
+  it("keeps the handoff thread on a run and decodes a run saved without one", () => {
+    const withThread = { ...encodedRun, handoffThreadId: "thread-1" };
+    expect(decodeRun(withThread).handoffThreadId).toBe("thread-1");
+    expect(decodeRun(encodedRun).handoffThreadId).toBeUndefined();
+  });
+
   it("starts a stream with the run, then adds single events", () => {
     const decode = decodeStreamItem;
     expect(decode({ _tag: "snapshot", run: encodedRun })._tag).toBe("snapshot");
@@ -110,13 +116,14 @@ describe("upstream sync contract", () => {
         UPSTREAM_SYNC_WS_METHODS.current,
         UPSTREAM_SYNC_WS_METHODS.status,
         UPSTREAM_SYNC_WS_METHODS.subscribe,
+        UPSTREAM_SYNC_WS_METHODS.handoffPrompt,
       ].sort(),
     );
     expect(Object.values(UPSTREAM_SYNC_SERVER_RPC_SCOPES)).toEqual(
-      Array(3).fill("orchestration:read"),
+      Array(4).fill("orchestration:read"),
     );
     expect(Object.values(UPSTREAM_SYNC_GUARDED_RPC_SCOPES)).toEqual(
-      Array(6).fill("orchestration:operate"),
+      Array(7).fill("orchestration:operate"),
     );
   });
 });

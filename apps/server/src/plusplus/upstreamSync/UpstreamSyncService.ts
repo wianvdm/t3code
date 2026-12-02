@@ -1,4 +1,5 @@
-import type { ProjectId } from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts";
+import { buildUpstreamSyncHandoffPrompt } from "@t3tools/plusplus/upstreamSyncHandoff";
 import {
   UPSTREAM_SYNC_TAG_PATTERN,
   UpstreamSyncFailure,
@@ -86,6 +87,13 @@ export class UpstreamSyncService extends Context.Service<
     readonly rerun: (runId: string) => Effect.Effect<UpstreamSyncRun, UpstreamSyncFailure>;
     readonly finish: (runId: string) => Effect.Effect<UpstreamSyncRun, UpstreamSyncFailure>;
     readonly discard: (runId: string) => Effect.Effect<UpstreamSyncRun, UpstreamSyncFailure>;
+    /** The prompt that hands a halted run's stops to an agent. */
+    readonly handoffPrompt: (runId: string) => Effect.Effect<string, UpstreamSyncFailure>;
+    /** Remembers the thread the stops went to, so the dialog can link to it. */
+    readonly recordHandoff: (
+      runId: string,
+      threadId: ThreadId,
+    ) => Effect.Effect<UpstreamSyncRun, UpstreamSyncFailure>;
   }
 >()("t3/plusplus/upstreamSync/UpstreamSyncService") {}
 
@@ -97,6 +105,8 @@ interface RunChange {
   /** `null` clears the reason. */
   readonly haltReason?: string | null;
   readonly stops?: ReadonlyArray<UpstreamSyncStop>;
+  /** `null` clears the thread. */
+  readonly handoffThreadId?: ThreadId | null;
   readonly event?: UpstreamSyncEvent;
 }
 
@@ -172,14 +182,17 @@ const applyChange = (
   change: RunChange,
   updatedAt: DateTime.Utc,
 ): UpstreamSyncRun => {
-  const { haltReason: previousReason, ...rest } = run;
+  const { haltReason: previousReason, handoffThreadId: previousHandoff, ...rest } = run;
   const haltReason =
     change.haltReason === undefined ? previousReason : (change.haltReason ?? undefined);
+  const handoffThreadId =
+    change.handoffThreadId === undefined ? previousHandoff : (change.handoffThreadId ?? undefined);
   return {
     ...rest,
     status: change.status ?? run.status,
     phase: change.phase ?? run.phase,
     stops: change.stops ?? run.stops,
+    ...(handoffThreadId === undefined ? {} : { handoffThreadId }),
     events: change.event === undefined ? run.events : [...run.events, change.event],
     updatedAt,
     ...(change.lastCompletedPhase === undefined
@@ -761,6 +774,7 @@ export const make = Effect.gen(function* () {
       requireStatus: RESUMABLE_STATUSES,
       status: next === undefined ? "ready" : "running",
       haltReason: null,
+      handoffThreadId: null,
       stops: [],
       ...(next === undefined ? {} : { phase: next }),
     });
@@ -786,6 +800,7 @@ export const make = Effect.gen(function* () {
           status: "running",
           phase: "verify",
           haltReason: null,
+          handoffThreadId: null,
           stops: [],
         })
       : undefined;
@@ -885,6 +900,37 @@ export const make = Effect.gen(function* () {
     return claimed;
   });
 
+  const handoffPrompt = Effect.fn("UpstreamSyncService.handoffPrompt")(function* (runId: string) {
+    const run = yield* getRun(runId);
+    if (run.status !== "halted" || run.stops.length === 0) {
+      return yield* failure(
+        "invalid_state",
+        "Only a halted sync with stops can hand off to an agent.",
+      );
+    }
+    return buildUpstreamSyncHandoffPrompt({
+      tag: run.tag,
+      worktreePath: run.worktreePath,
+      stops: run.stops,
+    });
+  });
+
+  const recordHandoff = Effect.fn("UpstreamSyncService.recordHandoff")(function* (
+    runId: string,
+    threadId: ThreadId,
+  ) {
+    yield* requireAccess();
+    yield* getRun(runId);
+    const recorded = yield* transition(runId, {
+      requireStatus: ["halted"],
+      handoffThreadId: threadId,
+    });
+    if (recorded === undefined) {
+      return yield* failure("invalid_state", "Only a halted sync can record a handoff thread.");
+    }
+    return recorded;
+  });
+
   return UpstreamSyncService.of({
     start,
     current,
@@ -895,6 +941,8 @@ export const make = Effect.gen(function* () {
     rerun,
     finish,
     discard,
+    handoffPrompt,
+    recordHandoff,
   });
 });
 

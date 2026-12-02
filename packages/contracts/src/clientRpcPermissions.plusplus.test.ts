@@ -38,6 +38,7 @@ describe("upstream-sync client RPC permissions", () => {
         UPSTREAM_SYNC_WS_METHODS.rerun,
         UPSTREAM_SYNC_WS_METHODS.finish,
         UPSTREAM_SYNC_WS_METHODS.discard,
+        UPSTREAM_SYNC_WS_METHODS.recordHandoff,
       ].toSorted(),
     );
   });

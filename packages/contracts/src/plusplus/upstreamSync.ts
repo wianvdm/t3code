@@ -6,7 +6,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentAuthorizationError,
 } from "../auth.ts";
-import { ProjectId } from "../baseSchemas.ts";
+import { ProjectId, ThreadId } from "../baseSchemas.ts";
 
 export const UPSTREAM_SYNC_TAG_PATTERN = /^v\d+\.\d+\.\d+$/;
 const UPSTREAM_SYNC_RUN_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -98,6 +98,8 @@ export const UpstreamSyncRun = Schema.Struct({
   /** A short named reason a run stopped before conflicts exist, such as a missing remote. */
   haltReason: Schema.optionalKey(Schema.String),
   stops: Schema.Array(UpstreamSyncStop),
+  /** The thread the user handed the stops to; the dialog links to it. */
+  handoffThreadId: Schema.optionalKey(ThreadId),
   events: Schema.Array(UpstreamSyncEvent),
   createdAt: Schema.DateTimeUtcFromString,
   updatedAt: Schema.DateTimeUtcFromString,
@@ -139,6 +141,13 @@ export const UpstreamSyncProjectInput = Schema.Struct({ projectId: ProjectId });
 export type UpstreamSyncProjectInput = typeof UpstreamSyncProjectInput.Type;
 export const UpstreamSyncRunInput = Schema.Struct({ runId: UpstreamSyncRunId });
 export type UpstreamSyncRunInput = typeof UpstreamSyncRunInput.Type;
+export const UpstreamSyncRecordHandoffInput = Schema.Struct({
+  runId: UpstreamSyncRunId,
+  threadId: ThreadId,
+});
+export type UpstreamSyncRecordHandoffInput = typeof UpstreamSyncRecordHandoffInput.Type;
+export const UpstreamSyncHandoffPrompt = Schema.Struct({ prompt: Schema.String });
+export type UpstreamSyncHandoffPrompt = typeof UpstreamSyncHandoffPrompt.Type;
 const RpcError = Schema.Union([UpstreamSyncFailure, EnvironmentAuthorizationError]);
 
 export const UPSTREAM_SYNC_WS_METHODS = {
@@ -151,6 +160,8 @@ export const UPSTREAM_SYNC_WS_METHODS = {
   rerun: "plusplus.upstreamSync.rerun",
   finish: "plusplus.upstreamSync.finish",
   discard: "plusplus.upstreamSync.discard",
+  handoffPrompt: "plusplus.upstreamSync.handoffPrompt",
+  recordHandoff: "plusplus.upstreamSync.recordHandoff",
 } as const;
 
 const runRpc = <const Method extends string>(method: Method) =>
@@ -179,12 +190,23 @@ export const UpstreamSyncRpcs = [
   runRpc(UPSTREAM_SYNC_WS_METHODS.rerun),
   runRpc(UPSTREAM_SYNC_WS_METHODS.finish),
   runRpc(UPSTREAM_SYNC_WS_METHODS.discard),
+  Rpc.make(UPSTREAM_SYNC_WS_METHODS.handoffPrompt, {
+    payload: UpstreamSyncRunInput,
+    success: UpstreamSyncHandoffPrompt,
+    error: RpcError,
+  }),
+  Rpc.make(UPSTREAM_SYNC_WS_METHODS.recordHandoff, {
+    payload: UpstreamSyncRecordHandoffInput,
+    success: UpstreamSyncRun,
+    error: RpcError,
+  }),
 ] as const;
 
 export const UPSTREAM_SYNC_SERVER_RPC_SCOPES = {
   [UPSTREAM_SYNC_WS_METHODS.current]: AuthOrchestrationReadScope,
   [UPSTREAM_SYNC_WS_METHODS.status]: AuthOrchestrationReadScope,
   [UPSTREAM_SYNC_WS_METHODS.subscribe]: AuthOrchestrationReadScope,
+  [UPSTREAM_SYNC_WS_METHODS.handoffPrompt]: AuthOrchestrationReadScope,
 } as const;
 
 export const UPSTREAM_SYNC_GUARDED_RPC_SCOPES = {
@@ -194,4 +216,5 @@ export const UPSTREAM_SYNC_GUARDED_RPC_SCOPES = {
   [UPSTREAM_SYNC_WS_METHODS.rerun]: AuthOrchestrationOperateScope,
   [UPSTREAM_SYNC_WS_METHODS.finish]: AuthOrchestrationOperateScope,
   [UPSTREAM_SYNC_WS_METHODS.discard]: AuthOrchestrationOperateScope,
+  [UPSTREAM_SYNC_WS_METHODS.recordHandoff]: AuthOrchestrationOperateScope,
 } as const;
