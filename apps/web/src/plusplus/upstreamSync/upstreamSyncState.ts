@@ -15,6 +15,8 @@ import { useEffect } from "react";
 import { environmentCatalog } from "../../connection/catalog";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useProjects } from "../../state/entities";
+import { pickForkProject } from "../upstreamRelease.logic";
 import { activeUpstreamSyncRun } from "./upstreamSync.logic";
 
 const UPSTREAM_SYNC_POLL_INTERVAL_MS = 2000;
@@ -89,9 +91,15 @@ export function openUpstreamSyncDialog(): void {
  * session. The subscribe stream stays unused: its tag is missing from the client runtime's
  * `EnvironmentSubscriptionRpcTag`, so a running sync is followed by polling `current`.
  */
-export function useUpstreamSyncRun(projectRef: ScopedProjectRef | null): UpstreamSyncRun | null {
+function useUpstreamSyncRun(projectRef: ScopedProjectRef | null): UpstreamSyncRun | null {
   const current = useAtomValue(currentRunAtom(projectRef));
   return activeUpstreamSyncRun(AsyncResult.getOrElse(current, () => null));
+}
+
+/** The fork project and its run, once the caller's gates let the merge UI show. */
+export function useForkUpstreamSync(eligible: boolean) {
+  const projectRef = pickForkProject(useProjects());
+  return { projectRef, run: useUpstreamSyncRun(eligible ? projectRef : null) };
 }
 
 /** Mount once: every reader shares the same `current` atom this refreshes. */

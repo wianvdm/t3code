@@ -10,4 +10,4 @@ T3 Code ++ follows upstream T3 Code and adds these features:
 
 ## Maintainer tools
 
-- **Upstream merge drafts** are a maintainer-only tool that appears only with push access to the fork; nothing is pushed.
+- **Upstream merge** is a maintainer-only tool that appears only with push access to the fork. The sidebar pill, **Settings** row and the update check open one dialog that starts the merge in its own worktree and follows it: phases, gates, merged and conflicted counts, and the stops that need a person. A halted run can be re-run, discarded or turned into a merge draft thread; a ready run finishes after you confirm; a finished run shows the push and pull request commands. The app never pushes.

@@ -107,6 +107,7 @@ const state = vi.hoisted(() => {
     stackedThreadToast: vi.fn(),
     toastAdd: vi.fn(),
     toastClose: vi.fn(),
+    openUpstreamSyncDialog: vi.fn(),
     refreshUpstreamReleaseNow: vi.fn(),
     refreshUpstreamReleaseIfStale: vi.fn(),
     readCachedUpstreamRelease: vi.fn(),
@@ -161,6 +162,9 @@ vi.mock("../upstreamRelease.logic", () => ({
   shouldDeferUpstreamMerge: state.shouldDeferUpstreamMerge,
   UPSTREAM_POLL_INTERVAL_MS: 1_000,
 }));
+vi.mock("../upstreamSync/upstreamSyncState", () => ({
+  openUpstreamSyncDialog: state.openUpstreamSyncDialog,
+}));
 vi.mock("./upstreamMergeAccess", () => ({
   noUpstreamMergeAccessAtom: state.noAccessAtom,
   upstreamMergeAccess: state.upstreamMergeAccess,
@@ -196,7 +200,6 @@ vi.mock("../../state/entities", () => ({
 vi.mock("../../state/threads", () => ({ threadEnvironment: { startTurn: state.startTurn } }));
 
 import {
-  registerNewThreadRunner,
   runManualUpstreamCheck,
   startUpstreamMerge,
   useUpstreamMergeEligible,
@@ -205,6 +208,7 @@ import {
 } from "./upstreamRelease";
 
 function setup() {
+  state.openUpstreamSyncDialog.mockReset();
   state.readDesktopUpdateState.mockReset().mockReturnValue(null);
   state.shouldDeferUpstreamMerge.mockReset().mockReturnValue(false);
   state.pickForkProject.mockReset().mockReturnValue(state.projectRef);
@@ -649,43 +653,32 @@ describe("runManualUpstreamCheck", () => {
     expect(notification).toMatchObject({
       type: "info",
       title: `Upstream ${state.tag} is ready to merge`,
-      description: "Update the fork first, then create a local upstream merge draft.",
+      description: "Update the fork first, then merge upstream.",
     });
     expect(notification).not.toHaveProperty("actionProps");
     expect(state.newThread).not.toHaveBeenCalled();
     expect(state.runAtomCommand).not.toHaveBeenCalled();
   });
 
-  it("dispatches through the registered fallback runner from the non-deferred toast action", async () => {
+  it("opens the merge dialog from the non-deferred toast action", async () => {
     setup();
     state.refreshUpstreamReleaseNow.mockResolvedValue({ kind: "unmerged", tag: state.tag });
-    const unregister = registerNewThreadRunner(state.newThread);
 
-    try {
-      await runManualUpstreamCheck();
+    await runManualUpstreamCheck();
 
-      expect(state.toastAdd).toHaveBeenCalledTimes(1);
-      const notification = state.toastAdd.mock.calls[0]![0];
-      expect(notification).toMatchObject({
-        type: "info",
-        title: `Upstream ${state.tag} is ready to merge`,
-      });
-      expect(notification.actionProps?.children).toBe("Create local upstream merge draft");
-      const onClick = notification.actionProps?.onClick;
-      expect(onClick).toBeTypeOf("function");
+    expect(state.toastAdd).toHaveBeenCalledTimes(1);
+    const notification = state.toastAdd.mock.calls[0]![0];
+    expect(notification).toMatchObject({
+      type: "info",
+      title: `Upstream ${state.tag} is ready to merge`,
+    });
+    expect(notification.actionProps?.children).toBe("Merge upstream");
+    const onClick = notification.actionProps?.onClick;
+    expect(onClick).toBeTypeOf("function");
 
-      onClick!();
-      expect(state.toastClose).toHaveBeenCalledWith(state.toastId);
-
-      await vi.waitFor(() => expect(state.runAtomCommand).toHaveBeenCalledTimes(1));
-
-      expect(state.newThread).toHaveBeenCalledWith(state.projectRef, {
-        envMode: "worktree",
-        branch: "main",
-      });
-      expect(state.markPromotedDraftThreadByRef).toHaveBeenCalledTimes(1);
-    } finally {
-      unregister();
-    }
+    onClick!();
+    expect(state.toastClose).toHaveBeenCalledWith(state.toastId);
+    expect(state.openUpstreamSyncDialog).toHaveBeenCalledTimes(1);
+    expect(state.runAtomCommand).not.toHaveBeenCalled();
   });
 });

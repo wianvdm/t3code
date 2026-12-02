@@ -2,14 +2,15 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
+import type { UpstreamSyncRun } from "@t3tools/contracts/plusplus/upstreamSync";
 import type { UpstreamReleaseResult } from "../upstreamRelease.logic";
 
 const state = vi.hoisted(() => ({
   update: null as DesktopUpdateState | null,
   release: null as UpstreamReleaseResult | null,
   eligible: true,
-  newThread: vi.fn(),
-  startUpstreamMerge: vi.fn(),
+  openUpstreamSyncDialog: vi.fn(),
+  run: null as UpstreamSyncRun | null,
 }));
 
 vi.mock(import("../../state/desktopUpdate"), () => ({
@@ -21,10 +22,10 @@ vi.mock(import("../state/upstreamRelease"), () => ({
   // Polling would hit the live atom registry and the network; the pill only needs the result.
   useUpstreamReleasePolling: () => {},
   registerNewThreadRunner: () => () => {},
-  startUpstreamMerge: state.startUpstreamMerge,
 }));
-vi.mock(import("../../hooks/useHandleNewThread"), () => ({
-  useNewThreadHandler: () => state.newThread,
+vi.mock(import("../upstreamSync/upstreamSyncState"), () => ({
+  useForkUpstreamSync: () => ({ projectRef: null, run: state.run }),
+  openUpstreamSyncDialog: state.openUpstreamSyncDialog,
 }));
 // Keep the real shouldDeferUpstreamMerge (the gate under test); pin only the
 // build-variant flag so the pill renders in this environment.
@@ -67,8 +68,8 @@ function setup() {
   state.update = null;
   state.release = { kind: "unmerged", tag: TAG };
   state.eligible = true;
-  state.newThread.mockReset();
-  state.startUpstreamMerge.mockReset().mockResolvedValue(undefined);
+  state.openUpstreamSyncDialog.mockReset();
+  state.run = null;
 }
 
 function pillButton(container: HTMLElement): HTMLButtonElement {
@@ -84,7 +85,7 @@ it("renders nothing when no local fork checkout matches", async () => {
   await using screen = await render(<SidebarUpstreamReleasePill />);
   expect(screen.container.querySelector("[data-sidebar-pill='upstream-release']")).toBeNull();
   expect(screen.container.textContent).not.toContain("ready to merge");
-  expect(state.startUpstreamMerge).not.toHaveBeenCalled();
+  expect(state.openUpstreamSyncDialog).not.toHaveBeenCalled();
 });
 
 it("shows the unmerged pill but does not start the merge while a fork update is available", async () => {
@@ -95,19 +96,31 @@ it("shows the unmerged pill but does not start the merge while a fork update is 
   expect(button.textContent).toContain(`Upstream ${TAG} ready, install fork update first`);
   expect(button.getAttribute("aria-disabled")).toBe("true");
   await act(async () => button.click());
-  expect(state.startUpstreamMerge).not.toHaveBeenCalled();
+  expect(state.openUpstreamSyncDialog).not.toHaveBeenCalled();
 });
 
-it("starts the merge with the tag and newThread runner when the fork is up to date", async () => {
+it("opens the merge dialog when the fork is up to date", async () => {
   setup();
   state.update = forkUpToDate;
   await using screen = await render(<SidebarUpstreamReleasePill />);
   const button = pillButton(screen.container);
   expect(button.textContent).toContain(`Upstream ${TAG} ready to merge`);
-  expect(button.getAttribute("aria-label")).toContain("create a local merge draft thread");
+  expect(button.getAttribute("aria-label")).toContain("merge it in its own worktree");
   expect(button.getAttribute("aria-label")).toContain("Nothing is pushed");
   expect(button.getAttribute("aria-disabled")).toBeNull();
   await act(async () => button.click());
-  expect(state.startUpstreamMerge).toHaveBeenCalledTimes(1);
-  expect(state.startUpstreamMerge).toHaveBeenCalledWith(TAG, { newThread: state.newThread });
+  expect(state.openUpstreamSyncDialog).toHaveBeenCalledTimes(1);
+});
+
+it("shows the active run and opens it even after the release reads as merged or a fork update is pending", async () => {
+  setup();
+  state.update = forkUpdateAvailable;
+  state.release = { kind: "merged", tag: TAG };
+  state.run = { tag: TAG, status: "halted" } as UpstreamSyncRun;
+  await using screen = await render(<SidebarUpstreamReleasePill />);
+  const button = pillButton(screen.container);
+  expect(button.textContent).toContain(`Upstream ${TAG} merge: Stopped for review`);
+  expect(button.getAttribute("aria-disabled")).toBeNull();
+  await act(async () => button.click());
+  expect(state.openUpstreamSyncDialog).toHaveBeenCalledTimes(1);
 });

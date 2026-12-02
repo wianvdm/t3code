@@ -36,6 +36,7 @@ import type { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { getClientSettings, mergeEnvironmentSettings } from "../../hooks/useSettings";
 import { m } from "../../i18n/messages";
+import { openUpstreamSyncDialog } from "../upstreamSync/upstreamSyncState";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readDesktopUpdateState } from "../../state/desktopUpdate";
@@ -387,16 +388,14 @@ export async function runManualUpstreamCheck(): Promise<void> {
         title: m(msg("Upstream {tag} is ready to merge"), { tag: result.tag }),
         ...(shouldDeferMerge
           ? {
-              description: m(
-                msg("Update the fork first, then create a local upstream merge draft."),
-              ),
+              description: m(msg("Update the fork first, then merge upstream.")),
             }
           : {
               actionProps: {
-                children: m(msg("Create local upstream merge draft")),
+                children: m(msg("Merge upstream")),
                 onClick: () => {
                   toastManager.close(toastId);
-                  void startUpstreamMerge(result.tag);
+                  openUpstreamSyncDialog();
                 },
               },
             }),

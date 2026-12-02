@@ -3,14 +3,15 @@ import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
+import type { UpstreamSyncRun } from "@t3tools/contracts/plusplus/upstreamSync";
 import type { UpstreamReleaseResult } from "../upstreamRelease.logic";
 
 const state = vi.hoisted(() => ({
   update: null as DesktopUpdateState | null,
   release: null as UpstreamReleaseResult | null,
   eligible: true,
-  newThread: vi.fn(),
-  startUpstreamMerge: vi.fn(),
+  openUpstreamSyncDialog: vi.fn(),
+  run: null as UpstreamSyncRun | null,
   runManualUpstreamCheck: vi.fn(),
 }));
 
@@ -20,11 +21,11 @@ vi.mock(import("../../state/desktopUpdate"), () => ({
 vi.mock(import("../state/upstreamRelease"), () => ({
   useUpstreamRelease: () => state.release,
   useUpstreamMergeEligible: () => state.eligible,
-  startUpstreamMerge: state.startUpstreamMerge,
   runManualUpstreamCheck: state.runManualUpstreamCheck,
 }));
-vi.mock(import("../../hooks/useHandleNewThread"), () => ({
-  useNewThreadHandler: () => state.newThread,
+vi.mock(import("../upstreamSync/upstreamSyncState"), () => ({
+  useForkUpstreamSync: () => ({ projectRef: null, run: state.run }),
+  openUpstreamSyncDialog: state.openUpstreamSyncDialog,
 }));
 // Keep the real shouldDeferUpstreamMerge (the gate under test); pin only the
 // build-variant flag so the row renders in this environment.
@@ -90,16 +91,16 @@ function setup() {
   state.update = null;
   state.release = { kind: "unmerged", tag: TAG };
   state.eligible = true;
-  state.newThread.mockReset();
-  state.startUpstreamMerge.mockReset().mockResolvedValue(undefined);
+  state.openUpstreamSyncDialog.mockReset();
+  state.run = null;
   state.runManualUpstreamCheck.mockReset().mockResolvedValue(undefined);
 }
 
-function mergeDraftButton(container: HTMLElement): HTMLButtonElement {
+function buttonLabelled(container: HTMLElement, label: string): HTMLButtonElement {
   const found = [...container.querySelectorAll("button")].find(
-    (element) => element.textContent === "Create local upstream merge draft",
+    (element) => element.textContent === label,
   );
-  expect(found, "Create local upstream merge draft button").toBeDefined();
+  expect(found, `${label} button`).toBeDefined();
   return found as HTMLButtonElement;
 }
 
@@ -111,7 +112,7 @@ it("hides the merge row without a matching local fork checkout", async () => {
   expect(screen.container.textContent).toContain("Upstream base");
   expect(screen.container.textContent).not.toContain("ready to merge");
   expect(screen.container.querySelector("button")).toBeNull();
-  expect(state.startUpstreamMerge).not.toHaveBeenCalled();
+  expect(state.openUpstreamSyncDialog).not.toHaveBeenCalled();
 });
 
 it("keeps the merge draft action disabled while a fork update is available", async () => {
@@ -120,25 +121,37 @@ it("keeps the merge draft action disabled while a fork update is available", asy
   await using screen = await render(<UpstreamReleaseRow />);
   expect(screen.container.textContent).toContain(`${TAG} is ready to merge`);
   expect(screen.container.textContent).toContain(
-    "Update the fork app first, then create the merge draft.",
+    "Update the fork app first, then start the merge.",
   );
-  const button = mergeDraftButton(screen.container);
+  const button = buttonLabelled(screen.container, "Merge upstream");
   expect(button.disabled).toBe(true);
   await act(async () => button.click());
-  expect(state.startUpstreamMerge).not.toHaveBeenCalled();
+  expect(state.openUpstreamSyncDialog).not.toHaveBeenCalled();
 });
 
-it("creates the local merge draft with the tag and newThread runner when the fork is up to date", async () => {
+it("opens the merge dialog when the fork is up to date", async () => {
   setup();
   state.update = forkUpToDate;
   await using screen = await render(<UpstreamReleaseRow />);
   expect(screen.container.textContent).not.toContain("Update the fork app first");
   expect(screen.container.textContent).toContain(
-    "Creates a local merge draft thread in your fork checkout. Nothing is pushed.",
+    "Merges the release in its own worktree. Nothing is pushed.",
   );
-  const button = mergeDraftButton(screen.container);
+  const button = buttonLabelled(screen.container, "Merge upstream");
   expect(button.disabled).toBe(false);
   await act(async () => button.click());
-  expect(state.startUpstreamMerge).toHaveBeenCalledTimes(1);
-  expect(state.startUpstreamMerge).toHaveBeenCalledWith(TAG, { newThread: state.newThread });
+  expect(state.openUpstreamSyncDialog).toHaveBeenCalledTimes(1);
+});
+
+it("shows the active run with a way back in even when the release reads as merged", async () => {
+  setup();
+  state.update = forkUpdateAvailable;
+  state.release = { kind: "merged", tag: TAG };
+  state.run = { tag: TAG, status: "finished" } as UpstreamSyncRun;
+  await using screen = await render(<UpstreamReleaseRow />);
+  expect(screen.container.textContent).toContain(`${TAG} merge: Finished`);
+  const button = buttonLabelled(screen.container, "View merge progress");
+  expect(button.disabled).toBe(false);
+  await act(async () => button.click());
+  expect(state.openUpstreamSyncDialog).toHaveBeenCalledTimes(1);
 });

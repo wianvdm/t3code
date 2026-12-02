@@ -39,19 +39,11 @@ vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: ((command: { readonly execute: () => unknown }) => async () =>
     command.execute()) as never,
 }));
-vi.mock(import("~/state/entities"), async (original) => ({
-  ...(await original()),
-  useProjects: (() => []) as never,
-}));
 vi.mock(import("~/state/desktopUpdate"), () => ({ useDesktopUpdateState: () => null }));
 vi.mock(import("../state/upstreamRelease"), () => ({
   useUpstreamMergeEligible: () => true,
   useUpstreamRelease: () => ({ kind: "unmerged", tag: TAG }),
   startUpstreamMerge: server.startUpstreamMerge,
-}));
-vi.mock(import("../upstreamRelease.logic"), async (original) => ({
-  ...(await original()),
-  pickForkProject: () => ({ environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID }),
 }));
 vi.mock(import("./upstreamSyncState"), async (original) => {
   const real = await original();
@@ -67,14 +59,16 @@ vi.mock(import("./upstreamSyncState"), async (original) => {
   return {
     ...real,
     useUpstreamSyncPolling: () => {},
-    useUpstreamSyncRun: () =>
-      useSyncExternalStore(
+    useForkUpstreamSync: () => ({
+      projectRef: { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
+      run: useSyncExternalStore(
         (listener) => {
           server.listeners.add(listener);
           return () => server.listeners.delete(listener);
         },
         () => server.run as UpstreamSyncRun | null,
       ),
+    }),
     upstreamSyncCommands: {
       start: fakeCommand(() => ({ _tag: "Success" })),
       cancel: succeed(() => ({ ...currentRun(), status: "cancelled" })),

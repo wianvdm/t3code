@@ -9,7 +9,6 @@ import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { useProjects } from "~/state/entities";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "~/components/ui/button";
 import {
@@ -27,7 +26,7 @@ import {
   useUpstreamMergeEligible,
   useUpstreamRelease,
 } from "../state/upstreamRelease";
-import { pickForkProject, shouldDeferUpstreamMerge } from "../upstreamRelease.logic";
+import { shouldDeferUpstreamMerge } from "../upstreamRelease.logic";
 import {
   deriveUpstreamSyncView,
   type UpstreamSyncPhaseRow,
@@ -39,13 +38,13 @@ import {
   upstreamSyncCommands,
   upstreamSyncDialogOpenAtom,
   useUpstreamSyncPolling,
-  useUpstreamSyncRun,
+  useForkUpstreamSync,
 } from "./upstreamSyncState";
 
 type Translate = ReturnType<typeof useGT>;
 type PendingConfirmation = "finish" | "discard-finished";
 
-function statusLabel(status: UpstreamSyncRun["status"], gt: Translate): string {
+export function statusLabel(status: UpstreamSyncRun["status"], gt: Translate): string {
   switch (status) {
     case "running":
       return gt("Running");
@@ -416,8 +415,7 @@ export function UpstreamSyncDialog() {
   const gt = useGT();
   const open = useAtomValue(upstreamSyncDialogOpenAtom);
   const eligible = useUpstreamMergeEligible();
-  const projectRef = pickForkProject(useProjects());
-  const run = useUpstreamSyncRun(eligible ? projectRef : null);
+  const { projectRef, run } = useForkUpstreamSync(eligible);
   const release = useUpstreamRelease();
   useUpstreamSyncPolling(projectRef, eligible && run?.status === "running");
 

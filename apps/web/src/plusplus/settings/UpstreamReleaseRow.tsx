@@ -2,11 +2,9 @@ import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { APP_VERSION } from "../../branding";
-import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import {
   runManualUpstreamCheck,
-  startUpstreamMerge,
   useUpstreamMergeEligible,
   useUpstreamRelease,
 } from "../state/upstreamRelease";
@@ -17,16 +15,40 @@ import {
   upstreamBaseTagForVersion,
 } from "../upstreamRelease.logic";
 import { SettingsRow } from "~/components/settings/settingsLayout";
+import { statusLabel } from "../upstreamSync/UpstreamSyncDialog";
+import { openUpstreamSyncDialog, useForkUpstreamSync } from "../upstreamSync/upstreamSyncState";
 
 function UpstreamReleaseRowContent() {
   const gt = useGT();
   const eligible = useUpstreamMergeEligible();
-  const newThread = useNewThreadHandler();
   const updateState = useDesktopUpdateState();
   const result = useUpstreamRelease();
+  const { run } = useForkUpstreamSync(eligible);
   const [isChecking, setIsChecking] = useState(false);
 
-  if (!eligible || !result || result.kind === "merged") {
+  if (!eligible) {
+    return null;
+  }
+
+  if (run !== null) {
+    return (
+      <SettingsRow
+        title={gt("Upstream release")}
+        description={gt("{tag} merge: {status}", {
+          tag: run.tag,
+          status: statusLabel(run.status, gt),
+        })}
+        status={gt("The merge runs in its own worktree. Nothing is pushed.")}
+        control={
+          <Button size="sm" variant="outline" onClick={openUpstreamSyncDialog}>
+            <T>View merge progress</T>
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (!result || result.kind === "merged") {
     return null;
   }
 
@@ -50,22 +72,18 @@ function UpstreamReleaseRowContent() {
   }
 
   const deferMerge = shouldDeferUpstreamMerge(updateState);
-  const handleStartMerge = () => {
-    void startUpstreamMerge(result.tag, { newThread });
-  };
-
   return (
     <SettingsRow
       title={gt("Upstream release")}
       description={gt("{tag} is ready to merge", { tag: result.tag })}
       status={
         deferMerge
-          ? gt("Update the fork app first, then create the merge draft.")
-          : gt("Creates a local merge draft thread in your fork checkout. Nothing is pushed.")
+          ? gt("Update the fork app first, then start the merge.")
+          : gt("Merges the release in its own worktree. Nothing is pushed.")
       }
       control={
-        <Button size="sm" variant="outline" disabled={deferMerge} onClick={handleStartMerge}>
-          <T>Create local upstream merge draft</T>
+        <Button size="sm" variant="outline" disabled={deferMerge} onClick={openUpstreamSyncDialog}>
+          <T>Merge upstream</T>
         </Button>
       }
     />
