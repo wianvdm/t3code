@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
@@ -14,6 +15,7 @@ import {
   fingerprintMismatches,
   fingerprintOf,
   locateRegion,
+  seamFingerprint,
   normalizeRegion,
   parseSeamRegistry,
   readFileAt,
@@ -22,6 +24,9 @@ import {
   upsertSyncEntry,
   validateSeamRegistry,
   withLegacyEntries,
+  SeamAnchor as SeamAnchorSchema,
+  SeamOp as SeamOpSchema,
+  type Seam,
   type SeamAnchor,
   type SeamRegistry,
 } from "./seamRegistry.ts";
@@ -260,8 +265,10 @@ describe("validateSeamRegistry", () => {
     } as SeamRegistry;
   };
 
-  it("accepts a valid registry", () => {
+  it("accepts a valid registry, with or without a workflows section", () => {
     assert.deepStrictEqual(validateSeamRegistry(baseRegistry()), []);
+    const workflows = { disabled: ["release.yml"], allowed: ["ci.yml"] };
+    assert.deepStrictEqual(validateSeamRegistry({ ...baseRegistry(), workflows }), []);
   });
 
   it("rejects each rule violation by name", () => {
@@ -292,7 +299,7 @@ describe("validateSeamRegistry", () => {
         [
           "key anchor on a TS file",
           withSeam({ anchor: { key: "a.b" } }),
-          "key anchors only work on .json, .yml and .yaml files",
+          "key anchors only work on .json, .jsonc, .yml and .yaml files",
         ],
         [
           "unsorted keys",
@@ -319,6 +326,21 @@ describe("validateSeamRegistry", () => {
             ],
           },
           "unknown feature ghost",
+        ],
+        [
+          "workflow on both lists",
+          { ...baseRegistry(), workflows: { disabled: ["a.yml"], allowed: ["a.yml"] } },
+          "a.yml is both disabled and allowed",
+        ],
+        [
+          "unsorted workflow list",
+          { ...baseRegistry(), workflows: { disabled: ["b.yml", "a.yml"], allowed: [] } },
+          "workflows.disabled must be unique and sorted",
+        ],
+        [
+          "workflow path instead of file name",
+          { ...baseRegistry(), workflows: { disabled: [], allowed: [".github/workflows/ci.yml"] } },
+          "workflows.allowed: .github/workflows/ci.yml is not a workflow file name",
         ],
       ];
     for (const [name, registry, expected] of cases) {
@@ -583,4 +605,638 @@ describe("refreshRegistry", () => {
       }),
     ),
   );
+});
+
+const IMPORT_SOURCE = `import type { Settings } from "./settings";
+import { a, type B, c as d } from "./lib";
+import Default, * as Everything from "./other";
+import "./side-effect";
+
+export function run(flag: boolean, items: number[]) {
+  if (flag) {
+    for (const item of items) {
+      return discoverSkills(item);
+    }
+  }
+  const outer = wrapper(discoverSkills(1));
+  return outer;
+}
+
+export function mapped(x: boolean, items: number[]) {
+  if (x) {
+    items.map((value) => {
+      return convert(value);
+    });
+  }
+  return configure(
+    first,
+    second,
+  );
+}
+`;
+
+const importAnchor = (from: string, specifier?: string): SeamAnchor =>
+  specifier === undefined ? { import: { from } } : { import: { from, specifier } };
+const nodeAnchor = (symbol: string, kind: string, text: string): SeamAnchor => ({
+  node: { symbol, kind, text },
+});
+
+describe("locateRegion import anchors", () => {
+  const lookup = (anchor: SeamAnchor, source = IMPORT_SOURCE) =>
+    locateRegion("a.ts", source, anchor);
+  const LIB_IMPORT = 'import { a, type B, c as d } from "./lib";';
+
+  it("finds the value import declaration from a module", () => {
+    assert.strictEqual(textOf("a.ts", IMPORT_SOURCE, importAnchor("./lib")), LIB_IMPORT);
+    assert.strictEqual(
+      textOf("a.ts", IMPORT_SOURCE, importAnchor("./side-effect")),
+      'import "./side-effect";',
+    );
+  });
+
+  it("does not match a type-only import", () => {
+    assert.strictEqual(textOf("a.ts", IMPORT_SOURCE, importAnchor("./settings")), "");
+    assert.deepStrictEqual(lookup(importAnchor("./settings", "Settings")), { _tag: "Missing" });
+  });
+
+  it("resolves a specifier by local name, original name, default and namespace", () => {
+    for (const specifier of ["a", "c", "d"]) {
+      assert.strictEqual(
+        textOf("a.ts", IMPORT_SOURCE, importAnchor("./lib", specifier)),
+        LIB_IMPORT,
+      );
+    }
+    for (const specifier of ["Default", "Everything"]) {
+      assert.include(textOf("a.ts", IMPORT_SOURCE, importAnchor("./other", specifier)), "./other");
+    }
+  });
+
+  it("reports a type-only specifier and an unknown specifier as Missing", () => {
+    assert.deepStrictEqual(lookup(importAnchor("./lib", "B")), { _tag: "Missing" });
+    assert.deepStrictEqual(lookup(importAnchor("./lib", "nope")), { _tag: "Missing" });
+    assert.deepStrictEqual(lookup(importAnchor("./absent", "a")), { _tag: "Missing" });
+  });
+
+  it("covers nothing when upstream has no import from the module", () => {
+    const region = textOf("a.ts", IMPORT_SOURCE, importAnchor("./absent"));
+    assert.strictEqual(region, "");
+    assert.strictEqual(fingerprintOf(region), fingerprintOf(""));
+  });
+
+  it("reports two value imports from one module as Ambiguous", () => {
+    const source = 'import { a } from "./m";\nimport { b } from "./m";\n';
+    assert.deepStrictEqual(lookup(importAnchor("./m"), source), { _tag: "Ambiguous", matches: 2 });
+    assert.strictEqual(
+      textOf("a.ts", source, importAnchor("./m", "b")),
+      'import { b } from "./m";',
+    );
+  });
+
+  it("moves the fingerprint with the import statement only", () => {
+    const anchor = importAnchor("./lib");
+    const before = fingerprintAt(IMPORT_SOURCE, anchor);
+    assert.strictEqual(fingerprintAt(IMPORT_SOURCE.replace("run(flag", "go(flag"), anchor), before);
+    const edited = IMPORT_SOURCE.replace("c as d", "c as e");
+    assert.notStrictEqual(fingerprintAt(edited, anchor), before);
+  });
+});
+
+describe("locateRegion node anchors", () => {
+  const lookup = (anchor: SeamAnchor) => locateRegion("a.ts", IMPORT_SOURCE, anchor);
+  const regionOf = (anchor: SeamAnchor) => textOf("a.ts", IMPORT_SOURCE, anchor);
+
+  it("adds the enclosing control-flow kinds, innermost first, up to the function", () => {
+    assert.strictEqual(
+      regionOf(nodeAnchor("run", "CallExpression", "discoverSkills(item")),
+      "discoverSkills(item)\n// control flow: ForOfStatement < IfStatement",
+    );
+  });
+
+  it("stops at an enclosing function, so a callback hides the outer branch", () => {
+    assert.strictEqual(
+      regionOf(nodeAnchor("mapped", "CallExpression", "convert(value")),
+      "convert(value)",
+    );
+  });
+
+  it("picks the innermost node of the kind that holds the text", () => {
+    assert.strictEqual(
+      regionOf(nodeAnchor("run", "CallExpression", "discoverSkills(1")),
+      "discoverSkills(1)",
+    );
+    assert.strictEqual(
+      regionOf(nodeAnchor("run", "CallExpression", "wrapper(")),
+      "wrapper(discoverSkills(1))",
+    );
+  });
+
+  it("reports repeated, absent and unknown-kind anchors", () => {
+    assert.deepStrictEqual(lookup(nodeAnchor("run", "CallExpression", "discoverSkills(")), {
+      _tag: "Ambiguous",
+      matches: 2,
+    });
+    assert.deepStrictEqual(lookup(nodeAnchor("run", "CallExpression", "nothing(")), {
+      _tag: "Missing",
+    });
+    assert.deepStrictEqual(lookup(nodeAnchor("run", "NotAKind", "discoverSkills(")), {
+      _tag: "Missing",
+    });
+    assert.deepStrictEqual(lookup(nodeAnchor("gone", "CallExpression", "wrapper(")), {
+      _tag: "Missing",
+    });
+  });
+
+  it("matches text with whitespace collapsed", () => {
+    assert.strictEqual(
+      regionOf(nodeAnchor("mapped", "CallExpression", "configure( first, second, )")),
+      "configure(\n    first,\n    second,\n  )",
+    );
+  });
+
+  it("moves with the control flow around the node and ignores other functions", () => {
+    const anchor = nodeAnchor("run", "CallExpression", "wrapper(");
+    const before = fingerprintAt(IMPORT_SOURCE, anchor);
+    assert.strictEqual(fingerprintAt(IMPORT_SOURCE.replace("mapped(x", "other(x"), anchor), before);
+    const guarded = IMPORT_SOURCE.replace(
+      "const outer = wrapper(discoverSkills(1));",
+      "const outer = flag ? wrapper(discoverSkills(1)) : 0;",
+    );
+    assert.notStrictEqual(fingerprintAt(guarded, anchor), before);
+  });
+});
+
+describe("locateRegion JSONC keys", () => {
+  const JSONC = `// header comment
+{
+  /* block comment */
+  "scripts": {
+    "knip:check": "knip", // trailing comment
+    "list": [1, 2,],
+  },
+}
+`;
+  const lookup = (path: string, source: string, key: string) => locateRegion(path, source, { key });
+
+  it("reads keys through comments and trailing commas", () => {
+    assert.strictEqual(textOf("knip.jsonc", JSONC, { key: "scripts.knip:check" }), '"knip"');
+    assert.strictEqual(
+      textOf("knip.jsonc", JSONC, { key: "scripts.list" }),
+      JSON.stringify([1, 2], null, 2),
+    );
+    assert.deepStrictEqual(lookup("knip.jsonc", JSONC, "scripts.absent"), { _tag: "Missing" });
+  });
+
+  it("keeps .json strict and returns Missing for unreadable JSONC", () => {
+    assert.deepStrictEqual(lookup("a.json", JSONC, "scripts.list"), { _tag: "Missing" });
+    assert.deepStrictEqual(lookup("a.jsonc", "{ nope", "a"), { _tag: "Missing" });
+  });
+});
+
+const demoSeam = (patch: Record<string, unknown>): Seam =>
+  ({
+    id: "demo.hook",
+    feature: "demo",
+    mechanism: "hook",
+    anchor: { symbol: "checkProvider" },
+    fingerprint: PLACEHOLDER,
+    ...patch,
+  }) as Seam;
+
+describe("seamFingerprint", () => {
+  const WIDE = "| a    | b   |";
+  const NARROW = "| a | b |";
+  const op = { kind: "replaceText", lines: ["x"] };
+
+  it("collapses space runs in Markdown only for a seam with an op", () => {
+    assert.strictEqual(seamFingerprint("a.md", demoSeam({ op }), WIDE), fingerprintOf(NARROW));
+    assert.strictEqual(seamFingerprint("a.md", demoSeam({}), WIDE), fingerprintOf(WIDE));
+    assert.notStrictEqual(fingerprintOf(WIDE), fingerprintOf(NARROW));
+  });
+
+  it("keeps YAML and TypeScript text exact", () => {
+    assert.strictEqual(seamFingerprint("a.yml", demoSeam({ op }), WIDE), fingerprintOf(WIDE));
+    assert.strictEqual(seamFingerprint("a.ts", demoSeam({ op }), WIDE), fingerprintOf(WIDE));
+  });
+});
+
+const V2_REGISTRY = {
+  version: 2,
+  upstreamRef: "a".repeat(40),
+  renameSimilarity: 50,
+  features: { demo: { title: "Demo", issue: 1 } },
+  files: {
+    "a.ts": {
+      delta: [4, 1],
+      seams: [
+        {
+          id: "demo.import",
+          feature: "demo",
+          group: "pair",
+          mechanism: "hook",
+          op: { kind: "insertImport", from: "./x", names: ["a", "b"] },
+          anchor: { import: { from: "./x" } },
+          fingerprint: PLACEHOLDER,
+        },
+        {
+          id: "demo.statement",
+          feature: "demo",
+          group: "pair",
+          mechanism: "hook",
+          op: { kind: "insertStatement", text: "go();", position: "after" },
+          anchor: { node: { symbol: "checkProvider", kind: "CallExpression", text: "x(" } },
+          fingerprint: PLACEHOLDER,
+        },
+        {
+          id: "demo.wrap",
+          feature: "demo",
+          mechanism: "hook",
+          op: { kind: "wrapCall", callee: "withBridge" },
+          anchor: { symbol: "checkProvider", text: "discoverSkills(" },
+          fingerprint: PLACEHOLDER,
+        },
+        {
+          id: "demo.argument",
+          feature: "demo",
+          mechanism: "hook",
+          op: { kind: "addArgument", text: "extra", position: "before" },
+          anchor: { symbol: "checkProvider" },
+          fingerprint: PLACEHOLDER,
+        },
+        {
+          id: "demo.specifier",
+          feature: "demo",
+          mechanism: "override",
+          op: { kind: "replaceNode", with: "import { z } from './x';" },
+          anchor: { import: { from: "./x", specifier: "a" } },
+          reason: "Renamed upstream export.",
+          issue: 35,
+          expires: "2027-06-30",
+          fingerprint: PLACEHOLDER,
+        },
+        {
+          id: "demo.child",
+          feature: "demo",
+          mechanism: "override",
+          op: { kind: "addJsxChild", text: "<Badge />", position: "after" },
+          anchor: { symbol: "Panel" },
+          reason: "Permanent fork UI.",
+          issue: 35,
+          permanent: true,
+          fingerprint: PLACEHOLDER,
+        },
+      ],
+    },
+    "b.json": {
+      delta: [1, 0],
+      seams: [
+        {
+          id: "demo.setkey",
+          feature: "demo",
+          mechanism: "config",
+          op: { kind: "setKey", path: "scripts.x", value: { nested: [1, "two", null, true] } },
+          anchor: { key: "scripts" },
+          fingerprint: PLACEHOLDER,
+        },
+      ],
+    },
+    "c.md": {
+      delta: [1, 1],
+      seams: [
+        {
+          id: "demo.text",
+          feature: "demo",
+          mechanism: "override",
+          op: { kind: "replaceText", lines: ["one", "two"] },
+          anchor: { text: "intro" },
+          reason: "Docs wording.",
+          issue: 35,
+          permanent: true,
+          fingerprint: PLACEHOLDER,
+        },
+      ],
+    },
+    "d.legacy.ts": { delta: [1, 1], legacy: true },
+  },
+  siblings: [],
+  divergentTests: [
+    {
+      file: "apps/server/a.test.ts",
+      title: "prints the hint",
+      fingerprint: PLACEHOLDER,
+      seam: "demo.wrap",
+    },
+  ],
+  identityAllowList: ["docs/user/faq.md"],
+};
+
+const clone = <T>(value: T): T => structuredClone(value);
+
+describe("schema v2 decoders", () => {
+  const strict = { onExcessProperty: "error" } as const;
+
+  it.effect("accepts a v2 registry with every op, anchor, group and lifetime shape", () =>
+    Effect.gen(function* () {
+      const registry = yield* parseSeamRegistry(JSON.stringify(V2_REGISTRY));
+      assert.strictEqual(registry.version, 2);
+      assert.strictEqual(registry.renameSimilarity, 50);
+      assert.deepStrictEqual(registry.identityAllowList, ["docs/user/faq.md"]);
+      assert.strictEqual(registry.divergentTests?.[0]?.seam, "demo.wrap");
+      const text = serializeRegistry(registry);
+      assert.deepStrictEqual(yield* parseSeamRegistry(text), registry);
+      assert.strictEqual(serializeRegistry(yield* parseSeamRegistry(text)), text);
+    }),
+  );
+
+  it.effect("keeps a v1 registry readable, with or without the new keys", () =>
+    Effect.gen(function* () {
+      const v1 = JSON.stringify({ ...baseRegistry(), siblings: [] });
+      assert.strictEqual((yield* parseSeamRegistry(v1)).version, 1);
+      const mixed = { ...clone(V2_REGISTRY), version: 1 };
+      assert.strictEqual((yield* parseSeamRegistry(JSON.stringify(mixed))).version, 1);
+    }),
+  );
+
+  it("decodes each op kind and rejects malformed ops", () => {
+    const decode = Schema.decodeUnknownSync(SeamOpSchema, strict);
+    const valid: ReadonlyArray<unknown> = [
+      { kind: "insertImport", from: "x", names: ["a"] },
+      { kind: "insertStatement", text: "t", position: "before" },
+      { kind: "wrapCall", callee: "w" },
+      { kind: "addArgument", text: "t", position: "after" },
+      { kind: "addJsxChild", text: "t", position: "before" },
+      { kind: "replaceNode", with: "t" },
+      { kind: "setKey", path: "a.b", value: [1, { c: null }] },
+      { kind: "setKey", path: "a.b", value: "plain" },
+      { kind: "replaceText", lines: [] },
+    ];
+    for (const op of valid) decode(op);
+    const invalid: ReadonlyArray<readonly [string, unknown]> = [
+      ["unknown kind", { kind: "rewrite", text: "t" }],
+      ["empty names", { kind: "insertImport", from: "x", names: [] }],
+      ["bad position", { kind: "insertStatement", text: "t", position: "around" }],
+      ["missing payload", { kind: "wrapCall" }],
+      ["excess property", { kind: "wrapCall", callee: "w", extra: 1 }],
+      ["payload of another kind", { kind: "wrapCall", with: "t" }],
+      ["missing setKey value", { kind: "setKey", path: "a" }],
+    ];
+    for (const [name, op] of invalid) assert.throws(() => decode(op), undefined, undefined, name);
+  });
+
+  it("decodes each anchor shape and rejects mixed ones", () => {
+    const decode = Schema.decodeUnknownSync(SeamAnchorSchema, strict);
+    const valid: ReadonlyArray<unknown> = [
+      { symbol: "A.b" },
+      { symbol: "A", text: "t" },
+      { text: "t" },
+      { key: "a.b" },
+      { file: true },
+      { import: { from: "x" } },
+      { import: { from: "x", specifier: "a" } },
+      { node: { symbol: "f", kind: "CallExpression", text: "g(" } },
+    ];
+    for (const anchor of valid) assert.deepStrictEqual(decode(anchor), anchor);
+    const invalid: ReadonlyArray<unknown> = [
+      { import: {} },
+      { import: { from: "x", extra: 1 } },
+      { node: { symbol: "f", text: "g(" } },
+      { symbol: "f", kind: "CallExpression", text: "g(" },
+      { node: { symbol: "f", kind: "CallExpression", text: "g(" }, text: "g(" },
+      { import: { from: "x" }, key: "a" },
+    ];
+    for (const anchor of invalid)
+      assert.throws(() => decode(anchor), undefined, undefined, JSON.stringify(anchor));
+  });
+
+  it.effect("rejects a malformed registry shape", () =>
+    Effect.gen(function* () {
+      const mutations: ReadonlyArray<readonly [string, (registry: typeof V2_REGISTRY) => void]> = [
+        ["version 3", (registry) => void Object.assign(registry, { version: 3 })],
+        [
+          "renameSimilarity above 100",
+          (registry) => void Object.assign(registry, { renameSimilarity: 101 }),
+        ],
+        [
+          "negative renameSimilarity",
+          (registry) => void Object.assign(registry, { renameSimilarity: -1 }),
+        ],
+        [
+          "fractional renameSimilarity",
+          (registry) => void Object.assign(registry, { renameSimilarity: 50.5 }),
+        ],
+        [
+          "divergent test without seam",
+          (registry) => void delete (registry.divergentTests[0] as Record<string, unknown>).seam,
+        ],
+        [
+          "divergent test bad fingerprint",
+          (registry) => void Object.assign(registry.divergentTests[0]!, { fingerprint: "md5:1" }),
+        ],
+        [
+          "identityAllowList of numbers",
+          (registry) => void Object.assign(registry, { identityAllowList: [1] }),
+        ],
+        ["unknown registry key", (registry) => void Object.assign(registry, { surprise: true })],
+        [
+          "expires not a date string",
+          (registry) =>
+            void Object.assign(registry.files["a.ts"].seams[4]!, { expires: "2027-6-30" }),
+        ],
+        [
+          "permanent false",
+          (registry) => void Object.assign(registry.files["a.ts"].seams[5]!, { permanent: false }),
+        ],
+        [
+          "fractional issue",
+          (registry) => void Object.assign(registry.files["a.ts"].seams[4]!, { issue: 1.5 }),
+        ],
+        [
+          "non-string group",
+          (registry) => void Object.assign(registry.files["a.ts"].seams[0]!, { group: 1 }),
+        ],
+      ];
+      for (const [name, mutate] of mutations) {
+        const registry = clone(V2_REGISTRY);
+        mutate(registry);
+        const error = yield* Effect.flip(parseSeamRegistry(JSON.stringify(registry)));
+        assert.include(error.message, "not valid", name);
+      }
+    }),
+  );
+});
+
+describe("schema v2 validation", () => {
+  const withSeam = (path: string, patch: Record<string, unknown>): SeamRegistry => {
+    const { divergentTests: _tests, identityAllowList: _paths, ...registry } = clone(V2_REGISTRY);
+    const seam = demoSeam({ id: "demo.subject", ...patch });
+    return {
+      ...registry,
+      files: { [path]: { delta: [1, 1], seams: [seam] } },
+    } as unknown as SeamRegistry;
+  };
+  const OVERRIDE = { mechanism: "override", reason: "Why." };
+  const SYMBOL = { symbol: "checkProvider" };
+
+  it("accepts the valid v2 registry", () => {
+    assert.deepStrictEqual(validateSeamRegistry(clone(V2_REGISTRY) as unknown as SeamRegistry), []);
+  });
+
+  it("rejects each v2 rule violation by name", () => {
+    const cases: ReadonlyArray<readonly [name: string, registry: SeamRegistry, expected: string]> =
+      [
+        [
+          "expires with permanent",
+          withSeam("a.ts", { ...OVERRIDE, expires: "2027-01-01", permanent: true }),
+          "mutually exclusive",
+        ],
+        [
+          "issue on a hook",
+          withSeam("a.ts", { issue: 3 }),
+          "only an override carries issue, expires or permanent",
+        ],
+        [
+          "expires on a hook",
+          withSeam("a.ts", { expires: "2027-01-01" }),
+          "only an override carries",
+        ],
+        ["permanent on a hook", withSeam("a.ts", { permanent: true }), "only an override carries"],
+        [
+          "impossible date",
+          withSeam("a.ts", { ...OVERRIDE, expires: "2027-02-30" }),
+          "expires must be a real YYYY-MM-DD date",
+        ],
+        [
+          "replaceText in TypeScript",
+          withSeam("a.ts", { op: { kind: "replaceText", lines: [] }, anchor: SYMBOL }),
+          "replaceText only works outside",
+        ],
+        [
+          "replaceText in TSX",
+          withSeam("a.tsx", { op: { kind: "replaceText", lines: [] }, anchor: SYMBOL }),
+          "replaceText only works outside",
+        ],
+        [
+          "text-only anchor in TypeScript with an op",
+          withSeam("a.ts", { op: { kind: "wrapCall", callee: "w" }, anchor: { text: "x" } }),
+          "text-only anchor is not allowed",
+        ],
+        [
+          "specifier on insertImport",
+          withSeam("a.ts", {
+            op: { kind: "insertImport", from: "x", names: ["a"] },
+            anchor: importAnchor("x", "a"),
+          }),
+          "only for replaceNode",
+        ],
+        [
+          "specifier without an op",
+          withSeam("a.ts", { anchor: importAnchor("x", "a") }),
+          "only for replaceNode",
+        ],
+        [
+          "whole import for replaceNode",
+          withSeam("a.ts", { op: { kind: "replaceNode", with: "w" }, anchor: importAnchor("x") }),
+          "only for insertImport",
+        ],
+        [
+          "insertImport on a symbol anchor",
+          withSeam("a.ts", {
+            op: { kind: "insertImport", from: "x", names: ["a"] },
+            anchor: SYMBOL,
+          }),
+          "insertImport needs an import anchor",
+        ],
+        [
+          "setKey on a symbol anchor",
+          withSeam("a.ts", { op: { kind: "setKey", path: "a", value: 1 }, anchor: SYMBOL }),
+          "setKey needs a key anchor",
+        ],
+        [
+          "import anchor in Markdown",
+          withSeam("a.md", { anchor: importAnchor("x") }),
+          "only work on TypeScript and JavaScript",
+        ],
+        [
+          "node anchor in YAML",
+          withSeam("a.yml", { anchor: nodeAnchor("f", "CallExpression", "g(") }),
+          "only work on TypeScript and JavaScript",
+        ],
+        [
+          "key anchor in TypeScript",
+          withSeam("a.ts", { anchor: { key: "a" } }),
+          "key anchors only work on .json, .jsonc",
+        ],
+        [
+          "unknown divergent seam",
+          {
+            ...withSeam("a.ts", {}),
+            divergentTests: [
+              { file: "a.test.ts", title: "t", fingerprint: PLACEHOLDER, seam: "demo.ghost" },
+            ],
+          },
+          "unknown seam demo.ghost",
+        ],
+        [
+          "divergent test path",
+          {
+            ...withSeam("a.ts", {}),
+            divergentTests: [
+              { file: "/a.test.ts", title: "t", fingerprint: PLACEHOLDER, seam: "demo.subject" },
+            ],
+          },
+          "not a normalized repo-relative file path",
+        ],
+        [
+          "identity path with a glob",
+          { ...withSeam("a.ts", {}), identityAllowList: ["docs/*.md"] },
+          "identityAllowList: docs/*.md is not a normalized",
+        ],
+        [
+          "identity path with dot segments",
+          { ...withSeam("a.ts", {}), identityAllowList: ["docs/../x.md"] },
+          "identityAllowList: docs/../x.md is not a normalized",
+        ],
+      ];
+    for (const [name, registry, expected] of cases) {
+      const issues = validateSeamRegistry(registry);
+      assert.isTrue(
+        issues.some((issue) => issue.includes(expected)),
+        `${name}: ${issues.join(" | ")}`,
+      );
+    }
+  });
+
+  it("accepts the shapes the rules allow", () => {
+    const cases: ReadonlyArray<readonly [name: string, registry: SeamRegistry]> = [
+      ["text-only anchor without an op in TypeScript", withSeam("a.ts", { anchor: { text: "x" } })],
+      [
+        "text-only anchor with an op in Markdown",
+        withSeam("a.md", { op: { kind: "replaceText", lines: ["x"] }, anchor: { text: "x" } }),
+      ],
+      [
+        "symbol and text with an op in TypeScript",
+        withSeam("a.ts", {
+          op: { kind: "wrapCall", callee: "w" },
+          anchor: { symbol: "f", text: "g(" },
+        }),
+      ],
+      [
+        "setKey on a JSONC key",
+        withSeam("a.jsonc", { op: { kind: "setKey", path: "a", value: 1 }, anchor: { key: "a" } }),
+      ],
+      [
+        "replaceNode on a specifier",
+        withSeam("a.tsx", {
+          op: { kind: "replaceNode", with: "w" },
+          anchor: importAnchor("x", "a"),
+        }),
+      ],
+      [
+        "override with a permanent flag",
+        withSeam("a.ts", { ...OVERRIDE, issue: 1, permanent: true }),
+      ],
+    ];
+    for (const [name, registry] of cases) {
+      assert.deepStrictEqual(validateSeamRegistry(registry), [], name);
+    }
+  });
 });

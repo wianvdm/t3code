@@ -19,12 +19,7 @@ Follow [plusplus/ARCHITECTURE.md](ARCHITECTURE.md) for ++ directory conventions,
 
 ## Upstream syncs and releases
 
-Follow [the release runbook](docs/release.md#updating-from-upstream) for upstream syncs and [releases](docs/release.md). After every upstream sync, re-check that nothing upstream-only now runs on the fork, and disable it if so:
-
-- every new or renamed workflow file;
-- every restored workflow whose jobs are no longer all skipped on the fork;
-- every new `pull_request_target` or `workflow_run` workflow;
-- every new `uses: ./.github/workflows/<disabled file>` reference.
+Follow [the release runbook](docs/release.md#updating-from-upstream) for upstream syncs and [releases](docs/release.md). The workflow gate in `scripts/upstream-sync.ts` keeps upstream workflows from running on the fork: `prepare` and `dry-run` halt on a new or renamed workflow, a new `pull_request_target` or `workflow_run` trigger (cleared only by moving the file to `workflows.disabled`), or a new call to a workflow outside `workflows.allowed`; `verify` halts while a workflow in `workflows.disabled` is active on GitHub or the workflow state cannot be read. Clear a halt on the sync branch by listing the file in `workflows` in [seams.json](seams.json) before pushing, and disable each `disabled` file on GitHub (`prepare` prints the command). GitHub only knows a new workflow file once a pushed branch carries it, so `verify` names those and you disable them right after the first push. Still check by hand that no restored workflow's jobs stopped being skipped on the fork.
 
 ## Verification and security
 

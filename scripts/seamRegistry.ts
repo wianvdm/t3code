@@ -9,6 +9,7 @@ import ts from "typescript-legacy";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -23,7 +24,12 @@ export const SYNC_HISTORY_PATH = "plusplus/sync-history.json";
 const FEATURE_ID_PATTERN = /^[a-z0-9-]+$/;
 const SEAM_ID_SUFFIX_PATTERN = /^[a-z0-9-]+$/;
 const GLOB_OR_BACKSLASH_PATTERN = /[*?[\]\\]/;
-const STRUCTURED_KEY_EXTENSION = /\.(json|ya?ml)$/;
+const STRUCTURED_KEY_EXTENSION = /\.(jsonc?|ya?ml)$/;
+const SCRIPT_FILE_EXTENSION = /\.[cm]?[jt]sx?$/;
+const MARKDOWN_EXTENSION = /\.md$/;
+const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_RENAME_SIMILARITY = 100;
+const ISO_DATE_LENGTH = 10;
 const CONTEXT_LINES = 2;
 const JSON_PRINT_WIDTH = 100;
 const FINGERPRINT_HEX_LENGTH = 16;
@@ -35,12 +41,19 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Delta = Schema.Tuple([Count, Count]);
 export type Delta = typeof Delta.Type;
 
-// Order matters: {symbol, text} must be tried before {text}.
+// Order matters: {symbol, text} must be tried before {text}. The other members are told
+// apart by their one distinguishing key, and excess properties fail a member.
 export const SeamAnchor = Schema.Union([
   Schema.Struct({ symbol: Schema.String, text: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ text: Schema.String }),
   Schema.Struct({ key: Schema.String }),
   Schema.Struct({ file: Schema.Literal(true) }),
+  Schema.Struct({
+    import: Schema.Struct({ from: Schema.String, specifier: Schema.optionalKey(Schema.String) }),
+  }),
+  Schema.Struct({
+    node: Schema.Struct({ symbol: Schema.String, kind: Schema.String, text: Schema.String }),
+  }),
 ]);
 export type SeamAnchor = typeof SeamAnchor.Type;
 
@@ -54,13 +67,43 @@ export const SeamMechanism = Schema.Literals([
 ]);
 export type SeamMechanism = typeof SeamMechanism.Type;
 
+const OpPosition = Schema.Literals(["before", "after"]);
+
+// A typed edit the resolver replays at the seam's anchor. Tagged by `kind`.
+export const SeamOp = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("insertImport"),
+    from: Schema.String,
+    names: Schema.NonEmptyArray(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("insertStatement"),
+    text: Schema.String,
+    position: OpPosition,
+  }),
+  Schema.Struct({ kind: Schema.Literal("wrapCall"), callee: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("addArgument"), text: Schema.String, position: OpPosition }),
+  Schema.Struct({ kind: Schema.Literal("addJsxChild"), text: Schema.String, position: OpPosition }),
+  Schema.Struct({ kind: Schema.Literal("replaceNode"), with: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("setKey"), path: Schema.String, value: Schema.Json }),
+  Schema.Struct({ kind: Schema.Literal("replaceText"), lines: Schema.Array(Schema.String) }),
+]);
+export type SeamOp = typeof SeamOp.Type;
+
+const ExpiryDate = Schema.String.check(Schema.isPattern(ISO_DATE_PATTERN));
+
 export const Seam = Schema.Struct({
   id: Schema.String,
   feature: Schema.String,
+  group: Schema.optionalKey(Schema.String),
   mechanism: SeamMechanism,
+  op: Schema.optionalKey(SeamOp),
   anchor: SeamAnchor,
   reason: Schema.optionalKey(Schema.String),
   target: Schema.optionalKey(Schema.String),
+  issue: Schema.optionalKey(Schema.Int),
+  expires: Schema.optionalKey(ExpiryDate),
+  permanent: Schema.optionalKey(Schema.Literal(true)),
   fingerprint: Fingerprint,
 });
 export type Seam = typeof Seam.Type;
@@ -83,15 +126,38 @@ export const Sibling = Schema.Struct({
 });
 export type Sibling = typeof Sibling.Type;
 
+// File names under `.github/workflows/`: upstream workflows disabled on the fork, and
+// those allowed to run. The sync's workflow gate halts on any workflow on neither list.
+export const RegistryWorkflows = Schema.Struct({
+  disabled: Schema.Array(Schema.String),
+  allowed: Schema.Array(Schema.String),
+});
+export type RegistryWorkflows = typeof RegistryWorkflows.Type;
+
+// An upstream test the fork expects to diverge, keyed to the seam that explains it.
+export const DivergentTest = Schema.Struct({
+  file: Schema.String,
+  title: Schema.String,
+  fingerprint: Fingerprint,
+  seam: Schema.String,
+});
+export type DivergentTest = typeof DivergentTest.Type;
+
 export const SeamRegistry = Schema.Struct({
-  version: Schema.Literal(1),
+  version: Schema.Literals([1, 2]),
   upstreamRef: Sha,
+  renameSimilarity: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_RENAME_SIMILARITY })),
+  ),
   features: Schema.Record(
     Schema.String,
     Schema.Struct({ title: Schema.String, issue: Schema.optionalKey(Schema.Int) }),
   ),
   files: Schema.Record(Schema.String, RegistryFile),
   siblings: Schema.Array(Sibling),
+  workflows: Schema.optionalKey(RegistryWorkflows),
+  divergentTests: Schema.optionalKey(Schema.Array(DivergentTest)),
+  identityAllowList: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type SeamRegistry = typeof SeamRegistry.Type;
 
@@ -145,6 +211,63 @@ export function isNormalizedRepoFilePath(path: string): boolean {
 
 const isFileAnchor = (anchor: SeamAnchor): boolean => "file" in anchor;
 
+// DateTime rolls 2027-02-30 over to March, so a real date must survive the round trip.
+const isRealIsoDate = (value: string): boolean =>
+  Option.match(DateTime.make(value), {
+    onNone: () => false,
+    onSome: (date) => DateTime.formatIso(date).slice(0, ISO_DATE_LENGTH) === value,
+  });
+
+function lifetimeIssues(seam: Seam): Array<string> {
+  const issues: Array<string> = [];
+  if (seam.mechanism !== "override") {
+    if (seam.issue !== undefined || seam.expires !== undefined || seam.permanent !== undefined) {
+      issues.push("only an override carries issue, expires or permanent");
+    }
+  }
+  if (seam.expires !== undefined && seam.permanent !== undefined) {
+    issues.push("expires and permanent are mutually exclusive");
+  }
+  if (seam.expires !== undefined && !isRealIsoDate(seam.expires)) {
+    issues.push("expires must be a real YYYY-MM-DD date");
+  }
+  return issues;
+}
+
+function anchorKindIssues(path: string, seam: Seam): Array<string> {
+  const { anchor, op } = seam;
+  const issues: Array<string> = [];
+  const isScript = SCRIPT_FILE_EXTENSION.test(path);
+  if (("import" in anchor || "node" in anchor) && !isScript) {
+    issues.push("import and node anchors only work on TypeScript and JavaScript files");
+  }
+  if (op !== undefined && isScript && "text" in anchor && !("symbol" in anchor)) {
+    issues.push("a text-only anchor is not allowed in a TypeScript or JavaScript file with an op");
+  }
+  if ("import" in anchor && anchor.import.specifier !== undefined && op?.kind !== "replaceNode") {
+    issues.push("an import anchor with a specifier is only for replaceNode");
+  }
+  const isWholeImport = "import" in anchor && anchor.import.specifier === undefined;
+  if (isWholeImport && op !== undefined && op.kind !== "insertImport") {
+    issues.push("an import anchor without a specifier is only for insertImport");
+  }
+  return issues;
+}
+
+function opIssues(path: string, seam: Seam): Array<string> {
+  const { anchor, op } = seam;
+  if (op === undefined) return [];
+  const issues: Array<string> = [];
+  if (op.kind === "insertImport" && !("import" in anchor)) {
+    issues.push("an insertImport needs an import anchor");
+  }
+  if (op.kind === "setKey" && !("key" in anchor)) issues.push("a setKey needs a key anchor");
+  if (op.kind === "replaceText" && SCRIPT_FILE_EXTENSION.test(path)) {
+    issues.push("replaceText only works outside TypeScript and JavaScript files");
+  }
+  return issues;
+}
+
 function validateSeam(
   path: string,
   seam: Seam,
@@ -174,7 +297,14 @@ function validateSeam(
     problem("only a swap carries a target");
   }
   if ("key" in seam.anchor && !STRUCTURED_KEY_EXTENSION.test(path)) {
-    problem("key anchors only work on .json, .yml and .yaml files");
+    problem("key anchors only work on .json, .jsonc, .yml and .yaml files");
+  }
+  for (const message of [
+    ...lifetimeIssues(seam),
+    ...anchorKindIssues(path, seam),
+    ...opIssues(path, seam),
+  ]) {
+    problem(message);
   }
   return issues;
 }
@@ -210,6 +340,49 @@ export function validateSeamRegistry(registry: SeamRegistry): Array<string> {
         issues.push(`${label}: ${path} is not a normalized repo-relative file path`);
       }
     }
+  }
+  if (registry.workflows !== undefined) issues.push(...validateWorkflows(registry.workflows));
+  issues.push(...validateRegistryLists(registry, seenIds));
+  return issues;
+}
+
+function validateRegistryLists(
+  registry: SeamRegistry,
+  seamIds: ReadonlySet<string>,
+): Array<string> {
+  const issues: Array<string> = [];
+  for (const test of registry.divergentTests ?? []) {
+    const label = `divergentTests ${test.file}`;
+    if (!isNormalizedRepoFilePath(test.file)) {
+      issues.push(`${label}: not a normalized repo-relative file path`);
+    }
+    if (!seamIds.has(test.seam)) issues.push(`${label}: unknown seam ${test.seam}`);
+  }
+  for (const path of registry.identityAllowList ?? []) {
+    if (!isNormalizedRepoFilePath(path)) {
+      issues.push(`identityAllowList: ${path} is not a normalized repo-relative file path`);
+    }
+  }
+  return issues;
+}
+
+const WORKFLOW_FILE_PATTERN = /^[A-Za-z0-9._-]+\.ya?ml$/;
+
+function validateWorkflows(workflows: RegistryWorkflows): Array<string> {
+  const issues: Array<string> = [];
+  for (const [name, files] of Object.entries(workflows)) {
+    if (files.some((file, index) => index > 0 && compareText(files[index - 1]!, file) >= 0)) {
+      issues.push(`workflows.${name} must be unique and sorted`);
+    }
+    for (const file of files) {
+      if (!WORKFLOW_FILE_PATTERN.test(file)) {
+        issues.push(`workflows.${name}: ${file} is not a workflow file name`);
+      }
+    }
+  }
+  const disabled = new Set(workflows.disabled);
+  for (const file of workflows.allowed) {
+    if (disabled.has(file)) issues.push(`workflows: ${file} is both disabled and allowed`);
   }
   return issues;
 }
@@ -359,14 +532,11 @@ function lineWindow(region: string, text: string): RegionLookup {
   return found(lines.slice(Math.max(0, hit - CONTEXT_LINES), hit + CONTEXT_LINES + 1).join("\n"));
 }
 
+const parseScript = (path: string, source: string): ts.SourceFile =>
+  ts.createSourceFile(path, stripBom(source), ts.ScriptTarget.Latest, true, scriptKindOf(path));
+
 function locateSymbol(path: string, source: string, symbol: string, text?: string): RegionLookup {
-  const file = ts.createSourceFile(
-    path,
-    stripBom(source),
-    ts.ScriptTarget.Latest,
-    true,
-    scriptKindOf(path),
-  );
+  const file = parseScript(path, source);
   const regions = resolveSymbol(file, symbol).map((declaration) =>
     declaration.region.getText(file),
   );
@@ -375,10 +545,21 @@ function locateSymbol(path: string, source: string, symbol: string, text?: strin
   return lineWindow(symbolRegion.text, text);
 }
 
-function locateJsonKey(source: string, dottedKey: string): RegionLookup {
+// Comments and trailing commas are legal in .jsonc; the TypeScript JSON parser accepts both.
+function parseJsonc(text: string): unknown {
+  const { config, error } = ts.parseConfigFileTextToJson("input.jsonc", text);
+  if (error !== undefined) throw new Error("unreadable JSONC");
+  return config;
+}
+
+function locateJsonKey(
+  source: string,
+  dottedKey: string,
+  parse: (text: string) => unknown,
+): RegionLookup {
   let value: unknown;
   try {
-    value = JSON.parse(stripBom(source));
+    value = parse(stripBom(source));
   } catch {
     return MISSING;
   }
@@ -441,12 +622,121 @@ function locateYamlKey(source: string, dottedKey: string): RegionLookup {
   return found(region.join("\n"));
 }
 
+const isValueImport = (statement: ts.Statement): statement is ts.ImportDeclaration =>
+  ts.isImportDeclaration(statement) && statement.importClause?.isTypeOnly !== true;
+
+function importedNames(declaration: ts.ImportDeclaration): Array<string> {
+  const clause = declaration.importClause;
+  const bindings = clause?.namedBindings;
+  const names = clause?.name === undefined ? [] : [clause.name.text];
+  if (bindings === undefined) return names;
+  if (ts.isNamespaceImport(bindings)) return [...names, bindings.name.text];
+  const valueElements = bindings.elements.filter((element) => !element.isTypeOnly);
+  return [
+    ...names,
+    ...valueElements.flatMap((element) => [element.name.text, element.propertyName?.text ?? ""]),
+  ];
+}
+
+// A module with no value import yields an empty region: `insertImport` then anchors at the
+// end of the import block and depends on no upstream text.
+function locateImport(
+  path: string,
+  source: string,
+  anchor: { readonly from: string; readonly specifier?: string },
+): RegionLookup {
+  const file = parseScript(path, source);
+  const fromModule = file.statements
+    .filter(isValueImport)
+    .filter(
+      (declaration) => (declaration.moduleSpecifier as ts.StringLiteral).text === anchor.from,
+    );
+  if (anchor.specifier === undefined && fromModule.length === 0) return found("");
+  const { specifier } = anchor;
+  const matching =
+    specifier === undefined
+      ? fromModule
+      : fromModule.filter((declaration) => importedNames(declaration).includes(specifier));
+  return lookupOf(matching.map((declaration) => declaration.getText(file)));
+}
+
+const CONTROL_FLOW_KIND_NAMES = [
+  "IfStatement",
+  "ForStatement",
+  "ForInStatement",
+  "ForOfStatement",
+  "WhileStatement",
+  "DoStatement",
+  "SwitchStatement",
+  "CaseClause",
+  "DefaultClause",
+  "TryStatement",
+  "CatchClause",
+  "ConditionalExpression",
+] as const;
+
+const CONTROL_FLOW_KINDS: ReadonlyMap<ts.SyntaxKind, string> = new Map(
+  CONTROL_FLOW_KIND_NAMES.map((name) => [ts.SyntaxKind[name], name]),
+);
+
+const collapseWhitespace = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+// Innermost matches only: an enclosing node of the same kind that merely contains the
+// text through its child is not a second match.
+function innermostNodes(root: ts.Node, kind: ts.SyntaxKind, text: string, file: ts.SourceFile) {
+  const matches: Array<ts.Node> = [];
+  const visit = (node: ts.Node): boolean => {
+    let hasMatchBelow = false;
+    ts.forEachChild(node, (child) => {
+      if (visit(child)) hasMatchBelow = true;
+    });
+    if (hasMatchBelow) return true;
+    if (node.kind !== kind || !collapseWhitespace(node.getText(file)).includes(text)) return false;
+    matches.push(node);
+    return true;
+  };
+  visit(root);
+  return matches;
+}
+
+function controlFlowAncestors(node: ts.Node): Array<string> {
+  const kinds: Array<string> = [];
+  for (let current = node.parent; current !== undefined; current = current.parent) {
+    if (ts.isFunctionLike(current) || ts.isSourceFile(current)) break;
+    const name = CONTROL_FLOW_KINDS.get(current.kind);
+    if (name !== undefined) kinds.push(name);
+  }
+  return kinds;
+}
+
+function locateNode(
+  path: string,
+  source: string,
+  anchor: { readonly symbol: string; readonly kind: string; readonly text: string },
+): RegionLookup {
+  const kind = ts.SyntaxKind[anchor.kind as keyof typeof ts.SyntaxKind];
+  if (kind === undefined) return MISSING;
+  const file = parseScript(path, source);
+  const [declaration, ...others] = resolveSymbol(file, anchor.symbol);
+  if (declaration === undefined) return MISSING;
+  if (others.length > 0) return { _tag: "Ambiguous", matches: others.length + 1 };
+  const matches = innermostNodes(declaration.region, kind, collapseWhitespace(anchor.text), file);
+  const regions = matches.map((node) => {
+    const ancestors = controlFlowAncestors(node);
+    const text = node.getText(file);
+    return ancestors.length === 0 ? text : `${text}\n// control flow: ${ancestors.join(" < ")}`;
+  });
+  return lookupOf(regions);
+}
+
 export function locateRegion(path: string, source: string, anchor: SeamAnchor): RegionLookup {
   if ("file" in anchor) return found(source);
+  if ("import" in anchor) return locateImport(path, source, anchor.import);
+  if ("node" in anchor) return locateNode(path, source, anchor.node);
   if ("key" in anchor) {
-    return /\.json$/.test(path)
-      ? locateJsonKey(source, anchor.key)
-      : locateYamlKey(source, anchor.key);
+    if (/\.json$/.test(path)) return locateJsonKey(source, anchor.key, JSON.parse);
+    if (/\.jsonc$/.test(path)) return locateJsonKey(source, anchor.key, parseJsonc);
+    return locateYamlKey(source, anchor.key);
   }
   if ("symbol" in anchor) return locateSymbol(path, source, anchor.symbol, anchor.text);
   return lineWindow(source, anchor.text);
@@ -584,6 +874,14 @@ export interface RefreshResult {
   readonly deltas: ReadonlyMap<string, Delta>;
 }
 
+// Markdown seams with an op collapse runs of spaces, so a re-padded table is no change.
+// Seams without an op keep the v1 rule, which leaves every stored fingerprint as it was.
+export function seamFingerprint(path: string, seam: Seam, region: string): string {
+  const collapsesSpaces = seam.op !== undefined && MARKDOWN_EXTENSION.test(path);
+  if (!collapsesSpaces) return fingerprintOf(region);
+  return fingerprintOf(region.replace(/(\S) {2,}/g, "$1 "));
+}
+
 const seamLabel = (path: string, seam: Seam): string =>
   `${seam.id} (${path}) ${JSON.stringify(seam.anchor)}`;
 
@@ -602,7 +900,10 @@ function refreshSeam(
       broken: `${seamLabel(path, seam)}: anchor is ambiguous (${lookup.matches} matches)`,
     };
   }
-  return { seam: { ...seam, fingerprint: fingerprintOf(lookup.text) }, broken: undefined };
+  return {
+    seam: { ...seam, fingerprint: seamFingerprint(path, seam, lookup.text) },
+    broken: undefined,
+  };
 }
 
 const sortedRecord = <T>(record: Record<string, T>): Record<string, T> =>

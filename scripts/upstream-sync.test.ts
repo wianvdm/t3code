@@ -16,7 +16,10 @@ import {
   dryRunUpstreamSync,
   DryRunReport,
   EXPECTED_REMOTES,
+  findActiveDisabledWorkflows,
+  findUnknownDisabledWorkflows,
   findAddedConflictMarkers,
+  findWorkflowGateIssues,
   finishUpstreamSync,
   generateHotspotReport,
   GitCommandError,
@@ -46,6 +49,7 @@ import {
   parseSyncHistory,
   serializeRegistry,
   serializeSyncHistory,
+  type RegistryWorkflows,
   type SeamAnchor,
   type SeamRegistry,
 } from "./seamRegistry.ts";
@@ -129,8 +133,18 @@ const demoRegistry = (upstreamRef: string, variant: "clean" | "conflict"): SeamR
   siblings: [],
 });
 
+// What the fake `gh api` prints; tests never reach the real forge.
+interface ForgeResponse {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly exitCode: number;
+}
+
+const NO_FORGE_WORKFLOWS: ForgeResponse = { stdout: "", stderr: "", exitCode: 0 };
+
 interface RepositoryFixture {
   readonly root: string;
+  readonly forge: ForgeResponse;
   readonly cwd: string;
   readonly env: Record<string, string>;
   readonly git: (args: ReadonlyArray<string>) => ReturnType<typeof runGit>;
@@ -149,6 +163,8 @@ const makeRepositoryFixture = Effect.fn("test.makeUpstreamSyncFixture")(function
   readonly upstreamRenames?: ReadonlyArray<readonly [string, string]>;
   readonly upstreamDeletions?: ReadonlyArray<string>;
   readonly forkSyncHistoryText?: string;
+  readonly workflows?: RegistryWorkflows;
+  readonly forge?: ForgeResponse;
 }) {
   const conflict = options.variant === "conflict";
   const fs = yield* FileSystem.FileSystem;
@@ -183,7 +199,10 @@ const makeRepositoryFixture = Effect.fn("test.makeUpstreamSyncFixture")(function
   }
   yield* commitSeed("base");
   const baseHead = (yield* git(seed, ["rev-parse", "HEAD"])).trim();
-  const registry = demoRegistry(baseHead, options.variant);
+  const registry: SeamRegistry = {
+    ...demoRegistry(baseHead, options.variant),
+    ...(options.workflows === undefined ? {} : { workflows: options.workflows }),
+  };
 
   const originPath = path.join(root, "origin.git");
   const upstreamPath = path.join(root, "upstream.git");
@@ -250,6 +269,7 @@ const makeRepositoryFixture = Effect.fn("test.makeUpstreamSyncFixture")(function
 
   return {
     root,
+    forge: options.forge ?? NO_FORGE_WORKFLOWS,
     cwd,
     env,
     git: (args: ReadonlyArray<string>) => git(cwd, args),
@@ -263,6 +283,22 @@ const makeRepositoryFixture = Effect.fn("test.makeUpstreamSyncFixture")(function
   };
 });
 
+const FAKE_GH_SCRIPT =
+  "process.stdout.write(process.env.FAKE_GH_STDOUT);" +
+  "process.stderr.write(process.env.FAKE_GH_STDERR);" +
+  "process.exitCode = Number(process.env.FAKE_GH_EXIT_CODE);";
+
+const fakeGhCommand = (forge: ForgeResponse) =>
+  ChildProcess.make(process.execPath, ["-e", FAKE_GH_SCRIPT], {
+    stdin: "ignore",
+    env: {
+      FAKE_GH_STDOUT: forge.stdout,
+      FAKE_GH_STDERR: forge.stderr,
+      FAKE_GH_EXIT_CODE: String(forge.exitCode),
+    },
+    extendEnv: true,
+  });
+
 const localFetchSpawner = Effect.fn("test.localUpstreamSyncFetch")(function* (
   fixture: RepositoryFixture,
 ) {
@@ -273,6 +309,7 @@ const localFetchSpawner = Effect.fn("test.localUpstreamSyncFetch")(function* (
   ]);
   return ChildProcessSpawner.make((command) => {
     if (!ChildProcess.isStandardCommand(command)) return native.spawn(command);
+    if (command.command === "gh") return native.spawn(fakeGhCommand(fixture.forge));
     const talksToRemotes = command.args[0] === "fetch" || command.args[0] === "ls-remote";
     const args =
       command.command === "git" && talksToRemotes
@@ -941,6 +978,209 @@ it.live(
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
 );
+
+describe("workflow gate", () => {
+  const workflows: RegistryWorkflows = {
+    disabled: ["release.yml"],
+    allowed: ["build.yml", "ci.yml"],
+  };
+  const triggeredBy = (...triggers: ReadonlyArray<string>) =>
+    `on:\n${triggers.map((trigger) => `  ${trigger}:\n`).join("")}jobs: {}\n`;
+  const ciBefore = new Map([["ci.yml", triggeredBy("push")]]);
+
+  const gainedReason = (file: string, trigger: string) =>
+    `${file} gained the ${trigger} trigger; only moving it to workflows.disabled clears this`;
+
+  it("halts on a new workflow on neither list and clears once it is listed", () => {
+    const after = new Map([...ciBefore, ["new.yml", triggeredBy("push")]]);
+    assert.deepStrictEqual(findWorkflowGateIssues({ before: ciBefore, after, workflows }), [
+      { file: "new.yml", reason: "new workflow new.yml" },
+    ]);
+    for (const cleared of [
+      { ...workflows, allowed: [...workflows.allowed, "new.yml"] },
+      { ...workflows, disabled: ["new.yml", ...workflows.disabled] },
+    ]) {
+      assert.deepStrictEqual(
+        findWorkflowGateIssues({ before: ciBefore, after, workflows: cleared }),
+        [],
+      );
+    }
+  });
+
+  it("halts on a new risky workflow trigger until the file is disabled, ignoring comments", () => {
+    const gained = new Map([["ci.yml", triggeredBy("push", "workflow_run")]]);
+    assert.deepStrictEqual(findWorkflowGateIssues({ before: ciBefore, after: gained, workflows }), [
+      { file: "ci.yml", reason: gainedReason("ci.yml", "workflow_run") },
+    ]);
+    const newTriggered = new Map([["new.yml", triggeredBy("pull_request_target")]]);
+    const allowNew = { ...workflows, allowed: [...workflows.allowed, "new.yml"] };
+    assert.deepStrictEqual(
+      findWorkflowGateIssues({ before: new Map(), after: newTriggered, workflows: allowNew }),
+      [{ file: "new.yml", reason: gainedReason("new.yml", "pull_request_target") }],
+    );
+    const disableCi = { disabled: ["ci.yml", "release.yml"], allowed: ["build.yml"] };
+    assert.deepStrictEqual(
+      findWorkflowGateIssues({ before: ciBefore, after: gained, workflows: disableCi }),
+      [],
+    );
+    const commented = new Map([["ci.yml", `${triggeredBy("push")}# workflow_run:\n`]]);
+    assert.deepStrictEqual(
+      findWorkflowGateIssues({ before: ciBefore, after: commented, workflows }),
+      [],
+    );
+  });
+
+  it("halts on a new workflow call to a callee that is not allowed, unless the caller is disabled", () => {
+    const calling = (callee: string) =>
+      `${triggeredBy("push")}  call:\n    uses: ./.github/workflows/${callee}\n`;
+    assert.deepStrictEqual(
+      findWorkflowGateIssues({
+        before: ciBefore,
+        after: new Map([["ci.yml", calling("release.yml")]]),
+        workflows,
+      }),
+      [
+        {
+          file: "ci.yml",
+          reason: "ci.yml newly calls release.yml, which is not in workflows.allowed",
+        },
+      ],
+    );
+    assert.deepStrictEqual(
+      findWorkflowGateIssues({
+        before: ciBefore,
+        after: new Map([["ci.yml", calling("build.yml")]]),
+        workflows,
+      }),
+      [],
+    );
+    assert.deepStrictEqual(
+      findWorkflowGateIssues({
+        before: new Map([["release.yml", triggeredBy("push")]]),
+        after: new Map([["release.yml", calling("publish.yml")]]),
+        workflows,
+      }),
+      [],
+    );
+  });
+
+  it("finds disabled workflows that the forge reports active or does not list", () => {
+    const states = new Map([
+      [".github/workflows/release.yml", "active"],
+      [".github/workflows/old.yml", "disabled_manually"],
+    ]);
+    assert.deepStrictEqual(
+      findActiveDisabledWorkflows(states, ["gone.yml", "old.yml", "release.yml"]),
+      ["release.yml"],
+    );
+    assert.deepStrictEqual(
+      findUnknownDisabledWorkflows(states, ["gone.yml", "old.yml", "release.yml"]),
+      ["gone.yml"],
+    );
+  });
+
+  it.live("prepare halts on a new upstream workflow, and verify passes once it is listed", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({
+          variant: "clean",
+          extraUpstreamFiles: { ".github/workflows/new.yml": triggeredBy("push") },
+          workflows: { disabled: [], allowed: [] },
+        });
+        const spawner = yield* localFetchSpawner(fixture);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const options = { tag: TAG, cwd: fixture.cwd };
+
+        const halted = yield* Effect.flip(withSpawner(spawner)(prepareUpstreamSync(options)));
+        assert.instanceOf(halted, UpstreamSyncError);
+        assert.include(halted.message, "new workflow new.yml");
+        assert.include(halted.message, `gh workflow disable new.yml -R ${EXPECTED_REMOTES.origin}`);
+        const refused = yield* Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options)));
+        assert.include(refused.message, "new workflow new.yml");
+
+        const cleared = { ...fixture.registry, workflows: { disabled: [], allowed: ["new.yml"] } };
+        yield* fs.writeFileString(
+          path.join(fixture.cwd, SEAM_REGISTRY_PATH),
+          serializeRegistry(cleared),
+        );
+        yield* fixture.git(["add", SEAM_REGISTRY_PATH]);
+        const verified = yield* withSpawner(spawner)(verifyUpstreamSync(options));
+        assert.equal(verified.mergeHead, fixture.upstreamHead);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("dry-run reports a new upstream workflow in the report and summary", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // A conflict stops the dry run before the Windows lane, which needs a full app tree.
+        const fixture = yield* makeRepositoryFixture({
+          variant: "conflict",
+          extraUpstreamFiles: { ".github/workflows/new.yml": triggeredBy("push") },
+        });
+        const spawner = yield* localFetchSpawner(fixture);
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const paths = dryRunPaths(fixture, path);
+
+        yield* withSpawner(spawner)(
+          dryRunUpstreamSync({ tag: TAG, cwd: fixture.cwd, ...paths, githubOutput: false }),
+        );
+        const report = yield* readReportFile(paths.reportPath);
+        assert.deepEqual(report.workflowGate, ["new workflow new.yml"]);
+        assert.include(yield* fs.readFileString(paths.summaryPath), "## Workflow gate (1)");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("verify halts when a disabled workflow is active on the forge", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({
+          variant: "clean",
+          workflows: { disabled: ["release.yml"], allowed: [] },
+          forge: { stdout: ".github/workflows/release.yml\tactive\n", stderr: "", exitCode: 0 },
+        });
+        const spawner = yield* localFetchSpawner(fixture);
+        const options = { tag: TAG, cwd: fixture.cwd };
+
+        yield* withSpawner(spawner)(prepareUpstreamSync(options));
+        const halted = yield* Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options)));
+        assert.instanceOf(halted, UpstreamSyncError);
+        assert.include(halted.message, "workflows.disabled are active");
+        assert.include(
+          halted.message,
+          `gh workflow disable release.yml -R ${EXPECTED_REMOTES.origin}`,
+        );
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("verify halts with a clear message when gh has no token", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({
+          variant: "clean",
+          forge: {
+            stdout: "",
+            stderr: "To get started with GitHub CLI, please run:  gh auth login\n",
+            exitCode: 4,
+          },
+        });
+        const spawner = yield* localFetchSpawner(fixture);
+        const options = { tag: TAG, cwd: fixture.cwd };
+
+        yield* withSpawner(spawner)(prepareUpstreamSync(options));
+        const halted = yield* Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options)));
+        assert.instanceOf(halted, UpstreamSyncError);
+        assert.include(halted.message, "cannot read workflow state");
+        assert.include(halted.message, "Authenticate gh (gh auth login, or set GH_TOKEN)");
+        assert.include(halted.message, "gh api exited with code 4");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
 
 describe("upstream-sync dry-run helpers", () => {
   it("selects the greatest strict stable tag and rejects everything else", () => {

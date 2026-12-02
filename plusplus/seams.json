@@ -2784,5 +2784,44 @@
       "plusplus": "plusplus/docs/release.md",
       "fingerprint": "sha256:e42de4c8dda8eefd"
     }
-  ]
+  ],
+  "workflows": {
+    "disabled": [
+      "deploy-relay.yml",
+      "desktop-macos-preview-publish.yml",
+      "desktop-macos-preview.yml",
+      "issue-vouch.yml",
+      "mobile-android-apk.yml",
+      "mobile-dev-client.yml",
+      "mobile-eas-preview-fork.yml",
+      "mobile-eas-preview.yml",
+      "mobile-eas-production.yml",
+      "mobile-fingerprint-check.yml",
+      "mobile-fingerprint-label.yml",
+      "mobile-showcase-screenshots.yml",
+      "plusplus-release.yml",
+      "pr-limits.yml",
+      "relay-preview-cleanup.yml",
+      "relay-preview.yml",
+      "release-desktop.yml",
+      "release.yml",
+      "web-preview.yml"
+    ],
+    "allowed": [
+      "agent-context-budget.yml",
+      "ci.yml",
+      "issue-labels.yml",
+      "issue-traceability.yml",
+      "mobile-eas-preview-build.yml",
+      "mobile-eas-production-build.yml",
+      "plusplus-release-desktop.yml",
+      "pr-ownership-label.yml",
+      "pr-size.yml",
+      "stale-needs-more-info.yml",
+      "thread-transfer-report.yml",
+      "upstream-sync-dry-run.yml",
+      "upstream-sync-pr.yml",
+      "windows-tests.yml"
+    ]
+  }
 }
