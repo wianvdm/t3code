@@ -24,6 +24,7 @@ import {
   parseSeamRegistry,
   readFileAt,
   registryProblems,
+  seamFingerprint,
   snapshotWorkingTree,
   type Delta,
   type RegistryFile,
@@ -222,7 +223,7 @@ export function seamAnchorProblems(
     if (lookup._tag === "Ambiguous") {
       return [`${seamLabel(seam)}: anchor is ambiguous (${lookup.matches} matches)`];
     }
-    const actual = fingerprintOf(lookup.text);
+    const actual = seamFingerprint(path, seam, lookup.text);
     return actual === seam.fingerprint
       ? []
       : [`${seamLabel(seam)}: fingerprint ${seam.fingerprint} does not match upstream ${actual}`];
@@ -354,7 +355,18 @@ export interface RegistryChange {
 const seamsOf = (entry: RegistryFile | undefined): ReadonlyArray<Seam> =>
   entry === undefined || "legacy" in entry ? [] : entry.seams;
 
-const SEAM_REVIEWED_FIELDS = ["feature", "mechanism", "anchor", "reason", "target"] as const;
+const SEAM_REVIEWED_FIELDS = [
+  "feature",
+  "group",
+  "mechanism",
+  "op",
+  "anchor",
+  "reason",
+  "target",
+  "issue",
+  "expires",
+  "permanent",
+] as const;
 
 // The fingerprint is left out: check 4 holds it to the upstream text.
 const changedSeamFields = (before: Seam, after: Seam): Array<string> =>
