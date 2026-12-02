@@ -355,7 +355,18 @@ export interface RegistryChange {
 const seamsOf = (entry: RegistryFile | undefined): ReadonlyArray<Seam> =>
   entry === undefined || "legacy" in entry ? [] : entry.seams;
 
-const SEAM_REVIEWED_FIELDS = ["feature", "mechanism", "anchor", "reason", "target"] as const;
+const SEAM_REVIEWED_FIELDS = [
+  "feature",
+  "group",
+  "mechanism",
+  "op",
+  "anchor",
+  "reason",
+  "target",
+  "issue",
+  "expires",
+  "permanent",
+] as const;
 
 // The fingerprint is left out: check 4 holds it to the upstream text.
 const changedSeamFields = (before: Seam, after: Seam): Array<string> =>

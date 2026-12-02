@@ -335,6 +335,35 @@ describe("summarizeRegistryChanges", () => {
     );
   });
 
+  it("lists an edit to a schema v2 seam field as a reviewed change", () => {
+    const withV2Fields = {
+      ...seam("one", MAIN_ANCHOR, WRONG_FINGERPRINT),
+      group: "first",
+      op: { kind: "wrapCall", callee: "wrap" },
+      issue: 1,
+      expires: "2030-01-01",
+    } satisfies Seam;
+    const edits: ReadonlyArray<[string, Seam]> = [
+      ["group", { ...withV2Fields, group: "second" }],
+      ["op", { ...withV2Fields, op: { kind: "wrapCall", callee: "other" } }],
+      ["issue", { ...withV2Fields, issue: 2 }],
+      ["expires", { ...withV2Fields, expires: "2031-01-01" }],
+      ["permanent", { ...withV2Fields, permanent: true }],
+    ];
+    const base = registryOf({ "a.ts": { delta: [2, 0], seams: [withV2Fields] } });
+    for (const [field, edited] of edits) {
+      const head = registryOf({ "a.ts": { delta: [2, 0], seams: [edited] } });
+      assert.deepStrictEqual(
+        summarizeRegistryChanges(base, head, NO_DELTAS).map(({ path, kind, detail }) => [
+          path,
+          kind,
+          detail,
+        ]),
+        [["a.ts", "changed", `demo.one: ${field} changed`]],
+      );
+    }
+  });
+
   it("shows the file's actual delta on added and raised rows", () => {
     const base = registryOf({ "a.ts": legacy(1, 1) });
     const head = registryOf({ "a.ts": legacy(9, 1), "b.ts": legacy(9, 9) });
