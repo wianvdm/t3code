@@ -339,11 +339,10 @@ merge commit whose second parent is `upstreamRef`. A unit is a path both sides c
 runs a ladder: git-like (touching hunks conflict), zero-fuzz diff3 (only intersecting hunks
 conflict), then token (the same rule on token diffs). The output also lists the seamed units that
 still conflict at the token rung, with their hunks. `misses` counts recorded conflicts the git-like rung
-failed to flag; it should stay 0.
+failed to flag; it should stay 0. Under the `recorded on units X of Y` line, each
+`not a unit:` row names a recorded path that was not a unit.
 
-`node scripts/upstream-replay.ts resolver` is a stub until the resolver lands in #164. It fails
-now; later it runs the resolver in memory over each historical sync and reports stops per unit, per
-upstream event and per sync.
+`node scripts/upstream-replay.ts resolver` is a stub until #164 lands. It fails now.
 
 Run `baseline` before and after a resolver change and quote both in the PR.
 

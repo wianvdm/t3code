@@ -15,10 +15,8 @@ import {
   SEAM_REGISTRY_PATH,
   SYNC_HISTORY_PATH,
   collectStreamAsString,
-  parseSeamRegistry,
   parseSyncHistory,
   readFileAt,
-  type SeamRegistry,
   type SyncHistoryEntry,
 } from "./seamRegistry.ts";
 
@@ -44,7 +42,20 @@ const GIT_CONFIG_ARGS = [
   "-c",
   "diff.algorithm=myers",
 ];
-const DIFF_ARGS = ["diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff"];
+// Flags beat config: diff.interHunkContext, diff.indentHeuristic, textconv and prefix settings
+// each change the hunks or the headers parseHunks reads.
+const DIFF_ARGS = [
+  "diff",
+  "-U0",
+  "--no-renames",
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--inter-hunk-context=0",
+  "--indent-heuristic",
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
+];
 const TOKEN_PATTERN = /[A-Za-z_$][\w$]*|\d[\w.]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\s+|./g;
 const HUNK_HEADER_PATTERN = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/;
 const DIFF_HEADER_PREFIX = "diff --git ";
@@ -153,14 +164,13 @@ export function conflictingPairs(
   fork: ReadonlyArray<Hunk>,
   overlaps: (upstream: Hunk, fork: Hunk) => boolean,
 ): Array<HunkPair> {
-  const pairs: Array<HunkPair> = [];
-  for (const upstreamHunk of upstream) {
-    for (const forkHunk of fork) {
-      if (hunksIdentical(upstreamHunk, forkHunk)) continue;
-      if (overlaps(upstreamHunk, forkHunk)) pairs.push([upstreamHunk, forkHunk]);
-    }
-  }
-  return pairs;
+  return upstream.flatMap((upstreamHunk) =>
+    fork
+      .filter(
+        (forkHunk) => !hunksIdentical(upstreamHunk, forkHunk) && overlaps(upstreamHunk, forkHunk),
+      )
+      .map((forkHunk): HunkPair => [upstreamHunk, forkHunk]),
+  );
 }
 
 export type StatusVerdict = "conflict" | "none" | "content";
@@ -223,6 +233,8 @@ export const previewPair = ([upstream, fork]: HunkPair): ConflictPreview => ({
 
 export interface UnitOutcome {
   readonly path: string;
+  readonly upstreamStatus: string;
+  readonly forkStatus: string;
   readonly recorded: boolean;
   readonly seamed: boolean;
   readonly gitLike: boolean;
@@ -275,10 +287,25 @@ export const addTallies = (left: Tally, right: Tally): Tally => ({
   token: left.token + right.token,
 });
 
+// Historical registries predate today's schema, so only the two fields the replay reads are decoded.
+const HistoricalRegistry = Schema.Struct({
+  files: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      legacy: Schema.optionalKey(Schema.Boolean),
+      seams: Schema.optionalKey(Schema.Array(Schema.Struct({ mechanism: Schema.String }))),
+    }),
+  ),
+});
+type HistoricalRegistry = typeof HistoricalRegistry.Type;
+const decodeHistoricalRegistry = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(HistoricalRegistry),
+);
+
 // A seamed unit has a registry row with at least one seam that is not generated.
-export function isSeamedRow(registry: SeamRegistry | undefined, path: string): boolean {
+export function isSeamedRow(registry: HistoricalRegistry | undefined, path: string): boolean {
   const row = registry?.files[path];
-  if (row === undefined || "legacy" in row) return false;
+  if (row === undefined || row.legacy === true || row.seams === undefined) return false;
   return !row.seams.every((seam) => seam.mechanism === "generated");
 }
 
@@ -358,19 +385,29 @@ const readHunks = Effect.fn("upstream-replay.readHunks")(function* (
   return parseHunks(yield* git(cwd, [...DIFF_ARGS, base, target]));
 });
 
-// The fork parent of the merge whose second parent is the upstream ref.
+// The fork parent of the merge whose second parent is the upstream ref. Only merges
+// reachable from HEAD count, and every such merge must agree on the fork parent.
 export const findForkParent = Effect.fn("upstream-replay.findForkParent")(function* (
   cwd: string,
   upstreamRef: string,
 ) {
-  const output = yield* git(cwd, ["log", "--all", "--merges", "--format=%H %P"]);
+  const output = yield* git(cwd, ["log", "HEAD", "--merges", "--format=%H %P"]);
+  const forkParents = new Set<string>();
   for (const line of output.split("\n")) {
     const [, firstParent, secondParent] = line.trim().split(" ");
-    if (secondParent === upstreamRef && firstParent !== undefined) return firstParent;
+    if (secondParent === upstreamRef && firstParent !== undefined) forkParents.add(firstParent);
   }
-  return yield* new UpstreamReplayError({
-    message: `No merge commit has ${upstreamRef} as its second parent. Fetch the full history.`,
-  });
+  if (forkParents.size === 0) {
+    return yield* new UpstreamReplayError({
+      message: `No merge reachable from HEAD has ${upstreamRef} as its second parent. Fetch the full history.`,
+    });
+  }
+  if (forkParents.size > 1) {
+    return yield* new UpstreamReplayError({
+      message: `Merges of ${upstreamRef} disagree on the fork parent: ${[...forkParents].join(", ")}.`,
+    });
+  }
+  return [...forkParents][0]!;
 });
 
 const tokenHunks = Effect.fn("upstream-replay.tokenHunks")(function* (
@@ -430,6 +467,8 @@ const classifyUnit = Effect.fn("upstream-replay.classifyUnit")(function* (input:
   const rungs = lineRungs(selection, hunks);
   const base = {
     path: selection.path,
+    upstreamStatus: selection.upstreamStatus,
+    forkStatus: selection.forkStatus,
     recorded: input.recorded,
     seamed: input.seamed,
     ...rungs,
@@ -456,6 +495,8 @@ export interface SyncMeasurement {
   readonly refs: SyncRefs;
   readonly upstreamTouched: number;
   readonly recordedTotal: number;
+  readonly recordedOutsideUnits: ReadonlyArray<string>;
+  readonly outcomes: ReadonlyArray<UnitOutcome>;
   readonly all: Tally;
   readonly seamed: Tally;
   readonly seamedTokenConflicts: ReadonlyArray<{
@@ -470,8 +511,11 @@ const readRegistryAt = Effect.fn("upstream-replay.readRegistryAt")(function* (
 ) {
   const text = yield* showAt(cwd, ref, SEAM_REGISTRY_PATH);
   if (Option.isNone(text)) return undefined;
-  return yield* parseSeamRegistry(text.value).pipe(
-    Effect.mapError((cause) => new UpstreamReplayError({ message: cause.message })),
+  return yield* decodeHistoricalRegistry(text.value).pipe(
+    Effect.mapError(
+      (cause) =>
+        new UpstreamReplayError({ message: `${SEAM_REGISTRY_PATH} at ${ref}: ${cause.message}` }),
+    ),
   );
 });
 
@@ -506,12 +550,15 @@ export const measureSync = Effect.fn("upstream-replay.measureSync")(function* (i
       }),
     { concurrency: GIT_CONCURRENCY },
   );
+  const unitPaths = new Set(outcomes.map((outcome) => outcome.path));
   const seamedOutcomes = outcomes.filter((outcome) => outcome.seamed);
   return {
     tag: input.tag,
     refs,
     upstreamTouched: upstreamStatuses.size,
     recordedTotal: recordedSet.size,
+    recordedOutsideUnits: [...recordedSet].filter((path) => !unitPaths.has(path)),
+    outcomes,
     all: tally(outcomes),
     seamed: tally(seamedOutcomes),
     seamedTokenConflicts: seamedOutcomes
@@ -602,21 +649,23 @@ function renderTable(
   return cells.map((row) => row.map((cell, column) => cell.padStart(widths[column]!)).join("  "));
 }
 
-function renderSeamedConflicts(syncs: ReadonlyArray<SyncMeasurement>): Array<string> {
-  const lines: Array<string> = [];
-  for (const sync of syncs) {
-    for (const unit of sync.seamedTokenConflicts) {
-      lines.push(`${sync.tag}  ${unit.path}`);
-      for (const conflict of unit.conflicts) {
-        lines.push(
-          `    upstream [${conflict.upstreamRange.join(",")}) ${conflict.upstream}`,
-          `    fork     [${conflict.forkRange.join(",")}) ${conflict.fork}`,
-        );
-      }
-    }
-  }
-  return lines;
-}
+const renderConflict = (conflict: ConflictPreview): Array<string> => [
+  `    upstream [${conflict.upstreamRange.join(",")}) ${conflict.upstream}`,
+  `    fork     [${conflict.forkRange.join(",")}) ${conflict.fork}`,
+];
+
+const renderSeamedConflicts = (syncs: ReadonlyArray<SyncMeasurement>): Array<string> =>
+  syncs.flatMap((sync) =>
+    sync.seamedTokenConflicts.flatMap((unit) => [
+      `${sync.tag}  ${unit.path}`,
+      ...unit.conflicts.flatMap(renderConflict),
+    ]),
+  );
+
+const renderRecordedOutsideUnits = (syncs: ReadonlyArray<SyncMeasurement>): Array<string> =>
+  syncs.flatMap((sync) =>
+    sync.recordedOutsideUnits.map((path) => `not a unit: ${sync.tag}  ${path}`),
+  );
 
 export function renderBaseline(report: BaselineReport): string {
   const rows = [
@@ -634,6 +683,7 @@ export function renderBaseline(report: BaselineReport): string {
       rows.map((row) => [row.label, ...COLUMNS.map(([, read]) => read(row))]),
     ),
     `recorded on units ${report.total.all.recorded} of ${report.total.recordedTotal} recorded in history`,
+    ...renderRecordedOutsideUnits(report.syncs),
     "",
     "Seamed units",
     ...renderTable(
@@ -646,7 +696,9 @@ export function renderBaseline(report: BaselineReport): string {
   ].join("\n");
 }
 
-const renderBaselineJson = (report: BaselineReport): string => JSON.stringify(report, null, 2);
+// Per-unit outcomes are for tests; the CLI figures stay the per-sync tallies.
+const renderBaselineJson = (report: BaselineReport): string =>
+  JSON.stringify(report, (key, value) => (key === "outcomes" ? undefined : value), 2);
 
 const baselineCommand = Command.make("baseline", {
   cwd: Flag.String("cwd").pipe(

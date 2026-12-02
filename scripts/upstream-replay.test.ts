@@ -6,12 +6,14 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Command } from "effect/cli";
 
 import {
   findForkParent,
   hunksIdentical,
   intersects,
   lineRungs,
+  measureBaseline,
   measureSync,
   parseHunks,
   parseNameStatus,
@@ -19,7 +21,9 @@ import {
   statusVerdict,
   tokenize,
   touchesOrOverlaps,
+  upstreamReplayCommand,
   type Hunk,
+  type UnitOutcome,
 } from "./upstream-replay.ts";
 
 const hunk = (start: number, end: number, added: Array<string> = []): Hunk => ({
@@ -209,30 +213,14 @@ function createSyncFixture() {
   };
 }
 
-const seamRow = (mechanism: string) => ({
-  delta: [1, 1],
-  seams: [
-    {
-      id: `demo.${mechanism}`,
-      feature: "demo",
-      mechanism,
-      anchor: { file: true },
-      fingerprint: "sha256:0000000000000000",
-    },
-  ],
-});
-
+// An old registry shape: no version, deltas or fingerprints, which today's parser rejects.
 const SEAMS_AT_FORK = JSON.stringify({
-  version: 1,
-  upstreamRef: "a".repeat(40),
-  features: { demo: { title: "Demo" } },
   files: {
-    "generated.ts": seamRow("generated"),
-    "legacy.ts": { delta: [1, 1], legacy: true },
-    "seamed-resolved.ts": seamRow("mount"),
-    "seamed-token.ts": seamRow("hook"),
+    "generated.ts": { seams: [{ mechanism: "generated" }] },
+    "legacy.ts": { legacy: true },
+    "seamed-resolved.ts": { seams: [{ mechanism: "mount", retired: true }] },
+    "seamed-token.ts": { seams: [{ mechanism: "hook" }] },
   },
-  siblings: [],
 });
 
 const TOKEN_BASE = lines("keep", "const value = alpha + beta;", "keep");
@@ -254,6 +242,7 @@ function buildSync(fixture: ReturnType<typeof createSyncFixture>) {
     "delete-modify.ts",
     "generated.ts",
     "legacy.ts",
+    "split-hunks.ts",
   ];
   const tokenFiles = ["token-split.ts", "token-same.ts", "seamed-token.ts", "seamed-resolved.ts"];
   for (const file of textFiles) write(file, BASE_TEXT);
@@ -272,6 +261,8 @@ function buildSync(fixture: ReturnType<typeof createSyncFixture>) {
   git("rm", "-q", "delete-modify.ts");
   write("generated.ts", replaceLine(BASE_TEXT, 1, "up"));
   write("legacy.ts", replaceLine(BASE_TEXT, 1, "up"));
+  // Two hunks two lines apart: diff.interHunkContext=3 would fuse them.
+  write("split-hunks.ts", replaceLine(replaceLine(BASE_TEXT, 1, "up"), 4, "up"));
   for (const file of tokenFiles) write(file, tokenLine("gamma + beta"));
   const theirs = commitAll("upstream");
 
@@ -287,6 +278,7 @@ function buildSync(fixture: ReturnType<typeof createSyncFixture>) {
   write("delete-modify.ts", replaceLine(BASE_TEXT, 1, "fork"));
   write("generated.ts", replaceLine(BASE_TEXT, 1, "fork"));
   write("legacy.ts", replaceLine(BASE_TEXT, 1, "fork"));
+  write("split-hunks.ts", replaceLine(BASE_TEXT, 2, "fork"));
   // Same line on both sides: the same token (alpha) clashes, a different token (beta) does not.
   write("token-same.ts", tokenLine("delta + beta"));
   write("seamed-token.ts", tokenLine("delta + beta"));
@@ -299,13 +291,39 @@ function buildSync(fixture: ReturnType<typeof createSyncFixture>) {
   return { base, theirs, ours };
 }
 
+function setProcessEnv(entries: Record<string, string>): () => void {
+  const previous = Object.keys(entries).map((name) => [name, process.env[name]] as const);
+  Object.assign(process.env, entries);
+  return () => {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  };
+}
+
+const withGitConfig = (entries: Record<string, string>) =>
+  Effect.acquireRelease(
+    Effect.sync(() => setProcessEnv(entries)),
+    (restore) => Effect.sync(restore),
+  );
+
+const INTER_HUNK_CONTEXT_CONFIG = {
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "diff.interHunkContext",
+  GIT_CONFIG_VALUE_0: "3",
+};
+
+const verdictOf = (outcome: UnitOutcome) => [outcome.gitLike, outcome.zeroFuzz, outcome.token];
+
 describe("measureSync on a fixture repository", () => {
-  const measure = (recordedPaths: Array<string>) =>
+  const measure = (recordedPaths: Array<string>, gitConfig: Record<string, string> = {}) =>
     Effect.scoped(
       Effect.gen(function* () {
         const fixture = yield* Effect.acquireDisposable(Effect.sync(createSyncFixture));
         const refs = buildSync(fixture);
         assert.strictEqual(yield* findForkParent(fixture.root, refs.theirs), refs.ours);
+        yield* withGitConfig(gitConfig);
         return yield* measureSync({ cwd: fixture.root, tag: "fixture", refs, recordedPaths });
       }),
     ).pipe(Effect.provide(NodeServices.layer));
@@ -318,19 +336,69 @@ describe("measureSync on a fixture repository", () => {
         "both-added.ts",
         "not-a-unit.ts",
       ]);
-      // 15 upstream paths; 14 are units. The upstream-only, fork-only and seams.json paths are not.
-      assert.strictEqual(measurement.upstreamTouched, 15);
-      assert.strictEqual(measurement.all.units, 14);
+      // 16 upstream paths; 15 are units. The upstream-only, fork-only and seams.json paths are not.
+      assert.strictEqual(measurement.upstreamTouched, 16);
+      assert.strictEqual(measurement.all.units, 15);
       assert.strictEqual(measurement.recordedTotal, 4);
+      assert.deepStrictEqual(measurement.recordedOutsideUnits, ["not-a-unit.ts"]);
       assert.strictEqual(measurement.all.recorded, 3);
-      assert.strictEqual(measurement.all.clean, 11);
+      assert.strictEqual(measurement.all.clean, 12);
       // Not git-like: identical, both-deleted, other-point.
-      assert.strictEqual(measurement.all.gitLike, 11);
+      assert.strictEqual(measurement.all.gitLike, 12);
       assert.strictEqual(measurement.all.gitLikeMissesRecorded, 0);
-      // Zero-fuzz drops adjacent.
+      // Zero-fuzz drops adjacent and split-hunks.
       assert.strictEqual(measurement.all.zeroFuzz, 10);
       // Token drops token-split and seamed-resolved: distinct tokens on one line.
       assert.strictEqual(measurement.all.token, 8);
+    }),
+  );
+
+  it.live("reports each unit's rungs by path", () =>
+    Effect.gen(function* () {
+      const { outcomes } = yield* measure(["overlap.ts"]);
+      const expected: Array<[string, Array<boolean>]> = [
+        ["adjacent.ts", [true, false, false]],
+        ["both-added.ts", [true, true, true]],
+        ["both-deleted.ts", [false, false, false]],
+        ["delete-modify.ts", [true, true, true]],
+        ["generated.ts", [true, true, true]],
+        ["identical.ts", [false, false, false]],
+        ["legacy.ts", [true, true, true]],
+        ["other-point.ts", [false, false, false]],
+        ["overlap.ts", [true, true, true]],
+        ["same-point.ts", [true, true, true]],
+        ["seamed-resolved.ts", [true, true, false]],
+        ["seamed-token.ts", [true, true, true]],
+        ["split-hunks.ts", [true, false, false]],
+        ["token-same.ts", [true, true, true]],
+        ["token-split.ts", [true, true, false]],
+      ];
+      assert.deepStrictEqual(
+        outcomes.map((outcome) => [outcome.path, verdictOf(outcome)]).sort(),
+        expected,
+      );
+      assert.deepStrictEqual(
+        outcomes.filter((outcome) => outcome.recorded).map((outcome) => outcome.path),
+        ["overlap.ts"],
+      );
+      assert.deepStrictEqual(
+        outcomes
+          .filter((outcome) => outcome.seamed)
+          .map((outcome) => outcome.path)
+          .sort(),
+        ["seamed-resolved.ts", "seamed-token.ts"],
+      );
+      const deleteModify = outcomes.find((outcome) => outcome.path === "delete-modify.ts");
+      assert.deepStrictEqual([deleteModify?.upstreamStatus, deleteModify?.forkStatus], ["D", "M"]);
+    }),
+  );
+
+  it.live("ignores a user's diff.interHunkContext", () =>
+    Effect.gen(function* () {
+      const plain = yield* measure([]);
+      const configured = yield* measure([], INTER_HUNK_CONTEXT_CONFIG);
+      assert.deepStrictEqual(configured.outcomes, plain.outcomes);
+      assert.deepStrictEqual(configured.all, plain.all);
     }),
   );
 
@@ -349,5 +417,95 @@ describe("measureSync on a fixture repository", () => {
       assert.strictEqual(conflict?.upstream, "alpha => gamma");
       assert.strictEqual(conflict?.fork, "alpha => delta");
     }),
+  );
+});
+
+describe("findForkParent", () => {
+  const inFixture = <A, E, R>(
+    run: (
+      fixture: ReturnType<typeof createSyncFixture>,
+      refs: ReturnType<typeof buildSync>,
+    ) => Effect.Effect<A, E, R>,
+  ) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* Effect.acquireDisposable(Effect.sync(createSyncFixture));
+        return yield* run(fixture, buildSync(fixture));
+      }),
+    );
+
+  it.live("fails when no merge has the ref as second parent", () =>
+    inFixture((fixture) =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(findForkParent(fixture.root, "0".repeat(40)));
+        assert.include(error.message, "No merge reachable from HEAD");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("fails when merges of the ref disagree on the fork parent", () =>
+    inFixture((fixture, refs) =>
+      Effect.gen(function* () {
+        const { git, write, commitAll } = fixture;
+        git("checkout", "-b", "fork-again", refs.base);
+        write("another.ts", lines("another"));
+        const secondFork = commitAll("another fork");
+        git("merge", "-s", "ours", "--no-ff", "-m", "sync again", "upstream");
+        git("merge", "-s", "ours", "--no-ff", "-m", "join", "fork");
+        const error = yield* Effect.flip(findForkParent(fixture.root, refs.theirs));
+        assert.include(error.message, "disagree on the fork parent");
+        assert.include(error.message, secondFork);
+        assert.include(error.message, refs.ours);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("measureBaseline", () => {
+  const historyEntry = (tag: string, refs: Record<string, string>) => ({
+    tag,
+    ...refs,
+    conflicts: [{ path: "overlap.ts", features: [] }],
+    dropped: [],
+  });
+
+  it.live("replays only syncs that record both refs", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* Effect.acquireDisposable(Effect.sync(createSyncFixture));
+        const { base, theirs } = buildSync(fixture);
+        fixture.write(
+          "plusplus/sync-history.json",
+          JSON.stringify({
+            version: 1,
+            syncs: [
+              historyEntry("v1", { upstreamRef: theirs, previousUpstreamRef: base }),
+              historyEntry("v0-no-refs", {}),
+              historyEntry("v0-one-ref", { upstreamRef: theirs }),
+            ],
+          }),
+        );
+        fixture.commitAll("history");
+        const report = yield* measureBaseline(fixture.root);
+        assert.deepStrictEqual(
+          report.syncs.map((sync) => sync.tag),
+          ["v1"],
+        );
+        assert.strictEqual(report.total.all.units, 15);
+        assert.strictEqual(report.total.all.recorded, 1);
+        assert.strictEqual(report.total.recordedTotal, 1);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("resolver command", () => {
+  it.live("fails until the resolver lands", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        Command.runWith(upstreamReplayCommand, { version: "0.0.0" })(["resolver"]),
+      );
+      assert.include(String(error), "#164");
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
