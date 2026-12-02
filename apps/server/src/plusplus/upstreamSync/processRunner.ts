@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// @effect-diagnostics nodeBuiltinImport:off -- Effect has no process-group spawn; the child must be killed with its whole tree.
 import * as NodeChildProcess from "node:child_process";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -48,8 +48,6 @@ export class ProcessRunner extends Context.Service<
     readonly spawn: (
       command: ProcessCommand,
     ) => Effect.Effect<RunningProcess, ProcessSpawnError, Scope.Scope>;
-    /** Takes the captured PID, never a name, so it cannot hit an unrelated process. */
-    readonly killTree: (pid: number) => Effect.Effect<void>;
   }
 >()("t3/plusplus/upstreamSync/processRunner") {}
 
@@ -126,24 +124,27 @@ const make = Effect.gen(function* () {
 
   const spawn = Effect.fn("ProcessRunner.spawn")(function* (command: ProcessCommand) {
     const resolved = yield* resolveProcessCommand(command);
-    const child = yield* Effect.tryPromise({
-      try: () => startChild({ ...resolved, cwd: command.cwd }),
-      catch: (cause) => new ProcessSpawnError({ command: command.command, cause }),
-    });
-    const result = collectResult(child);
-    let exited = false;
-    void result.then(() => (exited = true));
-    yield* Effect.addFinalizer(() =>
-      exited ? Effect.void : Effect.promise(() => killProcessTree(child.pid)),
+    // Acquisition is uninterruptible, so an interrupt while the child starts still reaches the release.
+    const running = yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: async () => {
+          const child = await startChild({ ...resolved, cwd: command.cwd });
+          const tracked = { child, result: collectResult(child), exited: false };
+          void tracked.result.then(() => (tracked.exited = true));
+          return tracked;
+        },
+        catch: (cause) => new ProcessSpawnError({ command: command.command, cause }),
+      }),
+      ({ child, exited }) =>
+        exited ? Effect.void : Effect.promise(() => killProcessTree(child.pid)),
     );
-    return { pid: child.pid, result: Effect.promise(() => result) } satisfies RunningProcess;
+    return {
+      pid: running.child.pid,
+      result: Effect.promise(() => running.result),
+    } satisfies RunningProcess;
   });
 
-  const killTree = Effect.fn("ProcessRunner.killTree")(function* (pid: number) {
-    yield* Effect.promise(() => killProcessTree(pid));
-  });
-
-  return ProcessRunner.of({ spawn, killTree });
+  return ProcessRunner.of({ spawn });
 });
 
 export const layer = Layer.effect(ProcessRunner, make);

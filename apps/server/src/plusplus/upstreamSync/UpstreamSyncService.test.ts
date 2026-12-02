@@ -55,6 +55,7 @@ const MERGE_HEAD_KEY = "git rev-parse --verify --quiet MERGE_HEAD";
 const UPSTREAM_KEY = "git remote get-url upstream";
 const ORIGIN_KEY = "git remote get-url origin";
 const GATE_KEY = "vp run check:changed HEAD";
+const FETCH_KEY = "git fetch --no-tags origin";
 
 const healthyResponses: Overrides = {
   "node --version": ok("v24.0.0\n"),
@@ -63,6 +64,7 @@ const healthyResponses: Overrides = {
   [UPSTREAM_KEY]: ok("https://github.com/pingdotgg/t3code.git\n"),
   [BRANCH_KEY]: failed(""),
   [MERGE_HEAD_KEY]: failed(""),
+  [FETCH_KEY]: ok(),
   "vp i": ok(),
   "git diff --name-only -z HEAD": ok("a.ts\0b.ts\0c.ts\0"),
   [UNMERGED_KEY]: ok(""),
@@ -97,10 +99,11 @@ const makeFakeRunner = (overrides: Ref.Ref<Overrides>) =>
           yield* fileSystem.makeDirectory(worktreePath).pipe(Effect.orDie);
         return ok();
       }
-      if (command.command === "git" && subcommand === "worktree" && action === "remove")
-        return ok();
       const key = keyOf(command);
-      const response = (yield* Ref.get(overrides))[key] ?? healthyResponses[key];
+      const scripted = (yield* Ref.get(overrides))[key];
+      if (command.command === "git" && subcommand === "worktree" && action === "remove")
+        return scripted ?? ok();
+      const response = scripted ?? healthyResponses[key];
       return response ?? failed(`unscripted command: ${key}`);
     });
 
@@ -127,7 +130,6 @@ const makeFakeRunner = (overrides: Ref.Ref<Overrides>) =>
         );
         return { pid, result: Deferred.await(blocker) };
       }),
-      killTree: killPid,
     });
 
     const countOf = (key: string) =>
@@ -250,8 +252,6 @@ const awaitStatus = (
     Effect.andThen(service.status(runId)),
   );
 
-const drain = Effect.repeat(Effect.yieldNow, { times: 25 });
-
 const callsOf = (calls: ReadonlyArray<ProcessRunner.ProcessCommand>, key: string) =>
   calls.filter((command) => keyOf(command) === key);
 
@@ -279,6 +279,11 @@ it.effect("runs preflight, setup, prepare and verify in a worktree beside the ch
       expect(ready.events.at(-1)).toEqual({ _tag: "syncReady" });
 
       const calls = yield* Ref.get(fake.calls);
+      const fetchIndex = calls.findIndex((command) => keyOf(command) === FETCH_KEY);
+      const addIndex = calls.findIndex((command) => command.args[0] === "worktree");
+      expect(fetchIndex).toBeGreaterThanOrEqual(0);
+      expect(fetchIndex).toBeLessThan(addIndex);
+      expect(calls[fetchIndex]?.cwd).toBe(checkout);
       expect(calls.find((command) => command.args[0] === "worktree")).toEqual({
         command: "git",
         args: ["worktree", "add", "--detach", worktree, "origin/main"],
@@ -392,6 +397,21 @@ it.effect("reports a git that cannot start as operation_failed, not origin_not_f
   ),
 );
 
+it.effect("fails the setup phase without adding a worktree when the fetch fails", () =>
+  harness(
+    { overrides: { [FETCH_KEY]: failed("fatal: unable to access origin") } },
+    ({ service, fake }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const failedRun = yield* awaitStatus(service, started.runId, "failed");
+        expect(failedRun.haltReason).toBe("git fetch failed: fatal: unable to access origin");
+        expect((yield* Ref.get(fake.calls)).some((call) => call.args[0] === "worktree")).toBe(
+          false,
+        );
+      }),
+  ),
+);
+
 it.effect("fails the setup phase with a named reason when vp cannot start", () =>
   harness({ overrides: { "vp i": "spawn-error" } }, ({ service }) =>
     Effect.gen(function* () {
@@ -483,7 +503,6 @@ it.effect("cancels by the captured pid and keeps the worktree", () =>
       expect(cancelled.status).toBe("cancelled");
       expect(yield* Ref.get(fake.killed)).toEqual([pid]);
 
-      yield* drain;
       expect((yield* service.status(started.runId)).status).toBe("cancelled");
       expect(yield* fileSystem.exists(worktree)).toBe(true);
       const calls = yield* Ref.get(fake.calls);
@@ -538,7 +557,6 @@ it.effect("resumes a cancelled run from its last completed phase", () =>
       expect(cancelled.lastCompletedPhase).toBe("setup");
 
       yield* Ref.set(overrides, {});
-      yield* drain;
       const resumed = yield* service.resume(started.runId);
       expect(resumed.phase).toBe("prepare");
       const ready = yield* awaitStatus(service, started.runId, "ready");
@@ -565,7 +583,7 @@ it.effect("skips a second prepare when an earlier attempt left its merge in the 
       yield* Ref.set(overrides, {
         [BRANCH_KEY]: ok(),
         [MERGE_HEAD_KEY]: ok(),
-        [UNMERGED_KEY]: ok("src/a.ts "),
+        [UNMERGED_KEY]: ok("src/a.ts\u0000"),
       });
       yield* service.resume(started.runId);
       const halted = yield* awaitStatus(service, started.runId, "halted");
@@ -671,7 +689,6 @@ it.effect("reruns verify and re-reads unmerged paths without preparing again", (
         yield* Ref.set(overrides, {
           [syncKey("prepare")]: failed("Automatic merge failed"),
         });
-        yield* drain;
         yield* service.rerun(started.runId);
         const ready = yield* awaitStatus(service, started.runId, "ready");
         expect(ready.stops).toEqual([]);
@@ -759,6 +776,48 @@ it.effect("discards the worktree and branch, and then reports no current run", (
           { command: "git", args: ["branch", "-D", BRANCH], cwd: checkout },
         ]);
         expect(yield* service.current({ projectId: PROJECT_ID })).toBeNull();
+      }),
+  ),
+);
+
+it.effect(
+  "discards a preflight-halted run without touching a worktree or branch it did not create",
+  () =>
+    harness({ overrides: { [BRANCH_KEY]: ok() } }, ({ service, fake }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        yield* awaitStatus(service, started.runId, "halted");
+
+        const discarded = yield* service.discard(started.runId);
+        expect(discarded.status).toBe("discarded");
+        const calls = yield* Ref.get(fake.calls);
+        expect(calls.filter((call) => call.args[0] === "branch")).toEqual([]);
+        expect(calls.filter((call) => call.args[1] === "remove")).toEqual([]);
+        expect(yield* fake.countOf(BRANCH_KEY)).toBe(1);
+      }),
+    ),
+);
+
+it.effect("keeps the run discardable when removing its resources fails", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("prepare")]: failed("Automatic merge failed"),
+        [UNMERGED_KEY]: ok("src/a.ts "),
+      },
+    },
+    ({ service, fake, overrides, worktree }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        yield* awaitStatus(service, started.runId, "halted");
+        yield* Ref.update(overrides, (current) => ({
+          ...current,
+          [`git worktree remove --force ${worktree}`]: failed("locked"),
+        }));
+        const error = yield* Effect.flip(service.discard(started.runId));
+        expect(error.code).toBe("operation_failed");
+        expect((yield* service.status(started.runId)).status).toBe("halted");
+        expect(yield* fake.countOf(`git branch -D ${BRANCH}`)).toBe(0);
       }),
   ),
 );

@@ -9,7 +9,6 @@ import * as Path from "effect/Path";
 import * as ProcessRunner from "./processRunner.ts";
 
 const NODE = process.execPath;
-const SLOW_TEST_TIMEOUT = 20_000;
 const SLEEP_SOURCE = "setTimeout(() => {}, 60000)";
 const SLEEPING_TREE_SOURCE = `require("node:child_process").spawnSync(process.execPath, ["-e", ${JSON.stringify(SLEEP_SOURCE)}], { stdio: "inherit" })`;
 
@@ -25,7 +24,7 @@ const run = (...args: ReadonlyArray<string>) =>
     }),
   );
 
-it.effect("captures the exit code and both output streams", () =>
+it.live("captures the exit code and both output streams", () =>
   provideRunner(
     Effect.gen(function* () {
       const result = yield* run(
@@ -37,7 +36,7 @@ it.effect("captures the exit code and both output streams", () =>
   ),
 );
 
-it.effect("passes arguments verbatim, never through a shell", () =>
+it.live("passes arguments verbatim, never through a shell", () =>
   provideRunner(
     Effect.gen(function* () {
       const args = ["a b", "&& echo injected", '"quoted"', "$HOME"];
@@ -51,7 +50,7 @@ it.effect("passes arguments verbatim, never through a shell", () =>
   ),
 );
 
-it.effect("fails with a typed error when the executable does not exist", () =>
+it.live("fails with a typed error when the executable does not exist", () =>
   provideRunner(
     Effect.gen(function* () {
       const runner = yield* ProcessRunner.ProcessRunner;
@@ -63,46 +62,22 @@ it.effect("fails with a typed error when the executable does not exist", () =>
   ),
 );
 
-it.effect(
-  "kills a process and the children holding its pipes when given the captured pid",
-  () =>
-    provideRunner(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const runner = yield* ProcessRunner.ProcessRunner;
-          const child = yield* runner.spawn({
-            command: NODE,
-            args: ["-e", SLEEPING_TREE_SOURCE],
-            cwd: process.cwd(),
-          });
-          yield* runner.killTree(child.pid);
-          // The pipes only close once the whole tree is gone, so this returns only then.
-          const result = yield* child.result;
-          expect(result.exitCode).not.toBe(0);
+it.live("kills a child, and the children holding its pipes, when its scope closes", () =>
+  provideRunner(
+    Effect.gen(function* () {
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const child = yield* Effect.scoped(
+        runner.spawn({
+          command: NODE,
+          args: ["-e", SLEEPING_TREE_SOURCE],
+          cwd: process.cwd(),
         }),
-      ),
-    ),
-  SLOW_TEST_TIMEOUT,
-);
-
-it.effect(
-  "kills a child that is still running when its scope closes",
-  () =>
-    provideRunner(
-      Effect.gen(function* () {
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const child = yield* Effect.scoped(
-          runner.spawn({
-            command: NODE,
-            args: ["-e", SLEEPING_TREE_SOURCE],
-            cwd: process.cwd(),
-          }),
-        );
-        const result = yield* child.result;
-        expect(result.exitCode).not.toBe(0);
-      }),
-    ),
-  SLOW_TEST_TIMEOUT,
+      );
+      // The pipes only close once the whole tree is gone, so this returns only then.
+      const result = yield* child.result;
+      expect(result.exitCode).not.toBe(0);
+    }),
+  ),
 );
 
 const NPM_EXECUTABLE_SHIM = [

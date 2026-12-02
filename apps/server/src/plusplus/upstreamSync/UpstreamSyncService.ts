@@ -43,6 +43,14 @@ const RESUMABLE_STATUSES: ReadonlyArray<UpstreamSyncRunStatus> = [
 ];
 const RERUNNABLE_STATUSES: ReadonlyArray<UpstreamSyncRunStatus> = ["halted", "ready"];
 const FINISHED_STATUSES: ReadonlyArray<UpstreamSyncRunStatus> = ["finished", "discarded"];
+const DISCARDABLE_STATUSES: ReadonlyArray<UpstreamSyncRunStatus> = [
+  "interrupted",
+  "cancelled",
+  "failed",
+  "halted",
+  "ready",
+  "finished",
+];
 const MERGE_PREPARED_PHASES: ReadonlyArray<UpstreamSyncPhase> = ["prepare", "verify"];
 
 const SYNC_SCRIPT = "scripts/upstream-sync.ts";
@@ -137,6 +145,12 @@ const firstLine = (result: ProcessRunner.ProcessResult): string => {
     .filter((line) => line.length > 0);
   return (lines[0] ?? `Exited with code ${result.exitCode}.`).slice(0, REASON_MAX_LENGTH);
 };
+
+/** Preflight refuses an existing worktree path or branch, so what exists after a phase started is this run's. */
+const hasStartedPhase = (run: UpstreamSyncRun, phase: UpstreamSyncPhase): boolean =>
+  run.events.some(
+    (event) => event._tag === "phaseChanged" && event.phase === phase && event.status === "started",
+  );
 
 const parseNullSeparated = (output: string): ReadonlyArray<string> =>
   output.split("\0").filter((value) => value.length > 0);
@@ -354,6 +368,12 @@ export const make = Effect.gen(function* () {
       .exists(run.worktreePath)
       .pipe(Effect.orElseSucceed(() => false));
     if (!worktreeExists) {
+      const fetched = yield* runCommand(run.forkCheckoutPath, "git", [
+        "fetch",
+        "--no-tags",
+        "origin",
+      ]);
+      if (fetched.exitCode !== 0) return failed("git fetch", fetched);
       const added = yield* runCommand(run.forkCheckoutPath, "git", [
         "worktree",
         "add",
@@ -809,6 +829,25 @@ export const make = Effect.gen(function* () {
     return yield* operationFailed(`git ${args[0]} failed: ${firstLine(result)}`);
   });
 
+  const removeCreatedResources = Effect.fn("UpstreamSyncService.removeCreatedResources")(function* (
+    run: UpstreamSyncRun,
+  ) {
+    const worktreeExists = yield* fileSystem
+      .exists(run.worktreePath)
+      .pipe(Effect.orElseSucceed(() => false));
+    if (worktreeExists && hasStartedPhase(run, "setup")) {
+      yield* requireGitSuccess(run, ["worktree", "remove", "--force", run.worktreePath]);
+    }
+    if (!hasStartedPhase(run, "prepare")) return;
+    const branch = yield* runGit(run, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `refs/heads/${run.branch}`,
+    ]);
+    if (branch.exitCode === 0) yield* requireGitSuccess(run, ["branch", "-D", run.branch]);
+  });
+
   const discard = Effect.fn("UpstreamSyncService.discard")(function* (runId: string) {
     yield* requireAccess();
     const run = yield* getRun(runId);
@@ -822,21 +861,28 @@ export const make = Effect.gen(function* () {
     if (snapshot.threads.some((thread) => thread.activeRunId !== null)) {
       return yield* failure("thread_active", "A thread in the worktree has a running turn.");
     }
-    const worktreeExists = yield* fileSystem
-      .exists(run.worktreePath)
-      .pipe(Effect.orElseSucceed(() => false));
-    if (worktreeExists) {
-      yield* requireGitSuccess(run, ["worktree", "remove", "--force", run.worktreePath]);
-    }
-    const branchRef = `refs/heads/${run.branch}`;
-    const branch = yield* runGit(run, ["rev-parse", "--verify", "--quiet", branchRef]);
-    if (branch.exitCode === 0) yield* requireGitSuccess(run, ["branch", "-D", run.branch]);
-    const discarded = yield* transition(runId, {
+    // Claiming first closes the window where a concurrent resume starts a drive over a worktree being removed.
+    const claimed = yield* transition(runId, {
+      requireStatus: DISCARDABLE_STATUSES,
       status: "discarded",
       haltReason: null,
       stops: [],
     });
-    return discarded ?? run;
+    if (claimed === undefined) {
+      return yield* failure("invalid_state", "Cancel the running sync before discarding it.");
+    }
+    yield* stopDrive(runId);
+    yield* removeCreatedResources(run).pipe(
+      Effect.onError(() =>
+        transition(runId, {
+          requireStatus: ["discarded"],
+          status: run.status,
+          haltReason: run.haltReason ?? null,
+          stops: run.stops,
+        }),
+      ),
+    );
+    return claimed;
   });
 
   return UpstreamSyncService.of({
