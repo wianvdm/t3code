@@ -29,6 +29,7 @@ import {
   serializeSyncHistory,
   upsertSyncEntry,
   type RegionLookup,
+  type RegistryWorkflows,
   type Seam,
   type SeamAnchor,
   type SeamRegistry,
@@ -148,6 +149,8 @@ export const DryRunReport = Schema.Struct({
   conflicts: Schema.Array(DryRunConflictEntry),
   seamRefreshProblems: Schema.Array(Schema.String),
   windowsPackages: Schema.Array(Schema.String),
+  // Optional so reports from before the workflow gate still decode.
+  workflowGate: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type DryRunReport = typeof DryRunReport.Type;
 
@@ -435,6 +438,18 @@ const renderSeamRefreshSection = (problems: ReadonlyArray<string>): Array<string
         ...summaryList(problems.map((problem) => `- ${codeCell(JSON.stringify(problem))}`)),
       ];
 
+const renderWorkflowGateSection = (issues: ReadonlyArray<string>): Array<string> =>
+  issues.length === 0
+    ? []
+    : [
+        "",
+        `## Workflow gate (${issues.length})`,
+        "",
+        "Upstream workflows that could run on the fork; prepare halts until each is listed in workflows.disabled or workflows.allowed.",
+        "",
+        ...summaryList(issues.map((issue) => `- ${codeCell(JSON.stringify(issue))}`)),
+      ];
+
 export function renderDryRunSummary(report: DryRunReport, detail: string | null): string {
   const value = (label: string, text: string | null): string =>
     `- ${label}: ${text === null ? "(unresolved)" : `\`${text}\``}`;
@@ -472,6 +487,7 @@ export function renderDryRunSummary(report: DryRunReport, detail: string | null)
   lines.push("", ...renderImpactSection(report.impact));
   lines.push(
     ...renderSeamRefreshSection(report.seamRefreshProblems),
+    ...renderWorkflowGateSection(report.workflowGate ?? []),
     "",
     "## Verification lanes",
     "",
@@ -947,6 +963,208 @@ const requireSeamRefresh = Effect.fn("upstream-sync.requireSeamRefresh")(functio
   });
 });
 
+const WORKFLOWS_DIRECTORY = ".github/workflows";
+const WORKFLOW_FILE_PATTERN = /\.ya?ml$/;
+const RISKY_WORKFLOW_TRIGGERS = ["pull_request_target", "workflow_run"] as const;
+const LOCAL_WORKFLOW_USE_PATTERN = /uses:\s*["']?\.\/\.github\/workflows\/([^"'\s@#]+)/g;
+const NO_REGISTRY_WORKFLOWS: RegistryWorkflows = { disabled: [], allowed: [] };
+
+export interface WorkflowGateIssue {
+  // The workflow to disable or list to clear the issue.
+  readonly file: string;
+  readonly reason: string;
+}
+
+export interface WorkflowGateInput {
+  // Workflow file name to text, at the registry's upstreamRef and at the new tag.
+  readonly before: ReadonlyMap<string, string>;
+  readonly after: ReadonlyMap<string, string>;
+  readonly workflows: RegistryWorkflows;
+}
+
+// Matches before any `#`, so a commented-out trigger does not count.
+const riskyTriggersOf = (text: string): Array<string> =>
+  RISKY_WORKFLOW_TRIGGERS.filter((trigger) =>
+    new RegExp(`^[^#\\n]*\\b${trigger}\\b`, "m").test(text),
+  );
+
+const localWorkflowUsesOf = (text: string): Set<string> =>
+  new Set([...text.matchAll(LOCAL_WORKFLOW_USE_PATTERN)].map((match) => match[1]!));
+
+// Halts whichever list the file is on: an allowed workflow runs with the fork's
+// secrets, so only moving it to workflows.disabled clears a gained trigger.
+function gainedTriggerIssue(
+  file: string,
+  text: string,
+  previous: string | undefined,
+): WorkflowGateIssue | undefined {
+  const previousTriggers = new Set(previous === undefined ? [] : riskyTriggersOf(previous));
+  const gained = riskyTriggersOf(text).filter((trigger) => !previousTriggers.has(trigger));
+  if (gained.length === 0) return undefined;
+  return {
+    file,
+    reason: `${file} gained the ${gained.join(", ")} trigger; only moving it to workflows.disabled clears this`,
+  };
+}
+
+// A called workflow runs even when it is disabled, so only an allowed callee clears.
+function newCallIssues(
+  file: string,
+  text: string,
+  previous: string | undefined,
+  allowed: ReadonlySet<string>,
+): Array<WorkflowGateIssue> {
+  const previousCalls = previous === undefined ? new Set<string>() : localWorkflowUsesOf(previous);
+  return [...localWorkflowUsesOf(text)]
+    .filter((callee) => !previousCalls.has(callee) && !allowed.has(callee))
+    .map((callee) => ({
+      file,
+      reason: `${file} newly calls ${callee}, which is not in workflows.allowed`,
+    }));
+}
+
+export function findWorkflowGateIssues(input: WorkflowGateInput): Array<WorkflowGateIssue> {
+  const disabled = new Set(input.workflows.disabled);
+  const allowed = new Set(input.workflows.allowed);
+  const issues: Array<WorkflowGateIssue> = [];
+  for (const [file, text] of [...input.after].sort(([a], [b]) => compareText(a, b))) {
+    if (disabled.has(file)) continue;
+    const previous = input.before.get(file);
+    if (previous === undefined && !allowed.has(file)) {
+      issues.push({ file, reason: `new workflow ${file}` });
+    }
+    const gained = gainedTriggerIssue(file, text, previous);
+    if (gained !== undefined) issues.push(gained);
+    issues.push(...newCallIssues(file, text, previous, allowed));
+  }
+  return issues;
+}
+
+export function renderWorkflowGateHalt(tag: string, issues: ReadonlyArray<WorkflowGateIssue>) {
+  const files = [...new Set(issues.map((issue) => issue.file))];
+  return [
+    `Workflow gate (halt ④): upstream workflows in ${tag} could run on the fork.`,
+    ...issues.map((issue) => `  - ${issue.reason}`),
+    `Clear each in ${SEAM_REGISTRY_PATH} on this branch: add the file to workflows.allowed (never enough for a gained trigger), or to workflows.disabled and disable it on GitHub (for a file GitHub has not seen yet, right after the first push). Then run verify --tag ${tag}. Disable commands:`,
+    ...files.map((file) => `  gh workflow disable ${file} -R ${EXPECTED_REMOTES.origin}`),
+  ].join("\n");
+}
+
+const readWorkflowsAt = Effect.fn("upstream-sync.readWorkflowsAt")(function* (
+  cwd: string,
+  ref: string,
+) {
+  const paths = parseNullSeparated(
+    yield* git(cwd, ["ls-tree", "-z", "--name-only", ref, "--", `${WORKFLOWS_DIRECTORY}/`]),
+  );
+  const workflows = new Map<string, string>();
+  for (const path of paths.filter((candidate) => WORKFLOW_FILE_PATTERN.test(candidate))) {
+    const file = path.slice(WORKFLOWS_DIRECTORY.length + 1);
+    workflows.set(file, yield* git(cwd, ["show", `${ref}:${path}`]));
+  }
+  return workflows;
+});
+
+const workflowGateIssues = Effect.fn("upstream-sync.workflowGateIssues")(function* (
+  cwd: string,
+  range: { readonly upstreamRef: string; readonly targetRef: string },
+  workflows: RegistryWorkflows | undefined,
+) {
+  return findWorkflowGateIssues({
+    before: yield* readWorkflowsAt(cwd, range.upstreamRef),
+    after: yield* readWorkflowsAt(cwd, range.targetRef),
+    workflows: workflows ?? NO_REGISTRY_WORKFLOWS,
+  });
+});
+
+const requireWorkflowGate = Effect.fn("upstream-sync.requireWorkflowGate")(function* (
+  tag: string,
+  issues: ReadonlyArray<WorkflowGateIssue>,
+) {
+  if (issues.length === 0) return;
+  return yield* new UpstreamSyncError({ message: renderWorkflowGateHalt(tag, issues) });
+});
+
+const FORGE_WORKFLOW_STATES_JQ = '.workflows[] | "\\(.path)\\t\\(.state)"';
+const ACTIVE_WORKFLOW_STATE = "active";
+
+const forgeReadError = (detail: string) =>
+  new UpstreamSyncError({
+    message: `Workflow gate (halt ④): cannot read workflow state for ${EXPECTED_REMOTES.origin} from GitHub, so no disabled workflow can be proven off. Authenticate gh (gh auth login, or set GH_TOKEN) and run verify again.\n${detail}`,
+  });
+
+// The forge read is an external input: any failure halts, it never passes.
+const readForgeWorkflowStates = Effect.fn("upstream-sync.readForgeWorkflowStates")(function* (
+  cwd: string,
+) {
+  const args = [
+    "api",
+    "--paginate",
+    `repos/${EXPECTED_REMOTES.origin}/actions/workflows`,
+    "--jq",
+    FORGE_WORKFLOW_STATES_JQ,
+  ];
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const child = yield* spawner
+    .spawn(ChildProcess.make("gh", args, { cwd, stdin: "ignore", extendEnv: true }))
+    .pipe(Effect.mapError((cause) => forgeReadError(`Failed to start gh: ${String(cause)}`)));
+  const [stdout, stderr, exitCode] = yield* Effect.all(
+    [
+      collectStreamAsString(child.stdout),
+      collectStreamAsString(child.stderr),
+      child.exitCode.pipe(Effect.map(Number)),
+    ],
+    { concurrency: "unbounded" },
+  ).pipe(Effect.mapError((cause) => forgeReadError(`Failed while reading gh: ${String(cause)}`)));
+  if (exitCode !== 0) {
+    return yield* forgeReadError(`gh api exited with code ${exitCode}: ${stderr.trim()}`);
+  }
+  return new Map(
+    parseLines(stdout).map((line) => {
+      const [path = "", state = ""] = line.split("\t");
+      return [path, state] as const;
+    }),
+  );
+}, Effect.scoped);
+
+export function findActiveDisabledWorkflows(
+  states: ReadonlyMap<string, string>,
+  disabled: ReadonlyArray<string>,
+): Array<string> {
+  return disabled.filter(
+    (file) => states.get(`${WORKFLOWS_DIRECTORY}/${file}`) === ACTIVE_WORKFLOW_STATE,
+  );
+}
+
+// GitHub lists a workflow only once a pushed ref carries it, so a new upstream file
+// cannot be disabled before the sync branch is pushed.
+export function findUnknownDisabledWorkflows(
+  states: ReadonlyMap<string, string>,
+  disabled: ReadonlyArray<string>,
+): Array<string> {
+  return disabled.filter((file) => !states.has(`${WORKFLOWS_DIRECTORY}/${file}`));
+}
+
+const disableCommands = (files: ReadonlyArray<string>): string =>
+  indentLines(files.map((file) => `gh workflow disable ${file} -R ${EXPECTED_REMOTES.origin}`));
+
+const requireForgeWorkflowsDisabled = Effect.fn("upstream-sync.requireForgeWorkflowsDisabled")(
+  function* (cwd: string, workflows: RegistryWorkflows) {
+    const states = yield* readForgeWorkflowStates(cwd);
+    const active = findActiveDisabledWorkflows(states, workflows.disabled);
+    if (active.length > 0) {
+      return yield* new UpstreamSyncError({
+        message: `Workflow gate (halt ④): workflows listed in workflows.disabled are active on ${EXPECTED_REMOTES.origin}. Disable them, then run verify again:\n${disableCommands(active)}`,
+      });
+    }
+    const unknown = findUnknownDisabledWorkflows(states, workflows.disabled);
+    if (unknown.length === 0) return;
+    yield* Console.log(
+      `Workflow gate: GitHub does not list these workflows.disabled entries yet, so they are not proven off. Disable each right after the first push of this branch:\n${disableCommands(unknown)}`,
+    );
+  },
+);
+
 export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* (
   options: UpstreamSyncOptions,
 ) {
@@ -994,6 +1212,12 @@ export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* 
     "--",
   ]);
   yield* Console.log(`Fork-only commits relative to ${tag}:\n${forkOnly.trimEnd() || "(none)"}`);
+  const registry = yield* readRegistryAt(cwd, "HEAD");
+  const workflowIssues = yield* workflowGateIssues(
+    cwd,
+    { upstreamRef: registry.upstreamRef, targetRef: releaseRef },
+    registry.workflows,
+  );
 
   // -m keeps the fork's "Merge tag '<tag>'" history now that the tag ref is namespaced.
   const mergeArgs = [
@@ -1007,6 +1231,7 @@ export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* 
   ];
   const merge = yield* runGit(cwd, mergeArgs);
   if (merge.exitCode !== 0) {
+    if (workflowIssues.length > 0) yield* Console.log(renderWorkflowGateHalt(tag, workflowIssues));
     yield* requireNoLeftoverPaths(
       cwd,
       ["diff", "--name-only", "--diff-filter=U", "-z", "--"],
@@ -1017,6 +1242,7 @@ export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* 
 
   const mergeOutput = merge.stdout.trim();
   if (mergeOutput) yield* Console.log(mergeOutput);
+  yield* requireWorkflowGate(tag, workflowIssues);
   yield* Console.log(
     `Prepared ${branch}; the merge is not committed. Run verify --tag ${tag}, then finish --tag ${tag}.`,
   );
@@ -1029,6 +1255,22 @@ export const verifyUpstreamSync = Effect.fn("upstream-sync.verify")(function* (
   const { cwd, tag } = yield* resolveContext(options);
   const state = yield* verifyMergeState(cwd, tag);
   yield* requireSeamRefresh(tag, state.seamProblems);
+  // The base registry pins the diff; the staged one carries the maintainer's clearing.
+  const baseRegistry = yield* readRegistryAt(cwd, "HEAD");
+  const stagedRegistry = yield* git(cwd, ["show", `:${SEAM_REGISTRY_PATH}`]).pipe(
+    Effect.flatMap(parseSeamRegistry),
+    Effect.mapError(asSyncError),
+  );
+  const workflows = stagedRegistry.workflows ?? NO_REGISTRY_WORKFLOWS;
+  yield* requireWorkflowGate(
+    tag,
+    yield* workflowGateIssues(
+      cwd,
+      { upstreamRef: baseRegistry.upstreamRef, targetRef: state.mergeHead },
+      workflows,
+    ),
+  );
+  yield* requireForgeWorkflowsDisabled(cwd, workflows);
   yield* writeVerifiedMergeRecord(cwd, state);
   yield* Console.log(`Verified pending merge of ${tag} at ${state.mergeHead}.`);
   return { mergeHead: state.mergeHead };
@@ -1256,6 +1498,7 @@ interface DryRunDraft {
   conflicts: Array<DryRunConflictEntry>;
   seamRefreshProblems: Array<string>;
   windowsPackages: Array<string>;
+  workflowGate: Array<string>;
 }
 
 const emptyDryRunDraft = (requestedTag: string): DryRunDraft => ({
@@ -1273,6 +1516,7 @@ const emptyDryRunDraft = (requestedTag: string): DryRunDraft => ({
   conflicts: [],
   seamRefreshProblems: [],
   windowsPackages: [],
+  workflowGate: [],
 });
 
 const draftReport = (draft: DryRunDraft): DryRunReport => ({
@@ -1290,6 +1534,7 @@ const draftReport = (draft: DryRunDraft): DryRunReport => ({
   conflicts: draft.conflicts.map((conflict) => ({ ...conflict, stages: [...conflict.stages] })),
   seamRefreshProblems: [...draft.seamRefreshProblems],
   windowsPackages: [...draft.windowsPackages],
+  workflowGate: [...draft.workflowGate],
 });
 
 const resolveDryRunContext = Effect.fn("upstream-sync.resolveDryRunContext")(function* (
@@ -1781,6 +2026,13 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
     forkSha: baseSha,
     targetSha: upstreamSha,
   });
+  const workflowIssues = yield* workflowGateIssues(
+    cwd,
+    { upstreamRef: registry.upstreamRef, targetRef: upstreamSha },
+    registry.workflows,
+  );
+  draft.workflowGate = workflowIssues.map((issue) => issue.reason);
+  if (workflowIssues.length > 0) yield* Console.log(renderWorkflowGateHalt(tag, workflowIssues));
 
   const mergeArgs = detachedMergeArgs(`Dry-run merge tag '${tag}'`, upstreamSha);
   const merge = yield* runGit(cwd, mergeArgs);
