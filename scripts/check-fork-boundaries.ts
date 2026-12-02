@@ -111,8 +111,7 @@ const git = Effect.fn("forkBoundaries.git")(function* (cwd: string, args: Readon
       (cause) => `fork-boundaries: failed while reading git ${args.join(" ")}: ${String(cause)}`,
     ),
   );
-  // git grep exits 1 when nothing matches.
-  if (exitCode !== 0 && !(exitCode === 1 && args[0] === "grep")) {
+  if (exitCode !== 0) {
     return yield* Effect.fail(
       `fork-boundaries: git ${args.join(" ")} exited with code ${exitCode}: ${stderr.trim()}`,
     );
