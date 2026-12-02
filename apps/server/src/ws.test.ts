@@ -153,6 +153,7 @@ import * as SourceControlRepositoryService from "./sourceControl/SourceControlRe
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import * as UpstreamMergeAccess from "./plusplus/UpstreamMergeAccess.ts";
 import * as TokenEfficiencySnapshotService from "./plusplus/tokenEfficiency/TokenEfficiencySnapshotService.ts";
+import * as UpstreamSyncService from "./plusplus/upstreamSync/UpstreamSyncService.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -911,6 +912,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(SourceControlSignIn.SourceControlSignIn)({}),
   Layer.mock(UpstreamMergeAccess.UpstreamMergeAccess)({ check: Effect.succeed(false) }),
   Layer.mock(TokenEfficiencySnapshotService.TokenEfficiencySnapshotService)({}),
+  Layer.mock(UpstreamSyncService.UpstreamSyncService)({}),
   Layer.mock(StorageCleanup.StorageCleanup)({}),
   Layer.mock(DatabaseStorage.DatabaseStorage)({}),
   Layer.mock(TerminalManager.TerminalManager)({}),

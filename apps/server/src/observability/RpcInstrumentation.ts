@@ -8,12 +8,14 @@ import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 
 import { rpcRequestDuration, rpcRequestsTotal, withMetrics } from "./Metrics.ts";
 import * as TokenEfficiencyRpcHandlers from "../plusplus/tokenEfficiency/rpcHandlers.ts";
+import * as UpstreamSyncRpcHandlers from "../plusplus/upstreamSync/rpcHandlers.ts";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 // Trace queries and dashboards depend on these labels, including deviations from method prefixes.
 const RPC_AGGREGATES = {
   ...TokenEfficiencyRpcHandlers.RPC_AGGREGATES,
+  ...UpstreamSyncRpcHandlers.RPC_AGGREGATES,
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: "orchestration",

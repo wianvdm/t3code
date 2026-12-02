@@ -17,10 +17,12 @@ import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 import { TOKEN_EFFICIENCY_GUARDED_RPC_SCOPES } from "./plusplus/tokenEfficiency.ts";
+import { UPSTREAM_SYNC_GUARDED_RPC_SCOPES } from "./plusplus/upstreamSync.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   ...TOKEN_EFFICIENCY_GUARDED_RPC_SCOPES,
+  ...UPSTREAM_SYNC_GUARDED_RPC_SCOPES,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,

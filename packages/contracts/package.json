@@ -22,6 +22,10 @@
     "./plusplus/tokenEfficiency": {
       "types": "./src/plusplus/tokenEfficiency.ts",
       "import": "./src/plusplus/tokenEfficiency.ts"
+    },
+    "./plusplus/upstreamSync": {
+      "types": "./src/plusplus/upstreamSync.ts",
+      "import": "./src/plusplus/upstreamSync.ts"
     }
   },
   "scripts": {
