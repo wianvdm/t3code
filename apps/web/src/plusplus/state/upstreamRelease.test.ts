@@ -42,7 +42,10 @@ const state = vi.hoisted(() => {
 });
 
 vi.mock("@effect/atom-react", () => ({ useAtomValue: state.useAtomValue }));
-vi.mock("react", () => ({ useEffect: state.useEffect }));
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
+  useEffect: state.useEffect,
+}));
 vi.mock("../upstreamRelease.logic", () => ({
   get isUpstreamReleaseNotificationBuild() {
     return state.notificationBuild.value;

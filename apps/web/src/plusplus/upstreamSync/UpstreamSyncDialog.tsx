@@ -5,10 +5,10 @@ import type { UpstreamSyncRun } from "@t3tools/contracts/plusplus/upstreamSync";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { useAtomCommand } from "~/state/use-atom-command";
-import { Button } from "~/components/ui/button";
 import {
+  appAtomRegistry,
+  useAtomCommand,
+  Button,
   Dialog,
   DialogDescription,
   DialogFooter,
@@ -16,8 +16,8 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
-} from "~/components/ui/dialog";
-import { useDesktopUpdateState } from "~/state/desktopUpdate";
+  useDesktopUpdateState,
+} from "~/plusplus/facade";
 import { useUpstreamMergeEligible, useUpstreamRelease } from "../state/upstreamRelease";
 import { shouldDeferUpstreamMerge } from "../upstreamRelease.logic";
 import {

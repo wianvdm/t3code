@@ -4,13 +4,15 @@ import { TOKEN_EFFICIENCY_LINKS } from "@t3tools/plusplus-extensions/tokenEffici
 import { T, useGT, Var } from "gt-react-native";
 import { Linking, View } from "react-native";
 
-import { AppText as Text } from "../../components/ui/AppText";
-import { SettingsSection } from "../../features/settings/components/SettingsSection";
-import { SettingsSwitchRow } from "../../features/settings/components/SettingsSwitchRow";
-import type { SettingsTarget } from "../../features/settings/settings-environment-filter";
-import { resolveMobileSettingsTargets } from "../../features/settings/settings-scoped-server";
-import { useSettingsWriter } from "../../features/settings/useSettingsWriter";
-import { useEnvironmentsWithScope } from "../../state/session";
+import {
+  AppText as Text,
+  resolveMobileSettingsTargets,
+  SettingsSection,
+  SettingsSwitchRow,
+  useEnvironmentsWithScope,
+  useSettingsWriter,
+  type SettingsTarget,
+} from "../facade";
 import { TokenEfficiencyProvenance } from "./TokenEfficiencyProvenance";
 import {
   planMobileTokenEfficiencyWrites,

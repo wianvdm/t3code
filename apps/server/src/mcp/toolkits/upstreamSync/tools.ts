@@ -7,9 +7,8 @@ import {
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import { McpInvocationContext, ThreadManagementService } from "../../../plusplus/facade.ts";
 import * as UpstreamSyncService from "../../../plusplus/upstreamSync/UpstreamSyncService.ts";
-import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const shared = {
   failure: Schema.Union([UpstreamSyncFailure, OrchestratorMcpFailure]),

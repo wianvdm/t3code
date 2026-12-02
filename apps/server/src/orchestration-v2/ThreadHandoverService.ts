@@ -16,10 +16,8 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Semaphore from "effect/Semaphore";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
-import * as ServerConfig from "../config.ts";
+import { ServerConfig, ThreadLaunchService, ThreadManagementService } from "../plusplus/facade.ts";
 import { buildThreadHandoverTimeline } from "./ThreadHandoverTimeline.ts";
-import * as ThreadLaunchService from "./ThreadLaunchService.ts";
-import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const MAX_PROMPT_CAPSULE_CHARS = 48_000;
 const CAPSULE_OMISSION =

@@ -22,16 +22,23 @@ import { T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { revealThreadTerminalInRightPanel } from "../lib/revealThreadTerminal";
-import { useThreadProjection, useThreadVisibleTurnItems } from "../../state/entities";
-import { useEnvironmentScope } from "../../state/session";
-import { useKnownTerminalSessions } from "../../state/terminalSessions";
-import { ThreadHoverCardPopup } from "~/components/ThreadHoverCard";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { AgentElapsed } from "~/components/chat/AgentElapsed";
+import {
+  useThreadProjection,
+  useThreadVisibleTurnItems,
+  useEnvironmentScope,
+  useKnownTerminalSessions,
+  ThreadHoverCardPopup,
+  Tooltip,
+  TooltipPopup,
+  TooltipTrigger,
+  AgentElapsed,
+  ThreadDetailsControl,
+  ThreadDetailsSection,
+  THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
+  THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
+} from "~/plusplus/facade";
 import { openProcessDetailsDialog } from "./ProcessDetailsDialogHost";
 import { ProcessTooltipContent } from "./ProcessTooltipContent";
-import { ThreadDetailsControl } from "~/components/chat/ThreadDetailsControl";
-import { ThreadDetailsSection } from "~/components/chat/ThreadDetailsSection";
 import {
   deriveRunlessBackgroundOwnerActive,
   deriveThreadProcessTaskRows,
@@ -45,10 +52,6 @@ import {
   threadProcessTaskStatusLabel,
   type ThreadProcessTaskRow,
 } from "./threadProcesses.logic";
-import {
-  THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
-  THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
-} from "~/components/chat/threadDetailsPanelStyles";
 
 const THREAD_PROCESSES_INITIAL_COUNT = 6;
 const THREAD_PROCESSES_PAGE_COUNT = 12;

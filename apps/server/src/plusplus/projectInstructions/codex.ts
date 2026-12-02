@@ -4,7 +4,7 @@ import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 
-import { CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES } from "../../provider/CodexDeveloperInstructions.ts";
+import { CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES } from "../facade.ts";
 
 const PROJECT_INSTRUCTIONS_KEY_PREFIX = "t3_project_instructions_";
 type AdditionalContext = Record<string, V2TurnStartParams__AdditionalContextEntry>;

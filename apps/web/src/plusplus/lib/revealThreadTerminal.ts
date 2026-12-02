@@ -1,9 +1,13 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
-import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
-import { focusTerminalOnNavigation } from "../../lib/terminalFocus";
+import {
+  selectThreadRightPanelState,
+  useRightPanelStore,
+  selectThreadTerminalUiState,
+  useTerminalUiStateStore,
+  focusTerminalOnNavigation,
+} from "../facade";
 
 export function revealThreadTerminal(threadRef: ScopedThreadRef, terminalId: string) {
   const panels = useRightPanelStore.getState();

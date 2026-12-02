@@ -11,29 +11,33 @@ import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
-import { ProviderModelPicker } from "~/components/chat/ProviderModelPicker";
-import { getComposerPromptInjectionState } from "~/components/chat/composerProviderState";
-import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "~/components/settings/settingsLayout";
-import { Button } from "~/components/ui/button";
-import { Label } from "~/components/ui/label";
 import {
+  ProviderModelPicker,
+  getComposerPromptInjectionState,
+  SETTINGS_PICKER_TRIGGER_CLASSNAME,
+  Button,
+  Label,
   Select,
   SelectItem,
   SelectPopup,
   SelectTrigger,
   SelectValue,
-} from "~/components/ui/select";
-import { Textarea } from "~/components/ui/textarea";
-import { useEnvironmentSettings } from "~/hooks/useSettings";
-import { newMessageId, newThreadId } from "~/lib/utils";
-import { getCustomModelOptionsByInstance } from "~/modelSelection";
+  Textarea,
+  useEnvironmentSettings,
+  newMessageId,
+  newThreadId,
+  getCustomModelOptionsByInstance,
+  useProject,
+  useQuietThreadShell,
+  useVisibleThreadShells,
+  EMPTY_SERVER_PROVIDERS,
+  serverEnvironment,
+  threadEnvironment,
+  useAtomCommand,
+  useOrchestrationCommand,
+  buildThreadRouteParams,
+} from "~/plusplus/facade";
 import { resolveComposerProviderModelSelection } from "~/plusplus/chat/composerProviderModelSelection";
-import { useProject, useQuietThreadShell, useVisibleThreadShells } from "~/state/entities";
-import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "~/state/server";
-import { threadEnvironment } from "~/state/threads";
-import { useAtomCommand } from "~/state/use-atom-command";
-import { useOrchestrationCommand } from "~/state/use-orchestration-command";
-import { buildThreadRouteParams } from "~/threadRoutes";
 import {
   buildHandoffTurnInput,
   handoffFormKey,

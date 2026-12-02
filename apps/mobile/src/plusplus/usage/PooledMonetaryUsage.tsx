@@ -8,7 +8,7 @@ import {
 import { useMessages } from "gt-react-native";
 import { View } from "react-native";
 
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text } from "../facade";
 import { monetaryUsageText } from "./monetaryUsageText";
 
 export function AccountMonetaryUsage({

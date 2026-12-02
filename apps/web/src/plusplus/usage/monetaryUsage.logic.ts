@@ -2,7 +2,7 @@ import { formatUsd } from "@t3tools/shared/usageFormat";
 import { readMonetaryUsage, type LimitAccount } from "@t3tools/plusplus-extensions/usageReporting";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import { m, type MessageResolver } from "~/plusplus/facade";
 
 export type MonetaryUsage = NonNullable<LimitAccount["limits"]["monetaryUsage"]>;
 

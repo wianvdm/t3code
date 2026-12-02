@@ -1,9 +1,7 @@
 import { T, useGT, Var } from "gt-react";
 import { FolderIcon, GitBranchIcon, TerminalIcon } from "lucide-react";
 
-import { ThreadHoverCard } from "~/components/ThreadHoverCard";
-import { MiddleTruncate } from "~/components/ui/middle-truncate";
-import { AgentElapsed } from "~/components/chat/AgentElapsed";
+import { ThreadHoverCard, MiddleTruncate, AgentElapsed } from "~/plusplus/facade";
 
 /**
  * Rich hover for a Processes row, in the Lineage style. Everything shown is already projected or

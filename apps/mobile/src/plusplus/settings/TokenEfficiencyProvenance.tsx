@@ -21,12 +21,14 @@ import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { Linking, View } from "react-native";
 
-import { RelativeTime } from "../../components/RelativeTime";
-import { AppText as Text } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
-import * as Dialog from "../../components/ui/Dialog";
-import type { SettingsTarget } from "../../features/settings/settings-environment-filter";
-import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  AppText as Text,
+  Button,
+  Dialog,
+  RelativeTime,
+  useAtomCommand,
+  type SettingsTarget,
+} from "../facade";
 import { refreshTokenEfficiency, tokenEfficiencyView } from "../state/tokenEfficiency";
 
 const ATTRIBUTION_LINKS = [

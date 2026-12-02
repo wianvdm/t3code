@@ -81,6 +81,9 @@ vi.mock("../state/tokenEfficiency", () => ({
   tokenEfficiencyView: () => harness.viewAtom,
   refreshTokenEfficiency: { permissionAtom: () => harness.permissionAtom },
 }));
+// The facade loads these too; they pull in expo, which needs the React Native __DEV__ global.
+vi.mock("../../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+vi.mock("../../i18n/messages", () => ({ m: {} }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.refresh }));
 vi.mock("../../state/session", () => ({
   useEnvironmentsWithScope: () => (harness.canWrite ? new Set([environmentId]) : new Set()),

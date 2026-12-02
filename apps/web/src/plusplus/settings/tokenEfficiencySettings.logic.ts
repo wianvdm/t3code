@@ -5,12 +5,12 @@ import {
 
 import { msg } from "gt-react";
 
-import { m } from "../../i18n/messages";
 import {
+  m,
   projectOverrideWrites,
   type ScopedSettingsTarget,
-} from "../../components/settings/scopedSettings";
-import type { ResolvedSettingsScope } from "../../components/settings/settingsScope";
+  type ResolvedSettingsScope,
+} from "../facade";
 
 type TokenEfficiencyTarget = Pick<ScopedSettingsTarget, "projectId" | "settings">;
 type ProjectScope = Extract<ResolvedSettingsScope, { kind: "project" | "checkout" }>;

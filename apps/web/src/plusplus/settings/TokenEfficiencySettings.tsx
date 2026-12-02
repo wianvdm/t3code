@@ -1,16 +1,15 @@
 import { TOKEN_EFFICIENCY_LINKS } from "@t3tools/plusplus-extensions/tokenEfficiency";
 import { T, useGT, Var } from "gt-react";
 
-import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
-import { Switch } from "../../components/ui/switch";
 import {
+  SettingsRow,
+  SettingsSection,
+  Switch,
   useOptionalSettingsScope,
   useSettingsScope,
-} from "../../components/settings/SettingsScopeContext";
-import {
   useRunScopedPlan,
   useScopedSettingsWriteAllowed,
-} from "../../components/settings/useScopedSettings";
+} from "../facade";
 import { TokenEfficiencyProvenance } from "./TokenEfficiencyProvenance";
 import {
   planTokenEfficiencyPatch,

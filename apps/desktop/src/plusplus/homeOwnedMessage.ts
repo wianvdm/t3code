@@ -2,7 +2,7 @@ import * as Option from "effect/Option";
 
 import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
 
-import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
+import { DesktopHomeOwner } from "./facade.ts";
 
 // The fork publishes no `t3` npm package, so upstream's `npx t3@latest` hint would install upstream's CLI.
 export const homeOwnedMessage = (owner: Option.Option<DesktopHomeOwner.HomeOwner>): string =>

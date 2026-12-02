@@ -5,10 +5,14 @@ import {
   useUpstreamRelease,
   useUpstreamReleasePolling,
 } from "../state/upstreamRelease";
-import { useDesktopUpdateState } from "../../state/desktopUpdate";
-import { cn } from "../../lib/utils";
-import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import {
+  useDesktopUpdateState,
+  cn,
+  PullRequestGlyph,
+  Tooltip,
+  TooltipPopup,
+  TooltipTrigger,
+} from "~/plusplus/facade";
 import { statusLabel } from "../upstreamSync/UpstreamSyncDialog";
 import { openUpstreamSyncDialog, useForkUpstreamSync } from "../upstreamSync/upstreamSyncState";
 import {

@@ -4,7 +4,7 @@ import {
   withProjectTokenEfficiency,
 } from "@t3tools/plusplus-extensions/tokenEfficiency";
 
-import type { ScopedMobileSettingsTarget } from "../../features/settings/settings-scoped-server";
+import type { ScopedMobileSettingsTarget } from "../facade";
 
 /** Null when the selected targets disagree, so the switch renders mixed. */
 export function readMobileTokenEfficiencyState(
