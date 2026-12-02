@@ -348,10 +348,33 @@ Run `baseline` before and after a resolver change and quote both in the PR.
 
 ### Sync runbook
 
-Work through the phases in order. Each phase refuses to run when the state the previous phase owes
-it is missing.
+#### Button flow
 
-#### 1. Prepare
+The release toast or the sidebar pill opens the merge progress dialog. The server runs preflight,
+setup, prepare and verify in its own worktree on `sync/upstream-<tag>`, so your checkout stays
+untouched. Confirm the strict tag against the newest dry-run report first.
+
+- **No stops.** The merge is clean. Review the result and click finish.
+- **Stops.** The run halts on conflicted paths that need judgement. The handoff panel offers a new
+  thread (created in the sync worktree, no setup script) or an existing fork thread. Pick the
+  provider and model, edit the generated prompt, and send it. The prompt lists the conflicted paths,
+  the worktree and a `git diff` command per path. Its fixed rules: touch only the listed paths,
+  record seam changes in `plusplus/seams.json`, never finish, push, tag or open a PR. The run links
+  the thread.
+- **Re-run.** After the agent reports, click re-run. The server verifies again and either halts
+  with the remaining stops or becomes ready.
+- **Finish.** Finish stays a user action behind a confirmation. It commits the merge. Push and open
+  the sync PR yourself (step 4 below); the app never pushes.
+
+Agents and scheduled tasks fetch the same prompt with the `t3_upstream_sync_handoff_prompt` MCP
+tool.
+
+#### Manual fallback
+
+Use the script when the dialog is unavailable. Work through the phases in order. Each phase refuses
+to run when the state the previous phase owes it is missing.
+
+##### 1. Prepare
 
 - Inspect the newest dry-run report and confirm the strict tag (`vX.Y.Z`) you intend to sync.
 - Review upstream's `release.yml` and `release-desktop.yml` changes since the last sync and port what
@@ -370,7 +393,7 @@ it is missing.
   an upstream release can never clobber a same-named fork tag: every fetch runs `--no-tags`, and
   upstream tags must never be fetched into `refs/tags/`.
 
-#### 2. Resolve conflicts
+##### 2. Resolve conflicts
 
 - List unmerged paths with `git diff --name-only --diff-filter=U`, and use the dry-run report's
   `## ++ impact` section (and the sync PR's hotspot report once the PR exists) to decide each path.
@@ -381,7 +404,7 @@ it is missing.
   replay stale resolution text onto changed content, and linked worktrees may share its cache.
   Inspect every rerere replay as if you wrote it, then rerun the semantic checks below.
 
-#### 3. Verify and finish
+##### 3. Verify and finish
 
 ```sh
 node scripts/upstream-sync.ts verify --tag vX.Y.Z
@@ -402,7 +425,7 @@ node scripts/upstream-sync.ts finish --tag vX.Y.Z
   the fork behavior the merge touches, and run the release-note, persistence, and desktop checks
   the change affects. `check:changed HEAD` covers the fast lane; CI covers the rest.
 
-#### 4. The sync PR
+##### 4. The sync PR
 
 - Push `sync/upstream-vX.Y.Z` and open a PR to `main` referencing the accepted sync issue.
 - A maintainer applies the protected `upstream-sync` label during triage. The issue form cannot
