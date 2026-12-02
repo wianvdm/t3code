@@ -1042,7 +1042,7 @@ export function renderWorkflowGateHalt(tag: string, issues: ReadonlyArray<Workfl
   return [
     `Workflow gate (halt ④): upstream workflows in ${tag} could run on the fork.`,
     ...issues.map((issue) => `  - ${issue.reason}`),
-    `Clear each in ${SEAM_REGISTRY_PATH} on this branch: add the file to workflows.disabled and disable it on GitHub, or add it to workflows.allowed. Then run verify --tag ${tag}. Disable commands:`,
+    `Clear each in ${SEAM_REGISTRY_PATH} on this branch: add the file to workflows.allowed, or to workflows.disabled and disable it on GitHub (for a file GitHub has not seen yet, right after the first push). Then run verify --tag ${tag}. Disable commands:`,
     ...files.map((file) => `  gh workflow disable ${file} -R ${EXPECTED_REMOTES.origin}`),
   ].join("\n");
 }
@@ -1133,16 +1133,32 @@ export function findActiveDisabledWorkflows(
   );
 }
 
+// GitHub lists a workflow only once a pushed ref carries it, so a new upstream file
+// cannot be disabled before the sync branch is pushed.
+export function findUnknownDisabledWorkflows(
+  states: ReadonlyMap<string, string>,
+  disabled: ReadonlyArray<string>,
+): Array<string> {
+  return disabled.filter((file) => !states.has(`${WORKFLOWS_DIRECTORY}/${file}`));
+}
+
+const disableCommands = (files: ReadonlyArray<string>): string =>
+  indentLines(files.map((file) => `gh workflow disable ${file} -R ${EXPECTED_REMOTES.origin}`));
+
 const requireForgeWorkflowsDisabled = Effect.fn("upstream-sync.requireForgeWorkflowsDisabled")(
   function* (cwd: string, workflows: RegistryWorkflows) {
     const states = yield* readForgeWorkflowStates(cwd);
     const active = findActiveDisabledWorkflows(states, workflows.disabled);
-    if (active.length === 0) return;
-    return yield* new UpstreamSyncError({
-      message: `Workflow gate (halt ④): workflows listed in workflows.disabled are active on ${EXPECTED_REMOTES.origin}. Disable them, then run verify again:\n${indentLines(
-        active.map((file) => `gh workflow disable ${file} -R ${EXPECTED_REMOTES.origin}`),
-      )}`,
-    });
+    if (active.length > 0) {
+      return yield* new UpstreamSyncError({
+        message: `Workflow gate (halt ④): workflows listed in workflows.disabled are active on ${EXPECTED_REMOTES.origin}. Disable them, then run verify again:\n${disableCommands(active)}`,
+      });
+    }
+    const unknown = findUnknownDisabledWorkflows(states, workflows.disabled);
+    if (unknown.length === 0) return;
+    yield* Console.log(
+      `Workflow gate: GitHub does not list these workflows.disabled entries yet, so they are not proven off. Disable each right after the first push of this branch:\n${disableCommands(unknown)}`,
+    );
   },
 );
 

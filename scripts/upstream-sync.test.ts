@@ -17,6 +17,7 @@ import {
   DryRunReport,
   EXPECTED_REMOTES,
   findActiveDisabledWorkflows,
+  findUnknownDisabledWorkflows,
   findAddedConflictMarkers,
   findWorkflowGateIssues,
   finishUpstreamSync,
@@ -1047,7 +1048,7 @@ describe("workflow gate", () => {
     );
   });
 
-  it("finds disabled workflows that the forge reports active", () => {
+  it("finds disabled workflows that the forge reports active or does not list", () => {
     const states = new Map([
       [".github/workflows/release.yml", "active"],
       [".github/workflows/old.yml", "disabled_manually"],
@@ -1055,6 +1056,10 @@ describe("workflow gate", () => {
     assert.deepStrictEqual(
       findActiveDisabledWorkflows(states, ["gone.yml", "old.yml", "release.yml"]),
       ["release.yml"],
+    );
+    assert.deepStrictEqual(
+      findUnknownDisabledWorkflows(states, ["gone.yml", "old.yml", "release.yml"]),
+      ["gone.yml"],
     );
   });
 
