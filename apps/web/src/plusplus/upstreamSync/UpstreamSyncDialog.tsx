@@ -37,7 +37,6 @@ import {
 import {
   upstreamSyncCommands,
   upstreamSyncDialogOpenAtom,
-  useUpstreamSyncPolling,
   useForkUpstreamSync,
 } from "./upstreamSyncState";
 
@@ -417,7 +416,6 @@ export function UpstreamSyncDialog() {
   const eligible = useUpstreamMergeEligible();
   const { projectRef, run } = useForkUpstreamSync(eligible);
   const release = useUpstreamRelease();
-  useUpstreamSyncPolling(projectRef, eligible && run?.status === "running");
 
   const close = () => appAtomRegistry.set(upstreamSyncDialogOpenAtom, false);
   const unmergedTag = release?.kind === "unmerged" ? release.tag : null;

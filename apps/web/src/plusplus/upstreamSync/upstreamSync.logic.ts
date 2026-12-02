@@ -4,6 +4,7 @@ import type {
   UpstreamSyncRun,
   UpstreamSyncRunStatus,
   UpstreamSyncStop,
+  UpstreamSyncStreamItem,
 } from "@t3tools/contracts/plusplus/upstreamSync";
 
 const UPSTREAM_SYNC_PHASES: ReadonlyArray<UpstreamSyncPhase> = [
@@ -79,6 +80,29 @@ const NO_ACTIONS: UpstreamSyncActions = {
 
 export function stopNumeral(stop: number): string {
   return STOP_NUMERALS[stop - 1] ?? String(stop);
+}
+
+/** Folds one stream item into the run. A snapshot replaces the run; an event adds to it. */
+export function applyUpstreamSyncStreamItem(
+  previous: UpstreamSyncRun | null,
+  item: UpstreamSyncStreamItem,
+): UpstreamSyncRun | null {
+  if (item._tag === "snapshot") return item.run;
+  if (previous === null) return null;
+  const { haltReason: _previousReason, ...rest } = previous;
+  return {
+    ...rest,
+    phase: item.phase,
+    status: item.status,
+    stops:
+      item.event._tag === "syncHalted"
+        ? item.event.stops
+        : item.status === "halted"
+          ? previous.stops
+          : [],
+    events: [...previous.events, item.event],
+    ...(item.haltReason === undefined ? {} : { haltReason: item.haltReason }),
+  };
 }
 
 /** A discarded run is gone for every purpose the UI has. */

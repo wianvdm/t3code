@@ -1,10 +1,16 @@
 import { ProjectId } from "@t3tools/contracts";
-import type { UpstreamSyncEvent, UpstreamSyncRun } from "@t3tools/contracts/plusplus/upstreamSync";
+import type {
+  UpstreamSyncEvent,
+  UpstreamSyncRun,
+  UpstreamSyncStreamItem,
+} from "@t3tools/contracts/plusplus/upstreamSync";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
+import stateSource from "./upstreamSyncState.ts?raw";
 import {
   activeUpstreamSyncRun,
+  applyUpstreamSyncStreamItem,
   deriveUpstreamSyncView,
   stopNumeral,
   upstreamSyncActions,
@@ -33,6 +39,65 @@ function makeRun(overrides: Partial<UpstreamSyncRun> = {}): UpstreamSyncRun {
 const phaseCompleted = (
   phase: "preflight" | "setup" | "prepare" | "verify" | "finish",
 ): UpstreamSyncEvent => ({ _tag: "phaseChanged", phase, status: "completed" });
+
+const eventItem = (
+  event: UpstreamSyncEvent,
+  status: UpstreamSyncRun["status"] = "running",
+  haltReason?: string,
+): UpstreamSyncStreamItem => ({
+  _tag: "event",
+  event,
+  phase: "prepare",
+  status,
+  ...(haltReason === undefined ? {} : { haltReason }),
+});
+
+describe("applyUpstreamSyncStreamItem", () => {
+  it("replaces the run with a snapshot", () => {
+    const run = makeRun({ status: "halted" });
+    expect(applyUpstreamSyncStreamItem(makeRun(), { _tag: "snapshot", run })).toBe(run);
+  });
+
+  it("ignores an event that arrives before any snapshot", () => {
+    expect(applyUpstreamSyncStreamItem(null, eventItem(phaseCompleted("setup")))).toBeNull();
+  });
+
+  it("appends the event and takes the status and phase it carries", () => {
+    const next = applyUpstreamSyncStreamItem(makeRun(), eventItem(phaseCompleted("prepare")));
+    expect(next?.events).toEqual([phaseCompleted("prepare")]);
+    expect(next?.phase).toBe("prepare");
+    expect(next?.status).toBe("running");
+  });
+
+  it("takes the stops of a syncHalted event and the halt reason", () => {
+    const stops = [{ stop: 3, path: "apps/web/a.ts", reason: "Merge conflict" }];
+    const next = applyUpstreamSyncStreamItem(
+      makeRun(),
+      eventItem({ _tag: "syncHalted", stops }, "halted", "stopped"),
+    );
+    expect(next?.stops).toEqual(stops);
+    expect(next?.status).toBe("halted");
+    expect(next?.haltReason).toBe("stopped");
+  });
+
+  it("clears the stops once the run leaves halted and drops a stale halt reason", () => {
+    const halted = makeRun({
+      status: "halted",
+      haltReason: "old",
+      stops: [{ stop: 3, path: "a.ts", reason: "Merge conflict" }],
+    });
+    const next = applyUpstreamSyncStreamItem(halted, eventItem({ _tag: "syncReady" }, "ready"));
+    expect(next?.stops).toEqual([]);
+    expect(next?.haltReason).toBeUndefined();
+  });
+});
+
+describe("upstream sync state", () => {
+  it("follows the run through the stream and keeps no polling timer", () => {
+    expect(stateSource).not.toMatch(/setInterval|refreshIntervalMs/);
+    expect(stateSource).toContain("UPSTREAM_SYNC_WS_METHODS.subscribe");
+  });
+});
 
 describe("activeUpstreamSyncRun", () => {
   it("hides a discarded run", () => {

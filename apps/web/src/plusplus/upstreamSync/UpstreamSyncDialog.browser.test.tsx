@@ -58,7 +58,6 @@ vi.mock(import("./upstreamSyncState"), async (original) => {
     });
   return {
     ...real,
-    useUpstreamSyncPolling: () => {},
     useForkUpstreamSync: () => ({
       projectRef: { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
       run: useSyncExternalStore(
