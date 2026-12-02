@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "upstreamRef": "ca81b7b97a1c4b91e5ac25768d0f6629f37732fd",
   "features": {
     "context-bridge": {
