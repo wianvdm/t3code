@@ -346,9 +346,13 @@ jobs:
           exit "$(cat "$RUNNER_TEMP/apt-status")"
 
       # `changes` lists the affected packages, or nothing when all of them are.
+      # On an upstream sync PR the listed divergent tests run and are expected to
+      # fail. run-lane gives each package its own vitest process, records its exit
+      # code beside its report, and ends green; the Divergent Tests job judges them.
       - name: Test
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
+          UPSTREAM_SYNC: ${{ needs.changes.outputs.upstream_sync }}
         run: |
           set -o pipefail
           filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web')
@@ -356,12 +360,31 @@ jobs:
             filters=()
             for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done
           fi
+          lane_flags=(--exclude "t3 @t3tools/monorepo @t3tools/web")
+          if [[ -n "$TEST_PACKAGES" ]]; then lane_flags=(--packages "$TEST_PACKAGES"); fi
+          test_command=(vp run --parallel --concurrency-limit 4 "${filters[@]}" test)
+          if [[ "$UPSTREAM_SYNC" != "false" ]]; then
+            test_command=(node scripts/divergent-tests-gate.ts run-lane "${lane_flags[@]}")
+          fi
           # The runner's trace writer can crash on surrogate pairs in test output.
-          vp run --parallel --concurrency-limit 4 "${filters[@]}" test 2>&1 | python3 -u -c '
+          "${test_command[@]}" 2>&1 | python3 -u -c '
           import sys
           for line in sys.stdin:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
+
+      - name: Collect divergent test reports
+        if: ${{ !cancelled() && needs.changes.outputs.upstream_sync != 'false' }}
+        run: node scripts/divergent-tests-gate.ts collect-reports --out "$RUNNER_TEMP/divergent-tests"
+
+      - name: Upload divergent test reports
+        if: ${{ !cancelled() && needs.changes.outputs.upstream_sync != 'false' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: divergent-tests-report-test
+          path: ${{ runner.temp }}/divergent-tests
+          if-no-files-found: error
+          retention-days: 7
 
   # The web suite is the largest outside the server. In the shared Test job it
   # started last and ran alone for about 40s after everything else finished.
@@ -418,8 +441,30 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
+      # On an upstream sync PR the listed divergent tests run and are expected to
+      # fail. run-lane records the vitest exit code beside the report and ends green;
+      # the Divergent Tests job judges them.
       - name: Test
-        run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        env:
+          UPSTREAM_SYNC: ${{ needs.changes.outputs.upstream_sync }}
+        run: |
+          if [[ "$UPSTREAM_SYNC" != "false" ]]; then
+            exec node scripts/divergent-tests-gate.ts run-lane --packages @t3tools/web -- --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+          fi
+          vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - name: Collect divergent test reports
+        if: ${{ !cancelled() && needs.changes.outputs.upstream_sync != 'false' }}
+        run: node scripts/divergent-tests-gate.ts collect-reports --out "$RUNNER_TEMP/divergent-tests"
+
+      - name: Upload divergent test reports
+        if: ${{ !cancelled() && needs.changes.outputs.upstream_sync != 'false' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: divergent-tests-report-test-web-${{ matrix.shard }}
+          path: ${{ runner.temp }}/divergent-tests
+          if-no-files-found: error
+          retention-days: 7
 
   # apps/server sets `fileParallelism: false`, so its test files run strictly
   # one at a time. Sharding spreads them over separate runners instead of
@@ -436,8 +481,9 @@ jobs:
       pull-requests: read
     name: Test Server ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    # A shard takes 2-5 minutes, and eight run side by side.
-    timeout-minutes: 20
+    # A shard takes 2-5 minutes, and eight run side by side. An upstream sync PR runs
+    # the shard in one Vitest process instead of four cached ones, which takes longer.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -504,7 +550,7 @@ jobs:
           restore-keys: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       - name: Test
-        if: steps.changes.outputs.test_server != 'false'
+        if: steps.changes.outputs.test_server != 'false' && steps.changes.outputs.upstream_sync == 'false'
         env:
           T3CODE_TRANSFER_BUDGET_REPORT_PATH: ${{ runner.temp }}/t3code-transfer-budget.md
           T3CODE_TRANSFER_BUDGET_RESULT_PATH: ${{ runner.temp }}/thread-transfer-result.json
@@ -514,6 +560,34 @@ jobs:
           vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4
           --uncached apps/server/integration/transferBudgetV2.integration.test.ts
           --verify-hits 1 apps/server
+
+      # Upstream sync PRs: the cached per-file tasks skip unchanged files and cannot
+      # write one JSON report per file, so the shard runs in a single Vitest process
+      # (same sharding sequencer) with the listed divergent tests on. They are expected
+      # to fail. run-lane records the vitest exit code beside the report and ends green;
+      # the Divergent Tests job judges them.
+      - name: Test (upstream sync)
+        if: steps.changes.outputs.test_server != 'false' && steps.changes.outputs.upstream_sync != 'false'
+        env:
+          T3CODE_TRANSFER_BUDGET_REPORT_PATH: ${{ runner.temp }}/t3code-transfer-budget.md
+          T3CODE_TRANSFER_BUDGET_RESULT_PATH: ${{ runner.temp }}/thread-transfer-result.json
+          T3CODE_TRANSFER_BUDGET_SCENARIOS_PATH: ${{ runner.temp }}/thread-transfer-scenarios.json
+        run: >-
+          node scripts/divergent-tests-gate.ts run-lane --packages t3
+          -- --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - name: Collect divergent test reports
+        if: ${{ !cancelled() && steps.changes.outputs.test_server != 'false' && steps.changes.outputs.upstream_sync != 'false' }}
+        run: node scripts/divergent-tests-gate.ts collect-reports --out "$RUNNER_TEMP/divergent-tests"
+
+      - name: Upload divergent test reports
+        if: ${{ !cancelled() && steps.changes.outputs.test_server != 'false' && steps.changes.outputs.upstream_sync != 'false' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: divergent-tests-report-test-server-${{ matrix.shard }}
+          path: ${{ runner.temp }}/divergent-tests
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Save Vitest module cache
         if: github.event_name == 'push' && steps.changes.outputs.test_server != 'false'
@@ -790,6 +864,47 @@ jobs:
           --base-repo "$BASE_REPO" --base-ref "$BASE_REF"
           --head-repo "$HEAD_REPO" --head-ref "$HEAD_REF"
 
+  # Upstream sync PRs only. The test lanes run the listed upstream tests, which are
+  # expected to fail, and upload vitest JSON reports. This job is the verdict: the failing
+  # tests must equal plusplus/seams.json `divergentTests` exactly. A lane without a report
+  # fails itself; a lane or artifact missing here fails this job.
+  divergent_tests:
+    name: Divergent Tests
+    needs: [changes, test, test_web, test_server]
+    if: ${{ !cancelled() && needs.changes.outputs.upstream_sync != 'false' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require every test lane
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -e 'del(.changes) | to_entries | all(.value.result == "success")' > /dev/null ||
+            { echo "::error::A test lane did not succeed, so its divergent test report cannot be trusted."; exit 1; }
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Download divergent test reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: divergent-tests-report-*
+          path: ${{ runner.temp }}/divergent-tests
+
+      - name: Check the failing tests against the divergent list
+        run: node scripts/divergent-tests-gate.ts check --reports "$RUNNER_TEMP/divergent-tests"
+
   # Branch protection requires this job by its name, `Check`. It fails when any
   # other job fails, is cancelled, or is skipped without a reason, so splitting
   # or resharding jobs needs no ruleset change. Add every new job to `needs`,
@@ -812,6 +927,7 @@ jobs:
         shared_persistence_compat,
         windows,
         sync,
+        divergent_tests,
       ]
     runs-on: ubuntu-latest
     timeout-minutes: 5

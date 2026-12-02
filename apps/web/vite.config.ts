@@ -93,6 +93,7 @@ const unitTestProject = {
       "../../packages/shared/src/testing/longTempDir.ts",
       "../../packages/shared/src/testing/providerEnv.ts",
       "../../packages/shared/src/testing/gitEnv.ts",
+      "../../packages/plusplus/src/testing/divergentTestsSetup.ts",
     ],
   },
 } satisfies TestProjectInlineConfiguration;
@@ -135,7 +136,12 @@ const browserTestProject = {
     include: ["src/**/*.browser.test.{ts,tsx}"],
     hookTimeout: 15_000,
     testTimeout: 15_000,
-    setupFiles: ["./test/browserSetup.ts"],
+    setupFiles: [
+      "./test/browserSetup.ts",
+      "../../packages/plusplus/src/testing/divergentTestsBrowserSetup.ts",
+    ],
+    // Browser pages see only configured env; the divergent-test setup reads its run switch here.
+    env: { T3_RUN_DIVERGENT_TESTS: process.env.T3_RUN_DIVERGENT_TESTS ?? "" },
     api: { port: browserTestApiPort, strictPort: false },
     browser: {
       enabled: true,
