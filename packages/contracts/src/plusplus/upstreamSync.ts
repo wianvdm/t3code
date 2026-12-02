@@ -1,0 +1,197 @@
+import * as Rpc from "effect/rpc/Rpc";
+import * as Schema from "effect/Schema";
+
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  EnvironmentAuthorizationError,
+} from "../auth.ts";
+import { ProjectId } from "../baseSchemas.ts";
+
+export const UPSTREAM_SYNC_TAG_PATTERN = /^v\d+\.\d+\.\d+$/;
+const UPSTREAM_SYNC_RUN_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+export const UpstreamSyncTag = Schema.String.check(Schema.isPattern(UPSTREAM_SYNC_TAG_PATTERN));
+export type UpstreamSyncTag = typeof UpstreamSyncTag.Type;
+
+/** Names a state file on the server, so it must not carry path separators. */
+export const UpstreamSyncRunId = Schema.String.check(
+  Schema.isPattern(UPSTREAM_SYNC_RUN_ID_PATTERN),
+);
+export type UpstreamSyncRunId = typeof UpstreamSyncRunId.Type;
+
+export const UpstreamSyncPhase = Schema.Literals([
+  "preflight",
+  "setup",
+  "prepare",
+  "verify",
+  "finish",
+]);
+export type UpstreamSyncPhase = typeof UpstreamSyncPhase.Type;
+
+export const UpstreamSyncRunStatus = Schema.Literals([
+  "running",
+  "halted",
+  "ready",
+  "interrupted",
+  "cancelled",
+  "finished",
+  "failed",
+  "discarded",
+]);
+export type UpstreamSyncRunStatus = typeof UpstreamSyncRunStatus.Type;
+
+/** Numbered like the runbook: 3 is a conflicted path, 4 is a failed finish gate. */
+export const UpstreamSyncStop = Schema.Struct({
+  stop: Schema.Int,
+  path: Schema.optionalKey(Schema.String),
+  reason: Schema.String,
+});
+export type UpstreamSyncStop = typeof UpstreamSyncStop.Type;
+
+export const UpstreamSyncEvent = Schema.Union([
+  Schema.TaggedStruct("syncStarted", {
+    tag: Schema.String,
+    upstreamRef: Schema.String,
+    pathCount: Schema.Int,
+  }),
+  Schema.TaggedStruct("phaseChanged", {
+    phase: UpstreamSyncPhase,
+    status: Schema.Literals(["started", "completed", "failed"]),
+  }),
+  Schema.TaggedStruct("pathResolved", {
+    path: Schema.String,
+    class: Schema.String,
+    rule: Schema.String,
+  }),
+  Schema.TaggedStruct("seamOutcome", {
+    path: Schema.String,
+    seamId: Schema.String,
+    outcome: Schema.String,
+    stop: Schema.optionalKey(Schema.Int),
+    reason: Schema.optionalKey(Schema.String),
+  }),
+  Schema.TaggedStruct("gateResult", {
+    gate: Schema.String,
+    status: Schema.Literals(["passed", "failed"]),
+    detail: Schema.optionalKey(Schema.String),
+  }),
+  Schema.TaggedStruct("syncHalted", { stops: Schema.Array(UpstreamSyncStop) }),
+  Schema.TaggedStruct("syncReady", {}),
+  Schema.TaggedStruct("syncFinished", {
+    branch: Schema.String,
+    pushCommands: Schema.Array(Schema.String),
+  }),
+]);
+export type UpstreamSyncEvent = typeof UpstreamSyncEvent.Type;
+
+export const UpstreamSyncRun = Schema.Struct({
+  runId: UpstreamSyncRunId,
+  projectId: ProjectId,
+  tag: UpstreamSyncTag,
+  forkCheckoutPath: Schema.String,
+  worktreePath: Schema.String,
+  branch: Schema.String,
+  phase: UpstreamSyncPhase,
+  status: UpstreamSyncRunStatus,
+  lastCompletedPhase: Schema.optionalKey(UpstreamSyncPhase),
+  /** A short named reason a run stopped before conflicts exist, such as a missing remote. */
+  haltReason: Schema.optionalKey(Schema.String),
+  stops: Schema.Array(UpstreamSyncStop),
+  events: Schema.Array(UpstreamSyncEvent),
+  createdAt: Schema.DateTimeUtcFromString,
+  updatedAt: Schema.DateTimeUtcFromString,
+});
+export type UpstreamSyncRun = typeof UpstreamSyncRun.Type;
+
+/** The first item is the full run; later items add one event with the state it left the run in. */
+export const UpstreamSyncStreamItem = Schema.Union([
+  Schema.TaggedStruct("snapshot", { run: UpstreamSyncRun }),
+  Schema.TaggedStruct("event", {
+    event: UpstreamSyncEvent,
+    phase: UpstreamSyncPhase,
+    status: UpstreamSyncRunStatus,
+    haltReason: Schema.optionalKey(Schema.String),
+  }),
+]);
+export type UpstreamSyncStreamItem = typeof UpstreamSyncStreamItem.Type;
+
+export class UpstreamSyncFailure extends Schema.TaggedError<UpstreamSyncFailure>()(
+  "UpstreamSyncFailure",
+  {
+    code: Schema.Literals([
+      "access_denied",
+      "invalid_tag",
+      "project_not_found",
+      "origin_not_fork",
+      "run_not_found",
+      "invalid_state",
+      "thread_active",
+      "operation_failed",
+    ]),
+    message: Schema.String,
+  },
+) {}
+
+export const UpstreamSyncStartInput = Schema.Struct({ projectId: ProjectId, tag: Schema.String });
+export type UpstreamSyncStartInput = typeof UpstreamSyncStartInput.Type;
+export const UpstreamSyncProjectInput = Schema.Struct({ projectId: ProjectId });
+export type UpstreamSyncProjectInput = typeof UpstreamSyncProjectInput.Type;
+export const UpstreamSyncRunInput = Schema.Struct({ runId: UpstreamSyncRunId });
+export type UpstreamSyncRunInput = typeof UpstreamSyncRunInput.Type;
+const RpcError = Schema.Union([UpstreamSyncFailure, EnvironmentAuthorizationError]);
+
+export const UPSTREAM_SYNC_WS_METHODS = {
+  start: "plusplus.upstreamSync.start",
+  current: "plusplus.upstreamSync.current",
+  status: "plusplus.upstreamSync.status",
+  subscribe: "plusplus.upstreamSync.subscribe",
+  cancel: "plusplus.upstreamSync.cancel",
+  resume: "plusplus.upstreamSync.resume",
+  rerun: "plusplus.upstreamSync.rerun",
+  finish: "plusplus.upstreamSync.finish",
+  discard: "plusplus.upstreamSync.discard",
+} as const;
+
+const runRpc = <const Method extends string>(method: Method) =>
+  Rpc.make(method, { payload: UpstreamSyncRunInput, success: UpstreamSyncRun, error: RpcError });
+
+export const UpstreamSyncRpcs = [
+  Rpc.make(UPSTREAM_SYNC_WS_METHODS.start, {
+    payload: UpstreamSyncStartInput,
+    success: UpstreamSyncRun,
+    error: RpcError,
+  }),
+  Rpc.make(UPSTREAM_SYNC_WS_METHODS.current, {
+    payload: UpstreamSyncProjectInput,
+    success: Schema.NullOr(UpstreamSyncRun),
+    error: RpcError,
+  }),
+  runRpc(UPSTREAM_SYNC_WS_METHODS.status),
+  Rpc.make(UPSTREAM_SYNC_WS_METHODS.subscribe, {
+    payload: UpstreamSyncRunInput,
+    success: UpstreamSyncStreamItem,
+    error: RpcError,
+    stream: true,
+  }),
+  runRpc(UPSTREAM_SYNC_WS_METHODS.cancel),
+  runRpc(UPSTREAM_SYNC_WS_METHODS.resume),
+  runRpc(UPSTREAM_SYNC_WS_METHODS.rerun),
+  runRpc(UPSTREAM_SYNC_WS_METHODS.finish),
+  runRpc(UPSTREAM_SYNC_WS_METHODS.discard),
+] as const;
+
+export const UPSTREAM_SYNC_SERVER_RPC_SCOPES = {
+  [UPSTREAM_SYNC_WS_METHODS.current]: AuthOrchestrationReadScope,
+  [UPSTREAM_SYNC_WS_METHODS.status]: AuthOrchestrationReadScope,
+  [UPSTREAM_SYNC_WS_METHODS.subscribe]: AuthOrchestrationReadScope,
+} as const;
+
+export const UPSTREAM_SYNC_GUARDED_RPC_SCOPES = {
+  [UPSTREAM_SYNC_WS_METHODS.start]: AuthOrchestrationOperateScope,
+  [UPSTREAM_SYNC_WS_METHODS.cancel]: AuthOrchestrationOperateScope,
+  [UPSTREAM_SYNC_WS_METHODS.resume]: AuthOrchestrationOperateScope,
+  [UPSTREAM_SYNC_WS_METHODS.rerun]: AuthOrchestrationOperateScope,
+  [UPSTREAM_SYNC_WS_METHODS.finish]: AuthOrchestrationOperateScope,
+  [UPSTREAM_SYNC_WS_METHODS.discard]: AuthOrchestrationOperateScope,
+} as const;

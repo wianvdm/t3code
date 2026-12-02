@@ -284,6 +284,7 @@ import * as SourceControlRepositoryService from "./sourceControl/SourceControlRe
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import * as UpstreamMergeAccess from "./plusplus/UpstreamMergeAccess.ts";
 import * as TokenEfficiencyRpcHandlers from "./plusplus/tokenEfficiency/rpcHandlers.ts";
+import * as UpstreamSyncRpcHandlers from "./plusplus/upstreamSync/rpcHandlers.ts";
 import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
@@ -2045,6 +2046,7 @@ export const layerWsRpc = (
 
       const handlers = ServerWsRpcGroup.of({
         ...TokenEfficiencyRpcHandlers.handlers,
+        ...UpstreamSyncRpcHandlers.handlers,
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
