@@ -83,6 +83,14 @@ export const Sibling = Schema.Struct({
 });
 export type Sibling = typeof Sibling.Type;
 
+// File names under `.github/workflows/`: upstream workflows disabled on the fork, and
+// those allowed to run. The sync's workflow gate halts on any workflow on neither list.
+export const RegistryWorkflows = Schema.Struct({
+  disabled: Schema.Array(Schema.String),
+  allowed: Schema.Array(Schema.String),
+});
+export type RegistryWorkflows = typeof RegistryWorkflows.Type;
+
 export const SeamRegistry = Schema.Struct({
   version: Schema.Literal(1),
   upstreamRef: Sha,
@@ -92,6 +100,7 @@ export const SeamRegistry = Schema.Struct({
   ),
   files: Schema.Record(Schema.String, RegistryFile),
   siblings: Schema.Array(Sibling),
+  workflows: Schema.optionalKey(RegistryWorkflows),
 });
 export type SeamRegistry = typeof SeamRegistry.Type;
 
@@ -210,6 +219,28 @@ export function validateSeamRegistry(registry: SeamRegistry): Array<string> {
         issues.push(`${label}: ${path} is not a normalized repo-relative file path`);
       }
     }
+  }
+  if (registry.workflows !== undefined) issues.push(...validateWorkflows(registry.workflows));
+  return issues;
+}
+
+const WORKFLOW_FILE_PATTERN = /^[A-Za-z0-9._-]+\.ya?ml$/;
+
+function validateWorkflows(workflows: RegistryWorkflows): Array<string> {
+  const issues: Array<string> = [];
+  for (const [name, files] of Object.entries(workflows)) {
+    if (files.some((file, index) => index > 0 && compareText(files[index - 1]!, file) >= 0)) {
+      issues.push(`workflows.${name} must be unique and sorted`);
+    }
+    for (const file of files) {
+      if (!WORKFLOW_FILE_PATTERN.test(file)) {
+        issues.push(`workflows.${name}: ${file} is not a workflow file name`);
+      }
+    }
+  }
+  const disabled = new Set(workflows.disabled);
+  for (const file of workflows.allowed) {
+    if (disabled.has(file)) issues.push(`workflows: ${file} is both disabled and allowed`);
   }
   return issues;
 }
