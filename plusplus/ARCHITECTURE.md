@@ -1,6 +1,6 @@
 # T3 Code ++ architecture: thin seams over upstream
 
-Evidence: main 9198e24bb0, last merged upstream ca81b7b97a, fork delta audit #158 (358 registry rows).
+Evidence: main 9198e24bb0, last merged upstream ca81b7b97a, fork delta audit #158 (358 registry rows). Rules from #157 lead the code: registry v2 lands in #162, replay and check 4's replay identity in #163, the resolver and `resolve` in #164, op conversion and non-TypeScript-only `text` anchors in #165, the `.github/README.md` front page in #172, the i18n overlay in #177 and the facades in #183; until each closes, the scripts enforce the previous rule.
 
 ## Model
 
@@ -99,7 +99,7 @@ JSON so workflow `.cjs` scripts and TS tools read it without a build. One schema
       "fingerprint": "sha256:9a0e5c…"
     }
   ],
-  "workflows": { "disabled": ["publish-aur.yml"], "allowed": ["plusplus-release.yml"] },
+  "workflows": { "disabled": ["publish-aur.yml"], "allowed": ["ci.yml"] },
   "divergentTests": [
     {
       "file": "apps/server/src/cli/pair.test.ts",
@@ -115,12 +115,12 @@ JSON so workflow `.cjs` scripts and TS tools read it without a build. One schema
 - `delta` is `[added, removed]` from `git diff --numstat <upstreamRef> HEAD -- <path>`: the fork's whole footprint in that file.
 - A binary file has no line counts in numstat and records `[0, 0]`.
 - `legacy: true` entries carry only `delta`. The bootstrap wrote one per upstream file the fork already changed: 291 of the 358 rows at #158's audit, 26 of them `[0, n]` (upstream files the fork deleted or emptied). They retire move by move (Current conflict classes).
-- `op` is a typed edit with its payload, which the resolver replays as a text splice at a syntax node: `insertImport`, `insertStatement`, `addArgument`, `addJsxChild` (additive); `wrapCall`, `replaceNode`, `replaceText` (replacing; `replaceText` only outside TypeScript); `setKey` (additive on a new key, replacing on an existing one). Every non-legacy seam carries one once #165 converts them.
+- `op` is a typed edit with its payload, which the resolver replays as a text splice at a syntax node: `insertImport`, `insertStatement`, `addArgument`, `addJsxChild` (additive); `wrapCall`, `replaceNode`, `replaceText` (replacing; `replaceText` only outside TypeScript); `setKey` (additive on a new key, replacing on an existing one). Every non-generated seam carries one once #165 converts them.
 - Anchor variants `import` (`{ from }`, plus `specifier` for a `replaceNode` on one specifier) and `node` (`{ symbol, kind, text }`) join `key` and `file`.
 - `group` (optional) joins seams that halt together and share one decision; a resolution recorded on one member replays to every member.
 - Overrides carry `issue` plus `expires` (a date) or `permanent: true`.
 - `renameSimilarity` pins git's rename-detection threshold, so an upstream rename of a seamed file re-keys its row the same way on every run.
-- Registry lists: `workflows.disabled` and `workflows.allowed` (upstream workflows disabled on the fork, and those allowed to run); `divergentTests` (expected-divergent upstream tests: file and title, body fingerprint, seam id); `identityAllowList` (upstream identity strings allowed to stay).
+- Registry lists: `workflows.disabled` and `workflows.allowed` (upstream workflows disabled on the fork, and those allowed to run); `divergentTests` (expected-divergent upstream tests: file and title, body fingerprint, seam id); `identityAllowList` (paths where an upstream identity string may stay).
 - `swap` seams add `"target": "<++ module>"`; their anchor is `{ "file": true }`.
 
 ### Anchors and fingerprints
