@@ -1,0 +1,845 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  type OrchestrationV2ThreadShellSnapshot,
+  type Project,
+  ProjectId,
+} from "@t3tools/contracts";
+import {
+  UpstreamSyncRun,
+  type UpstreamSyncRunStatus,
+} from "@t3tools/contracts/plusplus/upstreamSync";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../../config.ts";
+import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
+import * as UpstreamMergeAccess from "../UpstreamMergeAccess.ts";
+import * as ProcessRunner from "./processRunner.ts";
+import { readRunStates, runStateDirectory, writeRunState } from "./runState.ts";
+import * as UpstreamSyncService from "./UpstreamSyncService.ts";
+
+const PROJECT_ID = ProjectId.make("project-fork");
+const TAG = "v1.2.3";
+const BRANCH = `sync/upstream-${TAG}`;
+const SYNC_SCRIPT = "scripts/upstream-sync.ts";
+const KILLED_RESPONSE = { exitCode: 1, stdout: "", stderr: "killed" } as const;
+
+type Response = ProcessRunner.ProcessResult | "block" | "spawn-error";
+type Overrides = Record<string, Response>;
+
+const ok = (stdout = ""): ProcessRunner.ProcessResult => ({ exitCode: 0, stdout, stderr: "" });
+const failed = (stderr: string): ProcessRunner.ProcessResult => ({
+  exitCode: 1,
+  stdout: "",
+  stderr,
+});
+
+const keyOf = (command: Pick<ProcessRunner.ProcessCommand, "command" | "args">) =>
+  [command.command, ...command.args].join(" ");
+const syncKey = (subcommand: string) => `node ${SYNC_SCRIPT} ${subcommand} --tag ${TAG} --cwd .`;
+const UNMERGED_KEY = "git diff --name-only --diff-filter=U -z";
+const BRANCH_KEY = `git rev-parse --verify --quiet refs/heads/${BRANCH}`;
+const MERGE_HEAD_KEY = "git rev-parse --verify --quiet MERGE_HEAD";
+const UPSTREAM_KEY = "git remote get-url upstream";
+const ORIGIN_KEY = "git remote get-url origin";
+const GATE_KEY = "vp run check:changed HEAD";
+
+const healthyResponses: Overrides = {
+  "node --version": ok("v24.0.0\n"),
+  "vp --version": ok("1.8.0\n"),
+  [ORIGIN_KEY]: ok("https://github.com/WianVDM/t3code.git\n"),
+  [UPSTREAM_KEY]: ok("https://github.com/pingdotgg/t3code.git\n"),
+  [BRANCH_KEY]: failed(""),
+  [MERGE_HEAD_KEY]: failed(""),
+  "vp i": ok(),
+  "git diff --name-only -z HEAD": ok("a.ts\0b.ts\0c.ts\0"),
+  [UNMERGED_KEY]: ok(""),
+  [syncKey("prepare")]: ok(),
+  [syncKey("verify")]: ok(),
+  [syncKey("finish")]: ok(),
+  [GATE_KEY]: ok(),
+  [`git branch -D ${BRANCH}`]: ok(),
+};
+
+const makeFakeRunner = (overrides: Ref.Ref<Overrides>) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const calls = yield* Ref.make<ReadonlyArray<ProcessRunner.ProcessCommand>>([]);
+    const killed = yield* Ref.make<ReadonlyArray<number>>([]);
+    const blockedPids = yield* Queue.unbounded<number>();
+    const blockers = yield* Ref.make<
+      ReadonlyMap<number, Deferred.Deferred<ProcessRunner.ProcessResult>>
+    >(new Map());
+    const lastPid = yield* Ref.make(1000);
+
+    const killPid = Effect.fn("fake.kill")(function* (pid: number) {
+      yield* Ref.update(killed, (current) => [...current, pid]);
+      const blocker = (yield* Ref.get(blockers)).get(pid);
+      if (blocker !== undefined) yield* Deferred.succeed(blocker, KILLED_RESPONSE);
+    });
+
+    const respond = Effect.fn("fake.respond")(function* (command: ProcessRunner.ProcessCommand) {
+      const [subcommand, action, , worktreePath] = command.args;
+      if (command.command === "git" && subcommand === "worktree" && action === "add") {
+        if (worktreePath !== undefined)
+          yield* fileSystem.makeDirectory(worktreePath).pipe(Effect.orDie);
+        return ok();
+      }
+      if (command.command === "git" && subcommand === "worktree" && action === "remove")
+        return ok();
+      const key = keyOf(command);
+      const response = (yield* Ref.get(overrides))[key] ?? healthyResponses[key];
+      return response ?? failed(`unscripted command: ${key}`);
+    });
+
+    const runner = ProcessRunner.ProcessRunner.of({
+      spawn: Effect.fn("fake.spawn")(function* (command) {
+        yield* Ref.update(calls, (current) => [...current, command]);
+        const pid = yield* Ref.updateAndGet(lastPid, (current) => current + 1);
+        const response = yield* respond(command);
+        if (response === "spawn-error") {
+          return yield* new ProcessRunner.ProcessSpawnError({
+            command: command.command,
+            cause: new Error("spawn ENOENT"),
+          });
+        }
+        if (response !== "block") return { pid, result: Effect.succeed(response) };
+        const blocker = yield* Deferred.make<ProcessRunner.ProcessResult>();
+        yield* Ref.update(blockers, (current) => new Map(current).set(pid, blocker));
+        yield* Queue.offer(blockedPids, pid);
+        // Mirrors the real runner: closing the scope early kills the child.
+        yield* Effect.addFinalizer(() =>
+          Deferred.isDone(blocker).pipe(
+            Effect.flatMap((done) => (done ? Effect.void : killPid(pid))),
+          ),
+        );
+        return { pid, result: Deferred.await(blocker) };
+      }),
+      killTree: killPid,
+    });
+
+    const countOf = (key: string) =>
+      Ref.get(calls).pipe(
+        Effect.map((all) => all.filter((command) => keyOf(command) === key).length),
+      );
+    return { runner, calls, killed, blockedPids, countOf };
+  });
+
+const threadSnapshot = (activeRunIds: ReadonlyArray<string | null>) =>
+  ({
+    schemaVersion: 1,
+    snapshotSequence: 0,
+    threads: activeRunIds.map((activeRunId) => ({ activeRunId })),
+    archivedThreads: [],
+  }) as unknown as OrchestrationV2ThreadShellSnapshot;
+
+interface HarnessOptions {
+  readonly access?: boolean;
+  readonly projectExists?: boolean;
+  readonly overrides?: Overrides;
+  readonly seed?: (paths: {
+    readonly checkout: string;
+    readonly worktree: string;
+  }) => ReadonlyArray<unknown>;
+}
+
+const decodeRun = Schema.decodeUnknownEffect(UpstreamSyncRun);
+
+const harness = <A, E>(
+  options: HarnessOptions,
+  body: (context: {
+    readonly service: UpstreamSyncService.UpstreamSyncService["Service"];
+    readonly fake: Effect.Success<ReturnType<typeof makeFakeRunner>>;
+    readonly overrides: Ref.Ref<Overrides>;
+    readonly activeThread: Ref.Ref<boolean>;
+    readonly checkout: string;
+    readonly worktree: string;
+    readonly stateDirectory: string;
+  }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "upstream-sync-service-" });
+      const checkout = path.join(root, "t3code");
+      const worktree = path.join(root, `t3code-upstream-sync-${TAG}`);
+      yield* fileSystem.makeDirectory(checkout);
+      const configLayer = ServerConfig.layerTest(root, root);
+      const config = yield* ServerConfig.ServerConfig.pipe(Effect.provide(configLayer));
+      const stateDirectory = yield* runStateDirectory(config.stateDir);
+      for (const seeded of options.seed?.({ checkout, worktree }) ?? []) {
+        const run = yield* decodeRun(seeded).pipe(Effect.orDie);
+        yield* writeRunState(stateDirectory, run);
+      }
+
+      const overrides = yield* Ref.make<Overrides>(options.overrides ?? {});
+      const activeThread = yield* Ref.make(false);
+      const fake = yield* makeFakeRunner(overrides);
+      const project: Project = {
+        id: PROJECT_ID,
+        title: "t3code",
+        workspaceRoot: checkout,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: "2026-12-02T10:00:00.000Z",
+        updatedAt: "2026-12-02T10:00:00.000Z",
+        deletedAt: null,
+      };
+      const dependencies = Layer.mergeAll(
+        configLayer,
+        Layer.mock(ProjectService.ProjectService)({
+          getById: (projectId) =>
+            Effect.succeed(
+              projectId === PROJECT_ID && options.projectExists !== false
+                ? Option.some(project)
+                : Option.none(),
+            ),
+        }),
+        Layer.succeed(UpstreamMergeAccess.UpstreamMergeAccess, {
+          check: Effect.succeed(options.access !== false),
+        }),
+        Layer.mock(ProjectionStoreV2)({
+          getShellSnapshot: () =>
+            Ref.get(activeThread).pipe(
+              Effect.map((active) => threadSnapshot(active ? ["run-1"] : [null])),
+            ),
+        }),
+        Layer.succeed(ProcessRunner.ProcessRunner, fake.runner),
+        SecureRandom.layerWebCrypto,
+      );
+      const layer = Layer.effect(
+        UpstreamSyncService.UpstreamSyncService,
+        UpstreamSyncService.make,
+      ).pipe(Layer.provide(dependencies));
+      return yield* Effect.gen(function* () {
+        const service = yield* UpstreamSyncService.UpstreamSyncService;
+        return yield* body({
+          service,
+          fake,
+          overrides,
+          activeThread,
+          checkout,
+          worktree,
+          stateDirectory,
+        });
+      }).pipe(Effect.provide(layer));
+    }),
+  ).pipe(Effect.provide(NodeServices.layer));
+
+const awaitStatus = (
+  service: UpstreamSyncService.UpstreamSyncService["Service"],
+  runId: string,
+  status: UpstreamSyncRunStatus,
+) =>
+  service.subscribe(runId).pipe(
+    Stream.filter((item) => (item._tag === "snapshot" ? item.run.status : item.status) === status),
+    Stream.runHead,
+    Effect.andThen(service.status(runId)),
+  );
+
+const drain = Effect.repeat(Effect.yieldNow, { times: 25 });
+
+const callsOf = (calls: ReadonlyArray<ProcessRunner.ProcessCommand>, key: string) =>
+  calls.filter((command) => keyOf(command) === key);
+
+it.effect("runs preflight, setup, prepare and verify in a worktree beside the checkout", () =>
+  harness({}, ({ service, fake, checkout, worktree, stateDirectory }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      expect(started.worktreePath).toBe(worktree);
+      expect(started.branch).toBe(BRANCH);
+      const ready = yield* awaitStatus(service, started.runId, "ready");
+
+      expect(ready.lastCompletedPhase).toBe("verify");
+      expect(ready.events.map((event) => event._tag)).toContain("syncStarted");
+      expect(ready.events[0]).toEqual({
+        _tag: "phaseChanged",
+        phase: "preflight",
+        status: "started",
+      });
+      expect(ready.events.find((event) => event._tag === "syncStarted")).toEqual({
+        _tag: "syncStarted",
+        tag: TAG,
+        upstreamRef: `refs/upstream-sync/${TAG}`,
+        pathCount: 3,
+      });
+      expect(ready.events.at(-1)).toEqual({ _tag: "syncReady" });
+
+      const calls = yield* Ref.get(fake.calls);
+      expect(calls.find((command) => command.args[0] === "worktree")).toEqual({
+        command: "git",
+        args: ["worktree", "add", "--detach", worktree, "origin/main"],
+        cwd: checkout,
+      });
+      expect(callsOf(calls, "vp i").map((command) => command.cwd)).toEqual([worktree]);
+      expect(callsOf(calls, syncKey("prepare")).map((command) => command.cwd)).toEqual([worktree]);
+      expect(yield* readRunStates(stateDirectory)).toEqual([ready]);
+    }),
+  ),
+);
+
+it.effect("rejects a tag that is not a stable vX.Y.Z", () =>
+  harness({}, ({ service, fake }) =>
+    Effect.gen(function* () {
+      for (const tag of ["1.2.3", "v1.2", "v1.2.3-nightly.20260101.1", "v1.2.3; rm -rf /", ""]) {
+        const error = yield* service.start({ projectId: PROJECT_ID, tag }).pipe(Effect.flip);
+        expect(error.code).toBe("invalid_tag");
+      }
+      expect(yield* Ref.get(fake.calls)).toEqual([]);
+    }),
+  ),
+);
+
+it.effect("rejects an unknown project and a project whose origin is not the fork", () =>
+  harness(
+    { overrides: { [ORIGIN_KEY]: ok("https://github.com/pingdotgg/t3code.git") } },
+    ({ service, fake }) =>
+      Effect.gen(function* () {
+        const notFork = yield* service.start({ projectId: PROJECT_ID, tag: TAG }).pipe(Effect.flip);
+        expect(notFork.code).toBe("origin_not_fork");
+        const unknown = yield* service
+          .start({ projectId: ProjectId.make("project-missing"), tag: TAG })
+          .pipe(Effect.flip);
+        expect(unknown.code).toBe("project_not_found");
+        expect(yield* service.current({ projectId: PROJECT_ID })).toBeNull();
+        expect(
+          (yield* Ref.get(fake.calls)).filter((command) => command.args[0] === "worktree"),
+        ).toEqual([]);
+      }),
+  ),
+);
+
+it.effect("fails every operate method without push access, but still reads", () =>
+  harness({ access: false }, ({ service }) =>
+    Effect.gen(function* () {
+      const denied = [
+        service.start({ projectId: PROJECT_ID, tag: TAG }),
+        service.cancel("run-1"),
+        service.resume("run-1"),
+        service.rerun("run-1"),
+        service.finish("run-1"),
+        service.discard("run-1"),
+      ];
+      for (const attempt of denied) {
+        expect((yield* Effect.flip(attempt)).code).toBe("access_denied");
+      }
+      expect(yield* service.current({ projectId: PROJECT_ID })).toBeNull();
+      expect((yield* Effect.flip(service.status("run-1"))).code).toBe("run_not_found");
+    }),
+  ),
+);
+
+it.effect("returns one run for concurrent and repeated starts", () =>
+  harness({}, ({ service, fake }) =>
+    Effect.gen(function* () {
+      const [first, second] = yield* Effect.all(
+        [
+          service.start({ projectId: PROJECT_ID, tag: TAG }),
+          service.start({ projectId: PROJECT_ID, tag: TAG }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      expect(second.runId).toBe(first.runId);
+      yield* awaitStatus(service, first.runId, "ready");
+      const again = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      expect(again.runId).toBe(first.runId);
+      expect((yield* service.current({ projectId: PROJECT_ID }))?.runId).toBe(first.runId);
+      expect(
+        (yield* Ref.get(fake.calls)).filter((command) => command.args[0] === "worktree"),
+      ).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("refuses to start another tag while a sync is unfinished, naming it", () =>
+  harness({}, ({ service, fake }) =>
+    Effect.gen(function* () {
+      const first = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, first.runId, "ready");
+      const error = yield* service
+        .start({ projectId: PROJECT_ID, tag: "v9.9.9" })
+        .pipe(Effect.flip);
+      expect(error.code).toBe("invalid_state");
+      expect(error.message).toContain(TAG);
+      expect(error.message).toContain("ready");
+      expect((yield* service.current({ projectId: PROJECT_ID }))?.runId).toBe(first.runId);
+      expect(yield* fake.countOf(syncKey("prepare"))).toBe(1);
+    }),
+  ),
+);
+
+it.effect("reports a git that cannot start as operation_failed, not origin_not_fork", () =>
+  harness({ overrides: { [ORIGIN_KEY]: "spawn-error" } }, ({ service }) =>
+    Effect.gen(function* () {
+      const error = yield* service.start({ projectId: PROJECT_ID, tag: TAG }).pipe(Effect.flip);
+      expect(error.code).toBe("operation_failed");
+      expect(error.message).toBe("Could not run git.");
+      expect(yield* service.current({ projectId: PROJECT_ID })).toBeNull();
+    }),
+  ),
+);
+
+it.effect("fails the setup phase with a named reason when vp cannot start", () =>
+  harness({ overrides: { "vp i": "spawn-error" } }, ({ service }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      const failedRun = yield* awaitStatus(service, started.runId, "failed");
+      expect(failedRun.haltReason).toBe("Failed to start vp. spawn ENOENT");
+      expect(failedRun.events.at(-1)).toEqual({
+        _tag: "phaseChanged",
+        phase: "setup",
+        status: "failed",
+      });
+    }),
+  ),
+);
+
+it.effect("halts preflight with the exact git remote add command for a missing upstream", () =>
+  harness(
+    { overrides: { [UPSTREAM_KEY]: failed("error: No such remote 'upstream'") } },
+    ({ service, fake, overrides }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        const command = "git remote add upstream https://github.com/pingdotgg/t3code.git";
+        expect(halted.haltReason).toBe(`Remote "upstream" is missing. Run: ${command}`);
+        expect(halted.phase).toBe("preflight");
+        expect(halted.lastCompletedPhase).toBeUndefined();
+        expect(halted.events).toContainEqual({
+          _tag: "gateResult",
+          gate: "preflight",
+          status: "failed",
+          detail: halted.haltReason,
+        });
+        expect((yield* Ref.get(fake.calls)).filter((call) => call.args[0] === "worktree")).toEqual(
+          [],
+        );
+
+        yield* Ref.set(overrides, {});
+        yield* service.resume(started.runId);
+        const ready = yield* awaitStatus(service, started.runId, "ready");
+        expect(ready.haltReason).toBeUndefined();
+        expect(yield* fake.countOf("node --version")).toBe(2);
+      }),
+  ),
+);
+
+it.effect("halts preflight when the sync branch already exists", () =>
+  harness({ overrides: { [BRANCH_KEY]: ok() } }, ({ service }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      const halted = yield* awaitStatus(service, started.runId, "halted");
+      expect(halted.haltReason).toBe(
+        `Branch ${BRANCH} already exists. Run: git branch -D ${BRANCH}`,
+      );
+    }),
+  ),
+);
+
+it.effect("turns each unmerged path into a conflict stop", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("prepare")]: failed("Automatic merge failed"),
+        [UNMERGED_KEY]: ok("src/a.ts\0docs/with space.md\0"),
+      },
+    },
+    ({ service }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        const stops = [
+          { stop: 3, path: "src/a.ts", reason: "Merge conflict" },
+          { stop: 3, path: "docs/with space.md", reason: "Merge conflict" },
+        ];
+        expect(halted.stops).toEqual(stops);
+        expect(halted.events.at(-1)).toEqual({ _tag: "syncHalted", stops });
+        expect(halted.lastCompletedPhase).toBe("prepare");
+      }),
+  ),
+);
+
+it.effect("cancels by the captured pid and keeps the worktree", () =>
+  harness({ overrides: { "vp i": "block" } }, ({ service, fake, worktree }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      const pid = yield* Queue.take(fake.blockedPids);
+
+      const cancelled = yield* service.cancel(started.runId);
+      expect(cancelled.status).toBe("cancelled");
+      expect(yield* Ref.get(fake.killed)).toEqual([pid]);
+
+      yield* drain;
+      expect((yield* service.status(started.runId)).status).toBe("cancelled");
+      expect(yield* fileSystem.exists(worktree)).toBe(true);
+      const calls = yield* Ref.get(fake.calls);
+      expect(calls.some((command) => command.args.includes("remove"))).toBe(false);
+      expect(calls.some((command) => command.args[0] === SYNC_SCRIPT)).toBe(false);
+    }),
+  ),
+);
+
+it.effect(
+  "lets a quick resume run beside a cancelled child without the stale fiber interfering",
+  () =>
+    harness({ overrides: { "vp i": "block" } }, ({ service, fake, overrides }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const blockedPid = yield* Queue.take(fake.blockedPids);
+
+        yield* service.cancel(started.runId);
+        yield* Ref.set(overrides, {});
+        yield* service.resume(started.runId);
+        const ready = yield* awaitStatus(service, started.runId, "ready");
+
+        expect(yield* Ref.get(fake.killed)).toEqual([blockedPid]);
+        expect(
+          ready.events.filter(
+            (event) => event._tag === "phaseChanged" && event.status === "failed",
+          ),
+        ).toEqual([]);
+        expect(ready.haltReason).toBeUndefined();
+        expect(yield* fake.countOf("vp i")).toBe(2);
+        expect(yield* fake.countOf(syncKey("verify"))).toBe(1);
+      }),
+    ),
+);
+
+it.effect("refuses to cancel a run that is not running", () =>
+  harness({}, ({ service }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      expect((yield* Effect.flip(service.cancel(started.runId))).code).toBe("invalid_state");
+    }),
+  ),
+);
+
+it.effect("resumes a cancelled run from its last completed phase", () =>
+  harness({ overrides: { [syncKey("prepare")]: "block" } }, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* Queue.take(fake.blockedPids);
+      const cancelled = yield* service.cancel(started.runId);
+      expect(cancelled.lastCompletedPhase).toBe("setup");
+
+      yield* Ref.set(overrides, {});
+      yield* drain;
+      const resumed = yield* service.resume(started.runId);
+      expect(resumed.phase).toBe("prepare");
+      const ready = yield* awaitStatus(service, started.runId, "ready");
+
+      expect(ready.lastCompletedPhase).toBe("verify");
+      expect(yield* fake.countOf("node --version")).toBe(1);
+      expect(yield* fake.countOf("vp i")).toBe(1);
+      expect(yield* fake.countOf(syncKey("prepare"))).toBe(2);
+      expect(yield* fake.countOf(syncKey("verify"))).toBe(1);
+      expect(
+        (yield* Ref.get(fake.calls)).filter((call) => call.args[0] === "worktree"),
+      ).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("skips a second prepare when an earlier attempt left its merge in the worktree", () =>
+  harness({ overrides: { [syncKey("prepare")]: "block" } }, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* Queue.take(fake.blockedPids);
+      yield* service.cancel(started.runId);
+
+      yield* Ref.set(overrides, {
+        [BRANCH_KEY]: ok(),
+        [MERGE_HEAD_KEY]: ok(),
+        [UNMERGED_KEY]: ok("src/a.ts "),
+      });
+      yield* service.resume(started.runId);
+      const halted = yield* awaitStatus(service, started.runId, "halted");
+
+      expect(halted.stops).toEqual([{ stop: 3, path: "src/a.ts", reason: "Merge conflict" }]);
+      expect(halted.lastCompletedPhase).toBe("prepare");
+      expect(yield* fake.countOf(syncKey("prepare"))).toBe(1);
+    }),
+  ),
+);
+
+it.effect("halts a resumed prepare that left a branch or merge behind without the other", () =>
+  harness({ overrides: { [syncKey("prepare")]: "block" } }, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* Queue.take(fake.blockedPids);
+      yield* service.cancel(started.runId);
+
+      yield* Ref.set(overrides, { [BRANCH_KEY]: ok() });
+      yield* service.resume(started.runId);
+      const halted = yield* awaitStatus(service, started.runId, "halted");
+
+      expect(halted.haltReason).toContain("Discard this run");
+      expect(halted.haltReason).toContain(BRANCH);
+      expect(halted.lastCompletedPhase).toBe("setup");
+      expect(yield* fake.countOf(syncKey("prepare"))).toBe(1);
+    }),
+  ),
+);
+
+it.effect("turns a run recorded as running into interrupted on boot, and resumes it", () =>
+  harness(
+    {
+      seed: ({ checkout, worktree }) => [
+        {
+          runId: "run-crashed",
+          projectId: PROJECT_ID,
+          tag: TAG,
+          forkCheckoutPath: checkout,
+          worktreePath: worktree,
+          branch: BRANCH,
+          phase: "prepare",
+          status: "running",
+          lastCompletedPhase: "setup",
+          stops: [],
+          events: [],
+          createdAt: "2026-12-02T10:00:00.000Z",
+          updatedAt: "2026-12-02T10:01:00.000Z",
+        },
+        {
+          runId: "run-done",
+          projectId: PROJECT_ID,
+          tag: "v0.9.0",
+          forkCheckoutPath: checkout,
+          worktreePath: `${worktree}-old`,
+          branch: "sync/upstream-v0.9.0",
+          phase: "finish",
+          status: "finished",
+          lastCompletedPhase: "finish",
+          stops: [],
+          events: [],
+          createdAt: "2026-11-02T10:00:00.000Z",
+          updatedAt: "2026-11-02T10:01:00.000Z",
+        },
+      ],
+    },
+    ({ service, stateDirectory }) =>
+      Effect.gen(function* () {
+        const recovered = yield* service.status("run-crashed");
+        expect(recovered.status).toBe("interrupted");
+        expect(recovered.haltReason).toContain("child process");
+        expect((yield* service.status("run-done")).status).toBe("finished");
+        const stored = yield* readRunStates(stateDirectory);
+        expect(stored.find((run) => run.runId === "run-crashed")?.status).toBe("interrupted");
+        expect((yield* service.current({ projectId: PROJECT_ID }))?.runId).toBe("run-crashed");
+
+        yield* service.resume("run-crashed");
+        const ready = yield* awaitStatus(service, "run-crashed", "ready");
+        expect(ready.lastCompletedPhase).toBe("verify");
+        expect(ready.haltReason).toBeUndefined();
+      }),
+  ),
+);
+
+it.effect("reruns verify and re-reads unmerged paths without preparing again", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("prepare")]: failed("Automatic merge failed"),
+        [UNMERGED_KEY]: ok("src/a.ts\0"),
+        [syncKey("verify")]: failed("Unmerged paths remain"),
+      },
+    },
+    ({ service, fake, overrides }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        yield* awaitStatus(service, started.runId, "halted");
+
+        yield* service.rerun(started.runId);
+        const stillHalted = yield* awaitStatus(service, started.runId, "halted");
+        expect(stillHalted.stops.map((stop) => stop.path)).toEqual(["src/a.ts"]);
+
+        yield* Ref.set(overrides, {
+          [syncKey("prepare")]: failed("Automatic merge failed"),
+        });
+        yield* drain;
+        yield* service.rerun(started.runId);
+        const ready = yield* awaitStatus(service, started.runId, "ready");
+        expect(ready.stops).toEqual([]);
+        expect(yield* fake.countOf(syncKey("prepare"))).toBe(1);
+        expect(yield* fake.countOf(syncKey("verify"))).toBe(2);
+      }),
+  ),
+);
+
+it.effect("refuses to rerun before a merge is prepared", () =>
+  harness({ overrides: { [UPSTREAM_KEY]: failed("no remote") } }, ({ service }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "halted");
+      expect((yield* Effect.flip(service.rerun(started.runId))).code).toBe("invalid_state");
+    }),
+  ),
+);
+
+it.effect("finishes only a ready run, after the check:changed gate passes", () =>
+  harness({}, ({ service, fake, worktree }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      expect((yield* Effect.flip(service.finish(started.runId))).code).toBe("invalid_state");
+      yield* awaitStatus(service, started.runId, "ready");
+
+      yield* service.finish(started.runId);
+      const finished = yield* awaitStatus(service, started.runId, "finished");
+      expect(finished.events.slice(-3)).toEqual([
+        { _tag: "gateResult", gate: "check:changed", status: "passed" },
+        { _tag: "phaseChanged", phase: "finish", status: "completed" },
+        { _tag: "syncFinished", branch: BRANCH, pushCommands: [`git push origin ${BRANCH}`] },
+      ]);
+      const gate = callsOf(yield* Ref.get(fake.calls), GATE_KEY);
+      expect(gate.map((command) => command.cwd)).toEqual([worktree]);
+    }),
+  ),
+);
+
+it.effect("returns a failed gate to halted with stop 4, and lets the user rerun", () =>
+  harness({ overrides: { [GATE_KEY]: failed("lint failed") } }, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      yield* service.finish(started.runId);
+      const halted = yield* awaitStatus(service, started.runId, "halted");
+
+      expect(halted.stops).toEqual([{ stop: 4, reason: "lint failed" }]);
+      expect(halted.events).toContainEqual({
+        _tag: "gateResult",
+        gate: "check:changed",
+        status: "failed",
+        detail: "lint failed",
+      });
+      expect(yield* fake.countOf(syncKey("finish"))).toBe(0);
+
+      yield* Ref.set(overrides, {});
+      yield* service.rerun(started.runId);
+      expect((yield* awaitStatus(service, started.runId, "ready")).stops).toEqual([]);
+    }),
+  ),
+);
+
+it.effect("discards the worktree and branch, and then reports no current run", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("prepare")]: failed("Automatic merge failed"),
+        [UNMERGED_KEY]: ok("src/a.ts\0"),
+      },
+    },
+    ({ service, fake, overrides, checkout, worktree }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        yield* awaitStatus(service, started.runId, "halted");
+        yield* Ref.update(overrides, (current) => ({ ...current, [BRANCH_KEY]: ok() }));
+
+        const discarded = yield* service.discard(started.runId);
+        expect(discarded.status).toBe("discarded");
+        const calls = yield* Ref.get(fake.calls);
+        expect(calls.filter((command) => command.args[1] === "remove")).toEqual([
+          { command: "git", args: ["worktree", "remove", "--force", worktree], cwd: checkout },
+        ]);
+        expect(calls.filter((command) => command.args[0] === "branch")).toEqual([
+          { command: "git", args: ["branch", "-D", BRANCH], cwd: checkout },
+        ]);
+        expect(yield* service.current({ projectId: PROJECT_ID })).toBeNull();
+      }),
+  ),
+);
+
+it.effect("refuses to discard while a thread in the worktree has a running turn", () =>
+  harness({}, ({ service, fake, activeThread }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      yield* Ref.set(activeThread, true);
+
+      const error = yield* Effect.flip(service.discard(started.runId));
+      expect(error.code).toBe("thread_active");
+      expect((yield* service.status(started.runId)).status).toBe("ready");
+      expect((yield* Ref.get(fake.calls)).some((command) => command.args[1] === "remove")).toBe(
+        false,
+      );
+
+      yield* Ref.set(activeThread, false);
+      expect((yield* service.discard(started.runId)).status).toBe("discarded");
+    }),
+  ),
+);
+
+it.effect("refuses to discard a running sync", () =>
+  harness({ overrides: { "vp i": "block" } }, ({ service, fake }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* Queue.take(fake.blockedPids);
+      expect((yield* Effect.flip(service.discard(started.runId))).code).toBe("invalid_state");
+    }),
+  ),
+);
+
+it.effect("streams the current run first, then exactly the events the snapshot lacks", () =>
+  harness({ overrides: { "vp i": "block" } }, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* Queue.take(fake.blockedPids);
+
+      const reader = yield* service.subscribe(started.runId).pipe(
+        Stream.takeUntil((item) => item._tag === "event" && item.status === "ready"),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* Ref.set(overrides, {});
+      yield* service.cancel(started.runId);
+      yield* service.resume(started.runId);
+      const items = Array.from(yield* Fiber.join(reader));
+      const ready = yield* service.status(started.runId);
+
+      const [first, ...rest] = items;
+      expect(first?._tag).toBe("snapshot");
+      const snapshotEvents = first?._tag === "snapshot" ? first.run.events : [];
+      const streamedEvents = rest.flatMap((item) => (item._tag === "event" ? [item.event] : []));
+      expect([...snapshotEvents, ...streamedEvents]).toEqual(ready.events);
+    }),
+  ),
+);
+
+it.effect("carries the halt reason on the event that ends the run", () =>
+  harness({ overrides: { "vp i": "block" } }, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* Queue.take(fake.blockedPids);
+
+      const reader = yield* service.subscribe(started.runId).pipe(
+        Stream.filter((item) => item._tag === "event" && item.status === "halted"),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* Ref.set(overrides, { [syncKey("verify")]: failed("lint broke") });
+      yield* service.cancel(started.runId);
+      yield* service.resume(started.runId);
+      const halting = yield* Fiber.join(reader);
+
+      expect(Option.getOrUndefined(halting)).toMatchObject({
+        _tag: "event",
+        status: "halted",
+        haltReason: "verify failed: lint broke",
+      });
+    }),
+  ),
+);
