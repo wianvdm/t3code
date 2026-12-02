@@ -988,10 +988,13 @@ describe("workflow gate", () => {
     `on:\n${triggers.map((trigger) => `  ${trigger}:\n`).join("")}jobs: {}\n`;
   const ciBefore = new Map([["ci.yml", triggeredBy("push")]]);
 
+  const gainedReason = (file: string, trigger: string) =>
+    `${file} gained the ${trigger} trigger; only moving it to workflows.disabled clears this`;
+
   it("halts on a new workflow on neither list and clears once it is listed", () => {
-    const after = new Map([...ciBefore, ["new.yml", triggeredBy("pull_request_target")]]);
+    const after = new Map([...ciBefore, ["new.yml", triggeredBy("push")]]);
     assert.deepStrictEqual(findWorkflowGateIssues({ before: ciBefore, after, workflows }), [
-      { file: "new.yml", reason: "new workflow new.yml (triggers: pull_request_target)" },
+      { file: "new.yml", reason: "new workflow new.yml" },
     ]);
     for (const cleared of [
       { ...workflows, allowed: [...workflows.allowed, "new.yml"] },
@@ -1004,14 +1007,27 @@ describe("workflow gate", () => {
     }
   });
 
-  it("halts when an unlisted workflow gains a risky trigger, ignoring comments", () => {
-    const before = new Map([["other.yml", triggeredBy("push")]]);
-    const gained = new Map([["other.yml", triggeredBy("push", "workflow_run")]]);
-    assert.deepStrictEqual(findWorkflowGateIssues({ before, after: gained, workflows }), [
-      { file: "other.yml", reason: "other.yml gained the workflow_run trigger" },
+  it("halts on a new risky workflow trigger until the file is disabled, ignoring comments", () => {
+    const gained = new Map([["ci.yml", triggeredBy("push", "workflow_run")]]);
+    assert.deepStrictEqual(findWorkflowGateIssues({ before: ciBefore, after: gained, workflows }), [
+      { file: "ci.yml", reason: gainedReason("ci.yml", "workflow_run") },
     ]);
-    const commented = new Map([["other.yml", `${triggeredBy("push")}# workflow_run:\n`]]);
-    assert.deepStrictEqual(findWorkflowGateIssues({ before, after: commented, workflows }), []);
+    const newTriggered = new Map([["new.yml", triggeredBy("pull_request_target")]]);
+    const allowNew = { ...workflows, allowed: [...workflows.allowed, "new.yml"] };
+    assert.deepStrictEqual(
+      findWorkflowGateIssues({ before: new Map(), after: newTriggered, workflows: allowNew }),
+      [{ file: "new.yml", reason: gainedReason("new.yml", "pull_request_target") }],
+    );
+    const disableCi = { disabled: ["ci.yml", "release.yml"], allowed: ["build.yml"] };
+    assert.deepStrictEqual(
+      findWorkflowGateIssues({ before: ciBefore, after: gained, workflows: disableCi }),
+      [],
+    );
+    const commented = new Map([["ci.yml", `${triggeredBy("push")}# workflow_run:\n`]]);
+    assert.deepStrictEqual(
+      findWorkflowGateIssues({ before: ciBefore, after: commented, workflows }),
+      [],
+    );
   });
 
   it("halts on a new workflow call to a callee that is not allowed, unless the caller is disabled", () => {

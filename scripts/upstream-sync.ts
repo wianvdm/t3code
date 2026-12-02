@@ -991,20 +991,20 @@ const riskyTriggersOf = (text: string): Array<string> =>
 const localWorkflowUsesOf = (text: string): Set<string> =>
   new Set([...text.matchAll(LOCAL_WORKFLOW_USE_PATTERN)].map((match) => match[1]!));
 
-function unlistedWorkflowIssue(
+// Halts whichever list the file is on: an allowed workflow runs with the fork's
+// secrets, so only moving it to workflows.disabled clears a gained trigger.
+function gainedTriggerIssue(
   file: string,
   text: string,
   previous: string | undefined,
 ): WorkflowGateIssue | undefined {
-  const triggers = riskyTriggersOf(text);
-  if (previous === undefined) {
-    const triggerNote = triggers.length === 0 ? "" : ` (triggers: ${triggers.join(", ")})`;
-    return { file, reason: `new workflow ${file}${triggerNote}` };
-  }
-  const previousTriggers = new Set(riskyTriggersOf(previous));
-  const gained = triggers.filter((trigger) => !previousTriggers.has(trigger));
+  const previousTriggers = new Set(previous === undefined ? [] : riskyTriggersOf(previous));
+  const gained = riskyTriggersOf(text).filter((trigger) => !previousTriggers.has(trigger));
   if (gained.length === 0) return undefined;
-  return { file, reason: `${file} gained the ${gained.join(", ")} trigger` };
+  return {
+    file,
+    reason: `${file} gained the ${gained.join(", ")} trigger; only moving it to workflows.disabled clears this`,
+  };
 }
 
 // A called workflow runs even when it is disabled, so only an allowed callee clears.
@@ -1030,8 +1030,11 @@ export function findWorkflowGateIssues(input: WorkflowGateInput): Array<Workflow
   for (const [file, text] of [...input.after].sort(([a], [b]) => compareText(a, b))) {
     if (disabled.has(file)) continue;
     const previous = input.before.get(file);
-    const unlisted = allowed.has(file) ? undefined : unlistedWorkflowIssue(file, text, previous);
-    if (unlisted !== undefined) issues.push(unlisted);
+    if (previous === undefined && !allowed.has(file)) {
+      issues.push({ file, reason: `new workflow ${file}` });
+    }
+    const gained = gainedTriggerIssue(file, text, previous);
+    if (gained !== undefined) issues.push(gained);
     issues.push(...newCallIssues(file, text, previous, allowed));
   }
   return issues;
@@ -1042,7 +1045,7 @@ export function renderWorkflowGateHalt(tag: string, issues: ReadonlyArray<Workfl
   return [
     `Workflow gate (halt ④): upstream workflows in ${tag} could run on the fork.`,
     ...issues.map((issue) => `  - ${issue.reason}`),
-    `Clear each in ${SEAM_REGISTRY_PATH} on this branch: add the file to workflows.allowed, or to workflows.disabled and disable it on GitHub (for a file GitHub has not seen yet, right after the first push). Then run verify --tag ${tag}. Disable commands:`,
+    `Clear each in ${SEAM_REGISTRY_PATH} on this branch: add the file to workflows.allowed (never enough for a gained trigger), or to workflows.disabled and disable it on GitHub (for a file GitHub has not seen yet, right after the first push). Then run verify --tag ${tag}. Disable commands:`,
     ...files.map((file) => `  gh workflow disable ${file} -R ${EXPECTED_REMOTES.origin}`),
   ].join("\n");
 }
