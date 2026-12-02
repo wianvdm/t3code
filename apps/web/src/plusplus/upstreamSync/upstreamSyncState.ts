@@ -3,6 +3,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
+  squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 import {
@@ -36,6 +37,13 @@ const upstreamSyncRefreshAtom = Atom.family((environmentId: EnvironmentId) =>
 const upstreamSyncCurrent = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:plusplus:upstream-sync:current",
   tag: UPSTREAM_SYNC_WS_METHODS.current,
+  staleTimeMs: 0,
+  refreshTrigger: ({ environmentId }) => upstreamSyncRefreshAtom(environmentId),
+});
+
+const upstreamSyncHandoffPrompt = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:plusplus:upstream-sync:handoff-prompt",
+  tag: UPSTREAM_SYNC_WS_METHODS.handoffPrompt,
   staleTimeMs: 0,
   refreshTrigger: ({ environmentId }) => upstreamSyncRefreshAtom(environmentId),
 });
@@ -77,7 +85,16 @@ export const upstreamSyncCommands = {
   rerun: upstreamSyncCommand(UPSTREAM_SYNC_WS_METHODS.rerun),
   finish: upstreamSyncCommand(UPSTREAM_SYNC_WS_METHODS.finish),
   discard: upstreamSyncCommand(UPSTREAM_SYNC_WS_METHODS.discard, bumpRunChangeCount),
+  recordHandoff: upstreamSyncCommand(UPSTREAM_SYNC_WS_METHODS.recordHandoff),
 };
+
+export function failureMessage(
+  result: Parameters<typeof squashAtomCommandFailure>[0],
+  fallback: string,
+): string {
+  const error = squashAtomCommandFailure(result);
+  return error instanceof Error ? error.message : fallback;
+}
 
 export const upstreamSyncDialogOpenAtom = Atom.make(false).pipe(
   Atom.keepAlive,
@@ -114,4 +131,9 @@ function useUpstreamSyncRun(projectRef: ScopedProjectRef | null): UpstreamSyncRu
 export function useForkUpstreamSync(eligible: boolean) {
   const projectRef = pickForkProject(useProjects());
   return { projectRef, run: useUpstreamSyncRun(eligible ? projectRef : null) };
+}
+
+/** The agent prompt for the run's stops, as the server builds it. */
+export function useUpstreamSyncHandoffPrompt(environmentId: EnvironmentId, runId: string) {
+  return useAtomValue(upstreamSyncHandoffPrompt({ environmentId, input: { runId } }));
 }

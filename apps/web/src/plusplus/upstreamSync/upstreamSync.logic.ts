@@ -1,3 +1,18 @@
+import {
+  deriveThreadTitleSeed,
+  type StartThreadTurnInput,
+} from "@t3tools/client-runtime/operations";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  isListedThreadLineage,
+  type EnvironmentId,
+  type MessageId,
+  type ModelSelection,
+  type ProjectId,
+  type RuntimeMode,
+  type ThreadId,
+} from "@t3tools/contracts";
 import type {
   UpstreamSyncEvent,
   UpstreamSyncPhase,
@@ -22,6 +37,7 @@ const STOP_NUMERALS = ["①", "②", "③", "④", "⑤", "⑥"] as const;
 const FLAG_STOP_NUMBERS: ReadonlyArray<number> = [5, 6];
 const FLAGGED_SEAM_OUTCOME = "flagged";
 const UNNUMBERED_STOP = 0;
+const HANDOFF_THREAD_LIMIT = 20;
 const SYNC_PULL_REQUEST_LABEL = "upstream-sync";
 
 export type UpstreamSyncPhaseState = "pending" | "active" | "completed" | "failed" | "stopped";
@@ -72,7 +88,6 @@ export interface UpstreamSyncActions {
   readonly cancel: boolean;
   readonly retry: "rerun" | "resume" | null;
   readonly discard: boolean;
-  readonly discardAndCreateDraft: boolean;
   readonly finish: boolean;
 }
 
@@ -80,7 +95,6 @@ const NO_ACTIONS: UpstreamSyncActions = {
   cancel: false,
   retry: null,
   discard: false,
-  discardAndCreateDraft: false,
   finish: false,
 };
 
@@ -271,7 +285,6 @@ export function upstreamSyncActions(run: UpstreamSyncRun | null): UpstreamSyncAc
         ...NO_ACTIONS,
         retry: mergePrepared(run) ? "rerun" : "resume",
         discard: true,
-        discardAndCreateDraft: true,
       };
     case "interrupted":
     case "cancelled":
@@ -284,4 +297,88 @@ export function upstreamSyncActions(run: UpstreamSyncRun | null): UpstreamSyncAc
     case "discarded":
       return NO_ACTIONS;
   }
+}
+
+/** Only a halted sync with stops has anything to hand to an agent. */
+export function offersAgentHandoff(run: UpstreamSyncRun): boolean {
+  return run.status === "halted" && run.stops.length > 0;
+}
+
+/** The newest live threads of the fork project that can receive the handoff. */
+export function handoffThreadChoices(
+  shells: ReadonlyArray<EnvironmentThreadShell>,
+  target: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+): ReadonlyArray<EnvironmentThreadShell> {
+  return shells
+    .filter(
+      (thread) =>
+        thread.environmentId === target.environmentId &&
+        thread.projectId === target.projectId &&
+        thread.archivedAt === null &&
+        isListedThreadLineage(thread.lineage),
+    )
+    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+    .slice(0, HANDOFF_THREAD_LIMIT);
+}
+
+/** Remounts the handoff form for a new halt or a changed recorded handoff, and for nothing else. */
+export function handoffFormKey(run: UpstreamSyncRun): string {
+  const stops = run.stops.map((stop) => `${stop.stop}:${stop.path ?? ""}`).join("|");
+  return `${run.runId}:${stops}:${run.handoffThreadId ?? ""}`;
+}
+
+/**
+ * The turn that hands the stops to an agent. A new thread starts in the sync worktree, which is
+ * already set up, so it neither prepares a worktree nor runs the setup script.
+ */
+export function buildHandoffTurnInput(input: {
+  readonly run: Pick<UpstreamSyncRun, "projectId" | "worktreePath" | "branch">;
+  readonly existingThread: EnvironmentThreadShell | null;
+  readonly newThreadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly prompt: string;
+  readonly modelSelection: ModelSelection;
+  readonly newThreadRuntimeMode: RuntimeMode;
+  readonly createdAt: string;
+}): StartThreadTurnInput {
+  const { run, existingThread, prompt, modelSelection, createdAt } = input;
+  const message = {
+    messageId: input.messageId,
+    role: "user" as const,
+    text: prompt,
+    attachments: [],
+  };
+  if (existingThread !== null) {
+    return {
+      threadId: existingThread.id,
+      message,
+      modelSelection,
+      runtimeMode: existingThread.runtimeMode,
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      createdAt,
+    };
+  }
+  const title = deriveThreadTitleSeed({ text: prompt, attachments: [] });
+  return {
+    threadId: input.newThreadId,
+    message,
+    modelSelection,
+    titleSeed: title,
+    runtimeMode: input.newThreadRuntimeMode,
+    interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+    bootstrap: {
+      createThread: {
+        projectId: run.projectId,
+        title,
+        modelSelection,
+        runtimeMode: input.newThreadRuntimeMode,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        branch: run.branch,
+        worktreePath: run.worktreePath,
+        createdAt,
+      },
+      runSetupScript: false,
+    },
+    createdAt,
+  };
 }

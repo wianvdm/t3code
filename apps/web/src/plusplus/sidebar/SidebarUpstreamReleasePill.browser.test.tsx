@@ -21,7 +21,6 @@ vi.mock(import("../state/upstreamRelease"), () => ({
   useUpstreamMergeEligible: () => state.eligible,
   // Polling would hit the live atom registry and the network; the pill only needs the result.
   useUpstreamReleasePolling: () => {},
-  registerNewThreadRunner: () => () => {},
 }));
 vi.mock(import("../upstreamSync/upstreamSyncState"), () => ({
   useForkUpstreamSync: () => ({ projectRef: null, run: state.run }),

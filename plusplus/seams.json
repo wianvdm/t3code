@@ -1715,7 +1715,7 @@
       "legacy": true
     },
     "apps/web/src/i18n/translations/de.json": {
-      "delta": [177, 7],
+      "delta": [182, 7],
       "seams": [
         {
           "id": "generated.web-i18n-catalog-de",
@@ -1730,7 +1730,7 @@
       ]
     },
     "apps/web/src/i18n/translations/en.json": {
-      "delta": [177, 7],
+      "delta": [182, 7],
       "seams": [
         {
           "id": "generated.web-i18n-catalog-en",
@@ -1745,7 +1745,7 @@
       ]
     },
     "apps/web/src/i18n/translations/es.json": {
-      "delta": [177, 7],
+      "delta": [182, 7],
       "seams": [
         {
           "id": "generated.web-i18n-catalog-es",
@@ -1760,7 +1760,7 @@
       ]
     },
     "apps/web/src/i18n/translations/fr.json": {
-      "delta": [177, 7],
+      "delta": [182, 7],
       "seams": [
         {
           "id": "generated.web-i18n-catalog-fr",
@@ -1775,7 +1775,7 @@
       ]
     },
     "apps/web/src/i18n/translations/ja.json": {
-      "delta": [177, 7],
+      "delta": [182, 7],
       "seams": [
         {
           "id": "generated.web-i18n-catalog-ja",
@@ -1790,7 +1790,7 @@
       ]
     },
     "apps/web/src/i18n/translations/ko.json": {
-      "delta": [177, 7],
+      "delta": [182, 7],
       "seams": [
         {
           "id": "generated.web-i18n-catalog-ko",
@@ -1805,7 +1805,7 @@
       ]
     },
     "apps/web/src/i18n/translations/pt-BR.json": {
-      "delta": [177, 7],
+      "delta": [182, 7],
       "seams": [
         {
           "id": "generated.web-i18n-catalog-pt-br",
@@ -1820,7 +1820,7 @@
       ]
     },
     "apps/web/src/i18n/translations/ru.json": {
-      "delta": [177, 7],
+      "delta": [182, 7],
       "seams": [
         {
           "id": "generated.web-i18n-catalog-ru",
@@ -1835,7 +1835,7 @@
       ]
     },
     "apps/web/src/i18n/translations/sv.json": {
-      "delta": [177, 7],
+      "delta": [182, 7],
       "seams": [
         {
           "id": "generated.web-i18n-catalog-sv",
@@ -1850,7 +1850,7 @@
       ]
     },
     "apps/web/src/i18n/translations/zh.json": {
-      "delta": [177, 7],
+      "delta": [182, 7],
       "seams": [
         {
           "id": "generated.web-i18n-catalog-zh",

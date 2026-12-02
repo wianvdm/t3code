@@ -1,4 +1,11 @@
-import { ProjectId } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type {
   UpstreamSyncEvent,
   UpstreamSyncRun,
@@ -10,7 +17,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   activeUpstreamSyncRun,
   applyUpstreamSyncStreamItem,
+  buildHandoffTurnInput,
   deriveUpstreamSyncView,
+  handoffFormKey,
+  handoffThreadChoices,
+  offersAgentHandoff,
   stopNumeral,
   upstreamSyncActions,
 } from "./upstreamSync.logic";
@@ -270,12 +281,11 @@ describe("upstreamSyncActions", () => {
     expect(upstreamSyncActions(makeRun())).toMatchObject({ cancel: true, discard: false });
   });
 
-  it("offers re-run, discard and discard-and-draft when halted after prepare", () => {
+  it("offers re-run and discard when halted after prepare", () => {
     expect(upstreamSyncActions(makeRun({ status: "halted", events: prepared }))).toEqual({
       cancel: false,
       retry: "rerun",
       discard: true,
-      discardAndCreateDraft: true,
       finish: false,
     });
   });
@@ -315,5 +325,107 @@ describe("upstreamSyncActions", () => {
 describe("stopNumeral", () => {
   it("uses circled numerals for stops 1 to 6", () => {
     expect([1, 2, 3, 4, 5, 6].map(stopNumeral)).toEqual(["①", "②", "③", "④", "⑤", "⑥"]);
+  });
+});
+
+describe("offersAgentHandoff", () => {
+  const stops = [{ stop: 3, path: "a.ts", reason: "Merge conflict" }];
+
+  it("needs a halted run that still has stops", () => {
+    expect(offersAgentHandoff(makeRun({ status: "halted", stops }))).toBe(true);
+    expect(offersAgentHandoff(makeRun({ status: "halted" }))).toBe(false);
+    expect(offersAgentHandoff(makeRun({ status: "running", stops }))).toBe(false);
+  });
+});
+
+describe("handoffThreadChoices", () => {
+  const environmentId = EnvironmentId.make("environment-1");
+  const projectId = ProjectId.make("project-1");
+  const listed = { parentThreadId: null, relationshipToParent: null };
+  const shell = (overrides: Record<string, unknown>) =>
+    ({
+      environmentId,
+      projectId,
+      archivedAt: null,
+      lineage: listed,
+      updatedAt: "2026-12-02T09:00:00.000Z",
+      ...overrides,
+    }) as unknown as EnvironmentThreadShell;
+
+  it("keeps live listed threads of the fork project, newest first", () => {
+    const choices = handoffThreadChoices(
+      [
+        shell({ id: "older", updatedAt: "2026-12-01T09:00:00.000Z" }),
+        shell({ id: "newer" }),
+        shell({ id: "archived", archivedAt: "2026-12-01T09:00:00.000Z" }),
+        shell({ id: "subagent", lineage: { ...listed, relationshipToParent: "subagent" } }),
+        shell({ id: "other-project", projectId: ProjectId.make("project-2") }),
+        shell({ id: "other-environment", environmentId: EnvironmentId.make("environment-2") }),
+      ],
+      { environmentId, projectId },
+    );
+
+    expect(choices.map((thread) => thread.id)).toEqual(["newer", "older"]);
+  });
+
+  it("caps the choices to the newest 20", () => {
+    const shells = Array.from({ length: 25 }, (_, index) =>
+      shell({
+        id: `thread-${index}`,
+        updatedAt: `2026-11-${String(index + 1).padStart(2, "0")}T09:00:00.000Z`,
+      }),
+    );
+
+    const choices = handoffThreadChoices(shells, { environmentId, projectId });
+
+    expect(choices).toHaveLength(20);
+    expect(choices[0]?.id).toBe("thread-24");
+    expect(choices.at(-1)?.id).toBe("thread-5");
+  });
+});
+
+describe("handoffFormKey", () => {
+  const stops = [{ stop: 3, path: "apps/web/a.ts", reason: "Merge conflict" }];
+
+  it("is stable across refetches and changes with a new halt or recorded handoff", () => {
+    const key = handoffFormKey(makeRun({ stops }));
+
+    expect(
+      handoffFormKey(
+        makeRun({ stops: [...stops], updatedAt: DateTime.makeUnsafe("2026-12-03T10:00:00.000Z") }),
+      ),
+    ).toBe(key);
+    expect(handoffFormKey(makeRun({ stops: [{ ...stops[0]!, path: "apps/web/b.ts" }] }))).not.toBe(
+      key,
+    );
+    expect(handoffFormKey(makeRun({ runId: "run-2", stops }))).not.toBe(key);
+    expect(handoffFormKey(makeRun({ stops, handoffThreadId: ThreadId.make("thread-1") }))).not.toBe(
+      key,
+    );
+  });
+});
+
+describe("buildHandoffTurnInput", () => {
+  it("sends the default interaction mode to an existing thread", () => {
+    const input = buildHandoffTurnInput({
+      run: makeRun(),
+      existingThread: {
+        id: ThreadId.make("thread-1"),
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      } as unknown as EnvironmentThreadShell,
+      newThreadId: ThreadId.make("thread-new"),
+      messageId: MessageId.make("message-1"),
+      prompt: "Fix the stops.",
+      modelSelection: { instanceId: "codex", model: "first-model" } as never,
+      newThreadRuntimeMode: "full-access",
+      createdAt: "2026-12-02T10:00:00.000Z",
+    });
+
+    expect(input).toMatchObject({
+      threadId: "thread-1",
+      runtimeMode: "approval-required",
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+    });
   });
 });

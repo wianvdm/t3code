@@ -3,7 +3,6 @@ import type { DesktopUpdateState, EnvironmentId, ProjectId } from "@t3tools/cont
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  buildUpstreamMergePrompt,
   isUpstreamCacheEntryFresh,
   isUpstreamReleaseNotificationBuild,
   pickForkProject,
@@ -677,25 +676,5 @@ describe("upstreamBaseTagForVersion", () => {
     { version: "0.1.6-plusplus.12", expected: "v0.1.6" },
   ])("maps $version to $expected", ({ version, expected }) => {
     expect(upstreamBaseTagForVersion(version)).toBe(expected);
-  });
-});
-
-describe("buildUpstreamMergePrompt", () => {
-  it("uses the script-driven merge flow with confirmation before finishing", () => {
-    const prompt = buildUpstreamMergePrompt("v1.5.0");
-
-    expect(prompt).toContain(
-      "Merge upstream release v1.5.0 (https://github.com/pingdotgg/t3code/releases/tag/v1.5.0)",
-    );
-    expect(prompt).toContain("node scripts/upstream-sync.ts --tag v1.5.0 prepare");
-    expect(prompt).toContain("sync/upstream-v1.5.0");
-    expect(prompt).toContain("git merge v1.5.0");
-    expect(prompt).toContain("fork-only commit list printed by the prepare step");
-    expect(prompt).toContain("node scripts/upstream-sync.ts --tag v1.5.0 verify");
-    expect(prompt).toContain(
-      "Ask for explicit confirmation before running finish or creating any commit.",
-    );
-    expect(prompt).toContain("node scripts/upstream-sync.ts --tag v1.5.0 finish");
-    expect(prompt).toContain("Do not push, tag, or open a pull request.");
   });
 });
