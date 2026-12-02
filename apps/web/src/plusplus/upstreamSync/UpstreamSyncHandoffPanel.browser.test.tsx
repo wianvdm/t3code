@@ -302,6 +302,20 @@ it("keeps edits while the prompt refetches and resets for a new halt", async () 
   await expect.element(promptBox()).toHaveValue("Prompt for the new halt.");
 });
 
+it("does not prefill the previous halt's cached prompt for a new halt", async () => {
+  setup();
+  await using screen = await renderPanel(makeRun());
+  await expect.element(promptBox()).toHaveValue(GENERATED_PROMPT);
+
+  const newStops = [{ stop: 4, path: "apps/web/src/b.ts", reason: "Deleted upstream" }];
+  server.prompt = AsyncResult.success({ prompt: GENERATED_PROMPT }, { waiting: true });
+  await screen.rerender(panel(makeRun({ stops: newStops })));
+  server.prompt = AsyncResult.success({ prompt: "Prompt for the new halt." });
+  await screen.rerender(panel(makeRun({ stops: newStops })));
+
+  await expect.element(promptBox()).toHaveValue("Prompt for the new halt.");
+});
+
 it("shows a failed start and does not record a thread", async () => {
   setup();
   server.startTurn.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("No such model."))));
@@ -325,4 +339,7 @@ it("keeps the thread reachable when recording it fails", async () => {
   await expect
     .element(page.getByText(/The agent started, but the sync could not record its thread/))
     .toBeVisible();
+  await expect.element(page.getByRole("link", { name: "Open thread" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Send to agent" })).not.toBeInTheDocument();
+  expect(server.startTurn).toHaveBeenCalledTimes(1);
 });

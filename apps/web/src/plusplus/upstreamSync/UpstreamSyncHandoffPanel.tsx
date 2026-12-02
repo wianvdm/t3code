@@ -165,17 +165,14 @@ function HandoffForm(props: PanelProps & { readonly initialPrompt: string }) {
       }
       return;
     }
+    setSentThreadId(input.threadId);
+    setOfferAgain(false);
     const recorded = await recordHandoff({
       environmentId,
       input: { runId: run.runId, threadId: input.threadId },
     });
     setSending(false);
-    if (recorded._tag === "Success") {
-      setSentThreadId(input.threadId);
-      setOfferAgain(false);
-      return;
-    }
-    if (isAtomCommandInterrupted(recorded)) return;
+    if (recorded._tag === "Success" || isAtomCommandInterrupted(recorded)) return;
     setError(
       gt("The agent started, but the sync could not record its thread: {message}", {
         message: failureMessage(recorded, gt("The command failed.")),
@@ -202,7 +199,14 @@ function HandoffForm(props: PanelProps & { readonly initialPrompt: string }) {
           {". "}
           <T>Re-run the sync when the agent is done.</T>
         </p>
-        <Button variant="outline" onClick={() => setOfferAgain(true)}>
+        {error === null ? null : <p className="text-sm text-destructive">{error}</p>}
+        <Button
+          variant="outline"
+          onClick={() => {
+            setError(null);
+            setOfferAgain(true);
+          }}
+        >
           <T>Hand off again</T>
         </Button>
       </>
@@ -298,7 +302,11 @@ function HandoffPrompt(props: PanelProps) {
     );
   }
   return (
-    <HandoffForm key={handoffFormKey(props.run)} {...props} initialPrompt={prompt.value.prompt} />
+    <HandoffForm
+      key={`${handoffFormKey(props.run)}:${prompt.value.prompt}`}
+      {...props}
+      initialPrompt={prompt.value.prompt}
+    />
   );
 }
 
