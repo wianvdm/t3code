@@ -196,7 +196,8 @@ const decodeSyncHistoryJson = Schema.decodeUnknownEffect(Schema.fromJsonString(S
   onExcessProperty: "error",
 });
 
-const stripBom = (text: string): string => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+export const stripBom = (text: string): string =>
+  text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 
 export const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -509,7 +510,7 @@ function preferValueDeclaration(candidates: Array<Declaration>): Array<Declarati
   return values.length === 1 ? values : candidates;
 }
 
-function resolveSymbol(source: ts.SourceFile, symbol: string): Array<Declaration> {
+export function resolveSymbol(source: ts.SourceFile, symbol: string): Array<Declaration> {
   const [first = "", ...rest] = symbol.split(".");
   let candidates = preferValueDeclaration(topLevelDeclarations(source, first));
   for (const segment of rest) {
@@ -532,7 +533,7 @@ function lineWindow(region: string, text: string): RegionLookup {
   return found(lines.slice(Math.max(0, hit - CONTEXT_LINES), hit + CONTEXT_LINES + 1).join("\n"));
 }
 
-const parseScript = (path: string, source: string): ts.SourceFile =>
+export const parseScript = (path: string, source: string): ts.SourceFile =>
   ts.createSourceFile(path, stripBom(source), ts.ScriptTarget.Latest, true, scriptKindOf(path));
 
 function locateSymbol(path: string, source: string, symbol: string, text?: string): RegionLookup {
@@ -622,10 +623,10 @@ function locateYamlKey(source: string, dottedKey: string): RegionLookup {
   return found(region.join("\n"));
 }
 
-const isValueImport = (statement: ts.Statement): statement is ts.ImportDeclaration =>
+export const isValueImport = (statement: ts.Statement): statement is ts.ImportDeclaration =>
   ts.isImportDeclaration(statement) && statement.importClause?.isTypeOnly !== true;
 
-function importedNames(declaration: ts.ImportDeclaration): Array<string> {
+export function importedNames(declaration: ts.ImportDeclaration): Array<string> {
   const clause = declaration.importClause;
   const bindings = clause?.namedBindings;
   const names = clause?.name === undefined ? [] : [clause.name.text];
@@ -679,11 +680,16 @@ const CONTROL_FLOW_KINDS: ReadonlyMap<ts.SyntaxKind, string> = new Map(
   CONTROL_FLOW_KIND_NAMES.map((name) => [ts.SyntaxKind[name], name]),
 );
 
-const collapseWhitespace = (text: string): string => text.replace(/\s+/g, " ").trim();
+export const collapseWhitespace = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 // Innermost matches only: an enclosing node of the same kind that merely contains the
 // text through its child is not a second match.
-function innermostNodes(root: ts.Node, kind: ts.SyntaxKind, text: string, file: ts.SourceFile) {
+export function innermostNodes(
+  root: ts.Node,
+  kind: ts.SyntaxKind,
+  text: string,
+  file: ts.SourceFile,
+) {
   const matches: Array<ts.Node> = [];
   const visit = (node: ts.Node): boolean => {
     let hasMatchBelow = false;
@@ -699,7 +705,7 @@ function innermostNodes(root: ts.Node, kind: ts.SyntaxKind, text: string, file: 
   return matches;
 }
 
-function controlFlowAncestors(node: ts.Node): Array<string> {
+export function controlFlowAncestors(node: ts.Node): Array<string> {
   const kinds: Array<string> = [];
   for (let current = node.parent; current !== undefined; current = current.parent) {
     if (ts.isFunctionLike(current) || ts.isSourceFile(current)) break;
