@@ -33,6 +33,7 @@ import {
   type Seam,
   type Sibling,
 } from "./seamRegistry.ts";
+import { replayIdentity, type IdentityInput } from "./seamReplay.ts";
 
 export const DEFAULT_BASE_REF = "origin/main";
 
@@ -57,6 +58,7 @@ export type BoundaryVerdict =
   | "UPSTREAM_DELETED"
   | "LEGACY_ADDED"
   | "ANCHOR_BROKEN"
+  | "REPLAY_MISMATCH"
   | "SYNC_REGISTRY_INCONSISTENT";
 
 export interface BoundaryFinding {
@@ -230,6 +232,24 @@ export function seamAnchorProblems(
   });
 }
 
+const STOP_MARKS = ["①", "②", "③"] as const;
+
+export function replayIdentityProblems(input: IdentityInput): Array<string> {
+  const result = replayIdentity(input);
+  if (result._tag === "Halted") {
+    return result.results
+      .filter((seam) => seam.outcome === "halted")
+      .map(
+        (seam) =>
+          `replay identity: ${seam.seamId} halted ${STOP_MARKS[(seam.stop ?? 1) - 1]}: ${seam.reason}`,
+      );
+  }
+  if (result._tag !== "Differs") return [];
+  return [
+    `replay identity: line ${result.line} is not produced by any op: fork \`${result.fork}\`, replay \`${result.replayed}\``,
+  ];
+}
+
 export function siblingAnchorProblem(
   sibling: Sibling,
   upstreamText: string | undefined,
@@ -268,6 +288,7 @@ export interface PathFacts {
   readonly forkPointEntry: RegistryFile | undefined;
   readonly delta: Delta | undefined;
   readonly anchorProblems: ReadonlyArray<string>;
+  readonly replayProblems: ReadonlyArray<string>;
 }
 
 const deltaText = ([added, removed]: Delta): string => `+${added} -${removed}`;
@@ -331,6 +352,7 @@ export function classifyPath(facts: PathFacts): Array<BoundaryFinding> {
   const legacyProblem = legacyAddedProblem(entry, baseEntry, forkPointEntry);
   if (legacyProblem !== undefined) fail("LEGACY_ADDED", legacyProblem);
   for (const problem of facts.anchorProblems) fail("ANCHOR_BROKEN", problem);
+  for (const problem of facts.replayProblems) fail("REPLAY_MISMATCH", problem);
 
   if (failures.length > 0) return failures;
   return entry === undefined
@@ -656,6 +678,7 @@ const upstreamTextOf = (cwd: string, upstreamRef: string, path: string) =>
 
 interface RegistryContext {
   readonly cwd: string;
+  readonly headTree: string;
   readonly upstreamRef: string;
   readonly upstreamPaths: ReadonlySet<string>;
   readonly deltas: ReadonlyMap<string, Delta>;
@@ -663,6 +686,25 @@ interface RegistryContext {
   readonly forkPointRegistry: SeamRegistry | undefined;
   readonly headRegistry: SeamRegistry;
 }
+
+const replayProblemsOf = Effect.fn("forkBoundaries.replayProblemsOf")(function* (
+  context: RegistryContext,
+  file: {
+    readonly path: string;
+    readonly seams: ReadonlyArray<Seam>;
+    readonly upstream: string | undefined;
+  },
+) {
+  const { path, seams, upstream } = file;
+  if (upstream === undefined || seams.length === 0 || seams.some((seam) => seam.op === undefined)) {
+    return [];
+  }
+  const fork = yield* readFileAt(context.cwd, context.headTree, path).pipe(
+    Effect.map(Option.getOrUndefined),
+    Effect.mapError(registryError),
+  );
+  return fork === undefined ? [] : replayIdentityProblems({ path, upstream, fork, seams });
+});
 
 const classifyTouched = Effect.fn("forkBoundaries.classifyTouched")(function* (
   context: RegistryContext,
@@ -686,6 +728,10 @@ const classifyTouched = Effect.fn("forkBoundaries.classifyTouched")(function* (
         forkPointEntry: forkPointRegistry && entryOf(forkPointRegistry, path),
         delta: deltas.get(path),
         anchorProblems: seams.length === 0 ? [] : seamAnchorProblems(path, upstreamText, seams),
+        replayProblems:
+          change === "D"
+            ? []
+            : yield* replayProblemsOf(context, { path, seams, upstream: upstreamText }),
       }),
     );
   }
@@ -801,6 +847,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
   const findings = yield* classifyTouched(
     {
       cwd,
+      headTree,
       upstreamRef: baseRegistry.upstreamRef,
       upstreamPaths,
       deltas,
