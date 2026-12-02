@@ -163,8 +163,9 @@ After the sync PR resolves the stops, `verify` stages the refresh (and refuses w
 3. A deleted or renamed upstream-owned path fails.
 4. Anchors of touched entries and siblings must resolve at `upstreamRef` with matching fingerprints, and a touched file whose seams all carry ops must pass replay identity: `replay(upstream file at upstreamRef, ops in registry order)` equals the fork file byte for byte. Untouched entries are not re-checked.
 5. The check summary lists every entry the PR adds, raises or removes, every new seam, and every other registry edit (a changed or removed seam, a seams entry converted to `legacy`, a changed sibling), so each is a visible maintainer decision.
+6. Identity scan: every changed file, and every file whose `identityAllowList` entry the PR removes, must not name the upstream repository unless it is allowed (an allow-listed path, or a file with an override seam). An unallowed hit fails. Each allow-list entry the PR adds is listed in the check 5 summary for review and does not fail.
 
-A designated sync PR skips checks 0-5 and instead runs the whole-registry check of `node scripts/seamRegistry.ts check` on its head, and its head must be a merge commit whose second parent is the registry's `upstreamRef`. The exemption comes from the `changes` job's `upstream_sync` and `sync_designation_error` outputs plus the `sync` job's result, never from labels, title or branch. `vp run check:changed` runs the same checker on the working tree, without the exemption (the checker exempts only a run given `--head`).
+A designated sync PR skips checks 0-5, still runs check 6 (upstream files arrive only through a sync PR), and otherwise runs the whole-registry check of `node scripts/seamRegistry.ts check` on its head, and its head must be a merge commit whose second parent is the registry's `upstreamRef`. The exemption comes from the `changes` job's `upstream_sync` and `sync_designation_error` outputs plus the `sync` job's result, never from labels, title or branch. `vp run check:changed` runs the same checker on the working tree, without the exemption (the checker exempts only a run given `--head`).
 
 ## Existing machinery
 
