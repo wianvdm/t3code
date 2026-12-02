@@ -1,10 +1,13 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Seam, SeamAnchor, SeamOp } from "./seamRegistry.ts";
 import { replayIdentity, replaySeams, type ReplayResult } from "./seamReplay.ts";
 
 const PLACEHOLDER = "sha256:0000000000000000";
-const BOM = "﻿";
+const BOM = "\uFEFF";
 
 const seamOf = (id: string, anchor: SeamAnchor, op?: SeamOp): Seam => ({
   id,
@@ -376,6 +379,16 @@ describe("replaySeams", () => {
     });
   });
 
+  describe("exits above the anchor", () => {
+    it("halts when an early exit changes kind but not count", () => {
+      const base =
+        "export function run(a: boolean) {\n  if (a) return 1;\n  const value = compute(1);\n}\n";
+      const theirs = base.replace("if (a) return 1;", 'if (!a) throw new Error("x");');
+      const seam = seamOf("s", compute, { kind: "addArgument", text: "2", position: "after" });
+      expectHalt(replay("a.ts", base, theirs, seam), 2, "ancestor path");
+    });
+  });
+
   describe("additive op with a changed anchor", () => {
     const base = "export function run() {\n  const value = compute(1);\n}\n";
 
@@ -436,24 +449,216 @@ describe("replaySeams", () => {
     });
   });
 
-  describe("replacing op with a changed anchor", () => {
-    it("halts until a three-way merge exists", () => {
+  describe("setKey three-way", () => {
+    const scripts = { key: "scripts" } as const;
+    const setScripts = (value: Extract<SeamOp, { kind: "setKey" }>["value"]) =>
+      seamOf("s", scripts, { kind: "setKey", path: "scripts", value });
+
+    it("flags a merge of upstream's key and ours", () => {
       const theirs = PACKAGE_JSON.replace('"1"', '"5"');
-      const seam = seamOf(
+      const result = replay("package.json", PACKAGE_JSON, theirs, setScripts({ a: "1", b: "9" }));
+      expectFlagged(result, theirs.replace('"2"', '"9"'), "merged");
+    });
+
+    it("flags an upstream change outside the key the op sets", () => {
+      const theirs = PACKAGE_JSON.replace('"1"', '"5"');
+      const seam = seamOf("s", scripts, { kind: "setKey", path: "scripts.b", value: "9" });
+      const result = replay("package.json", PACKAGE_JSON, theirs, seam);
+      expectFlagged(result, theirs.replace('"2"', '"9"'), "merged");
+    });
+
+    it("flags a key upstream added with the same value", () => {
+      const theirs = PACKAGE_JSON.replace('"b": "2"', '"b": "2",\n    "c": "3"');
+      const seam = seamOf("s", scripts, { kind: "setKey", path: "scripts.c", value: "3" });
+      expectFlagged(replay("package.json", PACKAGE_JSON, theirs, seam), theirs, "merged");
+    });
+
+    it("halts when both sides changed the same value", () => {
+      const theirs = PACKAGE_JSON.replace('"1"', '"5"');
+      const result = replay("package.json", PACKAGE_JSON, theirs, setScripts({ a: "7", b: "2" }));
+      expectHalt(result, 2, 'both sides changed the same value: "a"');
+    });
+
+    it("halts when the merge would delete a key upstream kept", () => {
+      const theirs = PACKAGE_JSON.replace('"1"', '"5"');
+      const result = replay("package.json", PACKAGE_JSON, theirs, setScripts({ a: "1" }));
+      expectHalt(result, 2, 'would delete "b"');
+    });
+
+    it("halts when upstream removed the key", () => {
+      const theirs = PACKAGE_JSON.replace('    "b": "2"\n', "").replace('"a": "1",', '"a": "1"');
+      const seam = seamOf("s", scripts, { kind: "setKey", path: "scripts.b", value: "9" });
+      expectHalt(replay("package.json", PACKAGE_JSON, theirs, seam), 2, "removed upstream");
+    });
+  });
+
+  describe("replaceText three-way", () => {
+    const seam = seamOf(
+      "s",
+      { text: "target" },
+      { kind: "replaceText", lines: ["l2", "l3", "target", "mine", "l6"] },
+    );
+
+    it("flags a merge of upstream's line and ours", () => {
+      const theirs = TEXT_LINES.replace("l2", "up2");
+      const result = replay("notes.txt", TEXT_LINES, theirs, seam);
+      expectFlagged(result, "l1\nup2\nl3\ntarget\nmine\nl6\nl7\nl8", "merged");
+    });
+
+    it("halts when both sides changed the same line", () => {
+      const theirs = TEXT_LINES.replace("l5", "up5");
+      expectHalt(replay("notes.txt", TEXT_LINES, theirs, seam), 2, "token 4");
+    });
+
+    it("halts when both sides changed the line count", () => {
+      const theirs = `new\n${TEXT_LINES.replace("target", "target")}`;
+      const shifted = seamOf(
         "s",
-        { key: "scripts" },
-        { kind: "setKey", path: "scripts.b", value: "9" },
+        { text: "l1" },
+        { kind: "replaceText", lines: ["l1", "mine", "l3"] },
       );
-      expectHalt(replay("package.json", PACKAGE_JSON, theirs, seam), 2, "three-way pending");
+      expectHalt(replay("notes.txt", TEXT_LINES, theirs, shifted), 2, "number of tokens");
     });
 
     it("applies a Markdown table re-pad", () => {
       const base = "| a | b |\n| one | two |\n";
       const theirs = "| a   | b   |\n| one | two |\n";
-      const seam = seamOf("s", { text: "one" }, { kind: "replaceText", lines: ["| one | 2 |"] });
-      const result = replay("doc.md", base, theirs, seam);
+      const mdSeam = seamOf("s", { text: "one" }, { kind: "replaceText", lines: ["| one | 2 |"] });
+      const result = replay("doc.md", base, theirs, mdSeam);
       expect(result.text).toBe("| one | 2 |");
       expect(result.results[0]!.outcome).toBe("applied");
+    });
+  });
+
+  describe("replaceNode three-way", () => {
+    const call = nodeAnchor("v", "CallExpression", "f(");
+    const replaceCall = (text: string) => seamOf("s", call, { kind: "replaceNode", with: text });
+    const base = "export const v = f(a, b);\n";
+
+    it("flags a merge where argument 1 is upstream's and argument 2 is ours", () => {
+      const result = replay("a.ts", base, base.replace("f(a", "f(y"), replaceCall("f(a, z)"));
+      expectFlagged(result, "export const v = f(y, z);\n", "merged");
+    });
+
+    it("halts when both sides changed the same child", () => {
+      const result = replay("a.ts", base, base.replace("f(a", "f(y"), replaceCall("f(q, b)"));
+      expectHalt(result, 2, "both sides changed token 2");
+    });
+
+    it("halts when upstream rewords the template the op turns into a call", () => {
+      const template = "export function hint(cmd: string) {\n  return `Pair with ${cmd}`;\n}\n";
+      const seam = seamOf("s", nodeAnchor("hint", "TemplateExpression", "Pair with"), {
+        kind: "replaceNode",
+        with: "protocolMismatchHint(cmd)",
+      });
+      const result = replay("a.ts", template, template.replace("${cmd}", "${cmd} first"), seam);
+      expectHalt(result, 2, "another kind of node");
+    });
+
+    it("flags an import replacement merged with upstream's specifier edit", () => {
+      const importBase = 'import { a, b } from "./x";\n';
+      const seam = seamOf(
+        "s",
+        { import: { from: "./x", specifier: "a" } },
+        { kind: "replaceNode", with: 'import { a, b } from "./y";' },
+      );
+      const result = replay("a.ts", importBase, 'import { a, b, c } from "./x";\n', seam);
+      expectFlagged(result, 'import { a, b, c } from "./y";\n', "merged");
+    });
+  });
+
+  describe("wrapCall with a changed anchor", () => {
+    const base = "export function run() {\n  const v = discoverSkills(a);\n}\n";
+    const seam = seamOf("s", nodeAnchor("run", "CallExpression", "discoverSkills("), {
+      kind: "wrapCall",
+      callee: "wrap",
+    });
+
+    it("flags an argument change", () => {
+      const theirs = base.replace("(a)", "(a, b)");
+      expectFlagged(
+        replay("a.ts", base, theirs, seam),
+        base.replace("discoverSkills(a)", "wrap(discoverSkills(a, b))"),
+        "tokens changed",
+      );
+    });
+
+    it("halts when the call moved under a new branch", () => {
+      const theirs =
+        "export function run() {\n  if (flag) {\n    const v = discoverSkills(a);\n  }\n}\n";
+      expectHalt(replay("a.ts", base, theirs, seam), 2, "ancestor path");
+    });
+  });
+
+  describe("same-point inserts", () => {
+    const base = "export function run() {\n  const value = compute(1, 2);\n  return value;\n}\n";
+
+    it("halts a statement upstream inserted at the same point", () => {
+      const theirs = base.replace("compute(1, 2);\n", "compute(1, 2);\n  audit();\n");
+      const seam = seamOf("s", compute, {
+        kind: "insertStatement",
+        text: "log();",
+        position: "after",
+      });
+      expectHalt(replay("a.ts", base, theirs, seam), 2, "same point");
+    });
+
+    it("halts a JSX child upstream inserted at the same point", () => {
+      const theirs = JSX_SOURCE.replace("<Header />\n", "<Header />\n      <Banner />\n");
+      const seam = seamOf("s", nodeAnchor("View", "JsxSelfClosingElement", "<Header"), {
+        kind: "addJsxChild",
+        text: "<Footer />",
+        position: "after",
+      });
+      expectHalt(replay("a.tsx", JSX_SOURCE, theirs, seam), 2, "same point");
+    });
+
+    it("halts an argument upstream appended at the same point", () => {
+      const theirs = base.replace("compute(1, 2)", "compute(1, 2, 9)");
+      const seam = seamOf("s", compute, { kind: "addArgument", text: "3", position: "after" });
+      expectHalt(replay("a.ts", base, theirs, seam), 2, "same point");
+    });
+
+    it("halts a statement when upstream inserted a duplicate sibling at that point", () => {
+      const duplicated =
+        "export function run(n: number) {\n  c++;\n  log(c);\n  return c + n;\n}\n";
+      const theirs = duplicated.replace("log(c);\n", "log(c);\n  c++;\n");
+      const seam = seamOf("s", nodeAnchor("run", "CallExpression", "log("), {
+        kind: "insertStatement",
+        text: "hook();",
+        position: "after",
+      });
+      expectHalt(replay("a.ts", duplicated, theirs, seam), 2, "same point");
+    });
+
+    it("flags an import added at the end of the import block", () => {
+      const importBase = 'import { a } from "./x";\nexport const v = 1;\n';
+      const theirs = 'import { a } from "./x";\nimport { q } from "./q";\nexport const v = 1;\n';
+      const seam = seamOf(
+        "s",
+        { import: { from: "./new" } },
+        { kind: "insertImport", from: "./y", names: ["b"] },
+      );
+      expectFlagged(
+        replay("a.ts", importBase, theirs, seam),
+        'import { a } from "./x";\nimport { q } from "./q";\nimport { b } from "./y";\nexport const v = 1;\n',
+        "after upstream's added imports",
+      );
+    });
+
+    it("flags an import placed after the imports upstream added", () => {
+      const importBase = 'import { a } from "./x";\nexport const v = 1;\n';
+      const theirs = 'import { a } from "./x";\nimport { q } from "./q";\nexport const v = 1;\n';
+      const seam = seamOf(
+        "s",
+        { import: { from: "./x" } },
+        { kind: "insertImport", from: "./y", names: ["b"] },
+      );
+      expectFlagged(
+        replay("a.ts", importBase, theirs, seam),
+        'import { a } from "./x";\nimport { q } from "./q";\nimport { b } from "./y";\nexport const v = 1;\n',
+        "after upstream's added imports",
+      );
     });
   });
 
@@ -507,6 +712,31 @@ describe("replaySeams", () => {
       expect(result.text).toBe(
         CODE.replace("compute(1, 2);\n", "compute(1, 2);\n  one();\n  two();\n"),
       );
+    });
+
+    it("places an insert before a replace at the same offset", () => {
+      const statementAnchor = nodeAnchor(
+        "run",
+        "VariableStatement",
+        "const value = compute(1, 2);",
+      );
+      const result = unchanged(
+        "a.ts",
+        CODE,
+        seamOf("replace", statementAnchor, { kind: "replaceNode", with: "trace();" }),
+        seamOf("insert", statementAnchor, {
+          kind: "insertStatement",
+          text: "hook();",
+          position: "before",
+        }),
+      );
+      expect(result.text).toBe(CODE.replace("const value = compute(1, 2);", "hook();\n  trace();"));
+    });
+
+    it("writes the BOM as an escape in source", () => {
+      expect(
+        NodeFS.readFileSync(new URL("./seamReplay.ts", import.meta.url), "utf8"),
+      ).not.toContain(BOM);
     });
 
     it("keeps the BOM", () => {

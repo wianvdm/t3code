@@ -58,7 +58,7 @@ export type IdentityResult =
       readonly replayed: string;
     };
 
-const BOM = "﻿";
+const BOM = "\uFEFF";
 const FIRST_RUNG = 1;
 const INDENT_STEP = "  ";
 const CONTEXT_LINES = 2;
@@ -66,6 +66,11 @@ const SCRIPT_FILE_EXTENSION = /\.[cm]?[jt]sx?$/;
 const JSON_FILE_EXTENSION = /\.jsonc?$/;
 const LINE_BREAK = /\r?\n/g;
 const APPLIED_REASON = "anchor unchanged upstream";
+const MERGED_FLAG = "upstream changes merged with the op";
+const TOKENS_CHANGED_FLAG = "anchor tokens changed upstream";
+const SAME_POINT_IMPORT_FLAG = "import placed after upstream's added imports";
+const MARKDOWN_EXTENSION = /\.md$/;
+const SPACE_RUN = /(\S) {2,}/g;
 
 type OpOf<Kind extends SeamOp["kind"]> = Extract<SeamOp, { readonly kind: Kind }>;
 type NodeOp = OpOf<"insertStatement" | "addArgument" | "addJsxChild" | "wrapCall" | "replaceNode">;
@@ -172,8 +177,94 @@ function sameFingerprint(ctx: ReplayContext, seam: Seam): boolean {
   );
 }
 
-// Replacing ops merge upstream's edit with ours. Until that exists, any upstream change stops.
-const mergeReplacement = (): Halt => halt(2, "three-way pending");
+type Side = "ours" | "theirs" | "conflict";
+
+interface Trio<Token> {
+  readonly base: Token;
+  readonly ours: Token;
+  readonly theirs: Token;
+}
+
+interface Merged<Value> {
+  readonly _tag: "Merged";
+  readonly value: Value;
+}
+
+const merged = <Value>(value: Value): Merged<Value> => ({ _tag: "Merged", value });
+
+// Untouched upstream keeps our edit; an untouched ours takes upstream's.
+function pickSide<Token>(trio: Trio<Token>, equal: (a: Token, b: Token) => boolean): Side {
+  if (equal(trio.theirs, trio.base)) return "ours";
+  if (equal(trio.ours, trio.base)) return "theirs";
+  return equal(trio.ours, trio.theirs) ? "ours" : "conflict";
+}
+
+type Alignment =
+  | { readonly _tag: "Whole"; readonly side: "ours" | "theirs" }
+  | { readonly _tag: "PerIndex"; readonly sides: ReadonlyArray<"ours" | "theirs"> };
+
+// Tokens line up by index. Lists of unequal length only merge when one side left them alone.
+function alignTokens<Token>(
+  trio: Trio<ReadonlyArray<Token>>,
+  equal: (a: Token, b: Token) => boolean,
+): Alignment | Halt {
+  const sameList = (a: ReadonlyArray<Token>, b: ReadonlyArray<Token>) =>
+    a.length === b.length && a.every((token, index) => equal(token, b[index]!));
+  const lengths = new Set([trio.base.length, trio.ours.length, trio.theirs.length]);
+  if (lengths.size > 1) {
+    if (sameList(trio.theirs, trio.base)) return { _tag: "Whole", side: "ours" };
+    if (sameList(trio.ours, trio.base)) return { _tag: "Whole", side: "theirs" };
+    return halt(2, "both sides changed the number of tokens");
+  }
+  const sides: Array<"ours" | "theirs"> = [];
+  for (const [index, base] of trio.base.entries()) {
+    const side = pickSide({ base, ours: trio.ours[index]!, theirs: trio.theirs[index]! }, equal);
+    if (side === "conflict") return halt(2, `both sides changed token ${index + 1}`);
+    sides.push(side);
+  }
+  return { _tag: "PerIndex", sides };
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const canonicalJson = (value: unknown): string | undefined =>
+  JSON.stringify(value, (_key, inner) =>
+    isPlainObject(inner)
+      ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : inner,
+  );
+
+const sameJson = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b);
+
+function mergeObjects(trio: Trio<Record<string, unknown>>): Merged<Record<string, unknown>> | Halt {
+  const keys = new Set([...Object.keys(trio.theirs), ...Object.keys(trio.ours)]);
+  const result: Record<string, unknown> = {};
+  for (const key of keys) {
+    const entry = mergeJson({
+      base: trio.base[key],
+      ours: trio.ours[key],
+      theirs: trio.theirs[key],
+    });
+    if (entry._tag === "Halt") return halt(2, `${entry.reason}: "${key}"`);
+    if (entry.value === undefined && trio.theirs[key] !== undefined) {
+      return halt(2, `merge would delete "${key}", which upstream kept`);
+    }
+    if (entry.value !== undefined) result[key] = entry.value;
+  }
+  return merged(result);
+}
+
+// Objects merge per key; arrays and scalars are atomic.
+function mergeJson(trio: Trio<unknown>): Merged<unknown> | Halt {
+  const { base, ours, theirs } = trio;
+  if (isPlainObject(ours) && isPlainObject(theirs) && (base === undefined || isPlainObject(base))) {
+    return mergeObjects({ base: base ?? {}, ours, theirs });
+  }
+  const side = pickSide(trio, sameJson);
+  if (side === "conflict") return halt(2, "both sides changed the same value");
+  return merged(side === "ours" ? ours : theirs);
+}
 
 const isMultiline = (source: string, list: ts.NodeArray<ts.Node>): boolean => {
   const gaps = list.map((item, index) =>
@@ -203,7 +294,9 @@ function listInsert(
 const moduleOf = (declaration: ts.ImportDeclaration): string =>
   ts.isStringLiteral(declaration.moduleSpecifier) ? declaration.moduleSpecifier.text : "";
 
-const isStatementContainer = (node: ts.Node | undefined): boolean =>
+type StatementContainer = ts.Block | ts.SourceFile | ts.ModuleBlock | ts.CaseOrDefaultClause;
+
+const isStatementContainer = (node: ts.Node | undefined): node is StatementContainer =>
   node !== undefined &&
   (ts.isBlock(node) ||
     ts.isSourceFile(node) ||
@@ -303,21 +396,23 @@ const isExit = (node: ts.Node): boolean =>
   ts.isBreakStatement(node) ||
   ts.isContinueStatement(node);
 
-function exitsBefore(statement: ts.Node): number {
+function exitsBefore(statement: ts.Node): string {
   const scope = ts.findAncestor(
     statement.parent,
     (node) => ts.isFunctionLike(node) || ts.isSourceFile(node),
   );
-  if (scope === undefined) return 0;
+  if (scope === undefined) return "";
   const limit = statement.getStart();
-  let count = 0;
+  const exits: Array<string> = [];
   const visit = (node: ts.Node): void => {
     if (node !== scope && ts.isFunctionLike(node)) return;
-    if (isExit(node) && node.end <= limit) count++;
+    if (isExit(node) && node.end <= limit) {
+      exits.push(`${ts.SyntaxKind[node.kind]} ${collapsedText(node)}`);
+    }
     ts.forEachChild(node, visit);
   };
   visit(scope);
-  return count;
+  return exits.join(";");
 }
 
 const ancestorPath = (node: ts.Node): string =>
@@ -338,22 +433,141 @@ function nodeByBaseText(file: ts.SourceFile, baseNode: ts.Node, baseText: string
   return lookupOne(matches.filter((node) => collapseWhitespace(node.getText(file)) === baseText));
 }
 
-const isAdditiveNodeOp = (op: NodeOp): boolean =>
+type AdditiveOp = OpOf<"insertStatement" | "addArgument" | "addJsxChild">;
+
+const isAdditiveNodeOp = (op: NodeOp): op is AdditiveOp =>
   op.kind === "insertStatement" || op.kind === "addArgument" || op.kind === "addJsxChild";
+
+const collapsedText = (node: ts.Node): string => collapseWhitespace(node.getText());
+
+function additiveItems(target: ts.Node, op: AdditiveOp): ReadonlyArray<ts.Node> {
+  switch (op.kind) {
+    case "insertStatement":
+      return isStatementContainer(target.parent) ? target.parent.statements : [];
+    case "addArgument":
+      return isCallOrNew(target) ? (target.arguments ?? []) : [];
+    case "addJsxChild":
+      return isJsxContainer(target) ? target.children.filter(isNonBlankJsxChild) : [];
+  }
+}
+
+function insertionNeighbour(target: ts.Node, op: AdditiveOp): ts.Node | undefined {
+  const items = additiveItems(target, op);
+  const isAfter = op.position === "after";
+  if (op.kind !== "insertStatement") return isAfter ? items.at(-1) : items[0];
+  const at = items.indexOf(target);
+  return items[isAfter ? at + 1 : at - 1];
+}
+
+// Upstream put its own item where the op inserts. Order is behaviour for these ops, so it stops.
+// Compared with base's neighbour, not base's list: upstream may insert a duplicate sibling.
+function insertsAtSamePoint(op: AdditiveOp, targets: { base: ts.Node; theirs: ts.Node }): boolean {
+  const neighbour = insertionNeighbour(targets.theirs, op);
+  if (neighbour === undefined) return false;
+  const baseNeighbour = insertionNeighbour(targets.base, op);
+  return baseNeighbour === undefined || collapsedText(baseNeighbour) !== collapsedText(neighbour);
+}
+
+function childNodes(node: ts.Node): ReadonlyArray<ts.Node> {
+  if (isCallOrNew(node)) return [node.expression, ...(node.arguments ?? [])];
+  if (isStatementContainer(node)) return node.statements;
+  const children: Array<ts.Node> = [];
+  ts.forEachChild(node, (child) => {
+    children.push(child);
+  });
+  return children;
+}
+
+// A node without children is its own single token.
+const tokenNodes = (node: ts.Node): ReadonlyArray<ts.Node> => {
+  const children = childNodes(node);
+  return children.length === 0 ? [node] : children;
+};
+
+// Declarations parse as written. Expressions parse parenthesised so an object literal is not
+// read as a block.
+function parseReplacement(path: string, text: string): ts.Node | undefined {
+  const [statement, ...rest] = parseScript(path, text).statements;
+  const isDeclaration =
+    statement !== undefined && !ts.isExpressionStatement(statement) && !ts.isBlock(statement);
+  if (isDeclaration && rest.length === 0) return statement;
+  const [wrapped] = parseScript(path, `(${text})`).statements;
+  const inner = wrapped && ts.isExpressionStatement(wrapped) ? wrapped.expression : undefined;
+  return inner && ts.isParenthesizedExpression(inner) ? inner.expression : undefined;
+}
+
+function spliceChildren(
+  ours: ts.Node,
+  input: {
+    readonly sides: ReadonlyArray<"ours" | "theirs">;
+    readonly theirs: ReadonlyArray<ts.Node>;
+  },
+): string {
+  const origin = ours.getStart();
+  const text = ours.getText();
+  const children = tokenNodes(ours);
+  let output = "";
+  let cursor = 0;
+  for (const [index, side] of input.sides.entries()) {
+    if (side === "ours") continue;
+    output +=
+      text.slice(cursor, children[index]!.getStart() - origin) + input.theirs[index]!.getText();
+    cursor = children[index]!.end - origin;
+  }
+  return output + text.slice(cursor);
+}
+
+// The merged text is ours with the children only upstream changed taken from theirs.
+function mergeNodes(trio: Trio<ts.Node>): Merged<string> | Halt {
+  const { base, ours, theirs } = trio;
+  if (ours.kind !== base.kind)
+    return halt(2, "replacement is another kind of node than upstream changed");
+  const theirTokens = tokenNodes(theirs);
+  const aligned = alignTokens(
+    { base: tokenNodes(base), ours: tokenNodes(ours), theirs: theirTokens },
+    (a, b) => collapsedText(a) === collapsedText(b),
+  );
+  if (aligned._tag === "Halt") return aligned;
+  if (aligned._tag === "Whole") return merged((aligned.side === "ours" ? ours : theirs).getText());
+  return merged(spliceChildren(ours, { sides: aligned.sides, theirs: theirTokens }));
+}
+
+function planReplacement(
+  ctx: ReplayContext,
+  input: { readonly replacement: string; readonly base: ts.Node; readonly theirs: ts.Node },
+): Plan {
+  const ours = parseReplacement(ctx.path, input.replacement);
+  if (ours === undefined) return halt(2, "replacement does not parse as one node");
+  const result = mergeNodes({ base: input.base, ours, theirs: input.theirs });
+  if (result._tag === "Halt") return result;
+  const edit = { start: input.theirs.getStart(), end: input.theirs.end, text: result.value };
+  return splice([edit], MERGED_FLAG);
+}
 
 interface NodeChange {
   readonly op: NodeOp;
   readonly baseNode: ts.Node;
+  readonly baseTarget: ts.Node | undefined;
   readonly planned: NodeSplice;
 }
 
 function planChangedNode(ctx: ReplayContext, change: NodeChange): Plan {
-  if (!isAdditiveNodeOp(change.op)) return mergeReplacement();
-  const baseTarget = planNodeOp(ctx.base, change.op, change.baseNode)?.target;
-  if (baseTarget === undefined || childKinds(baseTarget) !== childKinds(change.planned.target)) {
+  const { op, planned } = change;
+  if (op.kind === "wrapCall") return splice(planned.edits, TOKENS_CHANGED_FLAG);
+  if (op.kind === "replaceNode") {
+    return planReplacement(ctx, {
+      replacement: op.with,
+      base: change.baseNode,
+      theirs: planned.target,
+    });
+  }
+  if (
+    change.baseTarget === undefined ||
+    childKinds(change.baseTarget) !== childKinds(planned.target)
+  ) {
     return halt(2, "anchor structure changed upstream");
   }
-  return splice(change.planned.edits, "anchor tokens changed upstream");
+  return splice(planned.edits, TOKENS_CHANGED_FLAG);
 }
 
 function planNode(
@@ -384,8 +598,14 @@ function planNode(
   }
   const planned = planNodeOp(ctx.theirs, op, hit.value);
   if (planned === undefined) return halt(1, `${op.kind} has no target around the anchor`);
+  const baseTarget = planNodeOp(ctx.base, op, baseNode.value)?.target;
+  const atSamePoint =
+    isAdditiveNodeOp(op) &&
+    baseTarget !== undefined &&
+    insertsAtSamePoint(op, { base: baseTarget, theirs: planned.target });
+  if (atSamePoint) return halt(2, "upstream inserted at the same point");
   if (sameFingerprint(ctx, seam)) return splice(planned.edits);
-  return planChangedNode(ctx, { op, baseNode: baseNode.value, planned });
+  return planChangedNode(ctx, { op, baseNode: baseNode.value, baseTarget, planned });
 }
 
 function importMatches(
@@ -428,11 +648,16 @@ type ImportResolution =
       readonly rung: number;
       readonly declaration: ts.ImportDeclaration | undefined;
       readonly file: ts.SourceFile;
+      readonly baseFile: ts.SourceFile;
+      readonly baseDeclaration: ts.ImportDeclaration | undefined;
     }
   | Halt;
 
+type ResolvedImport = Extract<ImportResolution, { readonly _tag: "Resolved" }>;
+
 function resolveImport(ctx: ReplayContext, anchor: ImportAnchor): ImportResolution {
-  const baseMatch = importMatches(parseScript(ctx.path, ctx.base), anchor);
+  const baseFile = parseScript(ctx.path, ctx.base);
+  const baseMatch = importMatches(baseFile, anchor);
   if (baseMatch._tag !== "Found") return BASE_LOST;
   const file = parseScript(ctx.path, ctx.theirs);
   const hit = climbLadder<ts.ImportDeclaration | undefined>([
@@ -441,14 +666,42 @@ function resolveImport(ctx: ReplayContext, anchor: ImportAnchor): ImportResoluti
     () => importByModule(file, ctx.theirs, anchor.from),
   ]);
   if (hit._tag === "Lost") return halt(1, hit.reason);
-  return { _tag: "Resolved", rung: hit.rung, declaration: hit.value, file };
+  return {
+    _tag: "Resolved",
+    rung: hit.rung,
+    declaration: hit.value,
+    file,
+    baseFile,
+    baseDeclaration: baseMatch.value,
+  };
 }
 
-function insertImportEdit(
-  resolved: Extract<ImportResolution, { readonly _tag: "Resolved" }>,
+// Imports upstream added right after the anchor come first, so ours lands after that run.
+function afterUpstreamImports(
+  declaration: ts.ImportDeclaration,
+  baseFile: ts.SourceFile,
+): ts.ImportDeclaration {
+  const known = new Set(baseFile.statements.filter(ts.isImportDeclaration).map(collapsedText));
+  const { statements } = declaration.parent;
+  let last = declaration;
+  for (const next of statements.slice(statements.indexOf(declaration) + 1)) {
+    if (!ts.isImportDeclaration(next) || known.has(collapsedText(next))) break;
+    last = next;
+  }
+  return last;
+}
+
+function upstreamAddedImports(resolved: ResolvedImport, after: ts.ImportDeclaration): boolean {
+  if (resolved.declaration !== undefined) return after !== resolved.declaration;
+  const baseLast = resolved.baseFile.statements.filter(ts.isImportDeclaration).at(-1);
+  return baseLast === undefined || collapsedText(baseLast) !== collapsedText(after);
+}
+
+function insertImportPlan(
+  resolved: ResolvedImport,
   input: { readonly source: string; readonly op: OpOf<"insertImport"> },
-): Edit {
-  const { declaration, file } = resolved;
+): Splice {
+  const { declaration, file, baseFile } = resolved;
   const { source, op } = input;
   const named = declaration?.importClause?.namedBindings;
   if (
@@ -457,12 +710,21 @@ function insertImportEdit(
     ts.isNamedImports(named) &&
     moduleOf(declaration) === op.from
   ) {
-    return listInsert(source, named.elements, { position: "after", text: op.names.join(", ") });
+    const edit = listInsert(source, named.elements, {
+      position: "after",
+      text: op.names.join(", "),
+    });
+    return splice([edit]);
   }
   const line = `import { ${op.names.join(", ")} } from "${op.from}";`;
-  const after = declaration ?? file.statements.filter(ts.isImportDeclaration).at(-1);
-  if (after !== undefined) return insertAt(after.end, `\n${line}`);
-  return insertAt(file.statements[0]?.getStart() ?? 0, `${line}\n`);
+  const after =
+    declaration === undefined
+      ? file.statements.filter(ts.isImportDeclaration).at(-1)
+      : afterUpstreamImports(declaration, baseFile);
+  if (after === undefined)
+    return splice([insertAt(file.statements[0]?.getStart() ?? 0, `${line}\n`)]);
+  const flag = upstreamAddedImports(resolved, after) ? SAME_POINT_IMPORT_FLAG : undefined;
+  return splice([insertAt(after.end, `\n${line}`)], flag);
 }
 
 function planInsertImport(
@@ -471,10 +733,12 @@ function planInsertImport(
 ): Plan {
   const resolved = resolveImport(ctx, input.anchor);
   if (resolved._tag === "Halt") return resolved;
-  const edit = insertImportEdit(resolved, { source: ctx.theirs, op: input.op });
-  if (resolved.rung > FIRST_RUNG) return splice([edit], `anchor found by rung ${resolved.rung}`);
-  if (sameFingerprint(ctx, input.seam)) return splice([edit]);
-  return splice([edit], "import anchor changed upstream");
+  const planned = insertImportPlan(resolved, { source: ctx.theirs, op: input.op });
+  if (resolved.rung > FIRST_RUNG) {
+    return splice(planned.edits, `anchor found by rung ${resolved.rung}`);
+  }
+  if (sameFingerprint(ctx, input.seam)) return planned;
+  return splice(planned.edits, "import anchor changed upstream");
 }
 
 function planReplaceImport(
@@ -483,13 +747,17 @@ function planReplaceImport(
 ): Plan {
   const resolved = resolveImport(ctx, input.anchor);
   if (resolved._tag === "Halt") return resolved;
-  const { declaration } = resolved;
-  if (resolved.rung > FIRST_RUNG || declaration === undefined) {
+  const { declaration, baseDeclaration } = resolved;
+  if (resolved.rung > FIRST_RUNG || declaration === undefined || baseDeclaration === undefined) {
     return halt(1, `anchor only found by rung ${resolved.rung}`);
   }
   const edit = { start: declaration.getStart(), end: declaration.end, text: input.op.with };
   if (sameFingerprint(ctx, input.seam)) return splice([edit]);
-  return mergeReplacement();
+  return planReplacement(ctx, {
+    replacement: input.op.with,
+    base: baseDeclaration,
+    theirs: declaration,
+  });
 }
 
 function jsonRoot(path: string, text: string): ts.ObjectLiteralExpression | undefined {
@@ -531,26 +799,76 @@ function keySlot(path: string, text: string, segments: ReadonlyArray<string>): K
   return { parent, key, property: findProperty(parent, key) };
 }
 
-function keyEdit(source: string, slot: KeySlot, value: unknown): Edit {
+function replaceValueEdit(source: string, node: ts.Node, value: unknown): Edit {
   const json = JSON.stringify(value, null, 2);
-  const { parent, property } = slot;
-  if (property !== undefined) {
-    const indent = lineIndent(source, property.getStart());
-    const { initializer } = property;
-    return { start: initializer.getStart(), end: initializer.end, text: indentValue(json, indent) };
-  }
+  const indent = lineIndent(source, node.getStart());
+  return { start: node.getStart(), end: node.end, text: indentValue(json, indent) };
+}
+
+type KeyEntry = readonly [key: string, value: unknown];
+
+// New keys go after the last member, so they land after anything upstream appended.
+function addKeysEdit(
+  source: string,
+  parent: ts.ObjectLiteralExpression,
+  entries: ReadonlyArray<KeyEntry>,
+): Edit {
   const last = parent.properties.at(-1);
-  const entry = (indent: string) =>
-    `${indent}${JSON.stringify(slot.key)}: ${indentValue(json, indent)}`;
+  const render = (indent: string) =>
+    entries
+      .map(([key, value]) => {
+        return `${indent}${JSON.stringify(key)}: ${indentValue(JSON.stringify(value, null, 2), indent)}`;
+      })
+      .join(",\n");
   if (last !== undefined) {
-    return insertAt(last.end, `,\n${entry(lineIndent(source, last.getStart()))}`);
+    return insertAt(last.end, `,\n${render(lineIndent(source, last.getStart()))}`);
   }
   const outer = lineIndent(source, parent.getStart());
   return {
     start: parent.getStart() + 1,
     end: parent.end - 1,
-    text: `\n${entry(outer + INDENT_STEP)}\n${outer}`,
+    text: `\n${render(outer + INDENT_STEP)}\n${outer}`,
   };
+}
+
+function keyEdit(source: string, slot: KeySlot, value: unknown): Edit {
+  if (slot.property !== undefined)
+    return replaceValueEdit(source, slot.property.initializer, value);
+  return addKeysEdit(source, slot.parent, [[slot.key, value]]);
+}
+
+function jsonValue(node: ts.Expression): unknown {
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isNumericLiteral(node)) return Number(node.text);
+  if (ts.isPrefixUnaryExpression(node) && ts.isNumericLiteral(node.operand)) {
+    return -Number(node.operand.text);
+  }
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+  if (node.kind === ts.SyntaxKind.NullKeyword) return null;
+  if (ts.isArrayLiteralExpression(node)) return node.elements.map(jsonValue);
+  if (!ts.isObjectLiteralExpression(node)) return undefined;
+  const entries = node.properties.filter(ts.isPropertyAssignment).flatMap((property) => {
+    const key = propertyKey(property);
+    return key === undefined ? [] : [[key, jsonValue(property.initializer)] as const];
+  });
+  return Object.fromEntries(entries);
+}
+
+// Splices only the leaves the merge changed into theirs' text.
+function mergedEdits(source: string, node: ts.Expression, value: unknown): Array<Edit> {
+  if (sameJson(value, jsonValue(node))) return [];
+  if (!ts.isObjectLiteralExpression(node) || !isPlainObject(value)) {
+    return [replaceValueEdit(source, node, value)];
+  }
+  const edits: Array<Edit> = [];
+  const added: Array<KeyEntry> = [];
+  for (const [key, entry] of Object.entries(value)) {
+    const property = findProperty(node, key);
+    if (property === undefined) added.push([key, entry]);
+    else edits.push(...mergedEdits(source, property.initializer, entry));
+  }
+  return added.length === 0 ? edits : [...edits, addKeysEdit(source, node, added)];
 }
 
 function planKey(
@@ -566,9 +884,20 @@ function planKey(
   if (theirsSlot === undefined) return halt(1, "setKey has no parent object to write into");
   const edit = keyEdit(ctx.theirs, theirsSlot, op.value);
   if (sameFingerprint(ctx, seam)) return splice([edit]);
-  const baseSlot = keySlot(ctx.path, ctx.base, segments);
-  const isNewKey = theirsSlot.property === undefined && baseSlot?.property === undefined;
-  return isNewKey ? splice([edit], "key region changed upstream") : mergeReplacement();
+  const baseProperty = keySlot(ctx.path, ctx.base, segments)?.property;
+  const theirsProperty = theirsSlot.property;
+  if (theirsProperty === undefined) {
+    return baseProperty === undefined
+      ? splice([edit], "key region changed upstream")
+      : halt(2, "key removed upstream");
+  }
+  const result = mergeJson({
+    base: baseProperty && jsonValue(baseProperty.initializer),
+    ours: op.value,
+    theirs: jsonValue(theirsProperty.initializer),
+  });
+  if (result._tag === "Halt") return result;
+  return splice(mergedEdits(ctx.theirs, theirsProperty.initializer, result.value), MERGED_FLAG);
 }
 
 interface Span {
@@ -594,24 +923,45 @@ function textWindow(source: string, text: string): Lookup<Span> {
   return found({ start: first.start, end: last.end });
 }
 
+function windowOf(source: string, anchor: SeamAnchor): Lookup<Span> {
+  if ("file" in anchor) return found({ start: 0, end: source.length });
+  return "text" in anchor ? textWindow(source, anchor.text) : MISSING;
+}
+
+const linesIn = (source: string, span: Span): ReadonlyArray<string> =>
+  source.slice(span.start, span.end).split(LINE_BREAK);
+
+// Markdown re-pads tables, so spaces do not count as a change there.
+function mergeLines(
+  path: string,
+  trio: Trio<ReadonlyArray<string>>,
+): Merged<ReadonlyArray<string>> | Halt {
+  const normalise = (line: string) =>
+    MARKDOWN_EXTENSION.test(path) ? line.replace(SPACE_RUN, "$1 ") : line;
+  const aligned = alignTokens(trio, (a, b) => normalise(a) === normalise(b));
+  if (aligned._tag === "Halt") return aligned;
+  if (aligned._tag === "Whole") return merged(trio[aligned.side]);
+  return merged(aligned.sides.map((side, index) => trio[side][index]!));
+}
+
 function planReplaceText(
   ctx: ReplayContext,
   input: { readonly seam: Seam; readonly op: OpOf<"replaceText"> },
 ): Plan {
   const { seam, op } = input;
-  const { anchor } = seam;
-  if (locateRegion(ctx.path, ctx.base, anchor)._tag !== "Found") return BASE_LOST;
-  const region =
-    "file" in anchor
-      ? found({ start: 0, end: ctx.theirs.length })
-      : "text" in anchor
-        ? textWindow(ctx.theirs, anchor.text)
-        : MISSING;
-  const hit = climbLadder([() => region]);
+  const baseWindow = windowOf(ctx.base, seam.anchor);
+  if (baseWindow._tag !== "Found") return BASE_LOST;
+  const hit = climbLadder([() => windowOf(ctx.theirs, seam.anchor)]);
   if (hit._tag === "Lost") return halt(1, hit.reason);
   const edit = { ...hit.value, text: op.lines.join("\n") };
   if (sameFingerprint(ctx, seam)) return splice([edit]);
-  return mergeReplacement();
+  const result = mergeLines(ctx.path, {
+    base: linesIn(ctx.base, baseWindow.value),
+    ours: op.lines,
+    theirs: linesIn(ctx.theirs, hit.value),
+  });
+  if (result._tag === "Halt") return result;
+  return splice([{ ...hit.value, text: result.value.join("\n") }], MERGED_FLAG);
 }
 
 function planSeam(ctx: ReplayContext, seam: Seam): Plan {
@@ -690,11 +1040,15 @@ function settleOverlaps(seams: ReadonlyArray<Seam>, plans: ReadonlyArray<Plan>):
   });
 }
 
-// Array.prototype.sort is stable, so equal offsets keep registry order.
+// Inserts sort before a replace starting at the same offset, or they would land after it.
+// Array.prototype.sort is stable, so the rest keep registry order.
+const byStartThenInsertFirst = (a: Edit, b: Edit): number =>
+  a.start - b.start || Number(isInsert(b)) - Number(isInsert(a));
+
 function applyEdits(source: string, edits: ReadonlyArray<Edit>): string {
   let cursor = 0;
   let output = "";
-  for (const edit of [...edits].sort((a, b) => a.start - b.start)) {
+  for (const edit of [...edits].sort(byStartThenInsertFirst)) {
     output += source.slice(cursor, edit.start) + edit.text;
     cursor = Math.max(cursor, edit.end);
   }
