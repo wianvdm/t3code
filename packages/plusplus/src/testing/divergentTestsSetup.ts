@@ -3,7 +3,7 @@
 // T3_RUN_DIVERGENT_TESTS=1. Setup file for Node-run vitest projects; the Playwright project
 // uses divergentTestsBrowserSetup.ts because it cannot read the registry from disk.
 import * as NodeFS from "node:fs";
-import * as NodeURL from "node:url";
+import * as NodePath from "node:path";
 import { beforeEach } from "vite-plus/test";
 
 import {
@@ -13,10 +13,9 @@ import {
   type DivergentTestEntry,
 } from "./divergentTests.ts";
 
-const repoRoot = NodeURL.fileURLToPath(new URL("../../../../", import.meta.url));
-const registryPath = NodeURL.fileURLToPath(
-  new URL("../../../../plusplus/seams.json", import.meta.url),
-);
+// Plain strings, not URL objects: jsdom replaces the URL global, and fileURLToPath rejects its instances.
+const repoRoot = NodePath.resolve(import.meta.dirname, "../../../..");
+const registryPath = NodePath.join(repoRoot, "plusplus", "seams.json");
 
 function readDivergentTests(): ReadonlyArray<DivergentTestEntry> {
   const registry: { readonly divergentTests?: ReadonlyArray<DivergentTestEntry> } = JSON.parse(

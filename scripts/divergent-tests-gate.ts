@@ -22,6 +22,7 @@ import ts from "typescript-legacy";
 
 import * as Effect from "effect/Effect";
 
+import { DIVERGENT_ERRORS_FILE_ENV } from "../packages/plusplus/src/testing/divergentTestsReporter.ts";
 import { vitePlusCommand } from "./check-changed-command.ts";
 import { SEAM_REGISTRY_PATH, parseSeamRegistry, type DivergentTest } from "./seamRegistry.ts";
 
@@ -281,10 +282,21 @@ interface VitestReport {
 }
 
 // `exitCode` is the exit status of the vitest process that wrote the report, when the lane recorded it.
+// `sidecar` is what the divergent-tests reporter wrote beside it: the suite-hook and unhandled
+// errors the JSON report omits, or "missing" when the run never wrote one.
 export interface GateReport {
   readonly path: string;
   readonly report: unknown;
   readonly exitCode?: number | undefined;
+  readonly sidecar?: RunErrorsSidecar | "missing" | undefined;
+}
+
+export interface RunErrorsSidecar {
+  readonly errors: ReadonlyArray<{
+    readonly file?: string | undefined;
+    readonly suite?: string | undefined;
+    readonly message: string;
+  }>;
 }
 
 export interface GateInput {
@@ -341,8 +353,9 @@ function collectOutcomes(input: GateInput): Outcomes {
   return outcomes;
 }
 
-// Failures outside the tests themselves (a load error, a throwing beforeAll) never show as a
-// failed assertion, so they halt on their own even when other tests in the file also failed.
+// Failures outside the tests themselves (a load error, a top-level beforeAll) halt on their own
+// even when other tests in the file also failed. Nested describe hooks and unhandled errors are
+// absent from the JSON report altogether; the reporter sidecar carries them.
 function recordFileFailure(name: string, file: ReportFile, outcomes: Outcomes): void {
   const assertions = file.assertionResults ?? [];
   const hasFailedAssertion = assertions.some((entry) => entry.status === FAILED_STATUS);
@@ -413,8 +426,9 @@ function listedProblems(input: GateInput, outcomes: Outcomes): Array<string> {
     .filter((problem) => problem !== undefined);
 }
 
-// Vitest exits non-zero on an unhandled error or crash with every test passing, which its JSON
-// report does not record. A non-zero exit that no failed test or suite explains halts.
+// Backstop for a crash the reporter never saw: a non-zero exit that no failed test or suite
+// explains halts. A failed test does not explain hook or unhandled errors; sidecarProblems
+// reports those itself.
 function exitCodeProblem({ path, report, exitCode }: GateReport): string | undefined {
   if (exitCode === undefined || exitCode === 0) return undefined;
   const files = (report as VitestReport | null)?.testResults;
@@ -430,9 +444,25 @@ function exitCodeProblem({ path, report, exitCode }: GateReport): string | undef
   return `${path}: vitest exited ${exitCode} but the report records no failed test or suite (unhandled error or crash)`;
 }
 
+function sidecarProblems({ path, sidecar }: GateReport, root: string): Array<string> {
+  if (sidecar === undefined) return [];
+  if (sidecar === "missing") {
+    return [
+      `${path}: no run-error sidecar was written (the run died or the reporter did not load)`,
+    ];
+  }
+  const exists = (candidate: string) => NodeFS.existsSync(candidate);
+  return sidecar.errors.map((error) => {
+    const file = error.file === undefined ? undefined : repoRelativePath(error.file, root, exists);
+    const location = [file, error.suite].filter((part) => part !== undefined).join(TITLE_SEPARATOR);
+    return `${path}: ${location === "" ? "unhandled error" : `error in ${location}`}: ${error.message}`;
+  });
+}
+
 export function gateProblems(input: GateInput): Array<string> {
   if (input.reports.length === 0) return ["no vitest reports found: the test run did not report"];
   const outcomes = collectOutcomes(input);
+  outcomes.problems.push(...input.reports.flatMap((report) => sidecarProblems(report, input.root)));
   outcomes.problems.push(...input.reports.map(exitCodeProblem).filter((p) => p !== undefined));
   const listedKeys = new Set(input.listed.map((test) => testKey(test.file, test.title)));
   const unlisted = [...outcomes.failed]
@@ -449,6 +479,26 @@ const UNREADABLE_EXIT_CODE = -1;
 const exitCodePathFor = (reportPath: string): string =>
   reportPath.replace(/\.json$/, EXIT_CODE_SUFFIX);
 
+const RUN_ERRORS_SUFFIX = ".run-errors";
+const REPORTER_PATH = NodePath.resolve(
+  import.meta.dirname,
+  "../packages/plusplus/src/testing/divergentTestsReporter.ts",
+);
+
+// The reporter writes the errors the JSON report omits here; see divergentTestsReporter.ts.
+const runErrorsPathFor = (reportPath: string): string =>
+  reportPath.replace(/.json$/, RUN_ERRORS_SUFFIX);
+
+function readSidecar(reportPath: string): RunErrorsSidecar | "missing" {
+  const path = runErrorsPathFor(reportPath);
+  if (!NodeFS.existsSync(path)) return "missing";
+  try {
+    return JSON.parse(NodeFS.readFileSync(path, "utf8")) as RunErrorsSidecar;
+  } catch (cause) {
+    return { errors: [{ message: `unreadable run-error sidecar: ${String(cause)}` }] };
+  }
+}
+
 function readExitCode(reportPath: string): number | undefined {
   const path = exitCodePathFor(reportPath);
   if (!NodeFS.existsSync(path)) return undefined;
@@ -463,10 +513,16 @@ function readReportFiles(directory: string): Array<GateReport> {
     if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
     const path = NodePath.join(entry.parentPath, entry.name);
     const exitCode = readExitCode(path);
+    const sidecar = readSidecar(path);
     try {
-      reports.push({ path, report: JSON.parse(NodeFS.readFileSync(path, "utf8")), exitCode });
+      reports.push({
+        path,
+        report: JSON.parse(NodeFS.readFileSync(path, "utf8")),
+        exitCode,
+        sidecar,
+      });
     } catch (cause) {
-      reports.push({ path, report: { error: String(cause) }, exitCode });
+      reports.push({ path, report: { error: String(cause) }, exitCode, sidecar });
     }
   }
   return reports.toSorted((a, b) => (a.path < b.path ? -1 : 1));
@@ -505,13 +561,15 @@ function collectReports(root: string, outputDirectory: string): boolean {
   const lanes = directories.map((directory) => {
     const reportPath = NodePath.join(directory, "report.json");
     const exitCodePath = exitCodePathFor(reportPath);
-    return { directory, reportPath, exitCodePath };
+    const runErrorsPath = runErrorsPathFor(reportPath);
+    return { directory, reportPath, exitCodePath, runErrorsPath };
   });
-  const problems = lanes.flatMap(({ directory, reportPath, exitCodePath }) => {
+  const problems = lanes.flatMap(({ directory, reportPath, exitCodePath, runErrorsPath }) => {
     const label = toPosix(NodePath.relative(root, directory));
     return [
       NodeFS.existsSync(reportPath) ? undefined : `${label}: vitest wrote no report`,
       NodeFS.existsSync(exitCodePath) ? undefined : `${label}: no vitest exit code was recorded`,
+      NodeFS.existsSync(runErrorsPath) ? undefined : `${label}: no run-error sidecar was written`,
     ].filter((problem) => problem !== undefined);
   });
   if (problems.length > 0) {
@@ -519,10 +577,11 @@ function collectReports(root: string, outputDirectory: string): boolean {
     return false;
   }
   NodeFS.mkdirSync(outputDirectory, { recursive: true });
-  lanes.forEach(({ reportPath, exitCodePath }, index) => {
+  lanes.forEach(({ reportPath, exitCodePath, runErrorsPath }, index) => {
     const target = NodePath.join(outputDirectory, `report-${index + 1}.json`);
     NodeFS.copyFileSync(reportPath, target);
     NodeFS.copyFileSync(exitCodePath, exitCodePathFor(target));
+    NodeFS.copyFileSync(runErrorsPath, runErrorsPathFor(target));
   });
   console.log(`collected ${lanes.length} vitest reports into ${outputDirectory}`);
   return true;
@@ -580,18 +639,26 @@ function runPackageTests({
   NodeFS.mkdirSync(NodePath.dirname(reportPath), { recursive: true });
   NodeFS.rmSync(reportPath, { force: true });
   NodeFS.rmSync(exitCodePathFor(reportPath), { force: true });
+  NodeFS.rmSync(runErrorsPathFor(reportPath), { force: true });
   return new Promise((resolve, reject) => {
     const [command, commandArguments] = vitePlusCommand([
       "run",
       "test",
       ...testArguments,
       "--reporter=default",
+      // Naming reporters explicitly drops the github-actions one vitest adds on CI by itself.
+      ...(process.env.GITHUB_ACTIONS === undefined ? [] : ["--reporter=github-actions"]),
       "--reporter=json",
+      `--reporter=${REPORTER_PATH}`,
       `--outputFile.json=${reportPath}`,
     ]);
     const child = NodeChildProcess.spawn(command, commandArguments, {
       cwd: directory,
-      env: { ...process.env, [RUN_DIVERGENT_TESTS_ENV]: "1" },
+      env: {
+        ...process.env,
+        [RUN_DIVERGENT_TESTS_ENV]: "1",
+        [DIVERGENT_ERRORS_FILE_ENV]: runErrorsPathFor(reportPath),
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const output: Array<Buffer> = [];

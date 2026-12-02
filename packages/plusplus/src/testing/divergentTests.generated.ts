@@ -5,16 +5,7 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     title: "t3 pair > rejects a server on another protocol before opening its database",
   },
   {
-    file: "apps/server/src/usage/cliproxyApi.test.ts",
-    title:
-      "CLIProxyAPI built-in management API > reads an Antigravity summary and keys the account by its Google ID",
-  },
-  {
     file: "apps/server/src/cloud/servicePreflight.test.ts",
     title: "blocks legacy launcher protocol 1 with exact recovery steps",
-  },
-  {
-    file: "packages/ssh/src/tunnel.test.ts",
-    title: "ssh tunnel scripts > only downloads a release archive the host can run: Darwin arm64",
   },
 ];

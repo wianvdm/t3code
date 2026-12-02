@@ -424,6 +424,59 @@ describe("gateProblems", () => {
     assert.deepStrictEqual(zero, []);
   });
 
+  it("halts on a nested beforeAll or afterAll error beside a listed failure", () => {
+    const listedFails = { path: "r.json", report: { testResults: [hintFails(root)] }, exitCode: 1 };
+    const beforeAll = gate(root, {
+      reports: [
+        {
+          ...listedFails,
+          sidecar: {
+            errors: [{ file: TEST_FILE, suite: "pair > hint", message: "beforeAll exploded" }],
+          },
+        },
+      ],
+    });
+    assert.deepStrictEqual(beforeAll, [
+      `r.json: error in ${TEST_FILE} > pair > hint: beforeAll exploded`,
+    ]);
+    const afterAll = gate(root, {
+      reports: [
+        {
+          ...listedFails,
+          sidecar: { errors: [{ file: TEST_FILE, suite: "pair", message: "afterAll exploded" }] },
+        },
+      ],
+    });
+    assert.include(afterAll.join("\n"), "error in");
+    assert.include(afterAll.join("\n"), "afterAll exploded");
+  });
+
+  it("halts on an unhandled rejection from another file beside a listed failure", () => {
+    const problems = gate(root, {
+      reports: [
+        {
+          path: "r.json",
+          report: { testResults: [hintFails(root)] },
+          exitCode: 1,
+          sidecar: { errors: [{ message: "Unhandled Rejection: boom" }] },
+        },
+      ],
+    });
+    assert.deepStrictEqual(problems, ["r.json: unhandled error: Unhandled Rejection: boom"]);
+  });
+
+  it("passes when the sidecar is present and empty, and halts when it is missing", () => {
+    const report = { testResults: [hintFails(root)] };
+    const clean = gate(root, {
+      reports: [{ path: "r.json", report, exitCode: 1, sidecar: { errors: [] } }],
+    });
+    assert.deepStrictEqual(clean, []);
+    const missing = gate(root, {
+      reports: [{ path: "r.json", report, exitCode: 1, sidecar: "missing" }],
+    });
+    assert.include(missing.join("\n"), "no run-error sidecar was written");
+  });
+
   it("halts when no report was written", () => {
     assert.deepStrictEqual(gate(root, { reports: [] }), [
       "no vitest reports found: the test run did not report",
@@ -505,9 +558,13 @@ describe("check command", () => {
       { encoding: "utf8" },
     );
 
-  const writeReport = (directory: string, name: string, report: unknown) => {
+  const writeReport = (directory: string, name: string, report: unknown, withSidecar = true) => {
     NodeFS.mkdirSync(directory, { recursive: true });
     NodeFS.writeFileSync(NodePath.join(directory, name), JSON.stringify(report));
+    if (withSidecar) {
+      const sidecar = NodePath.join(directory, name.replace(/\.json$/, ".run-errors"));
+      NodeFS.writeFileSync(sidecar, JSON.stringify({ errors: [] }));
+    }
   };
 
   it("exits 0 only when the failing set equals the list", () => {
@@ -527,6 +584,30 @@ describe("check command", () => {
     assert.strictEqual(runGate(root, NodePath.join(root, "nowhere")).status, 1);
   });
 
+  it("exits 1 when a report has no run-error sidecar", () => {
+    const root = fixtureRoot([entryFor(HINT_TITLE)]);
+    const reports = NodePath.join(root, "reports");
+    writeReport(reports, "report.json", { testResults: [hintFails(root)] }, false);
+    const result = runGate(root, reports);
+    assert.strictEqual(result.status, 1);
+    assert.include(result.stderr, "no run-error sidecar was written");
+  });
+
+  it("exits 1 when the sidecar records a nested suite error", () => {
+    const root = fixtureRoot([entryFor(HINT_TITLE)]);
+    const reports = NodePath.join(root, "reports");
+    writeReport(reports, "report.json", { testResults: [hintFails(root)] });
+    NodeFS.writeFileSync(
+      NodePath.join(reports, "report.run-errors"),
+      JSON.stringify({
+        errors: [{ file: TEST_FILE, suite: "pair", message: "afterAll exploded" }],
+      }),
+    );
+    const result = runGate(root, reports);
+    assert.strictEqual(result.status, 1);
+    assert.include(result.stderr, `error in ${TEST_FILE} > pair: afterAll exploded`);
+  });
+
   it("exits 1 and names each problem when the sets differ", () => {
     const root = fixtureRoot([entryFor(HINT_TITLE)]);
     const passing = reportFile(root, TEST_FILE, [
@@ -542,6 +623,7 @@ describe("check command", () => {
     const lane = NodePath.join(root, directory, "divergent-tests-report");
     NodeFS.mkdirSync(lane, { recursive: true });
     NodeFS.writeFileSync(NodePath.join(lane, "report.exit-code"), `${exitCode}\n`);
+    NodeFS.writeFileSync(NodePath.join(lane, "report.run-errors"), JSON.stringify({ errors: [] }));
     if (report !== undefined) writeReport(lane, "report.json", report);
   };
 
@@ -564,8 +646,10 @@ describe("check command", () => {
     assert.deepStrictEqual(NodeFS.readdirSync(out).sort(), [
       "report-1.exit-code",
       "report-1.json",
+      "report-1.run-errors",
       "report-2.exit-code",
       "report-2.json",
+      "report-2.run-errors",
     ]);
     assert.strictEqual(
       NodeFS.readFileSync(NodePath.join(out, "report-1.exit-code"), "utf8"),
@@ -587,10 +671,16 @@ describe("check command", () => {
 
   it("fails collection when a report has no recorded exit code", () => {
     const root = makeRoot();
-    writeReport(NodePath.join(root, "packages/silent/divergent-tests-report"), "report.json", {});
+    writeReport(
+      NodePath.join(root, "packages/silent/divergent-tests-report"),
+      "report.json",
+      {},
+      false,
+    );
     const silent = collectOf(root, NodePath.join(root, "out"));
     assert.strictEqual(silent.status, 1);
     assert.include(silent.stderr, "no vitest exit code was recorded");
+    assert.include(silent.stderr, "no run-error sidecar was written");
   });
 
   it("halts the check on a recorded non-zero exit with a clean report", () => {
@@ -628,6 +718,7 @@ describe("check command", () => {
           "  const target = outputFlag.slice(prefix.length);",
           "  fs.mkdirSync(path.dirname(target), { recursive: true });",
           "  fs.writeFileSync(target, JSON.stringify({ testResults: [] }));",
+          "  fs.writeFileSync(process.env.T3_DIVERGENT_ERRORS_FILE, JSON.stringify({ errors: [] }));",
           "}",
           'process.exit(marker("fake-fails") ? 1 : 0);',
         ].join("\n"),
@@ -690,6 +781,7 @@ describe("check command", () => {
       );
       assert.deepStrictEqual(args.slice(0, 4), ["run", "test", "--shard", "1/2"]);
       assert.include(args, "--reporter=json");
+      assert.isTrue(args.some((arg: string) => arg.endsWith("divergentTestsReporter.ts")));
       const both = runLane(root, []);
       assert.strictEqual(both.status, 0, both.stderr);
       assert.strictEqual(

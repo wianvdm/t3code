@@ -1235,18 +1235,7 @@
     },
     "apps/server/src/provider/antigravityUsageLimits.ts": {
       "delta": [15, 151],
-      "seams": [
-        {
-          "id": "usage-limits.antigravity-user-agent",
-          "feature": "usage-limits",
-          "mechanism": "override",
-          "anchor": {
-            "text": "arch=${architecture}; cl=963137146)"
-          },
-          "reason": "The quota endpoint gates its groups by client version, so the fork sends the hub build's user agent instead of upstream's 2.24.0 string.",
-          "fingerprint": "sha256:569f12b545e2b1be"
-        }
-      ]
+      "legacy": true
     },
     "apps/server/src/provider/claudeUsageLimits.test.ts": {
       "delta": [0, 287],
@@ -1279,6 +1268,21 @@
     "apps/server/src/usage/UsageService.test.ts": {
       "delta": [1, 1],
       "legacy": true
+    },
+    "apps/server/src/usage/cliproxyApi.test.ts": {
+      "delta": [1, 2],
+      "seams": [
+        {
+          "id": "usage-limits.antigravity-user-agent-test",
+          "feature": "usage-limits",
+          "mechanism": "override",
+          "anchor": {
+            "text": "\"antigravity/hub/2.24.0 (aidev_client; os_type=linux; arch=x64; cl=963137146)\""
+          },
+          "reason": "The fork's antigravityUserAgent sends 2.25.0 without cl=; the assertion follows it.",
+          "fingerprint": "sha256:aabfc6561e9f40c2"
+        }
+      ]
     },
     "apps/server/src/usage/usagePricing.ts": {
       "delta": [19, 415],
@@ -2563,18 +2567,7 @@
     },
     "packages/shared/src/cliRelease.ts": {
       "delta": [55, 46],
-      "seams": [
-        {
-          "id": "remote-ssh.release-download-base",
-          "feature": "remote-ssh",
-          "mechanism": "override",
-          "anchor": {
-            "text": "const CLI_RELEASE_REPOSITORY = \"pingdotgg/t3code\";"
-          },
-          "reason": "The CLI release download base is the fork's GitHub releases URL, not upstream's pingdotgg/t3code, so SSH runner download errors name the fork's base.",
-          "fingerprint": "sha256:e716e81df143e1db"
-        }
-      ]
+      "legacy": true
     },
     "packages/shared/src/codexAuthHandoff.test.ts": {
       "delta": [6, 0],
@@ -2647,6 +2640,21 @@
     "packages/source-control-github/src/server/driver.ts": {
       "delta": [31, 3],
       "legacy": true
+    },
+    "packages/ssh/src/tunnel.test.ts": {
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "remote-ssh.download-url-test",
+          "feature": "remote-ssh",
+          "mechanism": "override",
+          "anchor": {
+            "text": "https://github.com/pingdotgg/t3code/releases/download"
+          },
+          "reason": "The assertion follows the fork's release download base from cliRelease instead of upstream's hard-coded URL.",
+          "fingerprint": "sha256:2cfd3e67284b852c"
+        }
+      ]
     },
     "packages/ssh/src/tunnel.ts": {
       "delta": [1, 1],
@@ -2873,22 +2881,10 @@
       "seam": "fork-cli.pair-protocol-hint"
     },
     {
-      "file": "apps/server/src/usage/cliproxyApi.test.ts",
-      "title": "CLIProxyAPI built-in management API > reads an Antigravity summary and keys the account by its Google ID",
-      "fingerprint": "sha256:bac290f0c71be37c",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
       "file": "apps/server/src/cloud/servicePreflight.test.ts",
       "title": "blocks legacy launcher protocol 1 with exact recovery steps",
       "fingerprint": "sha256:992e4c5c1805132b",
       "seam": "fork-installer.service-preflight-command"
-    },
-    {
-      "file": "packages/ssh/src/tunnel.test.ts",
-      "title": "ssh tunnel scripts > only downloads a release archive the host can run: Darwin arm64",
-      "fingerprint": "sha256:bdd22d3a5e5fd937",
-      "seam": "remote-ssh.release-download-base"
     }
   ]
 }
