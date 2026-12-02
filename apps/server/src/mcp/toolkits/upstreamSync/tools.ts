@@ -83,10 +83,21 @@ const UpstreamSyncRerunTool = Tool.make("t3_upstream_sync_rerun", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false);
 
+const UpstreamSyncHandoffPromptTool = Tool.make("t3_upstream_sync_handoff_prompt", {
+  ...shared,
+  description:
+    "Return the prompt that hands a halted run's stops to an agent. Use to resolve conflicted paths in the run's worktree. Fails unless the run is halted with stops.",
+  parameters: runIdParameters,
+  success: Schema.Struct({ prompt: Schema.String }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
 export const UpstreamSyncToolkit = Toolkit.make(
   UpstreamSyncStartTool,
   UpstreamSyncCurrentTool,
   UpstreamSyncStatusTool,
   UpstreamSyncResumeTool,
   UpstreamSyncRerunTool,
+  UpstreamSyncHandoffPromptTool,
 );

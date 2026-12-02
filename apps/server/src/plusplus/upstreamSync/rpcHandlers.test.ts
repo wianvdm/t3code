@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { type ProjectId } from "@t3tools/contracts";
+import { type ProjectId, ThreadId } from "@t3tools/contracts";
 import {
   UPSTREAM_SYNC_WS_METHODS,
   UpstreamSyncRpcs,
@@ -35,6 +35,8 @@ const serviceLayer = Layer.mock(UpstreamSyncService.UpstreamSyncService)({
   rerun: (runId) => Effect.succeed(runOf(`rerun:${runId}`)),
   finish: (runId) => Effect.succeed(runOf(`finish:${runId}`)),
   discard: (runId) => Effect.succeed(runOf(`discard:${runId}`)),
+  handoffPrompt: (runId) => Effect.succeed(`prompt:${runId}`),
+  recordHandoff: (runId, threadId) => Effect.succeed(runOf(`recordHandoff:${runId}:${threadId}`)),
 });
 
 it.effect("maps each method straight to its service method", () =>
@@ -52,6 +54,17 @@ it.effect("maps each method straight to its service method", () =>
       const handler = handlers[UPSTREAM_SYNC_WS_METHODS[method]];
       expect(labelOf(yield* handler({ runId: "run-1" }))).toBe(`${method}:run-1`);
     }
+    expect(yield* handlers[UPSTREAM_SYNC_WS_METHODS.handoffPrompt]({ runId: "run-1" })).toEqual({
+      prompt: "prompt:run-1",
+    });
+    expect(
+      labelOf(
+        yield* handlers[UPSTREAM_SYNC_WS_METHODS.recordHandoff]({
+          runId: "run-1",
+          threadId: ThreadId.make("thread-1"),
+        }),
+      ),
+    ).toBe("recordHandoff:run-1:thread-1");
   }).pipe(Effect.provide(serviceLayer)),
 );
 

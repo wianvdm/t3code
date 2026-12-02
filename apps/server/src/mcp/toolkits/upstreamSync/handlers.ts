@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+
 import * as UpstreamSyncService from "../../../plusplus/upstreamSync/UpstreamSyncService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { UpstreamSyncToolkit } from "./tools.ts";
@@ -19,5 +21,10 @@ export const layer = McpToolAccess.toLayer(UpstreamSyncToolkit, {
   ),
   t3_upstream_sync_rerun: McpToolAccess.writesEnvironment(({ runId }) =>
     UpstreamSyncService.UpstreamSyncService.use((service) => service.rerun(runId)),
+  ),
+  t3_upstream_sync_handoff_prompt: McpToolAccess.reads(({ runId }) =>
+    UpstreamSyncService.UpstreamSyncService.use((service) =>
+      Effect.map(service.handoffPrompt(runId), (prompt) => ({ prompt })),
+    ),
   ),
 });

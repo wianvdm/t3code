@@ -30,7 +30,6 @@ const server = vi.hoisted(() => {
     queryOptions: [] as unknown[],
     realUseForkUpstreamSync: null as null | ((eligible: boolean) => unknown),
     listeners,
-    startUpstreamMerge: vi.fn(),
     emit() {
       for (const listener of listeners) listener();
     },
@@ -57,8 +56,8 @@ vi.mock(import("~/state/entities"), async (original) => ({
 vi.mock(import("../state/upstreamRelease"), () => ({
   useUpstreamMergeEligible: () => true,
   useUpstreamRelease: () => server.release as never,
-  startUpstreamMerge: server.startUpstreamMerge,
 }));
+vi.mock(import("./UpstreamSyncHandoffPanel"), () => ({ UpstreamSyncHandoffPanel: () => null }));
 vi.mock(import("../upstreamRelease.logic"), async (original) => ({
   ...(await original()),
   pickForkProject: () => ({ environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID }),
@@ -182,14 +181,11 @@ const click = async (name: string) => {
   await act(async () => (button.element() as HTMLElement).click());
 };
 
-const UPDATE_PENDING = { status: "available", availableVersion: "9.9.9", downloadedVersion: null };
-
 function setup() {
   server.release = { kind: "unmerged", tag: TAG };
   server.update = null;
   server.discardFails = false;
   server.calls.length = 0;
-  server.startUpstreamMerge.mockReset();
 }
 
 function renderDialog() {
@@ -266,29 +262,6 @@ it("shows the same stops when a halted run is reopened from the stored run", asy
   await expect.element(page.getByText("③ Stop 3")).toBeVisible();
   await expect.element(page.getByText("apps/web/src/a.ts", { exact: true }).first()).toBeVisible();
   await expect.element(page.getByText("Merge conflict")).toBeVisible();
-});
-
-it("discards a halted run and then creates the merge draft", async () => {
-  setup();
-  setRun(haltedRun);
-  await using _screen = await renderDialog();
-  await openDialog();
-
-  await click("Discard and create merge draft");
-  expect(server.startUpstreamMerge).toHaveBeenCalledWith(TAG);
-  expect(server.run).toBeNull();
-});
-
-it("disables discard-and-draft while a fork update is pending", async () => {
-  setup();
-  server.update = UPDATE_PENDING;
-  setRun(haltedRun);
-  await using _screen = await renderDialog();
-  await openDialog();
-
-  const button = page.getByRole("button", { name: "Discard and create merge draft" });
-  await expect.element(button).toBeDisabled();
-  await expect.element(page.getByRole("button", { name: "Discard", exact: true })).toBeEnabled();
 });
 
 it("offers to start a merge when no run exists", async () => {

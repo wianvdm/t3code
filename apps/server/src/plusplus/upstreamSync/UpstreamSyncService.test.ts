@@ -4,6 +4,7 @@ import {
   type OrchestrationV2ThreadShellSnapshot,
   type Project,
   ProjectId,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   UpstreamSyncRun,
@@ -32,6 +33,7 @@ import * as UpstreamSyncService from "./UpstreamSyncService.ts";
 
 const PROJECT_ID = ProjectId.make("project-fork");
 const TAG = "v1.2.3";
+const HANDOFF_THREAD_ID = ThreadId.make("thread-handoff");
 const BRANCH = `sync/upstream-${TAG}`;
 const SYNC_SCRIPT = "scripts/upstream-sync.ts";
 const KILLED_RESPONSE = { exitCode: 1, stdout: "", stderr: "killed" } as const;
@@ -56,6 +58,11 @@ const UPSTREAM_KEY = "git remote get-url upstream";
 const ORIGIN_KEY = "git remote get-url origin";
 const GATE_KEY = "vp run check:changed HEAD";
 const FETCH_KEY = "git fetch --no-tags origin";
+
+const CONFLICT_OVERRIDES: Overrides = {
+  [syncKey("prepare")]: failed("Automatic merge failed"),
+  [UNMERGED_KEY]: ok("src/a.ts\0docs/with space.md\0"),
+};
 
 const healthyResponses: Overrides = {
   "node --version": ok("v24.0.0\n"),
@@ -337,6 +344,7 @@ it.effect("fails every operate method without push access, but still reads", () 
         service.rerun("run-1"),
         service.finish("run-1"),
         service.discard("run-1"),
+        service.recordHandoff("run-1", HANDOFF_THREAD_ID),
       ];
       for (const attempt of denied) {
         expect((yield* Effect.flip(attempt)).code).toBe("access_denied");
@@ -682,9 +690,11 @@ it.effect("reruns verify and re-reads unmerged paths without preparing again", (
         const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
         yield* awaitStatus(service, started.runId, "halted");
 
+        yield* service.recordHandoff(started.runId, HANDOFF_THREAD_ID);
         yield* service.rerun(started.runId);
         const stillHalted = yield* awaitStatus(service, started.runId, "halted");
         expect(stillHalted.stops.map((stop) => stop.path)).toEqual(["src/a.ts"]);
+        expect(stillHalted.handoffThreadId).toBeUndefined();
 
         yield* Ref.set(overrides, {
           [syncKey("prepare")]: failed("Automatic merge failed"),
@@ -705,6 +715,103 @@ it.effect("refuses to rerun before a merge is prepared", () =>
       yield* awaitStatus(service, started.runId, "halted");
       expect((yield* Effect.flip(service.rerun(started.runId))).code).toBe("invalid_state");
     }),
+  ),
+);
+
+it.effect("hands a halted run's stops to an agent with the worktree and a diff per path", () =>
+  harness({ overrides: CONFLICT_OVERRIDES }, ({ service, worktree }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "halted");
+      const prompt = yield* service.handoffPrompt(started.runId);
+      expect(prompt).toContain(`Worktree: ${worktree}`);
+      expect(prompt).toContain(`git -C '${worktree}' diff -- 'src/a.ts'`);
+      expect(prompt).toContain(`git -C '${worktree}' diff -- 'docs/with space.md'`);
+    }),
+  ),
+);
+
+it.effect("offers no handoff for a halted run without stops or a run that is not halted", () =>
+  harness({ overrides: { [UPSTREAM_KEY]: failed("no remote") } }, ({ service }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      const halted = yield* awaitStatus(service, started.runId, "halted");
+      expect(halted.stops).toEqual([]);
+      expect((yield* Effect.flip(service.handoffPrompt(started.runId))).code).toBe("invalid_state");
+      expect((yield* Effect.flip(service.handoffPrompt("missing"))).code).toBe("run_not_found");
+    }),
+  ),
+);
+
+it.effect("offers no handoff for a ready run", () =>
+  harness({}, ({ service }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      expect((yield* Effect.flip(service.handoffPrompt(started.runId))).code).toBe("invalid_state");
+      expect(
+        (yield* Effect.flip(service.recordHandoff(started.runId, HANDOFF_THREAD_ID))).code,
+      ).toBe("invalid_state");
+    }),
+  ),
+);
+
+it.effect("records the handoff thread on a halted run, publishes it, and keeps it on disk", () =>
+  harness({ overrides: CONFLICT_OVERRIDES }, ({ service, stateDirectory }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "halted");
+      const published = yield* service
+        .subscribe(started.runId)
+        .pipe(
+          Stream.drop(1),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+      const recorded = yield* service.recordHandoff(started.runId, HANDOFF_THREAD_ID);
+      expect(recorded.handoffThreadId).toBe(HANDOFF_THREAD_ID);
+      const [item] = yield* Fiber.join(published);
+      expect(item).toMatchObject({ _tag: "snapshot", run: { handoffThreadId: HANDOFF_THREAD_ID } });
+
+      const otherThread = ThreadId.make("thread-second");
+      yield* service.recordHandoff(started.runId, otherThread);
+      const stored = yield* readRunStates(stateDirectory);
+      expect(stored.find((run) => run.runId === started.runId)?.handoffThreadId).toBe(otherThread);
+    }),
+  ),
+);
+
+it.effect("keeps the handoff thread after a reload and decodes runs saved without one", () =>
+  harness(
+    {
+      seed: ({ checkout, worktree }) => {
+        const halted = {
+          projectId: PROJECT_ID,
+          tag: TAG,
+          forkCheckoutPath: checkout,
+          worktreePath: worktree,
+          branch: BRANCH,
+          phase: "prepare",
+          status: "halted",
+          lastCompletedPhase: "prepare",
+          stops: [{ stop: 3, path: "src/a.ts", reason: "Merge conflict" }],
+          events: [],
+          createdAt: "2026-12-02T10:00:00.000Z",
+          updatedAt: "2026-12-02T10:01:00.000Z",
+        } as const;
+        return [
+          { ...halted, runId: "run-linked", handoffThreadId: HANDOFF_THREAD_ID },
+          { ...halted, runId: "run-old", tag: "v0.9.0", forkCheckoutPath: `${checkout}-old` },
+        ];
+      },
+    },
+    ({ service }) =>
+      Effect.gen(function* () {
+        expect((yield* service.status("run-linked")).handoffThreadId).toBe(HANDOFF_THREAD_ID);
+        expect((yield* service.status("run-old")).handoffThreadId).toBeUndefined();
+      }),
   ),
 );
 

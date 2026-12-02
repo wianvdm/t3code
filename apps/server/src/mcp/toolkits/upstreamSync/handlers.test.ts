@@ -61,6 +61,11 @@ const recordedService = Layer.mock(UpstreamSyncService.UpstreamSyncService)({
       serviceCalls.push(`rerun:${runId}`);
       return runOf("rerun");
     }),
+  handoffPrompt: (runId) =>
+    Effect.sync(() => {
+      serviceCalls.push(`handoffPrompt:${runId}`);
+      return `prompt for ${runId}`;
+    }),
   subscribe: () => Stream.empty,
 });
 
@@ -114,16 +119,19 @@ const withToolkit = <A, E, R>(
     ),
   );
 
-it.effect("exposes start, current, status, resume and rerun, and nothing that ends a sync", () =>
-  Effect.sync(() => {
-    expect(Object.keys(UpstreamSyncToolkit.tools).toSorted()).toEqual([
-      "t3_upstream_sync_current",
-      "t3_upstream_sync_rerun",
-      "t3_upstream_sync_resume",
-      "t3_upstream_sync_start",
-      "t3_upstream_sync_status",
-    ]);
-  }),
+it.effect(
+  "exposes start, current, status, resume, rerun and the handoff prompt, and nothing that ends a sync",
+  () =>
+    Effect.sync(() => {
+      expect(Object.keys(UpstreamSyncToolkit.tools).toSorted()).toEqual([
+        "t3_upstream_sync_current",
+        "t3_upstream_sync_handoff_prompt",
+        "t3_upstream_sync_rerun",
+        "t3_upstream_sync_resume",
+        "t3_upstream_sync_start",
+        "t3_upstream_sync_status",
+      ]);
+    }),
 );
 
 it.effect("passes each call straight to the service for a full-access caller", () =>
@@ -140,6 +148,9 @@ it.effect("passes each call straight to the service for a full-access caller", (
         yield* handle("t3_upstream_sync_status", { runId: "run-1" });
         yield* handle("t3_upstream_sync_resume", { runId: "run-1" });
         yield* handle("t3_upstream_sync_rerun", { runId: "run-1" });
+        expect(yield* handle("t3_upstream_sync_handoff_prompt", { runId: "run-1" })).toEqual({
+          prompt: "prompt for run-1",
+        });
       }),
     );
     expect(serviceCalls).toEqual([
@@ -148,6 +159,7 @@ it.effect("passes each call straight to the service for a full-access caller", (
       "status:run-1",
       "resume:run-1",
       "rerun:run-1",
+      "handoffPrompt:run-1",
     ]);
   }),
 );
@@ -168,4 +180,14 @@ it.effect("refuses to change the environment below full access without reaching 
     );
     expect(serviceCalls).toEqual([]);
   }),
+);
+
+it.effect("returns the handoff prompt below full access, since it only reads", () =>
+  withToolkit("approval-required", (handle) =>
+    Effect.gen(function* () {
+      expect(yield* handle("t3_upstream_sync_handoff_prompt", { runId: "run-1" })).toEqual({
+        prompt: "prompt for run-1",
+      });
+    }),
+  ),
 );

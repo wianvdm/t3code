@@ -115,7 +115,7 @@ it("hides the merge row without a matching local fork checkout", async () => {
   expect(state.openUpstreamSyncDialog).not.toHaveBeenCalled();
 });
 
-it("keeps the merge draft action disabled while a fork update is available", async () => {
+it("keeps the merge action disabled while a fork update is available", async () => {
   setup();
   state.update = forkUpdateAvailable;
   await using screen = await render(<UpstreamReleaseRow />);
