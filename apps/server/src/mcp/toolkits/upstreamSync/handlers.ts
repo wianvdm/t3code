@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 
 import * as UpstreamSyncService from "../../../plusplus/upstreamSync/UpstreamSyncService.ts";
-import * as McpToolAccess from "../../McpToolAccess.ts";
+import { McpToolAccess } from "../../../plusplus/facade.ts";
 import { UpstreamSyncToolkit } from "./tools.ts";
 
 // Agents get no finish, discard or cancel. The service still checks UpstreamMergeAccess on

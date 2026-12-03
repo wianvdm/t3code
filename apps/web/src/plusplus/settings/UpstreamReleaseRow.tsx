@@ -1,20 +1,17 @@
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
-import { APP_VERSION } from "../../branding";
-import { useDesktopUpdateState } from "../../state/desktopUpdate";
+import { APP_VERSION, useDesktopUpdateState, Button, SettingsRow } from "~/plusplus/facade";
 import {
   runManualUpstreamCheck,
   useUpstreamMergeEligible,
   useUpstreamRelease,
 } from "../state/upstreamRelease";
-import { Button } from "~/components/ui/button";
 import {
   isUpstreamReleaseNotificationBuild,
   shouldDeferUpstreamMerge,
   upstreamBaseTagForVersion,
 } from "../upstreamRelease.logic";
-import { SettingsRow } from "~/components/settings/settingsLayout";
 import { statusLabel } from "../upstreamSync/UpstreamSyncDialog";
 import { openUpstreamSyncDialog, useForkUpstreamSync } from "../upstreamSync/upstreamSyncState";
 

@@ -43,8 +43,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import * as ServerConfig from "../../config.ts";
-import * as ServerSettings from "../../serverSettings.ts";
+import { ServerConfig, ServerSettings } from "../facade.ts";
 
 const join = NodePath.join;
 

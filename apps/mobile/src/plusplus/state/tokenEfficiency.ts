@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 
-import { connectionAtomRuntime } from "../../connection/runtime";
+import { connectionAtomRuntime } from "../facade";
 
 export const tokenEfficiencyView = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:plusplus:token-efficiency-view",

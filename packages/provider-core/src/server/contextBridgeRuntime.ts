@@ -29,7 +29,7 @@ import {
   type BridgedInstructionsResolution,
   type BridgedSkillRoots,
 } from "./contextBridge.ts";
-import type { ProviderHost } from "./ProviderHost.ts";
+import type { ProviderHost } from "../plusplus/facade.ts";
 
 /**
  * The current ContextBridgeSettings, or `undefined` when the settings read

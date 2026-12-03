@@ -5,8 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
-import type { ProviderInstanceEntry } from "~/providerInstances";
+import { m, type MessageResolver, type ProviderInstanceEntry } from "~/plusplus/facade";
 
 export type ContextBridgeFeature = "instructions" | "skills" | "hooks";
 

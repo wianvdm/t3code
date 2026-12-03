@@ -14,10 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { environmentCatalog } from "../../connection/catalog";
-import { connectionAtomRuntime } from "../../connection/runtime";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { useProjects } from "../../state/entities";
+import { environmentCatalog, connectionAtomRuntime, appAtomRegistry, useProjects } from "../facade";
 import { pickForkProject } from "../upstreamRelease.logic";
 import { activeUpstreamSyncRun, applyUpstreamSyncStreamItem } from "./upstreamSync.logic";
 

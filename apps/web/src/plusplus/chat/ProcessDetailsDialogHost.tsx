@@ -1,22 +1,22 @@
 import type { OrchestrationV2ProjectedTurnItem, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
-import type { ToolCallDiffTarget } from "~/diffPanelStore";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { useThreadVisibleTurnItems } from "~/state/entities";
 import {
-  closeThreadOverlay,
-  makeThreadOverlayAtom,
-  useThreadOverlay,
-} from "~/components/chat/ChatOverlayHosts";
-import {
+  appAtomRegistry,
   Dialog,
   DialogHeader,
   DialogPanel,
   DialogPopup,
   DialogTitle,
-} from "~/components/ui/dialog";
-import { V2ItemInspector } from "~/components/chat/V2ItemInspector";
+} from "~/plusplus/facade";
+import {
+  type ToolCallDiffTarget,
+  useThreadVisibleTurnItems,
+  closeThreadOverlay,
+  makeThreadOverlayAtom,
+  useThreadOverlay,
+  V2ItemInspector,
+} from "~/plusplus/facade.chat";
 
 export interface ProcessDetailsRequest {
   readonly title: string;

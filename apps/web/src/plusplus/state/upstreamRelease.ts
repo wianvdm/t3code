@@ -14,13 +14,17 @@ import {
   UPSTREAM_POLL_INTERVAL_MS,
   type UpstreamReleaseResult,
 } from "../upstreamRelease.logic";
-import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { useLiveRefresh } from "../../hooks/useLiveRefresh";
-import { m } from "../../i18n/messages";
+import {
+  stackedThreadToast,
+  toastManager,
+  useLiveRefresh,
+  m,
+  appAtomRegistry,
+  readDesktopUpdateState,
+  readProjects,
+  useProjects,
+} from "../facade";
 import { openUpstreamSyncDialog } from "../upstreamSync/upstreamSyncState";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readDesktopUpdateState } from "../../state/desktopUpdate";
-import { readProjects, useProjects } from "../../state/entities";
 import {
   noUpstreamMergeAccessAtom,
   readUpstreamMergeAccess,

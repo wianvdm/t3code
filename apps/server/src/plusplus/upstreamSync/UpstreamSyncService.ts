@@ -25,10 +25,8 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
-import * as ServerConfig from "../../config.ts";
-import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
-import * as ProjectService from "../../project/ProjectService.ts";
 import * as UpstreamMergeAccess from "../UpstreamMergeAccess.ts";
+import { ProjectionStoreV2, ProjectService, ServerConfig } from "../facade.ts";
 import { originIsFork, preflightHaltReason, syncBranchName } from "./preflight.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import { readRunStates, runStateDirectory, writeRunState } from "./runState.ts";

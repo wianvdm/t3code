@@ -3,17 +3,21 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 import { readContextBridgeSettings } from "@t3tools/shared/serverSettings";
 
-import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
-import { deriveProviderInstanceEntries } from "../../providerInstances";
-import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import {
+  useEnvironmentSettings,
+  useUpdateEnvironmentSettings,
+  deriveProviderInstanceEntries,
+  providersIgnoringCheckedAtAtom,
   Select,
   SelectItem,
   SelectPopup,
   SelectTrigger,
   SelectValue,
-} from "~/components/ui/select";
-import { Switch } from "~/components/ui/switch";
+  Switch,
+  SettingsRow,
+  SettingsSection,
+  useSearchableSetting,
+} from "~/plusplus/facade";
 import {
   buildDefaultSourceOptions,
   buildRouteOptions,
@@ -25,8 +29,6 @@ import {
   supportsContextBridgeSkills,
   type ContextBridgeFeature,
 } from "./contextBridgeSettings.logic";
-import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
-import { useSearchableSetting } from "~/components/settings/settingsSearch";
 
 function useAvailableBridgeDrivers(environmentId: EnvironmentId) {
   const serverProviders = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));

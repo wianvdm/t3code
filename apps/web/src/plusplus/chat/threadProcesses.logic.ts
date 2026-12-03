@@ -18,7 +18,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import { m, type MessageResolver } from "~/plusplus/facade";
 
 /**
  * Processes shows only live work: a starting session, or a shell with a running subprocess.

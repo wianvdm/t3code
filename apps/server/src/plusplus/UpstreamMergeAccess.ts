@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
-import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
+import { SourceControlBuiltInDrivers } from "./facade.ts";
 
 const ACCESS_TTL = Duration.hours(1);
 const NO_ACCESS_TTL = Duration.minutes(10);

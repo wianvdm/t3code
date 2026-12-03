@@ -7,6 +7,7 @@
 // against origin/main by default; CI adds `--head <sha> --summary <file>`.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodePath from "node:path";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -66,7 +67,8 @@ export type BoundaryVerdict =
   | "ANCHOR_BROKEN"
   | "REPLAY_MISMATCH"
   | "SYNC_REGISTRY_INCONSISTENT"
-  | "IDENTITY_UPSTREAM";
+  | "IDENTITY_UPSTREAM"
+  | "FACADE_BYPASS";
 
 export interface BoundaryFinding {
   readonly path: string;
@@ -728,6 +730,122 @@ const identityCheck = Effect.fn("forkBoundaries.identityCheck")(function* (input
   return { findings, additions };
 });
 
+const FACADE_WORKSPACE = /^((?:apps|packages)\/[^/]+)\/src\//;
+const SOURCE_EXTENSION = /\.[cm]?tsx?$/;
+const TEST_PATH = /\.(?:test|browser|setup)\.|(?:^|\/)__tests__\/|\/(?:test|testUtils)\//;
+const COMMENT_LINE = /^\s*(?:\/\/|\*|\/\*)/;
+const IMPORT_SPECIFIER = /(?:\bfrom\s*|\b(?:import|require)\s*\(?\s*)(["'])([^"']+)\1/g;
+// The formatter wraps a long `import(` or `require(` so its specifier sits alone on the next line.
+const WRAPPED_SPECIFIER = /^\s*(["'])((?:\.\.?\/|~\/)[^"']*)\1\s*,?\s*\)?/;
+const JS_SUFFIX = /\.jsx?$/;
+const FACADE_GREP_PATTERN =
+  "(from|import|require)[[:space:]]*\\(?[[:space:]]*[\"']|^[[:space:]]*[\"'](\\.\\.?/|~/)";
+const FACADE_GREP_PATHSPECS = ["apps", "packages"].flatMap((root) =>
+  ["ts", "tsx", "mts", "cts"].map((extension) => `${root}/*/src/*.${extension}`),
+);
+// git grep exits 1 for "no match"; the colon keeps "exited with code 128:" from matching.
+const GREP_NO_MATCH = "exited with code 1:";
+
+export const isGrepNoMatch = (error: string): boolean => error.includes(GREP_NO_MATCH);
+
+export interface ImportLine {
+  readonly path: string;
+  readonly line: number;
+  readonly text: string;
+}
+
+const FACADE_FILE =
+  /^(?:apps|packages)\/[^/]+\/src\/plusplus\/facade(?:\.[a-z][a-zA-Z0-9]*)?\.[cm]?tsx?$/;
+
+const facadePathOf = (workspace: string): string => `${workspace}/src/plusplus/facade.ts`;
+
+const resolutionCandidates = (target: string): Array<string> => {
+  const withoutJsSuffix = target.replace(JS_SUFFIX, "");
+  const swapped =
+    withoutJsSuffix === target ? [] : [`${withoutJsSuffix}.ts`, `${withoutJsSuffix}.tsx`];
+  return [
+    target,
+    `${target}.ts`,
+    `${target}.tsx`,
+    ...swapped,
+    `${target}/index.ts`,
+    `${target}/index.tsx`,
+  ];
+};
+
+// Relative and `~/` specifiers only; a package name never points into an app.
+const specifierTarget = (workspace: string, path: string, specifier: string) => {
+  if (specifier.startsWith("~/")) return NodePath.posix.join(workspace, "src", specifier.slice(2));
+  if (!specifier.startsWith("./") && !specifier.startsWith("../")) return undefined;
+  return NodePath.posix.join(NodePath.posix.dirname(path), specifier);
+};
+
+// Check 7: a ++ owned file (absent at upstreamRef) reaches its workspace's upstream-owned files
+// only through `<workspace>/src/plusplus/facade.ts` or `facade.<area>.ts`. `lines` are the import-looking lines of the
+// head tree; the first candidate present in the head tree is the module a bundler would load.
+export function facadeBypassFindings(input: {
+  readonly lines: ReadonlyArray<ImportLine>;
+  readonly headPaths: ReadonlySet<string>;
+  readonly upstreamPaths: ReadonlySet<string>;
+}): Array<BoundaryFinding> {
+  const { lines, headPaths, upstreamPaths } = input;
+  const findings: Array<BoundaryFinding> = [];
+  for (const { path, line, text } of lines) {
+    const workspace = FACADE_WORKSPACE.exec(path)?.[1];
+    if (workspace === undefined || upstreamPaths.has(path) || COMMENT_LINE.test(text)) continue;
+    if (!SOURCE_EXTENSION.test(path) || TEST_PATH.test(path) || FACADE_FILE.test(path)) {
+      continue;
+    }
+    const specifiers = [...text.matchAll(IMPORT_SPECIFIER)].map((match) => match[2]!);
+    const wrapped = WRAPPED_SPECIFIER.exec(text)?.[2];
+    if (wrapped !== undefined) specifiers.push(wrapped);
+    for (const specifier of specifiers) {
+      const target = specifierTarget(workspace, path, specifier);
+      if (target === undefined) continue;
+      if (!target.startsWith(`${workspace}/src/`)) continue;
+      const resolved = resolutionCandidates(target).find((candidate) => headPaths.has(candidate));
+      if (resolved === undefined || !upstreamPaths.has(resolved)) continue;
+      findings.push({
+        path,
+        verdict: "FACADE_BYPASS",
+        detail: `line ${line} imports "${specifier}" (upstream-owned ${resolved}); import it through ${facadePathOf(workspace)} or facade.<area>.ts`,
+      });
+    }
+  }
+  return findings;
+}
+
+// `git grep -n -z <tree>` prints `<tree>:<path>\0<line>\0<text>` per hit.
+export const parseGrepHit = (record: string, headTree: string): Array<ImportLine> => {
+  const [prefixedPath, lineNumber, ...text] = record.split("\0");
+  if (prefixedPath === undefined || lineNumber === undefined) return [];
+  return [
+    {
+      path: prefixedPath.slice(`${headTree}:`.length),
+      line: Number(lineNumber),
+      text: text.join("\0"),
+    },
+  ];
+};
+
+const facadeCheck = Effect.fn("forkBoundaries.facadeCheck")(function* (input: {
+  readonly cwd: string;
+  readonly headTree: string;
+  readonly upstreamPaths: ReadonlySet<string>;
+}) {
+  const { cwd, headTree, upstreamPaths } = input;
+  const headPaths = yield* treePaths(cwd, headTree);
+  const grepArgs = ["grep", "-I", "-n", "-z", "-E", "-e", FACADE_GREP_PATTERN, headTree, "--"];
+  const output = yield* git(cwd, [...grepArgs, ...FACADE_GREP_PATHSPECS]).pipe(
+    Effect.catchIf(isGrepNoMatch, () => Effect.succeed("")),
+  );
+  const lines = output
+    .split("\n")
+    .filter((record) => record.length > 0)
+    .flatMap((record) => parseGrepHit(record, headTree));
+  return facadeBypassFindings({ lines, headPaths, upstreamPaths });
+});
+
 const upstreamTextOf = (cwd: string, upstreamRef: string, path: string) =>
   readFileAt(cwd, upstreamRef, path).pipe(
     Effect.map(Option.getOrUndefined),
@@ -889,10 +1007,15 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
       ),
       registries: { base: baseRegistry, head: headRegistry },
     });
+    const facade = yield* facadeCheck({
+      cwd,
+      headTree,
+      upstreamPaths: yield* treePaths(cwd, headRegistry.upstreamRef),
+    });
     return {
       ...run,
       registryChanges: identity.additions,
-      findings: sortFindings([...inconsistent, ...identity.findings]),
+      findings: sortFindings([...inconsistent, ...identity.findings, ...facade]),
     } satisfies BoundaryRun;
   }
 
@@ -934,13 +1057,14 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     changes,
     registries: { base: baseRegistry, head: headRegistry },
   });
+  const facade = yield* facadeCheck({ cwd, headTree, upstreamPaths });
   return {
     ...run,
     registryChanges: [
       ...summarizeRegistryChanges(baseRegistry, headRegistry, deltas),
       ...identity.additions,
     ],
-    findings: sortFindings([...findings, ...identity.findings]),
+    findings: sortFindings([...findings, ...identity.findings, ...facade]),
   } satisfies BoundaryRun;
 });
 

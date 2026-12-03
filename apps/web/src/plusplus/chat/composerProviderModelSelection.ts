@@ -4,23 +4,19 @@ import {
   type ProviderDriverKind,
   type ServerProvider,
 } from "@t3tools/contracts";
+import type { ProviderInstanceEntry } from "~/plusplus/facade";
 import {
   NO_PROVIDER_MODEL_SELECTION,
-  type ProviderInstanceEntry,
   providerInstanceEntriesFor,
-} from "../../providerInstances";
-import { type UnifiedSettings } from "@t3tools/contracts/settings";
-import { createModelSelection } from "@t3tools/shared/model";
-import {
   type ComposerThreadDraftState,
   deriveEffectiveComposerModelState,
-} from "../../composerDraftStore";
-import { draftModelSelectionApplies } from "../../lib/chatThreadActions";
-import {
+  draftModelSelectionApplies,
   getComposerPromptInjectionState,
   getComposerProviderState,
-} from "~/components/chat/composerProviderState";
-import { resolveComposerProviderSelection } from "~/components/ChatView.logic";
+  resolveComposerProviderSelection,
+} from "~/plusplus/facade.chat";
+import { type UnifiedSettings } from "@t3tools/contracts/settings";
+import { createModelSelection } from "@t3tools/shared/model";
 
 const NO_PROVIDER_MODELS: ServerProvider["models"] = [];
 

@@ -1,6 +1,6 @@
 import { msg } from "gt-react";
 
-import type { SettingsSearchItem } from "../../components/settings/settingsSearch";
+import type { SettingsSearchItem } from "../facade";
 
 export const TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS = [
   {

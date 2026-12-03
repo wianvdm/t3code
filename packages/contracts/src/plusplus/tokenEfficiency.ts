@@ -5,7 +5,7 @@ import {
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   EnvironmentAuthorizationError,
-} from "../auth.ts";
+} from "./facade.ts";
 
 export const TokenEfficiencySource = Schema.Literals(["bundled", "upstream"]);
 export type TokenEfficiencySource = typeof TokenEfficiencySource.Type;

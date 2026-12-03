@@ -12,6 +12,9 @@ import {
   checkForkBoundaries,
   classifyPath,
   collectChanges,
+  facadeBypassFindings,
+  isGrepNoMatch,
+  parseGrepHit,
   designationFromEnv,
   isDesignatedSyncPr,
   isExemptRun,
@@ -1410,5 +1413,256 @@ describe("checkForkBoundaries identity scan", () => {
           yield* runOk(project.root, project.base);
         }),
       ),
+  );
+});
+
+describe("facadeBypassFindings", () => {
+  const UPSTREAM_PATHS = new Set([
+    "apps/web/src/App.tsx",
+    "apps/web/src/lib/store.ts",
+    "apps/web/src/hooks/index.ts",
+    "apps/web/src/legacy.ts",
+  ]);
+  const HEAD_PATHS = new Set([
+    ...UPSTREAM_PATHS,
+    "apps/web/src/plusplus/facade.ts",
+    "apps/web/src/plusplus/facade.chat.ts",
+    "apps/web/src/plusplus/feature.ts",
+    "apps/web/src/plusplus/other.ts",
+  ]);
+  const FEATURE_PATH = "apps/web/src/plusplus/feature.ts";
+
+  const bypassesIn = (path: string, text: string) =>
+    facadeBypassFindings({
+      lines: text.split("\n").map((line, index) => ({ path, line: index + 1, text: line })),
+      headPaths: HEAD_PATHS,
+      upstreamPaths: UPSTREAM_PATHS,
+    });
+
+  it("flags a relative import of an upstream-owned file", () => {
+    const [finding, ...rest] = bypassesIn(FEATURE_PATH, 'import { App } from "../App";');
+    assert.deepStrictEqual(rest, []);
+    assert.strictEqual(finding?.verdict, "FACADE_BYPASS");
+    assert.isTrue(isViolation(finding!));
+    assert.strictEqual(finding?.path, FEATURE_PATH);
+    assert.strictEqual(
+      finding?.detail,
+      'line 1 imports "../App" (upstream-owned apps/web/src/App.tsx); import it through apps/web/src/plusplus/facade.ts or facade.<area>.ts',
+    );
+  });
+
+  it("flags a ~/ import and reports its line", () => {
+    const [finding] = bypassesIn(
+      FEATURE_PATH,
+      'const a = 1;\nimport { store } from "~/lib/store";',
+    );
+    assert.include(finding?.detail, 'line 2 imports "~/lib/store"');
+    assert.include(finding?.detail, "apps/web/src/lib/store.ts");
+  });
+
+  it("flags side-effect, dynamic, re-export and multi-line closing imports", () => {
+    const findings = bypassesIn(
+      FEATURE_PATH,
+      [
+        'import "../legacy";',
+        'const lazy = () => import("../legacy");',
+        'export * from "../legacy";',
+        "import {",
+        "  a,",
+        '} from "../legacy";',
+      ].join("\n"),
+    );
+    assert.deepStrictEqual(
+      findings.map(({ detail }) => detail.split(" ")[1]),
+      ["1", "2", "3", "6"],
+    );
+  });
+
+  it("flags a wrapped dynamic import and require()", () => {
+    const wrapped = bypassesIn(
+      FEATURE_PATH,
+      'const lazy = () =>\n  import(\n    "../legacy"\n  );',
+    );
+    assert.deepStrictEqual(
+      wrapped.map(({ detail }) => detail.split(" ")[1]),
+      ["3"],
+    );
+    assert.strictEqual(bypassesIn(FEATURE_PATH, 'const a = require("../legacy");').length, 1);
+    assert.strictEqual(
+      bypassesIn(FEATURE_PATH, 'const a = require(\n  "../legacy",\n);').length,
+      1,
+    );
+  });
+
+  it("allows an import through the facade", () => {
+    assert.deepStrictEqual(bypassesIn(FEATURE_PATH, 'import { App } from "./facade";'), []);
+    assert.deepStrictEqual(
+      bypassesIn(FEATURE_PATH, 'import { App } from "~/plusplus/facade";'),
+      [],
+    );
+  });
+
+  it("allows an import through an area facade", () => {
+    assert.deepStrictEqual(bypassesIn(FEATURE_PATH, 'import { Chat } from "./facade.chat";'), []);
+  });
+
+  it("lets an area facade import upstream internals", () => {
+    assert.deepStrictEqual(
+      bypassesIn("apps/web/src/plusplus/facade.chat.ts", 'export { App } from "../App";'),
+      [],
+    );
+  });
+
+  it("does not exempt facade lookalikes", () => {
+    for (const path of [
+      "apps/web/src/plusplus/facade.chat.helpers.ts",
+      "apps/web/src/plusplus/facadeX.ts",
+      "apps/web/src/plusplus/x/src/plusplus/facade.y.ts",
+    ]) {
+      assert.strictEqual(bypassesIn(path, 'import { store } from "~/lib/store";').length, 1);
+    }
+  });
+
+  it("lets the facade import upstream internals", () => {
+    assert.deepStrictEqual(
+      bypassesIn("apps/web/src/plusplus/facade.ts", 'export { App } from "../App";'),
+      [],
+    );
+  });
+
+  it("allows an owned file importing an owned file", () => {
+    assert.deepStrictEqual(bypassesIn(FEATURE_PATH, 'import { other } from "./other";'), []);
+  });
+
+  it("ignores upstream-owned importers", () => {
+    assert.deepStrictEqual(
+      bypassesIn("apps/web/src/App.tsx", 'import { s } from "./lib/store";'),
+      [],
+    );
+  });
+
+  it("ignores test files", () => {
+    const text = 'import { App } from "../../App";';
+    for (const path of [
+      "apps/web/src/plusplus/feature.test.ts",
+      "apps/web/src/plusplus/feature.browser.tsx",
+      "apps/web/src/plusplus/__tests__/feature.ts",
+      "apps/web/src/plusplus/test/feature.ts",
+      "apps/server/src/testUtils/gitConfig.setup.ts",
+      "apps/web/src/testUtils/helper.ts",
+    ]) {
+      assert.deepStrictEqual(bypassesIn(path, text), [], path);
+    }
+  });
+
+  it("ignores package names, unresolved paths, comments and non-source files", () => {
+    assert.deepStrictEqual(bypassesIn(FEATURE_PATH, 'import { x } from "effect/Effect";'), []);
+    assert.deepStrictEqual(bypassesIn(FEATURE_PATH, 'import { x } from "@t3tools/shared/a";'), []);
+    assert.deepStrictEqual(bypassesIn(FEATURE_PATH, 'import { x } from "../missing";'), []);
+    assert.deepStrictEqual(bypassesIn(FEATURE_PATH, '// import { x } from "../App";'), []);
+    assert.deepStrictEqual(bypassesIn("apps/web/src/plusplus/data.json", 'from "../App"'), []);
+    assert.deepStrictEqual(bypassesIn("scripts/tool.ts", 'import { x } from "../App";'), []);
+  });
+
+  it("resolves .js specifiers to .ts and directories to index files", () => {
+    assert.strictEqual(bypassesIn(FEATURE_PATH, 'import { s } from "../lib/store.js";').length, 1);
+    assert.strictEqual(bypassesIn(FEATURE_PATH, 'import { s } from "../hooks";').length, 1);
+    assert.include(
+      bypassesIn(FEATURE_PATH, 'import { s } from "../hooks";')[0]?.detail,
+      "apps/web/src/hooks/index.ts",
+    );
+  });
+
+  it("ignores a resolved path outside the importer's workspace src", () => {
+    const outside = new Set(["apps/web/package.json", "apps/web/src/App.tsx"]);
+    const findings = facadeBypassFindings({
+      lines: [{ path: FEATURE_PATH, line: 1, text: 'import pkg from "../../package.json";' }],
+      headPaths: outside,
+      upstreamPaths: outside,
+    });
+    assert.deepStrictEqual(findings, []);
+  });
+
+  it("prefers an owned file that shadows an upstream one", () => {
+    const findings = facadeBypassFindings({
+      lines: [{ path: FEATURE_PATH, line: 1, text: 'import { a } from "./other";' }],
+      headPaths: HEAD_PATHS,
+      upstreamPaths: new Set([...UPSTREAM_PATHS, "apps/web/src/plusplus/other.tsx"]),
+    });
+    assert.deepStrictEqual(findings, []);
+  });
+});
+
+describe("facadeBypassFindings shadowing", () => {
+  it("resolves against the head tree before testing ownership", () => {
+    const findings = facadeBypassFindings({
+      lines: [{ path: "apps/web/src/plusplus/f.ts", line: 1, text: 'import { x } from "../x";' }],
+      headPaths: new Set(["apps/web/src/x.tsx", "apps/web/src/plusplus/f.ts"]),
+      upstreamPaths: new Set(["apps/web/src/x.ts"]),
+    });
+    assert.deepStrictEqual(findings, []);
+  });
+});
+
+describe("git grep plumbing", () => {
+  it("parseGrepHit strips the tree prefix and splits the -z record", () => {
+    assert.deepStrictEqual(
+      parseGrepHit('abc123:apps/web/src/a.ts\x007\x00import x from "./b";', "abc123"),
+      [{ path: "apps/web/src/a.ts", line: 7, text: 'import x from "./b";' }],
+    );
+  });
+
+  it("parseGrepHit keeps NUL bytes inside the text and drops short records", () => {
+    const [hit] = parseGrepHit("t:a.ts\x001\x00x\x00y", "t");
+    assert.strictEqual(hit?.text, "x\x00y");
+    assert.deepStrictEqual(parseGrepHit("t:a.ts", "t"), []);
+  });
+
+  it("treats only exit code 1 as no match", () => {
+    assert.isTrue(isGrepNoMatch("fork-boundaries: git grep -n exited with code 1: "));
+    assert.isFalse(
+      isGrepNoMatch("fork-boundaries: git grep -n exited with code 128: fatal: bad object"),
+    );
+    assert.isFalse(isGrepNoMatch("fork-boundaries: git grep exited with code 10: "));
+  });
+});
+
+describe("checkForkBoundaries facade imports", () => {
+  const FEATURE_PATH = "apps/web/src/plusplus/feature.ts";
+  const FACADE_PATH = "apps/web/src/plusplus/facade.ts";
+
+  const bypassesOf = (run: BoundaryRun) =>
+    run.findings.filter(({ verdict }) => verdict === "FACADE_BYPASS");
+
+  it.live("check 7: a new ++ file importing an upstream module directly fails", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(FEATURE_PATH, 'import { App } from "../App";\nexport const x = App;\n');
+        const direct = yield* runCheck(project.root, project.base);
+        const [finding] = bypassesOf(direct);
+        assert.strictEqual(finding?.path, FEATURE_PATH);
+        assert.isTrue(isViolation(finding!));
+        assert.include(finding?.detail, "apps/web/src/App.tsx");
+        assert.include(renderReport(direct), "FACADE_BYPASS");
+
+        project.write(FACADE_PATH, 'export { App } from "../App";\n');
+        project.write(FEATURE_PATH, 'import { App } from "./facade";\nexport const x = App;\n');
+        yield* runOk(project.root, project.base);
+      }),
+    ),
+  );
+
+  it.live("check 7: a designated sync PR runs it too", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.mergeUpstream(project.upstreamRef);
+        project.write(FEATURE_PATH, 'import { App } from "~/App";\nexport const x = App;\n');
+        const sync = yield* runCheck(project.root, project.base, { exempt: true });
+        assert.strictEqual(sync.mode, "exempt");
+        assert.strictEqual(bypassesOf(sync)[0]?.path, FEATURE_PATH);
+      }),
+    ),
   );
 });

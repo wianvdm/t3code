@@ -5,7 +5,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as ServerSettings from "../../serverSettings.ts";
+import { ServerSettings } from "../facade.ts";
 import * as TokenEfficiencySnapshotService from "./TokenEfficiencySnapshotService.ts";
 
 export class ProjectInstructionsResolver extends Context.Reference<{

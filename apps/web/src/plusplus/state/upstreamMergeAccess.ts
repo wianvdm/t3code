@@ -6,8 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { connectionAtomRuntime } from "../../connection/runtime";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { connectionAtomRuntime, appAtomRegistry } from "../facade";
 
 export const noUpstreamMergeAccessAtom = Atom.make(AsyncResult.success(false)).pipe(
   Atom.withLabel("upstream-merge-access:none"),
