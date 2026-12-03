@@ -22,21 +22,18 @@ import { T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { revealThreadTerminalInRightPanel } from "../lib/revealThreadTerminal";
+import { useEnvironmentScope, Tooltip, TooltipPopup, TooltipTrigger } from "~/plusplus/facade";
 import {
   useThreadProjection,
   useThreadVisibleTurnItems,
-  useEnvironmentScope,
   useKnownTerminalSessions,
   ThreadHoverCardPopup,
-  Tooltip,
-  TooltipPopup,
-  TooltipTrigger,
   AgentElapsed,
   ThreadDetailsControl,
   ThreadDetailsSection,
   THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
   THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
-} from "~/plusplus/facade";
+} from "~/plusplus/facade.chat";
 import { openProcessDetailsDialog } from "./ProcessDetailsDialogHost";
 import { ProcessTooltipContent } from "./ProcessTooltipContent";
 import {

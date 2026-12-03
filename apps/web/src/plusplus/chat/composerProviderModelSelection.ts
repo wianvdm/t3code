@@ -4,9 +4,9 @@ import {
   type ProviderDriverKind,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { type ProviderInstanceEntry } from "~/plusplus/facade";
 import {
   NO_PROVIDER_MODEL_SELECTION,
-  type ProviderInstanceEntry,
   providerInstanceEntriesFor,
   type ComposerThreadDraftState,
   deriveEffectiveComposerModelState,
@@ -14,7 +14,7 @@ import {
   getComposerPromptInjectionState,
   getComposerProviderState,
   resolveComposerProviderSelection,
-} from "~/plusplus/facade";
+} from "~/plusplus/facade.chat";
 import { type UnifiedSettings } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 

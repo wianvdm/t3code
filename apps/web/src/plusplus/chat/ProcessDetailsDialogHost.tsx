@@ -2,19 +2,21 @@ import type { OrchestrationV2ProjectedTurnItem, ScopedThreadRef } from "@t3tools
 import { useGT } from "gt-react";
 
 import {
-  type ToolCallDiffTarget,
   appAtomRegistry,
-  useThreadVisibleTurnItems,
-  closeThreadOverlay,
-  makeThreadOverlayAtom,
-  useThreadOverlay,
   Dialog,
   DialogHeader,
   DialogPanel,
   DialogPopup,
   DialogTitle,
-  V2ItemInspector,
 } from "~/plusplus/facade";
+import {
+  type ToolCallDiffTarget,
+  useThreadVisibleTurnItems,
+  closeThreadOverlay,
+  makeThreadOverlayAtom,
+  useThreadOverlay,
+  V2ItemInspector,
+} from "~/plusplus/facade.chat";
 
 export interface ProcessDetailsRequest {
   readonly title: string;

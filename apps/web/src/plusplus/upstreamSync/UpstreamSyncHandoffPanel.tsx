@@ -12,8 +12,6 @@ import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import {
-  ProviderModelPicker,
-  getComposerPromptInjectionState,
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
   Button,
   Label,
@@ -37,6 +35,7 @@ import {
   useOrchestrationCommand,
   buildThreadRouteParams,
 } from "~/plusplus/facade";
+import { ProviderModelPicker, getComposerPromptInjectionState } from "~/plusplus/facade.chat";
 import { resolveComposerProviderModelSelection } from "~/plusplus/chat/composerProviderModelSelection";
 import {
   buildHandoffTurnInput,
