@@ -2722,7 +2722,7 @@
       "legacy": true
     },
     "scripts/check-changed.test.ts": {
-      "delta": [171, 1],
+      "delta": [172, 1],
       "legacy": true
     },
     "scripts/check-changed.ts": {
