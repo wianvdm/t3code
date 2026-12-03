@@ -45,6 +45,8 @@ export type UpstreamSyncRunStatus = typeof UpstreamSyncRunStatus.Type;
 export const UpstreamSyncStop = Schema.Struct({
   stop: Schema.Int,
   path: Schema.optionalKey(Schema.String),
+  /** Every member path of a seam group stop, halted or not. */
+  paths: Schema.optionalKey(Schema.Array(Schema.String)),
   reason: Schema.String,
 });
 export type UpstreamSyncStop = typeof UpstreamSyncStop.Type;
@@ -63,6 +65,8 @@ export const UpstreamSyncEvent = Schema.Union([
     path: Schema.String,
     class: Schema.String,
     rule: Schema.String,
+    /** 5 is an add/add rename, 6 a changed sibling fingerprint. */
+    flags: Schema.optionalKey(Schema.Array(Schema.Int)),
   }),
   Schema.TaggedStruct("seamOutcome", {
     path: Schema.String,

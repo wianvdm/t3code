@@ -124,6 +124,12 @@ describe("path classes", () => {
       { class: "upstream-no-row", action: "TakeUpstream" },
     ],
     [
+      "upstream and the fork both deleted a path with no row",
+      registryOf({}),
+      facts("apps/web/src/gone.ts", { base: "old", theirs: undefined, fork: undefined }),
+      { class: "upstream-no-row", action: "TakeUpstream" },
+    ],
+    [
       "upstream, no row, fork has an unregistered delta",
       registryOf({}),
       facts("apps/web/src/plain.ts", { base: "old", theirs: "new", fork: "old plus ours" }),
@@ -321,6 +327,11 @@ describe("grouped seams", () => {
     expect(stops[0]!.reason).toContain(`group ${GROUP}`);
   });
 
+  it("lists every group member on the stop, halted or not", () => {
+    const [stop] = stopsOf(decisions);
+    expect(stop!.paths).toEqual([...CONSUMERS, "apps/web/src/Solo.tsx"]);
+  });
+
   it("still reports each member's seam outcome", () => {
     const outcomes = decisions.flatMap(pathEvents).filter((event) => event._tag === "seamOutcome");
     expect(outcomes).toHaveLength(CONSUMERS.length);
@@ -390,7 +401,8 @@ describe("events", () => {
       _tag: "pathResolved",
       path: "apps/web/src/shared.ts",
       class: "add-add",
-      rule: "rename the ++ file to apps/web/src/shared.plusplus.ts, rewrite importers, take upstream; flag 5: ++ file moved to apps/web/src/shared.plusplus.ts",
+      rule: "rename the ++ file to apps/web/src/shared.plusplus.ts, rewrite importers, take upstream",
+      flags: [5],
     });
     expect(JSON.stringify(pathEvents(resolved))).not.toContain("SECRET-BODY");
   });
@@ -413,6 +425,10 @@ describe("add/add importer rewrite", () => {
   it("names the renamed path", () => {
     expect(plusplusRenamedPath(RENAMED)).toBe("apps/web/src/shared.plusplus.ts");
     expect(plusplusRenamedPath("Makefile")).toBe("Makefile.plusplus");
+    expect(plusplusRenamedPath("apps/server/src/cli/pair.test.ts")).toBe(
+      "apps/server/src/cli/pair.plusplus.test.ts",
+    );
+    expect(plusplusRenamedPath("a.b/.eslintrc.json")).toBe("a.b/.eslintrc.plusplus.json");
   });
 
   it("rewrites import, export-from, dynamic import and require specifiers", () => {

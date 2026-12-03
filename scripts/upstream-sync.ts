@@ -9,8 +9,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+
+import { UpstreamSyncEvent, UpstreamSyncStop } from "@t3tools/contracts/plusplus/upstreamSync";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import {
@@ -42,6 +45,20 @@ import {
   type SyncHistory,
   type SyncHistoryEntry,
 } from "./seamRegistry.ts";
+import { replayIdentity } from "./seamReplay.ts";
+import {
+  haltOrReadyEvent,
+  lockfileScopeBreaches,
+  lockfileStops,
+  mergeStops,
+  pathEvents,
+  resolveUpstreamPaths,
+  rewriteImporterSpecifiers,
+  syncStartedEvent,
+  type PathDecision,
+  type PathFacts,
+  type ResolverStop,
+} from "./upstreamResolver.ts";
 
 export const EXPECTED_REMOTES = {
   origin: "WianVDM/t3code",
@@ -76,7 +93,7 @@ const VerifiedMergeRecordJson = Schema.fromJsonString(VerifiedMergeRecord);
 const encodeVerifiedMergeRecord = Schema.encodeEffect(VerifiedMergeRecordJson);
 const decodeVerifiedMergeRecord = Schema.decodeEffect(VerifiedMergeRecordJson);
 
-export const DRY_RUN_REPORT_SCHEMA_VERSION = 2;
+export const DRY_RUN_REPORT_SCHEMA_VERSION = 3;
 
 export const DryRunStatus = Schema.Literals([
   "already_integrated",
@@ -139,6 +156,27 @@ export const ImpactReport = Schema.Struct({
 });
 export type ImpactReport = typeof ImpactReport.Type;
 
+// What the merge resolver decided per upstream-touched path, and what it left to a person.
+export const ResolverReport = Schema.Struct({
+  paths: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      class: Schema.String,
+      rule: Schema.String,
+      flags: Schema.optionalKey(Schema.Array(Schema.Number)),
+    }),
+  ),
+  stops: Schema.Array(
+    Schema.Struct({
+      stop: Schema.Number,
+      path: Schema.optionalKey(Schema.String),
+      paths: Schema.optionalKey(Schema.Array(Schema.String)),
+      reason: Schema.String,
+    }),
+  ),
+});
+export type ResolverReport = typeof ResolverReport.Type;
+
 // Versioned so the protected sync PR automation (#50) can consume it blindly.
 export const DryRunReport = Schema.Struct({
   schemaVersion: Schema.Literal(DRY_RUN_REPORT_SCHEMA_VERSION),
@@ -157,6 +195,7 @@ export const DryRunReport = Schema.Struct({
   windowsPackages: Schema.Array(Schema.String),
   // Optional so reports from before the workflow gate still decode.
   workflowGate: Schema.optionalKey(Schema.Array(Schema.String)),
+  resolver: Schema.optionalKey(ResolverReport),
 });
 export type DryRunReport = typeof DryRunReport.Type;
 
@@ -179,7 +218,7 @@ const canonicalJson = (value: unknown): string =>
 
 export class UpstreamSyncError extends Schema.TaggedError<UpstreamSyncError>()(
   "UpstreamSyncError",
-  { message: Schema.String },
+  { message: Schema.String, stops: Schema.optionalKey(Schema.Array(UpstreamSyncStop)) },
 ) {}
 
 export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitCommandError", {
@@ -199,6 +238,8 @@ export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitC
 export interface UpstreamSyncOptions {
   readonly tag: string;
   readonly cwd: string;
+  // `jsonl` prints one UpstreamSyncEvent per line on stdout and nothing else there.
+  readonly events?: "jsonl" | undefined;
 }
 
 export function parseUpstreamTag(tag: string): string | undefined {
@@ -432,6 +473,25 @@ export function renderImpactReport(report: ImpactReport): Array<string> {
 const renderImpactSection = (impact: ImpactReport | null): Array<string> =>
   impact === null ? ["## ++ impact", "", "(not computed)"] : renderImpactReport(impact);
 
+const renderResolverSection = (resolver: ResolverReport | undefined): Array<string> => {
+  if (resolver === undefined) return [];
+  const header = [
+    "",
+    `## Merge resolver (${resolver.paths.length} paths, ${resolver.stops.length} stops)`,
+  ];
+  if (resolver.stops.length === 0) return header;
+  return [
+    ...header,
+    "",
+    ...summaryList(
+      resolver.stops.map(
+        (entry) =>
+          `- ${stopMark(entry.stop)} ${codeCell(entry.path ?? entry.paths?.join(", ") ?? "")}: ${codeCell(entry.reason)}`,
+      ),
+    ),
+  ];
+};
+
 const renderSeamRefreshSection = (problems: ReadonlyArray<string>): Array<string> =>
   problems.length === 0
     ? []
@@ -490,6 +550,7 @@ export function renderDryRunSummary(report: DryRunReport, detail: string | null)
       ),
     );
   }
+  lines.push(...renderResolverSection(report.resolver));
   lines.push("", ...renderImpactSection(report.impact));
   lines.push(
     ...renderSeamRefreshSection(report.seamRefreshProblems),
@@ -701,12 +762,13 @@ const indentLines = (lines: ReadonlyArray<string>): string =>
 
 const upstreamReleaseRef = (tag: string): string => `${UPSTREAM_RELEASE_REF_PREFIX}${tag}`;
 
-const runGit = Effect.fn("upstream-sync.runGit")(function* (
+const runProcess = Effect.fn("upstream-sync.runProcess")(function* (
   cwd: string,
-  args: ReadonlyArray<string>,
+  invocation: { readonly command: string; readonly args: ReadonlyArray<string> },
 ) {
+  const { args } = invocation;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const command = ChildProcess.make("git", args, {
+  const command = ChildProcess.make(invocation.command, args, {
     cwd,
     stdin: "ignore",
     env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
@@ -716,7 +778,7 @@ const runGit = Effect.fn("upstream-sync.runGit")(function* (
     Effect.mapError(
       (cause) =>
         new UpstreamSyncError({
-          message: `Failed to start git ${args.join(" ")}: ${String(cause)}`,
+          message: `Failed to start ${invocation.command} ${args.join(" ")}: ${String(cause)}`,
         }),
     ),
   );
@@ -731,12 +793,15 @@ const runGit = Effect.fn("upstream-sync.runGit")(function* (
     Effect.mapError(
       (cause) =>
         new UpstreamSyncError({
-          message: `Failed while reading git ${args.join(" ")}: ${String(cause)}`,
+          message: `Failed while reading ${invocation.command} ${args.join(" ")}: ${String(cause)}`,
         }),
     ),
   );
   return { stdout, stderr, exitCode };
 }, Effect.scoped);
+
+const runGit = (cwd: string, args: ReadonlyArray<string>) =>
+  runProcess(cwd, { command: "git", args });
 
 const git = Effect.fn("upstream-sync.git")(function* (cwd: string, args: ReadonlyArray<string>) {
   const result = yield* runGit(cwd, args);
@@ -860,7 +925,7 @@ const requireNoLeftoverPaths = Effect.fn("upstream-sync.requireNoLeftoverPaths")
   }
 });
 
-const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
+const requirePendingMerge = Effect.fn("upstream-sync.requirePendingMerge")(function* (
   cwd: string,
   tag: string,
 ) {
@@ -900,7 +965,14 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
       message: `MERGE_HEAD (${mergeHeadEntries.join(", ")}) must contain exactly ${tag} (${tagHead}) and no other entries.`,
     });
   }
-  const mergeHead = tagHead;
+  return tagHead;
+});
+
+const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
+  cwd: string,
+  tag: string,
+) {
+  const mergeHead = yield* requirePendingMerge(cwd, tag);
 
   yield* requireNoLeftoverPaths(
     cwd,
@@ -1194,11 +1266,722 @@ const requireForgeWorkflowsDisabled = Effect.fn("upstream-sync.requireForgeWorkf
   },
 );
 
+// Merge resolver integration: classify every upstream-touched path, apply its class's rule to the
+// pending merge and record what is left to a person. The rules live in upstreamResolver.ts.
+
+const DEFAULT_RENAME_SIMILARITY = 50;
+const PATH_CHUNK_SIZE = 100;
+const SHORT_REASON_LIMIT = 300;
+const RESOLVER_RECORD_NAME = "upstream-sync.resolver.json";
+const INDEX_ABSENT = "absent";
+const INDEX_UNMERGED = "unmerged";
+const BINARY_BLOB_MARKER = "\0binary:";
+const NEWLINE_BYTE = 0x0a;
+const UNREGISTERED_FORK_DELTA_STOP = 3 as const;
+const GATE_FAILED_STOP = 4;
+const STOP_MARKS = ["①", "②", "③", "④"] as const;
+const STRAY_CONFLICT_REASON = "git left a conflict the resolver has no rule for";
+const EDITED_UNSTAGED_REASON = "edited in the working tree but not staged; stage it, then run resolve";
+const HAND_STAGED_RULE = "kept: staged by hand after a stop";
+
+const encodeSyncEvent = Schema.encodeEffect(Schema.fromJsonString(UpstreamSyncEvent));
+
+const shortReason = (text: string): string =>
+  text.replace(/\s+/g, " ").trim().slice(0, SHORT_REASON_LIMIT);
+
+const stopMark = (stop: number): string => STOP_MARKS[stop - 1] ?? String(stop);
+
+const renderStops = (stops: ReadonlyArray<UpstreamSyncStop>): string =>
+  stops
+    .map((entry) => `  ${stopMark(entry.stop)} ${entry.path ?? entry.paths?.join(", ") ?? "(no path)"}: ${entry.reason}`)
+    .join("\n");
+
+// Events carry paths and short reasons, never file contents.
+function boundedEvent(event: UpstreamSyncEvent): UpstreamSyncEvent {
+  if (event._tag === "seamOutcome" && event.reason !== undefined) {
+    return { ...event, reason: shortReason(event.reason) };
+  }
+  if (event._tag === "syncHalted") {
+    return {
+      ...event,
+      stops: event.stops.map((entry) => ({ ...entry, reason: shortReason(entry.reason) })),
+    };
+  }
+  return event;
+}
+
+function humanLines(event: UpstreamSyncEvent): Array<string> {
+  switch (event._tag) {
+    case "syncStarted":
+      return [`Resolving ${event.pathCount} paths upstream touched between ${event.upstreamRef} and ${event.tag}.`];
+    case "pathResolved":
+      return event.flags === undefined
+        ? []
+        : [`  flag ${event.flags.join(", ")} on ${event.path}: ${event.rule}`];
+    case "seamOutcome":
+      return event.outcome === "applied"
+        ? []
+        : [`  seam ${event.seamId} ${event.outcome} in ${event.path}: ${event.reason ?? ""}`];
+    case "gateResult":
+      return [`Gate ${event.gate}: ${event.status}${event.detail === undefined ? "" : ` (${event.detail})`}`];
+    case "syncHalted":
+      return [`Stops (${event.stops.length}):`, renderStops(event.stops)];
+    case "syncReady":
+      return ["Every upstream-touched path is resolved."];
+    default:
+      return [];
+  }
+}
+
+// In jsonl mode stdout carries only events; human text goes through `say` and stays silent there.
+const say = (options: { readonly events?: "jsonl" | undefined }, text: string) =>
+  options.events === "jsonl" ? Effect.void : Console.log(text);
+
+const emitEvent = Effect.fn("upstream-sync.emitEvent")(function* (
+  options: { readonly events?: "jsonl" | undefined },
+  event: UpstreamSyncEvent,
+) {
+  if (options.events !== "jsonl") {
+    for (const line of humanLines(event)) yield* Console.log(line);
+    return;
+  }
+  const line = yield* encodeSyncEvent(event).pipe(
+    Effect.mapError(
+      (cause) => new UpstreamSyncError({ message: `Failed to encode a sync event: ${String(cause)}` }),
+    ),
+  );
+  yield* Console.log(line);
+});
+
+const emitEvents = Effect.fn("upstream-sync.emitEvents")(function* (
+  options: { readonly events?: "jsonl" | undefined },
+  events: ReadonlyArray<UpstreamSyncEvent>,
+) {
+  for (const event of events.map(boundedEvent)) yield* emitEvent(options, event);
+});
+
+// Runs a gate, emitting its result whether it passes or halts.
+const runGate = <A, E extends { readonly message: string }, R>(
+  options: { readonly events?: "jsonl" | undefined },
+  gate: string,
+  check: Effect.Effect<A, E, R>,
+) =>
+  check.pipe(
+    Effect.tap(() => emitEvents(options, [{ _tag: "gateResult", gate, status: "passed" }])),
+    Effect.tapError((error) =>
+      emitEvents(options, [
+        { _tag: "gateResult", gate, status: "failed", detail: shortReason(error.message.split("\n")[0] ?? "") },
+      ]),
+    ),
+  );
+
+const collectBytes = <E>(stream: Stream.Stream<Uint8Array, E>) =>
+  stream.pipe(
+    Stream.runFold(
+      () => [] as Array<Uint8Array>,
+      (chunks, chunk) => {
+        chunks.push(chunk);
+        return chunks;
+      },
+    ),
+    Effect.map((chunks) => Buffer.concat(chunks)),
+  );
+
+// Binary-safe git read with stdin; `git` decodes stdout as text, which loses blob bytes.
+const gitBytes = Effect.fn("upstream-sync.gitBytes")(function* (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  input: string,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const child = yield* spawner
+    .spawn(
+      ChildProcess.make("git", args, {
+        cwd,
+        stdin: Stream.make(new TextEncoder().encode(input)),
+        env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+        extendEnv: true,
+      }),
+    )
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new UpstreamSyncError({ message: `Failed to start git ${args.join(" ")}: ${String(cause)}` }),
+      ),
+    );
+  const [stdout, stderr, exitCode] = yield* Effect.all(
+    [
+      collectBytes(child.stdout),
+      collectStreamAsString(child.stderr),
+      child.exitCode.pipe(Effect.map(Number)),
+    ],
+    { concurrency: "unbounded" },
+  ).pipe(
+    Effect.mapError(
+      (cause) =>
+        new UpstreamSyncError({ message: `Failed while reading git ${args.join(" ")}: ${String(cause)}` }),
+    ),
+  );
+  if (exitCode !== 0) {
+    return yield* new GitCommandError({ args: [...args], exitCode, stdout: "", stderr });
+  }
+  return stdout;
+}, Effect.scoped);
+
+function chunked<Item>(items: ReadonlyArray<Item>): Array<Array<Item>> {
+  const chunks: Array<Array<Item>> = [];
+  for (let start = 0; start < items.length; start += PATH_CHUNK_SIZE) {
+    chunks.push(items.slice(start, start + PATH_CHUNK_SIZE));
+  }
+  return chunks;
+}
+
+// Chunked so a release with hundreds of paths stays under the Windows command line limit.
+const gitPaths = Effect.fn("upstream-sync.gitPaths")(function* (
+  cwd: string,
+  command: ReadonlyArray<string>,
+  paths: ReadonlyArray<string>,
+) {
+  for (const chunk of chunked(paths)) {
+    yield* git(cwd, ["--literal-pathspecs", ...command, "--", ...chunk]);
+  }
+});
+
+export interface UpstreamChange {
+  readonly path: string;
+  readonly renamedFrom?: string;
+}
+
+// `git diff --name-status -z`: `M\0path\0` entries, and `R<score>\0old\0new\0` for renames.
+export function parseNameStatus(output: string): Array<UpstreamChange> {
+  const fields = parseNullSeparated(output);
+  const changes: Array<UpstreamChange> = [];
+  let index = 0;
+  while (index < fields.length) {
+    const isRename = /^[RC]/.test(fields[index]!);
+    const [from, to] = isRename ? [fields[index + 1], fields[index + 2]] : [undefined, fields[index + 1]];
+    if (to === undefined) break;
+    changes.push(from === undefined ? { path: to } : { path: to, renamedFrom: from });
+    index += isRename ? 3 : 2;
+  }
+  return changes;
+}
+
+// `git ls-tree -r -z`: `<mode> <type> <sha>\t<path>\0`. Submodules are not blobs and are skipped.
+export function parseTreeBlobs(output: string): Map<string, string> {
+  const blobs = new Map<string, string>();
+  for (const record of parseNullSeparated(output)) {
+    const tab = record.indexOf("\t");
+    const [, type, sha] = record.slice(0, tab).split(" ");
+    if (type === "blob" && sha !== undefined) blobs.set(record.slice(tab + 1), sha);
+  }
+  return blobs;
+}
+
+const treeBlobs = Effect.fn("upstream-sync.treeBlobs")(function* (cwd: string, ref: string) {
+  return parseTreeBlobs(yield* git(cwd, ["ls-tree", "-r", "-z", ref]));
+});
+
+const LOCKFILE_PATH = "pnpm-lock.yaml";
+const LOCKFILE_REGENERATION_ARGS = ["install", "--offline", "--lockfile-only"] as const;
+const LOCKFILE_ENTRY_KEY = /^ {2}(\S.*?):(?:\s.*)?$/;
+const LOCKFILE_DEPENDENCY_NAME = /^ {6}'?([^'\s]+?)'?:/;
+const MISSING_PACKAGE_ERROR = /ERR_PNPM_NO_OFFLINE_(?:TARBALL|META)\b.*?(\S+@[^\s,)]+)/g;
+const SECTION_HEADER = /^(\S[^:]*):/;
+const LOCKFILE_SECTIONS_WITH_PACKAGES = ["packages", "snapshots"] as const;
+
+// pnpm-lock.yaml entries keyed `<section>/<key>`: the 2-space-indented keys of each top-level
+// section with their indented body. Enough structure to diff without a YAML parser.
+export function lockfileEntries(text: string): Map<string, string> {
+  const entries = new Map<string, string>();
+  let section = "";
+  let key: string | undefined;
+  let body: Array<string> = [];
+  const flush = () => {
+    if (key !== undefined) entries.set(`${section}/${key}`, body.join("\n"));
+    key = undefined;
+    body = [];
+  };
+  for (const line of text.split(/\r?\n/)) {
+    const header = SECTION_HEADER.exec(line);
+    if (header !== null) {
+      flush();
+      section = header[1]!;
+      continue;
+    }
+    const entry = LOCKFILE_ENTRY_KEY.exec(line);
+    if (entry !== null) {
+      flush();
+      key = entry[1]!.replace(/^'|'$/g, "");
+      continue;
+    }
+    body.push(line);
+  }
+  flush();
+  return entries;
+}
+
+export function changedLockfileEntries(input: {
+  readonly before: string;
+  readonly after: string;
+}): Array<string> {
+  const before = lockfileEntries(input.before);
+  const after = lockfileEntries(input.after);
+  return [...new Set([...before.keys(), ...after.keys()])]
+    .filter((entry) => before.get(entry) !== after.get(entry))
+    .sort(compareText);
+}
+
+const packageNameOf = (entry: string): string => {
+  const key = entry.slice(entry.indexOf("/") + 1);
+  const versionAt = key.indexOf("@", 1);
+  return versionAt === -1 ? key : key.slice(0, versionAt);
+};
+
+const dependencyNamesOf = (body: string): Array<string> =>
+  body
+    .split("\n")
+    .flatMap((line) => LOCKFILE_DEPENDENCY_NAME.exec(line)?.[1] ?? []);
+
+function addTransitiveNames(
+  names: Set<string>,
+  input: { readonly entries: ReadonlyMap<string, string>; readonly packageEntries: ReadonlyArray<string> },
+): void {
+  for (const entry of input.packageEntries) {
+    if (!names.has(packageNameOf(entry))) continue;
+    for (const name of dependencyNamesOf(input.entries.get(entry) ?? "")) names.add(name);
+  }
+}
+
+// Entries the fork's own workspace packages explain: their importers, the packages they depend on
+// and those packages' dependencies, whatever the version.
+export function plusplusLockfileEntries(input: {
+  readonly lockfile: string;
+  readonly plusplusImporters: ReadonlyArray<string>;
+}): Set<string> {
+  const entries = lockfileEntries(input.lockfile);
+  const importerEntries = input.plusplusImporters.map((dir) => `importers/${dir}`);
+  const names = new Set(importerEntries.flatMap((entry) => dependencyNamesOf(entries.get(entry) ?? "")));
+  const packageEntries = [...entries.keys()].filter((entry) =>
+    LOCKFILE_SECTIONS_WITH_PACKAGES.some((section) => entry.startsWith(`${section}/`)),
+  );
+  let size = -1;
+  while (size !== names.size) {
+    size = names.size;
+    addTransitiveNames(names, { entries, packageEntries });
+  }
+  return new Set([
+    ...importerEntries,
+    ...packageEntries.filter((entry) => names.has(packageNameOf(entry))),
+  ]);
+}
+
+const missingPackagesOf = (stderr: string): Array<string> => [
+  ...new Set([...stderr.matchAll(MISSING_PACKAGE_ERROR)].map((match) => match[1]!)),
+];
+
+const lockfileImporters = (lockfile: string): Array<string> =>
+  [...lockfileEntries(lockfile).keys()]
+    .filter((entry) => entry.startsWith("importers/"))
+    .map((entry) => entry.slice("importers/".length));
+
+// Importers (workspace packages) the new tag does not have are the fork's own.
+const plusplusImportersOf = (lockfile: string, targetBlobs: ReadonlyMap<string, string>) =>
+  lockfileImporters(lockfile).filter((dir) => !targetBlobs.has(`${dir}/package.json`));
+
+const lockfileScopeBreachesOf = Effect.fn("upstream-sync.lockfileScopeBreaches")(function* (
+  cwd: string,
+  input: { readonly targetRef: string; readonly lockfile: string },
+) {
+  const before = yield* git(cwd, ["show", `${input.targetRef}:${LOCKFILE_PATH}`]);
+  const targetBlobs = yield* treeBlobs(cwd, input.targetRef);
+  return lockfileScopeBreaches({
+    changedEntries: changedLockfileEntries({ before, after: input.lockfile }),
+    allowedEntries: plusplusLockfileEntries({
+      lockfile: input.lockfile,
+      plusplusImporters: plusplusImportersOf(input.lockfile, targetBlobs),
+    }),
+  });
+});
+
+// Upstream's lockfile plus an offline, non-frozen install: the diff may only add what the ++
+// workspace packages need. Anything else, or a package the local store lacks, is halt ④.
+export const regenerateLockfile = Effect.fn("upstream-sync.regenerateLockfile")(function* (
+  cwd: string,
+  input: { readonly targetRef: string },
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const nodePath = yield* Path.Path;
+  const install = yield* runProcess(cwd, { command: "pnpm", args: LOCKFILE_REGENERATION_ARGS });
+  if (install.exitCode !== 0) {
+    const missing = missingPackagesOf(install.stderr);
+    if (missing.length > 0) {
+      return lockfileStops({ path: LOCKFILE_PATH, breaches: [], missingFromStore: missing });
+    }
+    const reason = `pnpm install exited with code ${install.exitCode}: ${shortReason(install.stderr)}`;
+    return [{ stop: GATE_FAILED_STOP, path: LOCKFILE_PATH, reason } satisfies ResolverStop];
+  }
+  const lockfile = yield* fs
+    .readFileString(nodePath.join(cwd, LOCKFILE_PATH))
+    .pipe(Effect.mapError(asSyncError));
+  const breaches = yield* lockfileScopeBreachesOf(cwd, { targetRef: input.targetRef, lockfile });
+  yield* gitPaths(cwd, ["add"], [LOCKFILE_PATH]);
+  return lockfileStops({ path: LOCKFILE_PATH, breaches, missingFromStore: [] });
+});
+
+// A blob with a NUL byte is binary: its text is a marker keyed by sha, so equal blobs compare equal
+// and nothing lossy ever reaches a replay.
+const readBlobTexts = Effect.fn("upstream-sync.readBlobTexts")(function* (
+  cwd: string,
+  shas: ReadonlyArray<string>,
+) {
+  const texts = new Map<string, string>();
+  if (shas.length === 0) return texts;
+  const output = yield* gitBytes(cwd, ["cat-file", "--batch"], `${shas.join("\n")}\n`);
+  let offset = 0;
+  for (const sha of shas) {
+    const headerEnd = output.indexOf(NEWLINE_BYTE, offset);
+    const [, type, size] = output.toString("utf8", offset, headerEnd).split(" ");
+    if (type !== "blob" || size === undefined) {
+      return yield* new UpstreamSyncError({ message: `git cat-file could not read blob ${sha}.` });
+    }
+    const bodyStart = headerEnd + 1;
+    const body = output.subarray(bodyStart, bodyStart + Number(size));
+    texts.set(sha, body.includes(0) ? `${BINARY_BLOB_MARKER}${sha}` : body.toString("utf8"));
+    offset = bodyStart + body.length + 1;
+  }
+  return texts;
+});
+
+const renameSimilarityOf = (registry: SeamRegistry): number =>
+  registry.renameSimilarity ?? DEFAULT_RENAME_SIMILARITY;
+
+// Facts for every path upstream touched between the registry's upstreamRef and the target. A
+// renamed path is read at its old name at the base and on the fork.
+const gatherPathFacts = Effect.fn("upstream-sync.gatherPathFacts")(function* (
+  cwd: string,
+  input: { readonly registry: SeamRegistry; readonly targetRef: string },
+) {
+  const { registry, targetRef } = input;
+  const changes = parseNameStatus(
+    yield* git(cwd, [
+      "diff",
+      "--name-status",
+      `-M${renameSimilarityOf(registry)}%`,
+      "-z",
+      registry.upstreamRef,
+      targetRef,
+      "--",
+    ]),
+  );
+  const baseTree = yield* treeBlobs(cwd, registry.upstreamRef);
+  const theirTree = yield* treeBlobs(cwd, targetRef);
+  const forkTree = yield* treeBlobs(cwd, "HEAD");
+  const shaFacts = changes.map((change) => {
+    const baseKey = change.renamedFrom ?? change.path;
+    return {
+      change,
+      base: baseTree.get(baseKey),
+      theirs: theirTree.get(change.path),
+      fork: forkTree.get(baseKey),
+    };
+  });
+  const texts = yield* readBlobTexts(cwd, [
+    ...new Set(shaFacts.flatMap(({ base, theirs, fork }) => [base, theirs, fork]).filter((sha) => sha !== undefined)),
+  ]);
+  const textOf = (sha: string | undefined) => (sha === undefined ? undefined : texts.get(sha));
+  return shaFacts.map(
+    ({ change, base, theirs, fork }): PathFacts => ({
+      path: change.path,
+      ...(change.renamedFrom === undefined ? {} : { renamedFrom: change.renamedFrom }),
+      base: textOf(base),
+      theirs: textOf(theirs),
+      fork: textOf(fork),
+    }),
+  );
+});
+
+export const classifyUpstreamPaths = Effect.fn("upstream-sync.classifyUpstreamPaths")(function* (
+  cwd: string,
+  input: { readonly registry: SeamRegistry; readonly targetRef: string },
+) {
+  const paths = yield* gatherPathFacts(cwd, input);
+  return resolveUpstreamPaths({ registry: input.registry, paths });
+});
+
+const pathsOfAction = (
+  decisions: ReadonlyArray<PathDecision>,
+  matches: (action: PathDecision["action"]) => boolean,
+): Array<string> => decisions.filter((entry) => matches(entry.action)).map((entry) => entry.path);
+
+const writeWorkingFile = Effect.fn("upstream-sync.writeWorkingFile")(function* (
+  cwd: string,
+  path: string,
+  text: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const nodePath = yield* Path.Path;
+  const target = nodePath.join(cwd, path);
+  yield* fs.makeDirectory(nodePath.dirname(target), { recursive: true }).pipe(Effect.mapError(asSyncError));
+  yield* fs.writeFileString(target, text).pipe(Effect.mapError(asSyncError));
+});
+
+// Tracked files the fork owns (absent at the target) that name the renamed module. Upstream's own
+// importers keep importing upstream's file.
+const rewriteImporters = Effect.fn("upstream-sync.rewriteImporters")(function* (
+  cwd: string,
+  input: { readonly path: string; readonly targetBlobs: ReadonlyMap<string, string> },
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const nodePath = yield* Path.Path;
+  const needle = nodePath.basename(input.path).split(".")[0] ?? input.path;
+  const search = yield* runGit(cwd, ["grep", "--cached", "-l", "-z", "-F", "-e", needle, "--"]);
+  const importers = parseNullSeparated(search.stdout).filter(
+    (candidate) => candidate !== input.path && !input.targetBlobs.has(candidate),
+  );
+  for (const importerPath of importers) {
+    const importerText = yield* fs.readFileString(nodePath.join(cwd, importerPath)).pipe(Effect.mapError(asSyncError));
+    const rewritten = rewriteImporterSpecifiers({ renamedPath: input.path, importerPath, importerText });
+    if (rewritten === importerText) continue;
+    yield* writeWorkingFile(cwd, importerPath, rewritten);
+    yield* gitPaths(cwd, ["add"], [importerPath]);
+  }
+});
+
+// Moves the fork's file aside at `renamedPath` and takes upstream's at the original path.
+const renameForkFile = Effect.fn("upstream-sync.renameForkFile")(function* (
+  cwd: string,
+  input: {
+    readonly path: string;
+    readonly renamedPath: string;
+    readonly targetRef: string;
+    readonly targetBlobs: ReadonlyMap<string, string>;
+  },
+) {
+  const listing = (yield* git(cwd, ["ls-tree", "-z", "HEAD", "--", input.path])).split("\0")[0] ?? "";
+  const [mode, , sha] = listing.slice(0, listing.indexOf("\t")).split(" ");
+  yield* git(cwd, ["update-index", "--add", "--cacheinfo", `${mode},${sha},${input.renamedPath}`]);
+  yield* gitPaths(cwd, ["checkout", input.targetRef], [input.path]);
+  yield* git(cwd, ["checkout-index", "-f", "--", input.renamedPath]);
+  yield* rewriteImporters(cwd, { path: input.path, targetBlobs: input.targetBlobs });
+});
+
+// A stop leaves the path unstaged: the conflict stays as git left it, a clean merge goes back to
+// the fork's index entry with the merged text in the working tree.
+const unstageStops = Effect.fn("upstream-sync.unstageStops")(function* (
+  cwd: string,
+  paths: ReadonlyArray<string>,
+) {
+  const unmerged = new Set(yield* unmergedPathsOf(cwd));
+  yield* gitPaths(cwd, ["reset", "-q"], paths.filter((path) => !unmerged.has(path)));
+});
+
+// Applies each decision to the pending merge.
+export const applyResolution = Effect.fn("upstream-sync.applyResolution")(function* (
+  cwd: string,
+  input: { readonly decisions: ReadonlyArray<PathDecision>; readonly targetRef: string },
+) {
+  const { decisions, targetRef } = input;
+  yield* gitPaths(cwd, ["checkout", "HEAD"], pathsOfAction(decisions, (action) => action._tag === "KeepOurs"));
+  yield* gitPaths(
+    cwd,
+    ["checkout", targetRef],
+    pathsOfAction(decisions, (action) => action._tag === "TakeUpstream" && action.text !== undefined),
+  );
+  const rekeyedPaths = decisions.flatMap((entry) =>
+    entry.action._tag === "Replay" && entry.action.rekeyedFrom !== undefined ? [entry.action.rekeyedFrom] : [],
+  );
+  yield* gitPaths(cwd, ["rm", "-f", "-q", "--ignore-unmatch"], [
+    ...pathsOfAction(decisions, (action) => action._tag === "TakeUpstream" && action.text === undefined),
+    ...rekeyedPaths,
+  ]);
+  const replays = decisions.flatMap((entry) => (entry.action._tag === "Replay" ? [{ path: entry.path, text: entry.action.text }] : []));
+  for (const replay of replays) yield* writeWorkingFile(cwd, replay.path, replay.text);
+  yield* gitPaths(cwd, ["add"], replays.map((replay) => replay.path));
+
+  const renames = decisions.flatMap((entry) =>
+    entry.action._tag === "RenameForkFile" ? [{ path: entry.path, renamedPath: entry.action.renamedPath }] : [],
+  );
+  const targetBlobs = renames.length === 0 ? new Map<string, string>() : yield* treeBlobs(cwd, targetRef);
+  for (const rename of renames) yield* renameForkFile(cwd, { ...rename, targetRef, targetBlobs });
+  yield* unstageStops(cwd, pathsOfAction(decisions, (action) => action._tag === "Stop"));
+  const regeneratesLockfile = decisions.some(
+    (entry) => entry.class === "generated" && entry.path === LOCKFILE_PATH,
+  );
+  return regeneratesLockfile ? yield* regenerateLockfile(cwd, { targetRef }) : [];
+});
+
+// Conflicts git left on paths no decision accounts for: no rule covers them, so a person must.
+const strayConflictStops = Effect.fn("upstream-sync.strayConflictStops")(function* (
+  cwd: string,
+  accounted: ReadonlySet<string>,
+) {
+  return (yield* unmergedPathsOf(cwd))
+    .filter((path) => !accounted.has(path))
+    .map(
+      (path): ResolverStop => ({
+        stop: UNREGISTERED_FORK_DELTA_STOP,
+        path,
+        reason: STRAY_CONFLICT_REASON,
+      }),
+    );
+});
+
+const lowestStopOf = (entry: PathDecision): number =>
+  entry.stops.length === 0
+    ? UNREGISTERED_FORK_DELTA_STOP
+    : Math.min(...entry.stops.map((stop) => stop.stop));
+
+const haltedPathsOf = (decisions: ReadonlyArray<PathDecision>): Set<string> =>
+  new Set(decisions.filter((entry) => entry.stops.length > 0).map((entry) => entry.path));
+
+const resolutionStops = Effect.fn("upstream-sync.resolutionStops")(function* (
+  cwd: string,
+  input: {
+    readonly decisions: ReadonlyArray<PathDecision>;
+    readonly regenerationStops: ReadonlyArray<ResolverStop>;
+  },
+) {
+  const strays = yield* strayConflictStops(cwd, haltedPathsOf(input.decisions));
+  return mergeStops([
+    ...input.decisions.flatMap((entry) => entry.stops),
+    ...input.regenerationStops,
+    ...strays,
+  ]);
+});
+
+// What the resolver left in the index and working tree. `resolve` compares against it to tell a
+// path a person staged from one still waiting.
+const ResolverRecord = Schema.Struct({
+  paths: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      index: Schema.String,
+      halted: Schema.Boolean,
+      worktree: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+type ResolverRecord = typeof ResolverRecord.Type;
+
+const ResolverRecordJson = Schema.fromJsonString(ResolverRecord);
+const encodeResolverRecord = Schema.encodeEffect(ResolverRecordJson);
+const decodeResolverRecord = Schema.decodeEffect(ResolverRecordJson);
+
+const resolverRecordPath = Effect.fn("upstream-sync.resolverRecordPath")(function* (cwd: string) {
+  const path = yield* Path.Path;
+  const gitDir = (yield* git(cwd, ["rev-parse", "--absolute-git-dir"])).trim();
+  return path.join(gitDir, RESOLVER_RECORD_NAME);
+});
+
+const clearResolverRecord = Effect.fn("upstream-sync.clearResolverRecord")(function* (cwd: string) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.remove(yield* resolverRecordPath(cwd), { force: true }).pipe(Effect.mapError(asSyncError));
+});
+
+const writeResolverRecord = Effect.fn("upstream-sync.writeResolverRecord")(function* (
+  cwd: string,
+  record: ResolverRecord,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* encodeResolverRecord(record).pipe(Effect.mapError(asSyncError));
+  yield* fs.writeFileString(yield* resolverRecordPath(cwd), `${text}\n`).pipe(Effect.mapError(asSyncError));
+});
+
+const readResolverRecord = Effect.fn("upstream-sync.readResolverRecord")(function* (
+  cwd: string,
+  tag: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* fs
+    .readFileString(yield* resolverRecordPath(cwd))
+    .pipe(
+      Effect.mapError(
+        () => new UpstreamSyncError({ message: `No resolver record was found. Run prepare --tag ${tag} first.` }),
+      ),
+    );
+  return yield* decodeResolverRecord(text).pipe(Effect.mapError(asSyncError));
+});
+
+const indexStates = Effect.fn("upstream-sync.indexStates")(function* (cwd: string) {
+  const states = new Map<string, string>();
+  for (const entry of parseNullSeparated(yield* git(cwd, ["ls-files", "-s", "-z"]))) {
+    const tab = entry.indexOf("\t");
+    const [mode, sha, stage] = entry.slice(0, tab).split(" ");
+    states.set(entry.slice(tab + 1), stage === "0" ? `${mode} ${sha}` : INDEX_UNMERGED);
+  }
+  return states;
+});
+
+const worktreeHash = Effect.fn("upstream-sync.worktreeHash")(function* (cwd: string, path: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const nodePath = yield* Path.Path;
+  const exists = yield* fs.exists(nodePath.join(cwd, path)).pipe(Effect.mapError(asSyncError));
+  if (!exists) return INDEX_ABSENT;
+  return (yield* git(cwd, ["hash-object", "--", path])).trim();
+});
+
+// Records the index and working tree of each decided path; `kept` carries over earlier entries.
+const recordResolution = Effect.fn("upstream-sync.recordResolution")(function* (
+  cwd: string,
+  input: {
+    readonly entries: ReadonlyArray<{ readonly path: string; readonly halted: boolean }>;
+    readonly kept: ResolverRecord["paths"];
+  },
+) {
+  const states = yield* indexStates(cwd);
+  const paths: Record<string, ResolverRecord["paths"][string]> = { ...input.kept };
+  for (const { path, halted } of input.entries) {
+    const index = states.get(path) ?? INDEX_ABSENT;
+    paths[path] = halted
+      ? { index, halted, worktree: yield* worktreeHash(cwd, path) }
+      : { index, halted };
+  }
+  yield* writeResolverRecord(cwd, { paths });
+});
+
+const recordedEntries = (decisions: ReadonlyArray<PathDecision>) =>
+  decisions.map((entry) => ({ path: entry.path, halted: entry.action._tag === "Stop" }));
+
+const workflowStops = (issues: ReadonlyArray<WorkflowGateIssue>): Array<UpstreamSyncStop> =>
+  issues.map((issue) => ({
+    stop: GATE_FAILED_STOP,
+    path: `${WORKFLOWS_DIRECTORY}/${issue.file}`,
+    reason: issue.reason,
+  }));
+
+const haltedError = (stops: ReadonlyArray<UpstreamSyncStop>, extra: ReadonlyArray<string>) =>
+  new UpstreamSyncError({
+    message: [`The resolver halted with ${stops.length} stop(s):`, renderStops(stops), ...extra].join("\n"),
+    stops: [...stops],
+  });
+
+const resolutionEvents = (
+  decisions: ReadonlyArray<PathDecision>,
+  stops: ReadonlyArray<UpstreamSyncStop>,
+): Array<UpstreamSyncEvent> => [...decisions.flatMap(pathEvents), haltOrReadyEvent(stops)];
+
+function resolverReportOf(
+  decisions: ReadonlyArray<PathDecision>,
+  stops: ReadonlyArray<UpstreamSyncStop>,
+): ResolverReport {
+  return {
+    paths: decisions.map((entry) => ({
+      path: entry.path,
+      class: entry.class,
+      rule: entry.rule,
+      ...(entry.flags.length === 0 ? {} : { flags: entry.flags.map((flag) => flag.flag) }),
+    })),
+    stops: stops.map((entry) => ({ ...entry })),
+  };
+}
+
 export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* (
   options: UpstreamSyncOptions,
 ) {
   const { cwd, tag } = yield* resolveContext(options);
   yield* clearVerifiedMergeRecord(cwd);
+  yield* clearResolverRecord(cwd);
   const status = yield* git(cwd, ["status", "--porcelain=v1", "--untracked-files=all"]);
   if (status.length > 0) {
     return yield* new UpstreamSyncError({
@@ -1223,7 +2006,7 @@ export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* 
   const ancestryArgs = ["merge-base", "--is-ancestor", releaseRef, "origin/main"];
   const ancestry = yield* runGit(cwd, ancestryArgs);
   if (ancestry.exitCode === 0) {
-    yield* Console.log(`${tag} is already integrated into origin/main; no merge is needed.`);
+    yield* say(options, `${tag} is already integrated into origin/main; no merge is needed.`);
     return { branch: null };
   }
   if (ancestry.exitCode !== 1) {
@@ -1240,7 +2023,7 @@ export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* 
     `${releaseRef}..HEAD`,
     "--",
   ]);
-  yield* Console.log(`Fork-only commits relative to ${tag}:\n${forkOnly.trimEnd() || "(none)"}`);
+  yield* say(options, `Fork-only commits relative to ${tag}:\n${forkOnly.trimEnd() || "(none)"}`);
   const registry = yield* readRegistryAt(cwd, "HEAD");
   const workflowIssues = yield* workflowGateIssues(
     cwd,
@@ -1259,23 +2042,197 @@ export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* 
     releaseRef,
   ];
   const merge = yield* runGit(cwd, mergeArgs);
-  if (merge.exitCode !== 0) {
-    if (workflowIssues.length > 0) yield* Console.log(renderWorkflowGateHalt(tag, workflowIssues));
-    yield* requireNoLeftoverPaths(
-      cwd,
-      ["diff", "--name-only", "--diff-filter=U", "-z", "--"],
-      `Merge conflicts were left unresolved. Resolve and stage them, then run verify --tag ${tag}`,
-    );
+  if (merge.exitCode !== 0 && (yield* unmergedPathsOf(cwd)).length === 0) {
     return yield* new GitCommandError({ args: mergeArgs, ...merge });
   }
-
   const mergeOutput = merge.stdout.trim();
-  if (mergeOutput) yield* Console.log(mergeOutput);
-  yield* requireWorkflowGate(tag, workflowIssues);
-  yield* Console.log(
+  if (mergeOutput) yield* say(options, mergeOutput);
+
+  const decisions = yield* classifyUpstreamPaths(cwd, { registry, targetRef: releaseRef });
+  yield* emitEvents(options, [
+    syncStartedEvent({ tag, upstreamRef: registry.upstreamRef, pathCount: decisions.length }),
+  ]);
+  const regenerationStops = yield* applyResolution(cwd, { decisions, targetRef: releaseRef });
+  yield* recordResolution(cwd, { entries: recordedEntries(decisions), kept: {} });
+  const stops = [
+    ...(yield* resolutionStops(cwd, { decisions, regenerationStops })),
+    ...workflowStops(workflowIssues),
+  ];
+  yield* emitEvents(options, resolutionEvents(decisions, stops));
+  if (stops.length > 0) {
+    const gateText = workflowIssues.length > 0 ? [renderWorkflowGateHalt(tag, workflowIssues)] : [];
+    return yield* haltedError(stops, gateText);
+  }
+  yield* say(
+    options,
     `Prepared ${branch}; the merge is not committed. Run verify --tag ${tag}, then finish --tag ${tag}.`,
   );
   return { branch };
+});
+
+interface WaitingPaths {
+  readonly stagedByHand: Array<PathDecision>;
+  readonly editedUnstaged: Array<PathDecision>;
+  readonly retry: Array<PathDecision>;
+}
+
+// A halted path whose index entry moved was staged by a person or agent and is never touched. One
+// whose working file moved without staging is left alone too, and stays a stop.
+const partitionWaiting = Effect.fn("upstream-sync.partitionWaiting")(function* (
+  cwd: string,
+  input: { readonly decisions: ReadonlyArray<PathDecision>; readonly record: ResolverRecord },
+) {
+  const states = yield* indexStates(cwd);
+  const waiting: WaitingPaths = { stagedByHand: [], editedUnstaged: [], retry: [] };
+  for (const entry of input.decisions) {
+    const recorded = input.record.paths[entry.path];
+    if (recorded === undefined || !recorded.halted) continue;
+    if ((states.get(entry.path) ?? INDEX_ABSENT) !== recorded.index) {
+      waiting.stagedByHand.push(entry);
+    } else if ((yield* worktreeHash(cwd, entry.path)) !== recorded.worktree) {
+      waiting.editedUnstaged.push(entry);
+    } else {
+      waiting.retry.push(entry);
+    }
+  }
+  return waiting;
+});
+
+const readStagedRegistry = Effect.fn("upstream-sync.readStagedRegistry")(function* (cwd: string) {
+  return yield* git(cwd, ["show", `:${SEAM_REGISTRY_PATH}`]).pipe(
+    Effect.flatMap(parseSeamRegistry),
+    Effect.mapError(asSyncError),
+  );
+});
+
+// Re-runs the resolver on the stops a person or agent has worked on, against the staged registry.
+export const resolveUpstreamSync = Effect.fn("upstream-sync.resolve")(function* (
+  options: UpstreamSyncOptions,
+) {
+  const { cwd, tag } = yield* resolveContext(options);
+  yield* requirePendingMerge(cwd, tag);
+  const record = yield* readResolverRecord(cwd, tag);
+  const registry = yield* readStagedRegistry(cwd);
+  const releaseRef = upstreamReleaseRef(tag);
+  const decisions = yield* classifyUpstreamPaths(cwd, { registry, targetRef: releaseRef });
+  const waiting = yield* partitionWaiting(cwd, { decisions, record });
+  const waitingCount = waiting.stagedByHand.length + waiting.editedUnstaged.length + waiting.retry.length;
+  yield* emitEvents(options, [
+    syncStartedEvent({ tag, upstreamRef: registry.upstreamRef, pathCount: waitingCount }),
+  ]);
+
+  const regenerationStops = yield* applyResolution(cwd, {
+    decisions: waiting.retry,
+    targetRef: releaseRef,
+  });
+  const stillHalted = [...waiting.retry, ...waiting.editedUnstaged];
+  const editedStops = waiting.editedUnstaged.map((entry) => ({
+    stop: lowestStopOf(entry),
+    path: entry.path,
+    reason: EDITED_UNSTAGED_REASON,
+  }));
+  const strays = yield* strayConflictStops(cwd, haltedPathsOf(stillHalted));
+  const workflowIssues = yield* workflowGateIssues(
+    cwd,
+    { upstreamRef: registry.upstreamRef, targetRef: releaseRef },
+    registry.workflows,
+  );
+  const stops = [
+    ...mergeStops([
+      ...waiting.retry.flatMap((entry) => entry.stops),
+      ...regenerationStops,
+      ...strays,
+    ]),
+    ...editedStops,
+    ...workflowStops(workflowIssues),
+  ];
+  yield* recordResolution(cwd, {
+    entries: [
+      ...recordedEntries(waiting.retry),
+      ...waiting.stagedByHand.map((entry) => ({ path: entry.path, halted: false })),
+    ],
+    kept: record.paths,
+  });
+  yield* emitEvents(options, [
+    ...waiting.stagedByHand.map(
+      (entry): UpstreamSyncEvent => ({
+        _tag: "pathResolved",
+        path: entry.path,
+        class: entry.class,
+        rule: HAND_STAGED_RULE,
+      }),
+    ),
+    ...resolutionEvents(waiting.retry, stops),
+  ]);
+  if (stops.length > 0) return yield* haltedError(stops, []);
+  yield* say(options, `Resolved every stop of ${tag}. Run verify --tag ${tag}.`);
+});
+
+const identityProblemsOf = (path: string, result: ReturnType<typeof replayIdentity>): Array<string> => {
+  if (result._tag === "Differs") {
+    return [`${path}:${result.line}: the staged text differs from the replay of its ops`];
+  }
+  if (result._tag !== "Halted") return [];
+  return result.results
+    .filter((entry) => entry.outcome === "halted")
+    .map((entry) => `${path}: ${entry.seamId} halts the replay: ${entry.reason}`);
+};
+
+// Every file whose seams all carry ops must equal the replay of those ops over upstream's text at
+// the registry's upstreamRef. A file with a seam that has no op is skipped.
+const requireReplayIdentity = Effect.fn("upstream-sync.requireReplayIdentity")(function* (input: {
+  readonly cwd: string;
+  readonly tag: string;
+  readonly registry: SeamRegistry;
+}) {
+  const { cwd, tag, registry } = input;
+  const problems: Array<string> = [];
+  for (const [path, row] of Object.entries(registry.files)) {
+    if (!("seams" in row) || row.seams.some((seam) => seam.op === undefined)) continue;
+    const upstream = yield* readFileAt(cwd, registry.upstreamRef, path).pipe(Effect.mapError(asSyncError));
+    const staged = yield* runGit(cwd, ["show", `:${path}`]);
+    if (Option.isNone(upstream) || staged.exitCode !== 0) {
+      problems.push(`${path}: absent at upstreamRef or in the staged tree`);
+      continue;
+    }
+    problems.push(
+      ...identityProblemsOf(
+        path,
+        replayIdentity({ path, upstream: upstream.value, fork: staged.stdout, seams: row.seams }),
+      ),
+    );
+  }
+  if (problems.length === 0) return;
+  return yield* new UpstreamSyncError({
+    message: [
+      `Replay identity gate (halt ④): the staged tree of ${tag} does not equal the replay of the registry's ops over upstream at ${registry.upstreamRef}.`,
+      indentLines(problems),
+      `Fix the op in ${SEAM_REGISTRY_PATH} or the file, stage it, then run verify --tag ${tag}.`,
+    ].join("\n"),
+  });
+});
+
+// Only a lockfile the registry marks generated is held to the ++ scope; otherwise it is a legacy
+// delta a person owns.
+const requireLockfileScope = Effect.fn("upstream-sync.requireLockfileScope")(function* (input: {
+  readonly cwd: string;
+  readonly tag: string;
+  readonly registry: SeamRegistry;
+  readonly targetRef: string;
+}) {
+  const row = input.registry.files[LOCKFILE_PATH];
+  const isGenerated =
+    row !== undefined && "seams" in row && row.seams.every((seam) => seam.mechanism === "generated");
+  if (!isGenerated) return;
+  const lockfile = yield* git(input.cwd, ["show", `:${LOCKFILE_PATH}`]);
+  const breaches = yield* lockfileScopeBreachesOf(input.cwd, { targetRef: input.targetRef, lockfile });
+  if (breaches.length === 0) return;
+  return yield* new UpstreamSyncError({
+    message: [
+      `Lockfile scope gate (halt ④): the staged ${LOCKFILE_PATH} of ${input.tag} changes entries no ++ workspace package explains.`,
+      indentLines(breaches),
+    ].join("\n"),
+  });
 });
 
 export const verifyUpstreamSync = Effect.fn("upstream-sync.verify")(function* (
@@ -1286,23 +2243,35 @@ export const verifyUpstreamSync = Effect.fn("upstream-sync.verify")(function* (
   yield* requireSeamRefresh(tag, state.seamProblems);
   // The base registry pins the diff; the staged one carries the maintainer's clearing.
   const baseRegistry = yield* readRegistryAt(cwd, "HEAD");
-  const stagedRegistry = yield* git(cwd, ["show", `:${SEAM_REGISTRY_PATH}`]).pipe(
-    Effect.flatMap(parseSeamRegistry),
-    Effect.mapError(asSyncError),
-  );
+  const stagedRegistry = yield* readStagedRegistry(cwd);
   const workflows = stagedRegistry.workflows ?? NO_REGISTRY_WORKFLOWS;
-  yield* requireWorkflowGate(
-    tag,
-    yield* workflowGateIssues(
-      cwd,
-      { upstreamRef: baseRegistry.upstreamRef, targetRef: state.mergeHead },
-      workflows,
+  yield* runGate(options, "replay-identity", requireReplayIdentity({ cwd, tag, registry: stagedRegistry }));
+  yield* runGate(
+    options,
+    "workflow",
+    requireWorkflowGate(
+      tag,
+      yield* workflowGateIssues(
+        cwd,
+        { upstreamRef: baseRegistry.upstreamRef, targetRef: state.mergeHead },
+        workflows,
+      ),
     ),
   );
-  yield* requireIdentityGate({ cwd, tag, stagedTree: state.tree, registry: stagedRegistry });
-  yield* requireForgeWorkflowsDisabled(cwd, workflows);
+  yield* runGate(
+    options,
+    "identity-scan",
+    requireIdentityGate({ cwd, tag, stagedTree: state.tree, registry: stagedRegistry }),
+  );
+  yield* runGate(
+    options,
+    "lockfile-scope",
+    requireLockfileScope({ cwd, tag, registry: stagedRegistry, targetRef: state.mergeHead }),
+  );
+  yield* runGate(options, "workflow-forge", requireForgeWorkflowsDisabled(cwd, workflows));
   yield* writeVerifiedMergeRecord(cwd, state);
-  yield* Console.log(`Verified pending merge of ${tag} at ${state.mergeHead}.`);
+  yield* emitEvents(options, [{ _tag: "syncReady" }]);
+  yield* say(options, `Verified pending merge of ${tag} at ${state.mergeHead}.`);
   return { mergeHead: state.mergeHead };
 });
 
@@ -1326,6 +2295,7 @@ export const finishUpstreamSync = Effect.fn("upstream-sync.finish")(function* (
     });
   }
 
+  yield* requireReplayIdentity({ cwd, tag, registry: yield* readStagedRegistry(cwd) });
   const commitOutput = yield* git(cwd, ["commit", "--no-edit"]);
 
   // On mismatch the record stays, so a later finish cannot hide the drift. rev-list lists every
@@ -1345,7 +2315,8 @@ export const finishUpstreamSync = Effect.fn("upstream-sync.finish")(function* (
   }
 
   yield* clearVerifiedMergeRecord(cwd);
-  yield* Console.log(commitOutput.trimEnd() || `Created merge commit for ${tag}.`);
+  yield* clearResolverRecord(cwd);
+  yield* say(options, commitOutput.trimEnd() || `Created merge commit for ${tag}.`);
 });
 
 // Additive real-merge validation for designated sync PRs (#50). Metadata is
@@ -1502,6 +2473,7 @@ export interface DryRunOptions {
   readonly githubOutput: boolean;
   // Test seam; production always computes the surface with the trusted detector.
   readonly windowsPackages?: ReadonlyArray<string> | undefined;
+  readonly events?: "jsonl" | undefined;
 }
 
 export interface ReplayDryRunOptions {
@@ -1529,6 +2501,7 @@ interface DryRunDraft {
   seamRefreshProblems: Array<string>;
   windowsPackages: Array<string>;
   workflowGate: Array<string>;
+  resolver: ResolverReport | undefined;
 }
 
 const emptyDryRunDraft = (requestedTag: string): DryRunDraft => ({
@@ -1547,6 +2520,7 @@ const emptyDryRunDraft = (requestedTag: string): DryRunDraft => ({
   seamRefreshProblems: [],
   windowsPackages: [],
   workflowGate: [],
+  resolver: undefined,
 });
 
 const draftReport = (draft: DryRunDraft): DryRunReport => ({
@@ -1565,6 +2539,7 @@ const draftReport = (draft: DryRunDraft): DryRunReport => ({
   seamRefreshProblems: [...draft.seamRefreshProblems],
   windowsPackages: [...draft.windowsPackages],
   workflowGate: [...draft.workflowGate],
+  ...(draft.resolver === undefined ? {} : { resolver: draft.resolver }),
 });
 
 const resolveDryRunContext = Effect.fn("upstream-sync.resolveDryRunContext")(function* (
@@ -1906,6 +2881,38 @@ const featuresOf = (registry: SeamRegistry, path: string): Array<string> => {
   return [...new Set(entry.seams.map((seam) => seam.feature))].sort();
 };
 
+// Moves the registry rows (and sibling sources) of paths upstream renamed since `upstreamRef` to
+// their new names, so the refresh anchors them where the file now lives.
+const rekeyRenamedRows = Effect.fn("upstream-sync.rekeyRenamedRows")(function* (
+  cwd: string,
+  input: { readonly registry: SeamRegistry; readonly mergeHead: string },
+) {
+  const { registry, mergeHead } = input;
+  if (registry.upstreamRef === mergeHead) return registry;
+  const renames = parseNameStatus(
+    yield* git(cwd, [
+      "diff",
+      "--name-status",
+      `-M${renameSimilarityOf(registry)}%`,
+      "-z",
+      registry.upstreamRef,
+      mergeHead,
+      "--",
+    ]),
+  ).filter((change) => change.renamedFrom !== undefined);
+  const renamedTo = new Map(renames.map((change) => [change.renamedFrom!, change.path]));
+  return {
+    ...registry,
+    files: Object.fromEntries(
+      Object.entries(registry.files).map(([path, row]) => [renamedTo.get(path) ?? path, row]),
+    ),
+    siblings: registry.siblings.map((sibling) => ({
+      ...sibling,
+      upstream: renamedTo.get(sibling.upstream) ?? sibling.upstream,
+    })),
+  };
+});
+
 // Stages the registry and history refresh into the pending merge; idempotent.
 // Returns the problems that blocked it (nothing is staged then) so callers
 // decide whether to refuse or only report.
@@ -1916,10 +2923,8 @@ const stageSeamRefresh = Effect.fn("upstream-sync.stageSeamRefresh")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const registry = yield* git(cwd, ["show", `:${SEAM_REGISTRY_PATH}`]).pipe(
-    Effect.flatMap(parseSeamRegistry),
-    Effect.mapError(asSyncError),
-  );
+  const stagedRegistry = yield* readStagedRegistry(cwd);
+  const registry = yield* rekeyRenamedRows(cwd, { registry: stagedRegistry, mergeHead });
   const forkTree = (yield* git(cwd, ["write-tree"])).trim();
   const refreshed = yield* refreshRegistry({
     cwd,
@@ -2026,7 +3031,8 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
   const ancestry = yield* runGit(cwd, ancestryArgs);
   if (ancestry.exitCode === 0) {
     draft.status = "already_integrated";
-    yield* Console.log(
+    yield* say(
+      options,
       `${tag} (${upstreamSha}) is already integrated into ${baseSha}; nothing to verify.`,
     );
     return;
@@ -2062,15 +3068,25 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
     registry.workflows,
   );
   draft.workflowGate = workflowIssues.map((issue) => issue.reason);
-  if (workflowIssues.length > 0) yield* Console.log(renderWorkflowGateHalt(tag, workflowIssues));
+  if (workflowIssues.length > 0) yield* say(options, renderWorkflowGateHalt(tag, workflowIssues));
 
   const mergeArgs = detachedMergeArgs(`Dry-run merge tag '${tag}'`, upstreamSha);
   const merge = yield* runGit(cwd, mergeArgs);
-  if (merge.exitCode !== 0) {
+  if (merge.exitCode !== 0 && (yield* unmergedPathsOf(cwd)).length === 0) {
+    return yield* new GitCommandError({ args: mergeArgs, ...merge });
+  }
+
+  // Report-only: the resolver rewrites this disposable detached worktree, never the fork's branch.
+  const decisions = yield* classifyUpstreamPaths(cwd, { registry, targetRef: upstreamSha });
+  const regenerationStops = yield* applyResolution(cwd, { decisions, targetRef: upstreamSha });
+  const stops = yield* resolutionStops(cwd, { decisions, regenerationStops });
+  draft.resolver = resolverReportOf(decisions, stops);
+  yield* emitEvents(options, [
+    syncStartedEvent({ tag, upstreamRef: registry.upstreamRef, pathCount: decisions.length }),
+    ...resolutionEvents(decisions, stops),
+  ]);
+  if (stops.length > 0) {
     const conflicts = yield* unmergedPathsOf(cwd);
-    if (conflicts.length === 0) {
-      return yield* new GitCommandError({ args: mergeArgs, ...merge });
-    }
     draft.conflicts = parseConflictStages(
       conflicts,
       yield* git(cwd, ["ls-files", "-u", "-s", "-z", "--"]),
@@ -2081,7 +3097,8 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
         ? `\nResolve through the real sync flow: node scripts/upstream-sync.ts prepare --tag ${tag}`
         : "";
     return yield* new UpstreamSyncError({
-      message: `Merging ${tag} into the fork base conflicts:\n${indentLines(conflicts)}${recovery}`,
+      message: `Merging ${tag} into the fork base halts the resolver:\n${renderStops(stops)}${recovery}`,
+      stops,
     });
   }
 
@@ -2209,13 +3226,15 @@ export const dryRunUpstreamSync = Effect.fn("upstream-sync.dryRun")(function* (
     detail: failure.error?.message ?? null,
     replayTree: draft.replayTree,
   });
-  yield* Console.log(
+  yield* say(
+    options,
     `Dry-run status: ${report.status}${report.tag === null ? "" : ` for ${report.tag}`}: ` +
       `${report.incomingPaths.length} incoming paths, ${report.conflicts.length} conflicts, ` +
+      `${report.resolver?.stops.length ?? 0} resolver stops, ` +
       `${report.windowsPackages.length} Windows packages.`,
   );
   for (const conflict of report.conflicts.slice(0, 10)) {
-    yield* Console.log(`  conflict: ${conflict.path} (stages ${conflict.stages.join(", ")})`);
+    yield* say(options, `  conflict: ${conflict.path} (stages ${conflict.stages.join(", ")})`);
   }
   // Report-only: conflicts and failed merge verification are findings, not failures.
   if (failure.error !== undefined && report.status === "error") return yield* failure.error;
@@ -2267,16 +3286,20 @@ export const replayDryRun = Effect.fn("upstream-sync.replayDryRun")(function* (
 
   const mergeArgs = detachedMergeArgs(`Dry-run replay merge tag '${options.tag}'`, upstreamSha);
   const merge = yield* runGit(cwd, mergeArgs);
-  if (merge.exitCode !== 0) {
-    const conflicts = yield* unmergedPathsOf(cwd);
-    if (conflicts.length > 0) {
-      return yield* new UpstreamSyncError({
-        message: `Replaying the merge of ${options.tag} onto ${options.baseSha} conflicted even though the dry run merged cleanly:\n${indentLines(
-          conflicts,
-        )}`,
-      });
-    }
+  if (merge.exitCode !== 0 && (yield* unmergedPathsOf(cwd)).length === 0) {
     return yield* new GitCommandError({ args: mergeArgs, ...merge });
+  }
+  const decisions = yield* classifyUpstreamPaths(cwd, {
+    registry: yield* readRegistryAt(cwd, options.baseSha),
+    targetRef: upstreamSha,
+  });
+  const regenerationStops = yield* applyResolution(cwd, { decisions, targetRef: upstreamSha });
+  const stops = yield* resolutionStops(cwd, { decisions, regenerationStops });
+  if (stops.length > 0) {
+    return yield* new UpstreamSyncError({
+      message: `Replaying the merge of ${options.tag} onto ${options.baseSha} halted the resolver even though the dry run resolved it:\n${renderStops(stops)}`,
+      stops,
+    });
   }
 
   yield* verifyMergeState(cwd, options.tag);
@@ -2378,8 +3401,12 @@ export function validateHotspotReport(report: DryRunReport, real: HotspotRealMer
       problems.push(`${field} must be null for status ${jsonText(report.status)}`);
     }
   }
-  if (report.status === "conflict" && report.conflicts.length === 0) {
-    problems.push("a conflict status requires conflict entries");
+  const resolverStopCount = report.resolver?.stops.length ?? 0;
+  if (report.status === "conflict" && report.conflicts.length === 0 && resolverStopCount === 0) {
+    problems.push("a conflict status requires conflict entries or resolver stops");
+  }
+  if (report.status !== "conflict" && resolverStopCount > 0) {
+    problems.push(`status ${jsonText(report.status)} must not carry resolver stops`);
   }
   if (report.status !== "conflict" && report.conflicts.length > 0) {
     problems.push(`status ${jsonText(report.status)} must not carry conflict entries`);
@@ -2715,6 +3742,10 @@ const sharedFlags = {
     Flag.withDescription("Repository directory."),
     Flag.withDefault("."),
   ),
+  events: Flag.Literals("events", ["jsonl"]).pipe(
+    Flag.withDescription("Print one JSON event per line on stdout instead of text."),
+    Flag.optional,
+  ),
 };
 
 const upstreamSyncRootCommand = Command.make("upstream-sync").pipe(
@@ -2729,12 +3760,17 @@ const runWithSharedOptions = Effect.fn("upstream-sync.runWithSharedOptions")(fun
   const options = yield* upstreamSyncRootCommand;
   const tag = Option.getOrUndefined(options.tag);
   if (tag === undefined) return yield* missingTagError();
-  yield* operation({ tag, cwd: options.cwd });
+  yield* operation({ tag, cwd: options.cwd, events: Option.getOrUndefined(options.events) });
 });
 
 export const prepareCommand = Command.make("prepare").pipe(
   Command.withDescription("Create a branch and stage an upstream merge without committing it."),
   Command.withHandler(() => runWithSharedOptions(prepareUpstreamSync)),
+);
+
+export const resolveCommand = Command.make("resolve").pipe(
+  Command.withDescription("Re-run the resolver on the stops of a pending merge."),
+  Command.withHandler(() => runWithSharedOptions(resolveUpstreamSync)),
 );
 
 export const verifyCommand = Command.make("verify").pipe(
@@ -2781,6 +3817,7 @@ export const dryRunCommand = Command.make("dry-run", {
       yield* dryRunUpstreamSync({
         tag,
         cwd: shared.cwd,
+        events: Option.getOrUndefined(shared.events),
         baseRef: config.baseRef,
         reportPath: Option.getOrUndefined(config.report),
         summaryPath: Option.getOrUndefined(config.summary),
@@ -2917,6 +3954,7 @@ export const upstreamSyncCommand = upstreamSyncRootCommand.pipe(
   Command.withDescription("Synchronize an upstream release into the fork in explicit phases."),
   Command.withSubcommands([
     prepareCommand,
+    resolveCommand,
     verifyCommand,
     finishCommand,
     nextTagCommand,

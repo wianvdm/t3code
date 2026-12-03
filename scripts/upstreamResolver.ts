@@ -35,6 +35,8 @@ export interface ResolverStop {
   readonly path: string;
   readonly reason: string;
   readonly group?: string;
+  /** Every registry path that carries a seam of `group`. */
+  readonly groupPaths?: ReadonlyArray<string>;
 }
 
 /** Flags never block: 5 is an add/add rename, 6 a changed sibling source. */
@@ -116,9 +118,12 @@ const haltDecision = (
     stops: [fields.stop],
   });
 
+/** `<stem>.plusplus.<rest>`, split at the first dot of the basename after any leading dot. */
 export function plusplusRenamedPath(path: string): string {
-  const extension = NodePath.posix.extname(path);
-  return `${path.slice(0, path.length - extension.length)}${PLUSPLUS_INFIX}${extension}`;
+  const basenameStart = path.lastIndexOf("/") + 1;
+  const firstDot = path.indexOf(".", basenameStart + 1);
+  const splitAt = firstDot === -1 ? path.length : firstDot;
+  return `${path.slice(0, splitAt)}${PLUSPLUS_INFIX}${path.slice(splitAt)}`;
 }
 
 const isMigration = (path: string): boolean => path.startsWith(MIGRATIONS_DIRECTORY);
@@ -244,10 +249,10 @@ function unregisteredDecision(facts: PathFacts): PathDecision {
         })
       : newPathDecision(facts, facts.theirs);
   }
-  if (facts.fork === facts.base) {
+  if (facts.fork === facts.base || facts.fork === facts.theirs) {
     return decision(facts, {
       class: "upstream-no-row",
-      rule: "take upstream: the fork blob equals upstream's at upstreamRef",
+      rule: "take upstream: the fork has no delta to lose",
       action: { _tag: "TakeUpstream", text: facts.theirs },
     });
   }
@@ -284,11 +289,24 @@ function classify(registry: ResolverRegistry, facts: PathFacts): PathDecision {
   return unregisteredDecision(facts);
 }
 
+function withGroupPaths(registry: ResolverRegistry, entry: ResolverStop): ResolverStop {
+  const { group } = entry;
+  if (group === undefined) return entry;
+  const groupPaths = Object.entries(registry.files)
+    .filter(([, row]) => "seams" in row && row.seams.some((seam) => seam.group === group))
+    .map(([path]) => path);
+  return { ...entry, groupPaths };
+}
+
 export function resolvePath(input: {
   readonly registry: ResolverRegistry;
   readonly facts: PathFacts;
 }): PathDecision {
-  const resolved = classify(input.registry, input.facts);
+  const classified = classify(input.registry, input.facts);
+  const resolved = {
+    ...classified,
+    stops: classified.stops.map((entry) => withGroupPaths(input.registry, entry)),
+  };
   const flag = siblingFlag(input.registry, input.facts);
   return flag === undefined ? resolved : { ...resolved, flags: [...resolved.flags, flag] };
 }
@@ -328,9 +346,11 @@ function pathStop(path: string, stops: ReadonlyArray<ResolverStop>): UpstreamSyn
 
 function groupStop(group: string, stops: ReadonlyArray<ResolverStop>): UpstreamSyncStop {
   const paths = distinct(stops.map((entry) => entry.path));
+  const memberPaths = distinct(stops.flatMap((entry) => entry.groupPaths ?? [entry.path]));
   const reasons = distinct(stops.map((entry) => entry.reason));
   return {
     stop: lowestStop(stops),
+    paths: memberPaths,
     reason: `group ${group}: ${stops.length} seams halted in ${paths.join(", ")}: ${reasons.join(REASON_SEPARATOR)}`,
   };
 }
@@ -418,9 +438,7 @@ function renamedSpecifier(input: {
   const resolved = NodePath.posix.join(NodePath.posix.dirname(input.importerPath), input.specifier);
   if (withoutScriptExtension(resolved) !== withoutScriptExtension(input.renamedPath))
     return undefined;
-  const extension = SCRIPT_EXTENSION.exec(input.specifier)?.[0] ?? "";
-  const stem = input.specifier.slice(0, input.specifier.length - extension.length);
-  return `${stem}${PLUSPLUS_INFIX}${extension}`;
+  return plusplusRenamedPath(input.specifier);
 }
 
 /**
@@ -485,12 +503,15 @@ export const syncStartedEvent = (input: {
 
 /** `pathResolved` followed by one `seamOutcome` per replayed seam. Paths and short reasons only. */
 export function pathEvents(resolved: PathDecision): Array<UpstreamSyncEvent> {
-  const rule = [
-    resolved.rule,
-    ...resolved.flags.map((flag) => `flag ${flag.flag}: ${flag.reason}`),
-  ].join(REASON_SEPARATOR);
+  const flags = resolved.flags.map((entry) => entry.flag);
   return [
-    { _tag: "pathResolved", path: resolved.path, class: resolved.class, rule },
+    {
+      _tag: "pathResolved",
+      path: resolved.path,
+      class: resolved.class,
+      rule: resolved.rule,
+      ...(flags.length === 0 ? {} : { flags }),
+    },
     ...resolved.seamResults.map((result): UpstreamSyncEvent => ({
       _tag: "seamOutcome",
       path: resolved.path,
