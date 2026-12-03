@@ -1477,6 +1477,22 @@ describe("facadeBypassFindings", () => {
     );
   });
 
+  it("flags a wrapped dynamic import and require()", () => {
+    const wrapped = bypassesIn(
+      FEATURE_PATH,
+      'const lazy = () =>\n  import(\n    "../legacy"\n  );',
+    );
+    assert.deepStrictEqual(
+      wrapped.map(({ detail }) => detail.split(" ")[1]),
+      ["3"],
+    );
+    assert.strictEqual(bypassesIn(FEATURE_PATH, 'const a = require("../legacy");').length, 1);
+    assert.strictEqual(
+      bypassesIn(FEATURE_PATH, 'const a = require(\n  "../legacy",\n);').length,
+      1,
+    );
+  });
+
   it("allows an import through the facade", () => {
     assert.deepStrictEqual(bypassesIn(FEATURE_PATH, 'import { App } from "./facade";'), []);
     assert.deepStrictEqual(
@@ -1550,6 +1566,17 @@ describe("facadeBypassFindings", () => {
       lines: [{ path: FEATURE_PATH, line: 1, text: 'import { a } from "./other";' }],
       headPaths: HEAD_PATHS,
       upstreamPaths: new Set([...UPSTREAM_PATHS, "apps/web/src/plusplus/other.tsx"]),
+    });
+    assert.deepStrictEqual(findings, []);
+  });
+});
+
+describe("facadeBypassFindings shadowing", () => {
+  it("resolves against the head tree before testing ownership", () => {
+    const findings = facadeBypassFindings({
+      lines: [{ path: "apps/web/src/plusplus/f.ts", line: 1, text: 'import { x } from "../x";' }],
+      headPaths: new Set(["apps/web/src/x.tsx", "apps/web/src/plusplus/f.ts"]),
+      upstreamPaths: new Set(["apps/web/src/x.ts"]),
     });
     assert.deepStrictEqual(findings, []);
   });

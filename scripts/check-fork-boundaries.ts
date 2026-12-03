@@ -734,9 +734,12 @@ const FACADE_WORKSPACE = /^((?:apps|packages)\/[^/]+)\/src\//;
 const SOURCE_EXTENSION = /\.[cm]?tsx?$/;
 const TEST_PATH = /\.(?:test|browser|setup)\.|(?:^|\/)__tests__\/|\/(?:test|testUtils)\//;
 const COMMENT_LINE = /^\s*(?:\/\/|\*|\/\*)/;
-const IMPORT_SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)(["'])([^"']+)\1/g;
+const IMPORT_SPECIFIER = /(?:\bfrom\s*|\b(?:import|require)\s*\(?\s*)(["'])([^"']+)\1/g;
+// The formatter wraps a long `import(` or `require(` so its specifier sits alone on the next line.
+const WRAPPED_SPECIFIER = /^\s*(["'])((?:\.\.?\/|~\/)[^"']*)\1\s*,?\s*\)?/;
 const JS_SUFFIX = /\.jsx?$/;
-const FACADE_GREP_PATTERN = "(from|import)[[:space:]]*\\(?[[:space:]]*[\"']";
+const FACADE_GREP_PATTERN =
+  "(from|import|require)[[:space:]]*\\(?[[:space:]]*[\"']|^[[:space:]]*[\"'](\\.\\.?/|~/)";
 const FACADE_GREP_PATHSPECS = ["apps", "packages"].flatMap((root) =>
   ["ts", "tsx", "mts", "cts"].map((extension) => `${root}/*/src/*.${extension}`),
 );
@@ -776,7 +779,7 @@ const specifierTarget = (workspace: string, path: string, specifier: string) => 
 
 // Check 7: a ++ owned file (absent at upstreamRef) reaches its workspace's upstream-owned files
 // only through `<workspace>/src/plusplus/facade.ts`. `lines` are the import-looking lines of the
-// head tree; the first candidate present in either tree is the module a bundler would load.
+// head tree; the first candidate present in the head tree is the module a bundler would load.
 export function facadeBypassFindings(input: {
   readonly lines: ReadonlyArray<ImportLine>;
   readonly headPaths: ReadonlySet<string>;
@@ -790,14 +793,14 @@ export function facadeBypassFindings(input: {
     if (!SOURCE_EXTENSION.test(path) || TEST_PATH.test(path) || path === facadePathOf(workspace)) {
       continue;
     }
-    for (const match of text.matchAll(IMPORT_SPECIFIER)) {
-      const specifier = match[2]!;
+    const specifiers = [...text.matchAll(IMPORT_SPECIFIER)].map((match) => match[2]!);
+    const wrapped = WRAPPED_SPECIFIER.exec(text)?.[2];
+    if (wrapped !== undefined) specifiers.push(wrapped);
+    for (const specifier of specifiers) {
       const target = specifierTarget(workspace, path, specifier);
       if (target === undefined) continue;
       if (!target.startsWith(`${workspace}/src/`)) continue;
-      const resolved = resolutionCandidates(target).find(
-        (candidate) => headPaths.has(candidate) || upstreamPaths.has(candidate),
-      );
+      const resolved = resolutionCandidates(target).find((candidate) => headPaths.has(candidate));
       if (resolved === undefined || !upstreamPaths.has(resolved)) continue;
       findings.push({
         path,
