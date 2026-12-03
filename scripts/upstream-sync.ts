@@ -1822,7 +1822,8 @@ const mergeBaseOf = Effect.fn("upstream-sync.mergeBaseOf")(function* (
 
 // A stop leaves the path unmerged so the sync service lists it as a conflict and `resolve` reads a
 // staged entry as a person's work. A conflict git left stays as it is. A path git merged clean gets
-// the base, fork and upstream blobs as stages 1, 2 and 3, and the fork's text in the working tree.
+// the base, fork and upstream blobs as stages 1, 2 and 3. Its working tree keeps git's merged text, which
+// has no markers, so a person reviews it against upstream's diff before staging.
 const leaveStopsUnmerged = Effect.fn("upstream-sync.leaveStopsUnmerged")(function* (
   cwd: string,
   input: { readonly paths: ReadonlyArray<string>; readonly targetRef: string },
@@ -1845,7 +1846,6 @@ const leaveStopsUnmerged = Effect.fn("upstream-sync.leaveStopsUnmerged")(functio
       ["update-index", "-z", "--index-info"],
       [`0 ${NULL_SHA}\t${path}\0`, ...stageLines].join(""),
     );
-    if (stages[1] !== undefined) yield* git(cwd, ["checkout-index", "--stage=2", "-f", "--", path]);
   }
 });
 

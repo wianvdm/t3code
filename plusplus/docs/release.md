@@ -361,7 +361,7 @@ untouched. Confirm the strict tag against the newest dry-run report first.
   the worktree and a `git diff` command per path. Its fixed rules: touch only the listed paths,
   record seam changes in `plusplus/seams.json`, never finish, push, tag or open a PR. The run links
   the thread.
-- **Re-run.** After the agent reports, click re-run. The server re-runs `prepare` and `verify` and
+- **Re-run.** After the agent reports, click re-run. The server re-runs `verify` only and
   lists every halted path as a conflict, because a halted path stays unmerged in the index. The
   sync service does not call `resolve` or read `--events jsonl` yet.
 - **Finish.** Finish stays a user action behind a confirmation. It commits the merge. Push and open
@@ -407,6 +407,9 @@ to run when the state the previous phase owes it is missing.
 - Run `node scripts/upstream-sync.ts resolve --tag vX.Y.Z`. It re-runs the resolver on the
   in-progress merge for paths still stopped and never touches a path you staged. Repeat until no
   stops remain.
+- A stop git merged clean is left unmerged with git's merged text and no markers. Review it
+  against upstream's diff (`git diff <merge-base> <tag> -- <path>`) before staging, since staging
+  it as-is keeps whatever git merged.
 - The merge commit carries stop resolution only: no unrelated fixes, no scratch files.
 - `git rerere` is optional and local. It is uncommitted, unavailable to a fresh CI runner, can
   replay stale resolution text onto changed content, and linked worktrees may share its cache.

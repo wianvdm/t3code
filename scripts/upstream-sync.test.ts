@@ -1464,7 +1464,10 @@ describe("merge resolver", () => {
             (yield* fixture.git(["diff", "--name-only", "--diff-filter=U"])).trim().split("\n"),
             ["lib.ts", "lib2.ts"],
           );
-          assert.equal(yield* fs.readFileString(path.join(fixture.cwd, "lib.ts")), LIB_FORK);
+          assert.equal(
+            yield* fs.readFileString(path.join(fixture.cwd, "lib.ts")),
+            LIB_BASE.replace("one", "one-upstream").replace("seven", "seven-fork"),
+          );
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );
