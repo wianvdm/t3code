@@ -500,10 +500,11 @@ describe("upstream-sync helpers", () => {
   });
 
   it("parses name-status output with renames and diffs lockfile entries by ++ scope", () => {
-    assert.deepStrictEqual(
-      parseNameStatus("M\0a.ts\0R100\0old.ts\0new.ts\0D\0gone.ts\0"),
-      [{ path: "a.ts" }, { path: "new.ts", renamedFrom: "old.ts" }, { path: "gone.ts" }],
-    );
+    assert.deepStrictEqual(parseNameStatus("M\0a.ts\0R100\0old.ts\0new.ts\0D\0gone.ts\0"), [
+      { path: "a.ts" },
+      { path: "new.ts", renamedFrom: "old.ts" },
+      { path: "gone.ts" },
+    ]);
     const lockfile = (packages: ReadonlyArray<string>, importer: string) =>
       [
         "lockfileVersion: '9.0'",
@@ -512,11 +513,18 @@ describe("upstream-sync helpers", () => {
         "",
         "  packages/plusplus:",
         "    dependencies:",
-        ...importer.split(",").filter(Boolean).flatMap((name) => [`      ${name}:`, "        version: 1.0.0"]),
+        ...importer
+          .split(",")
+          .filter(Boolean)
+          .flatMap((name) => [`      ${name}:`, "        version: 1.0.0"]),
         "",
         "packages:",
         "",
-        ...packages.flatMap((name) => [`  ${name}@1.0.0:`, `    resolution: {integrity: ${name}}`, ""]),
+        ...packages.flatMap((name) => [
+          `  ${name}@1.0.0:`,
+          `    resolution: {integrity: ${name}}`,
+          "",
+        ]),
         "snapshots:",
         "",
         ...packages.map((name) => `  ${name}@1.0.0: {}`),
@@ -542,7 +550,10 @@ describe("upstream-sync helpers", () => {
       before,
       after: after.replace("integrity: left-pad", "integrity: left-pad-bumped"),
     });
-    assert.include(drifted.filter((entry) => !allowed.has(entry)), "packages/left-pad@1.0.0");
+    assert.include(
+      drifted.filter((entry) => !allowed.has(entry)),
+      "packages/left-pad@1.0.0",
+    );
   });
 
   it("finds only conflict markers added by a patch", () => {
@@ -1367,7 +1378,9 @@ describe("merge resolver", () => {
           baseFiles: { "calc.ts": CALC_BASE },
           forkFiles: { "calc.ts": CALC_FORK },
           extraUpstreamFiles: { "calc.ts": CALC_UPSTREAM },
-          registryFiles: { "calc.ts": { delta: [1, 0], seams: [...CALC_SEAMS] as [Seam, ...Seam[]] } },
+          registryFiles: {
+            "calc.ts": { delta: [1, 0], seams: [...CALC_SEAMS] as [Seam, ...Seam[]] },
+          },
         });
         const spawner = yield* localFetchSpawner(fixture);
         const fs = yield* FileSystem.FileSystem;
@@ -1391,13 +1404,18 @@ describe("merge resolver", () => {
         assert.include(text, "10,");
         assert.notInclude(text, "// fork formatting");
         assert.equal((yield* fixture.git(["diff", "--name-only"])).trim(), "");
-        assert.include((yield* fixture.git(["diff", "--cached", "--name-only"])).split("\n"), "calc.ts");
+        assert.include(
+          (yield* fixture.git(["diff", "--cached", "--name-only"])).split("\n"),
+          "calc.ts",
+        );
 
         const events = lines.map((line) => decodeSyncEvent(line));
         assert.isTrue(
           events.some(
             (event) =>
-              event._tag === "seamOutcome" && event.path === "calc.ts" && event.seamId === "demo.calc",
+              event._tag === "seamOutcome" &&
+              event.path === "calc.ts" &&
+              event.seamId === "demo.calc",
           ),
         );
         assert.isTrue(
@@ -1411,44 +1429,44 @@ describe("merge resolver", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.live("halts 3 on an upstream path with an unregistered fork delta and leaves it unstaged", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeRepositoryFixture({
-          variant: "clean",
-          ...unregisteredDeltaFiles,
-        });
-        const spawner = yield* localFetchSpawner(fixture);
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
+  it.live(
+    "halts 3 on an upstream path with an unregistered fork delta and leaves it unmerged",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = yield* makeRepositoryFixture({
+            variant: "clean",
+            ...unregisteredDeltaFiles,
+          });
+          const spawner = yield* localFetchSpawner(fixture);
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
 
-        const { value: halted, lines } = yield* captureStdout(
-          Effect.flip(
-            withSpawner(spawner)(prepareUpstreamSync({ tag: TAG, cwd: fixture.cwd, events: "jsonl" })),
-          ),
-        );
+          const { value: halted, lines } = yield* captureStdout(
+            Effect.flip(
+              withSpawner(spawner)(
+                prepareUpstreamSync({ tag: TAG, cwd: fixture.cwd, events: "jsonl" }),
+              ),
+            ),
+          );
 
-        assert.instanceOf(halted, UpstreamSyncError);
-        assert.deepStrictEqual(
-          halted.stops?.map((entry) => [entry.stop, entry.path]),
-          [
-            [3, "lib.ts"],
-            [3, "lib2.ts"],
-          ],
-        );
-        const last = lines.map((line) => decodeSyncEvent(line)).at(-1);
-        assert.equal(last?._tag, "syncHalted");
-        assert.deepStrictEqual(
-          (yield* fixture.git(["diff", "--name-only"])).trim().split("\n"),
-          ["lib.ts", "lib2.ts"],
-        );
-        assert.notInclude(yield* fixture.git(["diff", "--cached", "--name-only"]), "lib.ts");
-        assert.equal(
-          yield* fs.readFileString(path.join(fixture.cwd, "lib.ts")),
-          LIB_BASE.replace("one", "one-upstream").replace("seven", "seven-fork"),
-        );
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
+          assert.instanceOf(halted, UpstreamSyncError);
+          assert.deepStrictEqual(
+            halted.stops?.map((entry) => [entry.stop, entry.path]),
+            [
+              [3, "lib.ts"],
+              [3, "lib2.ts"],
+            ],
+          );
+          const last = lines.map((line) => decodeSyncEvent(line)).at(-1);
+          assert.equal(last?._tag, "syncHalted");
+          assert.deepStrictEqual(
+            (yield* fixture.git(["diff", "--name-only", "--diff-filter=U"])).trim().split("\n"),
+            ["lib.ts", "lib2.ts"],
+          );
+          assert.equal(yield* fs.readFileString(path.join(fixture.cwd, "lib.ts")), LIB_FORK);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live("resolve clears a stop fixed by hand and never touches a path a person staged", () =>
@@ -1494,7 +1512,10 @@ describe("merge resolver", () => {
         yield* write("lib2.ts", "edited, not staged\n");
         const unstaged = yield* Effect.flip(withSpawner(spawner)(resolveUpstreamSync(options)));
         assert.match(unstaged.message, /lib2\.ts: edited in the working tree but not staged/);
-        assert.equal(yield* fs.readFileString(path.join(fixture.cwd, "lib2.ts")), "edited, not staged\n");
+        assert.equal(
+          yield* fs.readFileString(path.join(fixture.cwd, "lib2.ts")),
+          "edited, not staged\n",
+        );
 
         yield* fixture.git(["add", "lib2.ts"]);
         yield* withSpawner(spawner)(resolveUpstreamSync(options));
@@ -1518,7 +1539,9 @@ describe("merge resolver", () => {
           baseFiles: { "calc.ts": CALC_BASE },
           forkFiles: { "calc.ts": replayed ?? "" },
           upstreamRenames: [["calc.ts", "calc2.ts"]],
-          registryFiles: { "calc.ts": { delta: [1, 0], seams: [...CALC_SEAMS] as [Seam, ...Seam[]] } },
+          registryFiles: {
+            "calc.ts": { delta: [1, 0], seams: [...CALC_SEAMS] as [Seam, ...Seam[]] },
+          },
         });
         const spawner = yield* localFetchSpawner(fixture);
         const options = { tag: TAG, cwd: fixture.cwd };
@@ -1530,8 +1553,13 @@ describe("merge resolver", () => {
         }).pipe(withSpawner(spawner));
 
         assert.equal(yield* fixture.git(["show", "HEAD:calc2.ts"]), replayed);
-        const registry = yield* parseSeamRegistry(yield* fixture.git(["show", `HEAD:${SEAM_REGISTRY_PATH}`]));
-        assert.deepStrictEqual(Object.keys(registry.files).filter((file) => file.startsWith("calc")), ["calc2.ts"]);
+        const registry = yield* parseSeamRegistry(
+          yield* fixture.git(["show", `HEAD:${SEAM_REGISTRY_PATH}`]),
+        );
+        assert.deepStrictEqual(
+          Object.keys(registry.files).filter((file) => file.startsWith("calc")),
+          ["calc2.ts"],
+        );
         assert.equal(registry.upstreamRef, fixture.upstreamHead);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),

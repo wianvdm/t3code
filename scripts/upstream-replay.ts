@@ -771,7 +771,7 @@ export interface UnitComparison {
   readonly mismatches: ReadonlyArray<string>;
 }
 
-// `expected` is what #163's replay yields on upstream's text; undefined when the unit has no
+// `expected` is what the seam replay yields on upstream's text; undefined when the unit has no
 // text to replay (deleted upstream, absent at the base), which the resolver must halt.
 export function compareSeamedUnit(input: {
   readonly path: string;

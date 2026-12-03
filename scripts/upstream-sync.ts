@@ -1281,7 +1281,8 @@ const UNREGISTERED_FORK_DELTA_STOP = 3 as const;
 const GATE_FAILED_STOP = 4;
 const STOP_MARKS = ["①", "②", "③", "④"] as const;
 const STRAY_CONFLICT_REASON = "git left a conflict the resolver has no rule for";
-const EDITED_UNSTAGED_REASON = "edited in the working tree but not staged; stage it, then run resolve";
+const EDITED_UNSTAGED_REASON =
+  "edited in the working tree but not staged; stage it, then run resolve";
 const HAND_STAGED_RULE = "kept: staged by hand after a stop";
 
 const encodeSyncEvent = Schema.encodeEffect(Schema.fromJsonString(UpstreamSyncEvent));
@@ -1293,7 +1294,10 @@ const stopMark = (stop: number): string => STOP_MARKS[stop - 1] ?? String(stop);
 
 const renderStops = (stops: ReadonlyArray<UpstreamSyncStop>): string =>
   stops
-    .map((entry) => `  ${stopMark(entry.stop)} ${entry.path ?? entry.paths?.join(", ") ?? "(no path)"}: ${entry.reason}`)
+    .map(
+      (entry) =>
+        `  ${stopMark(entry.stop)} ${entry.path ?? entry.paths?.join(", ") ?? "(no path)"}: ${entry.reason}`,
+    )
     .join("\n");
 
 // Events carry paths and short reasons, never file contents.
@@ -1313,7 +1317,9 @@ function boundedEvent(event: UpstreamSyncEvent): UpstreamSyncEvent {
 function humanLines(event: UpstreamSyncEvent): Array<string> {
   switch (event._tag) {
     case "syncStarted":
-      return [`Resolving ${event.pathCount} paths upstream touched between ${event.upstreamRef} and ${event.tag}.`];
+      return [
+        `Resolving ${event.pathCount} paths upstream touched between ${event.upstreamRef} and ${event.tag}.`,
+      ];
     case "pathResolved":
       return event.flags === undefined
         ? []
@@ -1323,7 +1329,9 @@ function humanLines(event: UpstreamSyncEvent): Array<string> {
         ? []
         : [`  seam ${event.seamId} ${event.outcome} in ${event.path}: ${event.reason ?? ""}`];
     case "gateResult":
-      return [`Gate ${event.gate}: ${event.status}${event.detail === undefined ? "" : ` (${event.detail})`}`];
+      return [
+        `Gate ${event.gate}: ${event.status}${event.detail === undefined ? "" : ` (${event.detail})`}`,
+      ];
     case "syncHalted":
       return [`Stops (${event.stops.length}):`, renderStops(event.stops)];
     case "syncReady":
@@ -1347,7 +1355,8 @@ const emitEvent = Effect.fn("upstream-sync.emitEvent")(function* (
   }
   const line = yield* encodeSyncEvent(event).pipe(
     Effect.mapError(
-      (cause) => new UpstreamSyncError({ message: `Failed to encode a sync event: ${String(cause)}` }),
+      (cause) =>
+        new UpstreamSyncError({ message: `Failed to encode a sync event: ${String(cause)}` }),
     ),
   );
   yield* Console.log(line);
@@ -1370,7 +1379,12 @@ const runGate = <A, E extends { readonly message: string }, R>(
     Effect.tap(() => emitEvents(options, [{ _tag: "gateResult", gate, status: "passed" }])),
     Effect.tapError((error) =>
       emitEvents(options, [
-        { _tag: "gateResult", gate, status: "failed", detail: shortReason(error.message.split("\n")[0] ?? "") },
+        {
+          _tag: "gateResult",
+          gate,
+          status: "failed",
+          detail: shortReason(error.message.split("\n")[0] ?? ""),
+        },
       ]),
     ),
   );
@@ -1406,7 +1420,9 @@ const gitBytes = Effect.fn("upstream-sync.gitBytes")(function* (
     .pipe(
       Effect.mapError(
         (cause) =>
-          new UpstreamSyncError({ message: `Failed to start git ${args.join(" ")}: ${String(cause)}` }),
+          new UpstreamSyncError({
+            message: `Failed to start git ${args.join(" ")}: ${String(cause)}`,
+          }),
       ),
     );
   const [stdout, stderr, exitCode] = yield* Effect.all(
@@ -1419,7 +1435,9 @@ const gitBytes = Effect.fn("upstream-sync.gitBytes")(function* (
   ).pipe(
     Effect.mapError(
       (cause) =>
-        new UpstreamSyncError({ message: `Failed while reading git ${args.join(" ")}: ${String(cause)}` }),
+        new UpstreamSyncError({
+          message: `Failed while reading git ${args.join(" ")}: ${String(cause)}`,
+        }),
     ),
   );
   if (exitCode !== 0) {
@@ -1459,7 +1477,9 @@ export function parseNameStatus(output: string): Array<UpstreamChange> {
   let index = 0;
   while (index < fields.length) {
     const isRename = /^[RC]/.test(fields[index]!);
-    const [from, to] = isRename ? [fields[index + 1], fields[index + 2]] : [undefined, fields[index + 1]];
+    const [from, to] = isRename
+      ? [fields[index + 1], fields[index + 2]]
+      : [undefined, fields[index + 1]];
     if (to === undefined) break;
     changes.push(from === undefined ? { path: to } : { path: to, renamedFrom: from });
     index += isRename ? 3 : 2;
@@ -1483,6 +1503,7 @@ const treeBlobs = Effect.fn("upstream-sync.treeBlobs")(function* (cwd: string, r
 });
 
 const LOCKFILE_PATH = "pnpm-lock.yaml";
+const NULL_SHA = "0".repeat(40);
 const LOCKFILE_REGENERATION_ARGS = ["install", "--offline", "--lockfile-only"] as const;
 const LOCKFILE_ENTRY_KEY = /^ {2}(\S.*?):(?:\s.*)?$/;
 const LOCKFILE_DEPENDENCY_NAME = /^ {6}'?([^'\s]+?)'?:/;
@@ -1539,13 +1560,14 @@ const packageNameOf = (entry: string): string => {
 };
 
 const dependencyNamesOf = (body: string): Array<string> =>
-  body
-    .split("\n")
-    .flatMap((line) => LOCKFILE_DEPENDENCY_NAME.exec(line)?.[1] ?? []);
+  body.split("\n").flatMap((line) => LOCKFILE_DEPENDENCY_NAME.exec(line)?.[1] ?? []);
 
 function addTransitiveNames(
   names: Set<string>,
-  input: { readonly entries: ReadonlyMap<string, string>; readonly packageEntries: ReadonlyArray<string> },
+  input: {
+    readonly entries: ReadonlyMap<string, string>;
+    readonly packageEntries: ReadonlyArray<string>;
+  },
 ): void {
   for (const entry of input.packageEntries) {
     if (!names.has(packageNameOf(entry))) continue;
@@ -1561,7 +1583,9 @@ export function plusplusLockfileEntries(input: {
 }): Set<string> {
   const entries = lockfileEntries(input.lockfile);
   const importerEntries = input.plusplusImporters.map((dir) => `importers/${dir}`);
-  const names = new Set(importerEntries.flatMap((entry) => dependencyNamesOf(entries.get(entry) ?? "")));
+  const names = new Set(
+    importerEntries.flatMap((entry) => dependencyNamesOf(entries.get(entry) ?? "")),
+  );
   const packageEntries = [...entries.keys()].filter((entry) =>
     LOCKFILE_SECTIONS_WITH_PACKAGES.some((section) => entry.startsWith(`${section}/`)),
   );
@@ -1687,18 +1711,20 @@ const gatherPathFacts = Effect.fn("upstream-sync.gatherPathFacts")(function* (
     };
   });
   const texts = yield* readBlobTexts(cwd, [
-    ...new Set(shaFacts.flatMap(({ base, theirs, fork }) => [base, theirs, fork]).filter((sha) => sha !== undefined)),
+    ...new Set(
+      shaFacts
+        .flatMap(({ base, theirs, fork }) => [base, theirs, fork])
+        .filter((sha) => sha !== undefined),
+    ),
   ]);
   const textOf = (sha: string | undefined) => (sha === undefined ? undefined : texts.get(sha));
-  return shaFacts.map(
-    ({ change, base, theirs, fork }): PathFacts => ({
-      path: change.path,
-      ...(change.renamedFrom === undefined ? {} : { renamedFrom: change.renamedFrom }),
-      base: textOf(base),
-      theirs: textOf(theirs),
-      fork: textOf(fork),
-    }),
-  );
+  return shaFacts.map(({ change, base, theirs, fork }): PathFacts => ({
+    path: change.path,
+    ...(change.renamedFrom === undefined ? {} : { renamedFrom: change.renamedFrom }),
+    base: textOf(base),
+    theirs: textOf(theirs),
+    fork: textOf(fork),
+  }));
 });
 
 export const classifyUpstreamPaths = Effect.fn("upstream-sync.classifyUpstreamPaths")(function* (
@@ -1722,7 +1748,9 @@ const writeWorkingFile = Effect.fn("upstream-sync.writeWorkingFile")(function* (
   const fs = yield* FileSystem.FileSystem;
   const nodePath = yield* Path.Path;
   const target = nodePath.join(cwd, path);
-  yield* fs.makeDirectory(nodePath.dirname(target), { recursive: true }).pipe(Effect.mapError(asSyncError));
+  yield* fs
+    .makeDirectory(nodePath.dirname(target), { recursive: true })
+    .pipe(Effect.mapError(asSyncError));
   yield* fs.writeFileString(target, text).pipe(Effect.mapError(asSyncError));
 });
 
@@ -1740,8 +1768,14 @@ const rewriteImporters = Effect.fn("upstream-sync.rewriteImporters")(function* (
     (candidate) => candidate !== input.path && !input.targetBlobs.has(candidate),
   );
   for (const importerPath of importers) {
-    const importerText = yield* fs.readFileString(nodePath.join(cwd, importerPath)).pipe(Effect.mapError(asSyncError));
-    const rewritten = rewriteImporterSpecifiers({ renamedPath: input.path, importerPath, importerText });
+    const importerText = yield* fs
+      .readFileString(nodePath.join(cwd, importerPath))
+      .pipe(Effect.mapError(asSyncError));
+    const rewritten = rewriteImporterSpecifiers({
+      renamedPath: input.path,
+      importerPath,
+      importerText,
+    });
     if (rewritten === importerText) continue;
     yield* writeWorkingFile(cwd, importerPath, rewritten);
     yield* gitPaths(cwd, ["add"], [importerPath]);
@@ -1758,7 +1792,8 @@ const renameForkFile = Effect.fn("upstream-sync.renameForkFile")(function* (
     readonly targetBlobs: ReadonlyMap<string, string>;
   },
 ) {
-  const listing = (yield* git(cwd, ["ls-tree", "-z", "HEAD", "--", input.path])).split("\0")[0] ?? "";
+  const listing =
+    (yield* git(cwd, ["ls-tree", "-z", "HEAD", "--", input.path])).split("\0")[0] ?? "";
   const [mode, , sha] = listing.slice(0, listing.indexOf("\t")).split(" ");
   yield* git(cwd, ["update-index", "--add", "--cacheinfo", `${mode},${sha},${input.renamedPath}`]);
   yield* gitPaths(cwd, ["checkout", input.targetRef], [input.path]);
@@ -1766,14 +1801,52 @@ const renameForkFile = Effect.fn("upstream-sync.renameForkFile")(function* (
   yield* rewriteImporters(cwd, { path: input.path, targetBlobs: input.targetBlobs });
 });
 
-// A stop leaves the path unstaged: the conflict stays as git left it, a clean merge goes back to
-// the fork's index entry with the merged text in the working tree.
-const unstageStops = Effect.fn("upstream-sync.unstageStops")(function* (
+const blobEntryAt = Effect.fn("upstream-sync.blobEntryAt")(function* (
   cwd: string,
-  paths: ReadonlyArray<string>,
+  input: { readonly ref: string | undefined; readonly path: string },
+) {
+  if (input.ref === undefined) return undefined;
+  const listing =
+    (yield* git(cwd, ["ls-tree", "-z", input.ref, "--", input.path])).split("\0")[0] ?? "";
+  const [mode, , sha] = listing.slice(0, listing.indexOf("\t")).split(" ");
+  return mode === undefined || sha === undefined ? undefined : { mode, sha };
+});
+
+const mergeBaseOf = Effect.fn("upstream-sync.mergeBaseOf")(function* (
+  cwd: string,
+  targetRef: string,
+) {
+  const result = yield* runGit(cwd, ["merge-base", "HEAD", targetRef]);
+  return result.exitCode === 0 ? result.stdout.trim() : undefined;
+});
+
+// A stop leaves the path unmerged so the sync service lists it as a conflict and `resolve` reads a
+// staged entry as a person's work. A conflict git left stays as it is. A path git merged clean gets
+// the base, fork and upstream blobs as stages 1, 2 and 3, and the fork's text in the working tree.
+const leaveStopsUnmerged = Effect.fn("upstream-sync.leaveStopsUnmerged")(function* (
+  cwd: string,
+  input: { readonly paths: ReadonlyArray<string>; readonly targetRef: string },
 ) {
   const unmerged = new Set(yield* unmergedPathsOf(cwd));
-  yield* gitPaths(cwd, ["reset", "-q"], paths.filter((path) => !unmerged.has(path)));
+  const mergedPaths = input.paths.filter((path) => !unmerged.has(path));
+  if (mergedPaths.length === 0) return;
+  const baseRef = yield* mergeBaseOf(cwd, input.targetRef);
+  for (const path of mergedPaths) {
+    const stages = [
+      yield* blobEntryAt(cwd, { ref: baseRef, path }),
+      yield* blobEntryAt(cwd, { ref: "HEAD", path }),
+      yield* blobEntryAt(cwd, { ref: input.targetRef, path }),
+    ];
+    const stageLines = stages.flatMap((entry, index) =>
+      entry === undefined ? [] : [`${entry.mode} ${entry.sha} ${index + 1}\t${path}\0`],
+    );
+    yield* gitBytes(
+      cwd,
+      ["update-index", "-z", "--index-info"],
+      [`0 ${NULL_SHA}\t${path}\0`, ...stageLines].join(""),
+    );
+    if (stages[1] !== undefined) yield* git(cwd, ["checkout-index", "--stage=2", "-f", "--", path]);
+  }
 });
 
 // Applies each decision to the pending merge.
@@ -1782,29 +1855,57 @@ export const applyResolution = Effect.fn("upstream-sync.applyResolution")(functi
   input: { readonly decisions: ReadonlyArray<PathDecision>; readonly targetRef: string },
 ) {
   const { decisions, targetRef } = input;
-  yield* gitPaths(cwd, ["checkout", "HEAD"], pathsOfAction(decisions, (action) => action._tag === "KeepOurs"));
+  yield* gitPaths(
+    cwd,
+    ["checkout", "HEAD"],
+    pathsOfAction(decisions, (action) => action._tag === "KeepOurs"),
+  );
   yield* gitPaths(
     cwd,
     ["checkout", targetRef],
-    pathsOfAction(decisions, (action) => action._tag === "TakeUpstream" && action.text !== undefined),
+    pathsOfAction(
+      decisions,
+      (action) => action._tag === "TakeUpstream" && action.text !== undefined,
+    ),
   );
   const rekeyedPaths = decisions.flatMap((entry) =>
-    entry.action._tag === "Replay" && entry.action.rekeyedFrom !== undefined ? [entry.action.rekeyedFrom] : [],
+    entry.action._tag === "Replay" && entry.action.rekeyedFrom !== undefined
+      ? [entry.action.rekeyedFrom]
+      : [],
   );
-  yield* gitPaths(cwd, ["rm", "-f", "-q", "--ignore-unmatch"], [
-    ...pathsOfAction(decisions, (action) => action._tag === "TakeUpstream" && action.text === undefined),
-    ...rekeyedPaths,
-  ]);
-  const replays = decisions.flatMap((entry) => (entry.action._tag === "Replay" ? [{ path: entry.path, text: entry.action.text }] : []));
+  yield* gitPaths(
+    cwd,
+    ["rm", "-f", "-q", "--ignore-unmatch"],
+    [
+      ...pathsOfAction(
+        decisions,
+        (action) => action._tag === "TakeUpstream" && action.text === undefined,
+      ),
+      ...rekeyedPaths,
+    ],
+  );
+  const replays = decisions.flatMap((entry) =>
+    entry.action._tag === "Replay" ? [{ path: entry.path, text: entry.action.text }] : [],
+  );
   for (const replay of replays) yield* writeWorkingFile(cwd, replay.path, replay.text);
-  yield* gitPaths(cwd, ["add"], replays.map((replay) => replay.path));
+  yield* gitPaths(
+    cwd,
+    ["add"],
+    replays.map((replay) => replay.path),
+  );
 
   const renames = decisions.flatMap((entry) =>
-    entry.action._tag === "RenameForkFile" ? [{ path: entry.path, renamedPath: entry.action.renamedPath }] : [],
+    entry.action._tag === "RenameForkFile"
+      ? [{ path: entry.path, renamedPath: entry.action.renamedPath }]
+      : [],
   );
-  const targetBlobs = renames.length === 0 ? new Map<string, string>() : yield* treeBlobs(cwd, targetRef);
+  const targetBlobs =
+    renames.length === 0 ? new Map<string, string>() : yield* treeBlobs(cwd, targetRef);
   for (const rename of renames) yield* renameForkFile(cwd, { ...rename, targetRef, targetBlobs });
-  yield* unstageStops(cwd, pathsOfAction(decisions, (action) => action._tag === "Stop"));
+  yield* leaveStopsUnmerged(cwd, {
+    paths: pathsOfAction(decisions, (action) => action._tag === "Stop"),
+    targetRef,
+  });
   const regeneratesLockfile = decisions.some(
     (entry) => entry.class === "generated" && entry.path === LOCKFILE_PATH,
   );
@@ -1818,13 +1919,11 @@ const strayConflictStops = Effect.fn("upstream-sync.strayConflictStops")(functio
 ) {
   return (yield* unmergedPathsOf(cwd))
     .filter((path) => !accounted.has(path))
-    .map(
-      (path): ResolverStop => ({
-        stop: UNREGISTERED_FORK_DELTA_STOP,
-        path,
-        reason: STRAY_CONFLICT_REASON,
-      }),
-    );
+    .map((path): ResolverStop => ({
+      stop: UNREGISTERED_FORK_DELTA_STOP,
+      path,
+      reason: STRAY_CONFLICT_REASON,
+    }));
 });
 
 const lowestStopOf = (entry: PathDecision): number =>
@@ -1876,7 +1975,9 @@ const resolverRecordPath = Effect.fn("upstream-sync.resolverRecordPath")(functio
 
 const clearResolverRecord = Effect.fn("upstream-sync.clearResolverRecord")(function* (cwd: string) {
   const fs = yield* FileSystem.FileSystem;
-  yield* fs.remove(yield* resolverRecordPath(cwd), { force: true }).pipe(Effect.mapError(asSyncError));
+  yield* fs
+    .remove(yield* resolverRecordPath(cwd), { force: true })
+    .pipe(Effect.mapError(asSyncError));
 });
 
 const writeResolverRecord = Effect.fn("upstream-sync.writeResolverRecord")(function* (
@@ -1885,7 +1986,9 @@ const writeResolverRecord = Effect.fn("upstream-sync.writeResolverRecord")(funct
 ) {
   const fs = yield* FileSystem.FileSystem;
   const text = yield* encodeResolverRecord(record).pipe(Effect.mapError(asSyncError));
-  yield* fs.writeFileString(yield* resolverRecordPath(cwd), `${text}\n`).pipe(Effect.mapError(asSyncError));
+  yield* fs
+    .writeFileString(yield* resolverRecordPath(cwd), `${text}\n`)
+    .pipe(Effect.mapError(asSyncError));
 });
 
 const readResolverRecord = Effect.fn("upstream-sync.readResolverRecord")(function* (
@@ -1893,13 +1996,14 @@ const readResolverRecord = Effect.fn("upstream-sync.readResolverRecord")(functio
   tag: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const text = yield* fs
-    .readFileString(yield* resolverRecordPath(cwd))
-    .pipe(
-      Effect.mapError(
-        () => new UpstreamSyncError({ message: `No resolver record was found. Run prepare --tag ${tag} first.` }),
-      ),
-    );
+  const text = yield* fs.readFileString(yield* resolverRecordPath(cwd)).pipe(
+    Effect.mapError(
+      () =>
+        new UpstreamSyncError({
+          message: `No resolver record was found. Run prepare --tag ${tag} first.`,
+        }),
+    ),
+  );
   return yield* decodeResolverRecord(text).pipe(Effect.mapError(asSyncError));
 });
 
@@ -1952,7 +2056,11 @@ const workflowStops = (issues: ReadonlyArray<WorkflowGateIssue>): Array<Upstream
 
 const haltedError = (stops: ReadonlyArray<UpstreamSyncStop>, extra: ReadonlyArray<string>) =>
   new UpstreamSyncError({
-    message: [`The resolver halted with ${stops.length} stop(s):`, renderStops(stops), ...extra].join("\n"),
+    message: [
+      `The resolver halted with ${stops.length} stop(s):`,
+      renderStops(stops),
+      ...extra,
+    ].join("\n"),
     stops: [...stops],
   });
 
@@ -2089,11 +2197,13 @@ const partitionWaiting = Effect.fn("upstream-sync.partitionWaiting")(function* (
     if (recorded === undefined || !recorded.halted) continue;
     if ((states.get(entry.path) ?? INDEX_ABSENT) !== recorded.index) {
       waiting.stagedByHand.push(entry);
-    } else if ((yield* worktreeHash(cwd, entry.path)) !== recorded.worktree) {
-      waiting.editedUnstaged.push(entry);
-    } else {
-      waiting.retry.push(entry);
+      continue;
     }
+    if ((yield* worktreeHash(cwd, entry.path)) !== recorded.worktree) {
+      waiting.editedUnstaged.push(entry);
+      continue;
+    }
+    waiting.retry.push(entry);
   }
   return waiting;
 });
@@ -2105,18 +2215,28 @@ const readStagedRegistry = Effect.fn("upstream-sync.readStagedRegistry")(functio
   );
 });
 
-// Re-runs the resolver on the stops a person or agent has worked on, against the staged registry.
+// The staged registry carries a person's row edits, but once verify has staged the refresh its
+// rows are re-keyed and its upstreamRef is the tag, which would diff the tag against itself. From
+// then on the paths are classified against the fork's committed registry, as verify does.
+const readResolveRegistry = Effect.fn("upstream-sync.readResolveRegistry")(function* (cwd: string) {
+  const committed = yield* readRegistryAt(cwd, "HEAD");
+  const staged = yield* readStagedRegistry(cwd);
+  return staged.upstreamRef === committed.upstreamRef ? staged : committed;
+});
+
+// Re-runs the resolver on the stops a person or agent has worked on.
 export const resolveUpstreamSync = Effect.fn("upstream-sync.resolve")(function* (
   options: UpstreamSyncOptions,
 ) {
   const { cwd, tag } = yield* resolveContext(options);
   yield* requirePendingMerge(cwd, tag);
   const record = yield* readResolverRecord(cwd, tag);
-  const registry = yield* readStagedRegistry(cwd);
+  const registry = yield* readResolveRegistry(cwd);
   const releaseRef = upstreamReleaseRef(tag);
   const decisions = yield* classifyUpstreamPaths(cwd, { registry, targetRef: releaseRef });
   const waiting = yield* partitionWaiting(cwd, { decisions, record });
-  const waitingCount = waiting.stagedByHand.length + waiting.editedUnstaged.length + waiting.retry.length;
+  const waitingCount =
+    waiting.stagedByHand.length + waiting.editedUnstaged.length + waiting.retry.length;
   yield* emitEvents(options, [
     syncStartedEvent({ tag, upstreamRef: registry.upstreamRef, pathCount: waitingCount }),
   ]);
@@ -2154,21 +2274,22 @@ export const resolveUpstreamSync = Effect.fn("upstream-sync.resolve")(function* 
     kept: record.paths,
   });
   yield* emitEvents(options, [
-    ...waiting.stagedByHand.map(
-      (entry): UpstreamSyncEvent => ({
-        _tag: "pathResolved",
-        path: entry.path,
-        class: entry.class,
-        rule: HAND_STAGED_RULE,
-      }),
-    ),
+    ...waiting.stagedByHand.map((entry): UpstreamSyncEvent => ({
+      _tag: "pathResolved",
+      path: entry.path,
+      class: entry.class,
+      rule: HAND_STAGED_RULE,
+    })),
     ...resolutionEvents(waiting.retry, stops),
   ]);
   if (stops.length > 0) return yield* haltedError(stops, []);
   yield* say(options, `Resolved every stop of ${tag}. Run verify --tag ${tag}.`);
 });
 
-const identityProblemsOf = (path: string, result: ReturnType<typeof replayIdentity>): Array<string> => {
+const identityProblemsOf = (
+  path: string,
+  result: ReturnType<typeof replayIdentity>,
+): Array<string> => {
   if (result._tag === "Differs") {
     return [`${path}:${result.line}: the staged text differs from the replay of its ops`];
   }
@@ -2189,7 +2310,9 @@ const requireReplayIdentity = Effect.fn("upstream-sync.requireReplayIdentity")(f
   const problems: Array<string> = [];
   for (const [path, row] of Object.entries(registry.files)) {
     if (!("seams" in row) || row.seams.some((seam) => seam.op === undefined)) continue;
-    const upstream = yield* readFileAt(cwd, registry.upstreamRef, path).pipe(Effect.mapError(asSyncError));
+    const upstream = yield* readFileAt(cwd, registry.upstreamRef, path).pipe(
+      Effect.mapError(asSyncError),
+    );
     const staged = yield* runGit(cwd, ["show", `:${path}`]);
     if (Option.isNone(upstream) || staged.exitCode !== 0) {
       problems.push(`${path}: absent at upstreamRef or in the staged tree`);
@@ -2222,10 +2345,15 @@ const requireLockfileScope = Effect.fn("upstream-sync.requireLockfileScope")(fun
 }) {
   const row = input.registry.files[LOCKFILE_PATH];
   const isGenerated =
-    row !== undefined && "seams" in row && row.seams.every((seam) => seam.mechanism === "generated");
+    row !== undefined &&
+    "seams" in row &&
+    row.seams.every((seam) => seam.mechanism === "generated");
   if (!isGenerated) return;
   const lockfile = yield* git(input.cwd, ["show", `:${LOCKFILE_PATH}`]);
-  const breaches = yield* lockfileScopeBreachesOf(input.cwd, { targetRef: input.targetRef, lockfile });
+  const breaches = yield* lockfileScopeBreachesOf(input.cwd, {
+    targetRef: input.targetRef,
+    lockfile,
+  });
   if (breaches.length === 0) return;
   return yield* new UpstreamSyncError({
     message: [
@@ -2245,7 +2373,11 @@ export const verifyUpstreamSync = Effect.fn("upstream-sync.verify")(function* (
   const baseRegistry = yield* readRegistryAt(cwd, "HEAD");
   const stagedRegistry = yield* readStagedRegistry(cwd);
   const workflows = stagedRegistry.workflows ?? NO_REGISTRY_WORKFLOWS;
-  yield* runGate(options, "replay-identity", requireReplayIdentity({ cwd, tag, registry: stagedRegistry }));
+  yield* runGate(
+    options,
+    "replay-identity",
+    requireReplayIdentity({ cwd, tag, registry: stagedRegistry }),
+  );
   yield* runGate(
     options,
     "workflow",

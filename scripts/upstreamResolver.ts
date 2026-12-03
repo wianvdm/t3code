@@ -81,16 +81,13 @@ export interface ResolverRegistry {
   readonly siblings: SeamRegistry["siblings"];
 }
 
-export interface SeamMemberRef {
-  readonly path: string;
-  readonly seamId: string;
-}
-
 const MIGRATIONS_DIRECTORY = "apps/server/src/persistence/Migrations/";
 const PLUSPLUS_INFIX = ".plusplus";
 const SCRIPT_EXTENSION = /\.[cm]?[jt]sx?$/;
 const RELATIVE_SPECIFIER = /^\.\.?\//;
 const REASON_SEPARATOR = "; ";
+/** Generated files the sync can rebuild after taking upstream's text. */
+export const REGENERATED_PATHS: ReadonlySet<string> = new Set(["pnpm-lock.yaml"]);
 const SEAMED_RULE = "take upstream's text, replay the ++ ops in registry order";
 
 type SeamedRow = Extract<RegistryFile, { readonly seams: unknown }>;
@@ -171,6 +168,26 @@ function replayedDecision(input: {
   });
 }
 
+function generatedDecision(facts: PathFacts, theirs: string): PathDecision {
+  const hasForkDelta = facts.fork !== facts.base && facts.fork !== theirs;
+  if (hasForkDelta && !REGENERATED_PATHS.has(facts.path)) {
+    return haltDecision(facts, {
+      class: "generated",
+      rule: "none: the fork changed a generated file that has no regenerator",
+      stop: {
+        stop: 4,
+        path: facts.path,
+        reason: "fork delta in a generated file with no regenerator; merge it by hand",
+      },
+    });
+  }
+  return decision(facts, {
+    class: "generated",
+    rule: "take upstream, regenerate",
+    action: { _tag: "TakeUpstream", text: theirs },
+  });
+}
+
 function seamedDecision(facts: PathFacts, row: SeamedRow): PathDecision {
   if (facts.theirs === undefined) {
     return haltDecision(facts, {
@@ -179,13 +196,7 @@ function seamedDecision(facts: PathFacts, row: SeamedRow): PathDecision {
       stop: { stop: 1, path: facts.path, reason: "upstream deleted a file that carries seams" },
     });
   }
-  if (isGeneratedRow(row)) {
-    return decision(facts, {
-      class: "generated",
-      rule: "take upstream, regenerate",
-      action: { _tag: "TakeUpstream", text: facts.theirs },
-    });
-  }
+  if (isGeneratedRow(row)) return generatedDecision(facts, facts.theirs);
   if (facts.base === undefined) {
     return haltDecision(facts, {
       class: "seamed",
@@ -278,15 +289,9 @@ function classify(registry: ResolverRegistry, facts: PathFacts): PathDecision {
   if (row !== undefined) {
     return "legacy" in row ? legacyDecision(facts, row) : seamedDecision(facts, row);
   }
+  const unregistered = unregisteredDecision(facts);
   const isSibling = registry.siblings.some((entry) => entry.upstream === facts.path);
-  if (isSibling) {
-    return decision(facts, {
-      class: "sibling-source",
-      rule: "take upstream",
-      action: { _tag: "TakeUpstream", text: facts.theirs },
-    });
-  }
-  return unregisteredDecision(facts);
+  return isSibling ? { ...unregistered, class: "sibling-source" } : unregistered;
 }
 
 function withGroupPaths(registry: ResolverRegistry, entry: ResolverStop): ResolverStop {
@@ -371,27 +376,6 @@ export function mergeStops(stops: ReadonlyArray<ResolverStop>): Array<UpstreamSy
 
 export const stopsOf = (decisions: ReadonlyArray<PathDecision>): Array<UpstreamSyncStop> =>
   mergeStops(decisions.flatMap((entry) => entry.stops));
-
-/** The other seams that share the resolved seam's group and take the same decision on the next resolve. */
-export function otherGroupMembers(input: {
-  readonly registry: ResolverRegistry;
-  readonly resolved: SeamMemberRef;
-}): Array<SeamMemberRef> {
-  const members = Object.entries(input.registry.files).flatMap(([path, row]) =>
-    "seams" in row ? row.seams.map((seam) => ({ path, seam })) : [],
-  );
-  const group = members.find(
-    ({ path, seam }) => path === input.resolved.path && seam.id === input.resolved.seamId,
-  )?.seam.group;
-  if (group === undefined) return [];
-  return members
-    .filter(
-      ({ path, seam }) =>
-        seam.group === group &&
-        !(path === input.resolved.path && seam.id === input.resolved.seamId),
-    )
-    .map(({ path, seam }) => ({ path, seamId: seam.id }));
-}
 
 interface SpecifierEdit {
   readonly start: number;

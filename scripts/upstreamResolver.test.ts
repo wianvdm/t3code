@@ -6,7 +6,6 @@ import {
   lockfileScopeBreaches,
   lockfileStops,
   mergeStops,
-  otherGroupMembers,
   pathEvents,
   plusplusRenamedPath,
   resolvePath,
@@ -69,6 +68,7 @@ const UPSTREAM_REWRITE = CODE.replace(
 const facts = (path: string, rest: Omit<PathFacts, "path">): PathFacts => ({ path, ...rest });
 
 describe("path classes", () => {
+  const I18N_CATALOG = "apps/web/src/i18n/translations/de.json";
   const SEAMED_PATH = "apps/web/src/feature.ts";
   const seamedRegistry = registryOf({
     [SEAMED_PATH]: seamedRow(seamOf("feature.arg", COMPUTE_ANCHOR, ADD_ARGUMENT)),
@@ -77,6 +77,12 @@ describe("path classes", () => {
     "apps/web/src/legacy.ts": legacyRow,
     "apps/server/src/provider/agentContextBudget.json": seamedRow(
       seamOf("generated.budget", { file: true }, undefined, { mechanism: "generated" }),
+    ),
+    [I18N_CATALOG]: seamedRow(
+      seamOf("generated.i18n", { file: true }, undefined, { mechanism: "generated" }),
+    ),
+    "pnpm-lock.yaml": seamedRow(
+      seamOf("generated.lock", { file: true }, undefined, { mechanism: "generated" }),
     ),
   });
 
@@ -136,13 +142,25 @@ describe("path classes", () => {
       { class: "upstream-no-row", action: "Stop", stops: [3] },
     ],
     [
-      "generated",
+      "generated, fork has no delta",
       seamedRegistry,
       facts("apps/server/src/provider/agentContextBudget.json", {
         base: "{}",
         theirs: '{"a":1}',
-        fork: '{"a":0}',
+        fork: "{}",
       }),
+      { class: "generated", action: "TakeUpstream" },
+    ],
+    [
+      "generated with a fork delta and no regenerator halts 4",
+      seamedRegistry,
+      facts(I18N_CATALOG, { base: '{"a":"x"}', theirs: '{"a":"y"}', fork: '{"a":"x","b":"++"}' }),
+      { class: "generated", action: "Stop", stops: [4] },
+    ],
+    [
+      "generated with a fork delta and a regenerator takes upstream",
+      seamedRegistry,
+      facts("pnpm-lock.yaml", { base: "lock 1", theirs: "lock 2", fork: "lock 1 plus ++" }),
       { class: "generated", action: "TakeUpstream" },
     ],
     [
@@ -157,6 +175,19 @@ describe("path classes", () => {
       ]),
       facts("apps/web/src/sib.ts", { base: "old", theirs: "new", fork: "old" }),
       { class: "sibling-source", action: "TakeUpstream", flags: [6] },
+    ],
+    [
+      "sibling source with a fork delta halts 3 and keeps the flag",
+      registryOf({}, [
+        {
+          feature: "f",
+          upstream: "apps/web/src/sib.ts",
+          plusplus: "apps/web/src/sib2.ts",
+          fingerprint: fingerprintOf("old"),
+        },
+      ]),
+      facts("apps/web/src/sib.ts", { base: "old", theirs: "new", fork: "old plus ours" }),
+      { class: "sibling-source", action: "Stop", stops: [3], flags: [6] },
     ],
     [
       "seamed file replays",
@@ -335,23 +366,6 @@ describe("grouped seams", () => {
   it("still reports each member's seam outcome", () => {
     const outcomes = decisions.flatMap(pathEvents).filter((event) => event._tag === "seamOutcome");
     expect(outcomes).toHaveLength(CONSUMERS.length);
-  });
-
-  it("returns every other member to re-apply a recorded resolution to", () => {
-    expect(
-      otherGroupMembers({ registry, resolved: { path: CONSUMERS[0], seamId: "usage.0" } }),
-    ).toEqual([
-      { path: CONSUMERS[1], seamId: "usage.1" },
-      { path: CONSUMERS[2], seamId: "usage.2" },
-      { path: "apps/web/src/Solo.tsx", seamId: "usage.solo" },
-    ]);
-  });
-
-  it("returns nothing for an ungrouped seam", () => {
-    const ungrouped = registryOf({ "a.ts": seamedRow(seamOf("s", COMPUTE_ANCHOR, ADD_ARGUMENT)) });
-    expect(
-      otherGroupMembers({ registry: ungrouped, resolved: { path: "a.ts", seamId: "s" } }),
-    ).toEqual([]);
   });
 });
 

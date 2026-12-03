@@ -361,9 +361,9 @@ untouched. Confirm the strict tag against the newest dry-run report first.
   the worktree and a `git diff` command per path. Its fixed rules: touch only the listed paths,
   record seam changes in `plusplus/seams.json`, never finish, push, tag or open a PR. The run links
   the thread.
-- **Re-run.** After the agent reports, click re-run. The server runs `resolve` and `verify` again
-  and either halts with the remaining stops or becomes ready. Progress streams as JSON lines
-  (`--events jsonl`).
+- **Re-run.** After the agent reports, click re-run. The server re-runs `prepare` and `verify` and
+  lists every halted path as a conflict, because a halted path stays unmerged in the index. The
+  sync service does not call `resolve` or read `--events jsonl` yet.
 - **Finish.** Finish stays a user action behind a confirmation. It commits the merge. Push and open
   the sync PR yourself (step 4 below); the app never pushes.
 
