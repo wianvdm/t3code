@@ -281,8 +281,8 @@ release; the runbook after it performs the real sync.
 
 ### Rehearsing a sync with the dry run
 
-The **Upstream Sync Dry Run** workflow answers "would today's upstream release merge cleanly, and
-does the result pass our checks?" without touching anything. It runs on a schedule each morning and
+The **Upstream Sync Dry Run** workflow answers "would the resolver take today's upstream release to
+a tree that passes our checks, and where does it stop?" without touching anything. It runs on a schedule each morning and
 can be dispatched by hand from the default branch.
 
 - **Scheduled** runs pick the greatest strict stable upstream tag (`vX.Y.Z`) themselves.
@@ -290,25 +290,24 @@ can be dispatched by hand from the default branch.
   `vX.Y.Z-nightly.YYYYMMDD.N` with a valid calendar date. Branches, SHAs, other prereleases,
   `latest`, and anything option-like are rejected. A manual tag never falls back to the newest.
 
-The merge job fetches the fork base and the tag into a disposable `refs/upstream-sync/` ref, merges
-on a detached HEAD with hooks disabled, and runs the same integrity checks the real sync uses. It
-never creates a branch, moves a tag, pushes, opens a PR, or holds a secret or write token. A clean
-merge is then replayed from scratch and verified twice: `check:changed` against the base on Linux,
-and the full eight-package Windows distribution lane. The lanes are independent, so one failing
-cannot hide the other.
+The merge job fetches the fork base and the tag into a disposable `refs/upstream-sync/` ref and
+runs the resolver on a detached HEAD with hooks disabled, in report-only mode. It never creates a
+branch, moves a tag, pushes, opens a PR, or holds a secret or write token. With no stops, the
+resolved tree is replayed from scratch and verified twice: `check:changed` against the base on
+Linux, and the full eight-package Windows distribution lane. The lanes are independent, so one
+failing cannot hide the other. With stops, the report lists them and `Verify merge` is skipped.
 
 Read the result from the run's job summary and the `upstream-sync-dry-run-final` artifact. The
 report names the outcome, then an `## ++ impact` section grouped by ++ feature (`plusplus/seams.json`,
 rules in `plusplus/ARCHITECTURE.md`). Each seam shows whether upstream changed its anchored region
-and whether the merge conflicts on its path, with upstream's diff of the region. Legacy files
-upstream touches, conflicts outside the registry, and fork deltas with no entry follow. The run is
-report-only: every outcome except **error** concludes green, so read the outcome rather than the
-run's colour:
+and how the resolver handled it, with upstream's diff of the region. Every upstream-touched path is
+listed with the rule that took it, and every stop with its reason. The run is report-only: every
+outcome except **error** concludes green, so read the outcome rather than the run's colour:
 
 - **already integrated** and **passed** need nothing until you choose to sync.
-- **conflict** lists the unmerged paths and stages. Recover with the real flow below.
-- **merge verification failed** means the merge was clean but broke an integrity check, such as a
-  leftover conflict marker; treat it like a conflict.
+- **conflict** lists the stops the resolver could not decide. Recover with the real flow below.
+- **merge verification failed** means the resolver had no stops but the tree broke an integrity
+  check; treat it like a stop.
 - A **clean** or **passed** run can still carry a **Seam registry refresh** section: an anchor no
   longer resolves or a fork delta has no registry entry. The lanes still run. The real sync's
   `verify` refuses until the registry is fixed.
@@ -320,8 +319,8 @@ run's colour:
 A dry run is reconnaissance, not the sync. It changes no ref, so it cannot land upstream code. Its
 `upstream-sync-dry-run-report` artifact is also what the protected sync PR's hotspot report is
 built from, so keep the schedule running while a sync is planned. The report carries a
-`schemaVersion` (2 today) and the hotspot check rejects any other, so after a schema change run a
-fresh dry run on `main` before opening a sync PR.
+`schemaVersion` (3 today, the resolver report) and the hotspot check rejects any other, so after a
+schema change run a fresh dry run on `main` before opening a sync PR.
 
 ### Measuring syncs against history
 
@@ -342,7 +341,8 @@ still conflict at the token rung, with their hunks. `misses` counts recorded con
 failed to flag; it should stay 0. Under the `recorded on units X of Y` line, each
 `not a unit:` row names a recorded path that was not a unit.
 
-`node scripts/upstream-replay.ts resolver` is a stub until #164 lands. It fails now.
+`node scripts/upstream-replay.ts resolver` runs the same resolver over each recorded sync and
+checks that every seamed unit gets a seam outcome and the same stops a direct replay gives.
 
 Run `baseline` before and after a resolver change and quote both in the PR.
 
@@ -354,15 +354,16 @@ The release toast or the sidebar pill opens the merge progress dialog. The serve
 setup, prepare and verify in its own worktree on `sync/upstream-<tag>`, so your checkout stays
 untouched. Confirm the strict tag against the newest dry-run report first.
 
-- **No stops.** The merge is clean. Review the result and click finish.
-- **Stops.** The run halts on conflicted paths that need judgement. The handoff panel offers a new
+- **No stops.** The resolver decided every path. Review the result and click finish.
+- **Stops.** The run halts on paths no rule can decide. The handoff panel offers a new
   thread (created in the sync worktree, no setup script) or an existing fork thread. Pick the
-  provider and model, edit the generated prompt, and send it. The prompt lists the conflicted paths,
+  provider and model, edit the generated prompt, and send it. The prompt lists the stopped paths,
   the worktree and a `git diff` command per path. Its fixed rules: touch only the listed paths,
   record seam changes in `plusplus/seams.json`, never finish, push, tag or open a PR. The run links
   the thread.
-- **Re-run.** After the agent reports, click re-run. The server verifies again and either halts
-  with the remaining stops or becomes ready.
+- **Re-run.** After the agent reports, click re-run. The server re-runs `verify` only and
+  lists every halted path as a conflict, because a halted path stays unmerged in the index. The
+  sync service does not call `resolve` or read `--events jsonl` yet.
 - **Finish.** Finish stays a user action behind a confirmation. It commits the merge. Push and open
   the sync PR yourself (step 4 below); the app never pushes.
 
@@ -389,17 +390,27 @@ to run when the state the previous phase owes it is missing.
   ```
 
   This creates `sync/upstream-vX.Y.Z` from `origin/main`, fetches the tag into the namespaced
-  `refs/upstream-sync/vX.Y.Z` ref, and stages the merge without committing. The namespace exists so
+  `refs/upstream-sync/vX.Y.Z` ref, stages the merge without committing, and resolves every
+  upstream-touched path by rule. It stops only where no rule decides: ① ② a seam cannot replay,
+  ③ unregistered fork changes, ④ an unsafe generated or renamed file. Flags ⑤ (add/add rename) and
+  ⑥ (sibling source changed) ask for review but do not stop. Add `--events jsonl` for one JSON
+  event per line. The namespace exists so
   an upstream release can never clobber a same-named fork tag: every fetch runs `--no-tags`, and
   upstream tags must never be fetched into `refs/tags/`.
 
-##### 2. Resolve conflicts
+##### 2. Resolve stops
 
-- List unmerged paths with `git diff --name-only --diff-filter=U`, and use the dry-run report's
+- Take the stopped paths from the `prepare` output, and use the dry-run report's
   `## ++ impact` section (and the sync PR's hotspot report once the PR exists) to decide each path.
   For a seam whose region changed, take upstream and re-apply the hook, or drop the ++ change when
-  upstream now does the same. Files outside the registry usually take upstream.
-- The merge commit carries conflict resolution only: no unrelated fixes, no scratch files.
+  upstream now does the same. Stage each fixed path.
+- Run `node scripts/upstream-sync.ts resolve --tag vX.Y.Z`. It re-runs the resolver on the
+  in-progress merge for paths still stopped and never touches a path you staged. Repeat until no
+  stops remain.
+- A stop git merged clean is left unmerged with git's merged text and no markers. Review it
+  against upstream's diff (`git diff <merge-base> <tag> -- <path>`) before staging, since staging
+  it as-is keeps whatever git merged.
+- The merge commit carries stop resolution only: no unrelated fixes, no scratch files.
 - `git rerere` is optional and local. It is uncommitted, unavailable to a fresh CI runner, can
   replay stale resolution text onto changed content, and linked worktrees may share its cache.
   Inspect every rerere replay as if you wrote it, then rerun the semantic checks below.

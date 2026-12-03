@@ -14,13 +14,17 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   SEAM_REGISTRY_PATH,
   SYNC_HISTORY_PATH,
+  SeamRegistry,
   collectStreamAsString,
   parseSyncHistory,
   readFileAt,
+  type Seam,
   type SyncHistoryEntry,
 } from "./seamRegistry.ts";
+import { replaySeams, type ReplayResult } from "./seamReplay.ts";
+import { resolvePath, type PathDecision, type PathFacts } from "./upstreamResolver.ts";
 
-const RESOLVER_ISSUE = 164;
+const MERGE_CONFLICT_EXIT_CODE = 1;
 const GIT_CONCURRENCY = 8;
 const PREVIEW_LENGTH = 90;
 const NO_INDEX_DIFFERS_EXIT_CODE = 1;
@@ -721,16 +725,258 @@ const baselineCommand = Command.make("baseline", {
   ),
 );
 
-const resolverCommand = Command.make("resolver").pipe(
-  Command.withDescription(
-    "Replay the resolver over each historical sync (lands in a later issue).",
-  ),
-  Command.withHandler(() =>
-    Effect.fail(
-      new UpstreamReplayError({
-        message: `The resolver replay is not available yet: the resolver lands in #${RESOLVER_ISSUE}.`,
-      }),
+const decodeRegistry = Schema.decodeUnknownEffect(Schema.fromJsonString(SeamRegistry));
+
+const readFullRegistryAt = Effect.fn("upstream-replay.readFullRegistryAt")(function* (
+  cwd: string,
+  ref: string,
+) {
+  const text = yield* showAt(cwd, ref, SEAM_REGISTRY_PATH);
+  if (Option.isNone(text)) return undefined;
+  return yield* decodeRegistry(text.value).pipe(
+    Effect.mapError(
+      (cause) =>
+        new UpstreamReplayError({ message: `${SEAM_REGISTRY_PATH} at ${ref}: ${cause.message}` }),
     ),
+  );
+});
+
+// Paths git cannot merge by itself; every other upstream-touched path merged clean.
+const readConflictedPaths = Effect.fn("upstream-replay.readConflictedPaths")(function* (
+  cwd: string,
+  sync: SyncRefs,
+) {
+  const result = yield* runGit(cwd, [
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    `--merge-base=${sync.base}`,
+    sync.ours,
+    sync.theirs,
+  ]);
+  if (result.exitCode > MERGE_CONFLICT_EXIT_CODE) {
+    return yield* new UpstreamReplayError({ message: `git merge-tree: ${result.stderr.trim()}` });
+  }
+  const [, ...conflicted] = result.stdout.split("\n").filter((line) => line !== "");
+  return new Set(conflicted);
+});
+
+const stopKey = (stop: number, reason: string): string => `${stop}: ${reason}`;
+
+export interface UnitComparison {
+  readonly path: string;
+  readonly mergedClean: boolean;
+  readonly missingOutcomes: boolean;
+  readonly mismatches: ReadonlyArray<string>;
+}
+
+// `expected` is what the seam replay yields on upstream's text; undefined when the unit has no
+// text to replay (deleted upstream, absent at the base), which the resolver must halt.
+export function compareSeamedUnit(input: {
+  readonly path: string;
+  readonly seams: ReadonlyArray<Seam>;
+  readonly decision: PathDecision;
+  readonly expected: ReplayResult | undefined;
+  readonly mergedClean: boolean;
+}): UnitComparison {
+  const { decision, expected } = input;
+  const unit = { path: input.path, mergedClean: input.mergedClean };
+  if (expected === undefined) {
+    return {
+      ...unit,
+      missingOutcomes: false,
+      mismatches:
+        decision.stops.length > 0 ? [] : ["nothing to replay, but the resolver did not halt"],
+    };
+  }
+  const expectedStops = expected.results.flatMap((result) =>
+    result.outcome === "halted"
+      ? [stopKey(result.stop ?? 1, `${result.seamId}: ${result.reason}`)]
+      : [],
+  );
+  const actualStops = decision.stops.map((entry) => stopKey(entry.stop, entry.reason));
+  return {
+    ...unit,
+    missingOutcomes: decision.seamResults.length !== input.seams.length,
+    mismatches: [
+      ...expectedStops
+        .filter((key) => !actualStops.includes(key))
+        .map((key) => `missing stop ${key}`),
+      ...actualStops
+        .filter((key) => !expectedStops.includes(key))
+        .map((key) => `unexpected stop ${key}`),
+    ],
+  };
+}
+
+export interface ResolverSyncReport {
+  readonly tag: string;
+  readonly seamedUnits: number;
+  readonly matches: number;
+  readonly missingOutcomes: number;
+  readonly cleanMergedMissing: number;
+  readonly failures: ReadonlyArray<UnitComparison>;
+}
+
+const isFailure = (unit: UnitComparison): boolean =>
+  unit.missingOutcomes || unit.mismatches.length > 0;
+
+export function summarizeSync(
+  tag: string,
+  units: ReadonlyArray<UnitComparison>,
+): ResolverSyncReport {
+  const failures = units.filter(isFailure);
+  return {
+    tag,
+    seamedUnits: units.length,
+    matches: units.length - failures.length,
+    missingOutcomes: units.filter((unit) => unit.missingOutcomes).length,
+    cleanMergedMissing: units.filter((unit) => unit.missingOutcomes && unit.mergedClean).length,
+    failures,
+  };
+}
+
+export const resolverReplayPassed = (reports: ReadonlyArray<ResolverSyncReport>): boolean =>
+  reports.every((report) => report.failures.length === 0);
+
+const readFacts = Effect.fn("upstream-replay.readFacts")(function* (
+  cwd: string,
+  sync: SyncRefs,
+  path: string,
+) {
+  const [base, theirs, fork] = yield* Effect.all([
+    showAt(cwd, sync.base, path),
+    showAt(cwd, sync.theirs, path),
+    showAt(cwd, sync.ours, path),
+  ]);
+  return {
+    path,
+    base: Option.getOrUndefined(base),
+    theirs: Option.getOrUndefined(theirs),
+    fork: Option.getOrUndefined(fork),
+  } satisfies PathFacts;
+});
+
+const seamsOf = (registry: SeamRegistry, path: string): ReadonlyArray<Seam> => {
+  const row = registry.files[path];
+  return row !== undefined && "seams" in row ? row.seams : [];
+};
+
+const compareUnit = Effect.fn("upstream-replay.compareUnit")(function* (input: {
+  readonly cwd: string;
+  readonly refs: SyncRefs;
+  readonly registry: SeamRegistry;
+  readonly path: string;
+  readonly conflicted: ReadonlySet<string>;
+}) {
+  const { path, registry } = input;
+  const facts = yield* readFacts(input.cwd, input.refs, path);
+  const seams = seamsOf(registry, path);
+  return compareSeamedUnit({
+    path,
+    seams,
+    decision: resolvePath({ registry, facts }),
+    expected:
+      facts.base === undefined || facts.theirs === undefined
+        ? undefined
+        : replaySeams({ path, base: facts.base, theirs: facts.theirs, seams }),
+    mergedClean: !input.conflicted.has(path),
+  });
+});
+
+export const replayResolver = Effect.fn("upstream-replay.replayResolver")(function* (input: {
+  readonly cwd: string;
+  readonly tag: string;
+  readonly refs: SyncRefs;
+}) {
+  const { cwd, refs } = input;
+  const [registry, upstreamStatuses, conflicted] = yield* Effect.all([
+    readFullRegistryAt(cwd, refs.ours),
+    readStatuses(cwd, refs.base, refs.theirs),
+    readConflictedPaths(cwd, refs),
+  ]);
+  if (registry === undefined) return summarizeSync(input.tag, []);
+  const seamedPaths = [...upstreamStatuses.keys()].filter((path) => isSeamedRow(registry, path));
+  const units = yield* Effect.forEach(
+    seamedPaths,
+    (path) => compareUnit({ cwd, refs, registry, path, conflicted }),
+    { concurrency: GIT_CONCURRENCY },
+  );
+  return summarizeSync(input.tag, units);
+});
+
+export const replayResolverHistory = Effect.fn("upstream-replay.replayResolverHistory")(function* (
+  cwd: string,
+) {
+  const historyText = yield* readFileAt(cwd, "HEAD", SYNC_HISTORY_PATH).pipe(
+    Effect.mapError((cause) => new UpstreamReplayError({ message: cause.message })),
+  );
+  if (Option.isNone(historyText)) {
+    return yield* new UpstreamReplayError({
+      message: `${SYNC_HISTORY_PATH} is missing at HEAD.`,
+    });
+  }
+  const history = yield* parseSyncHistory(historyText.value).pipe(
+    Effect.mapError((cause) => new UpstreamReplayError({ message: cause.message })),
+  );
+  return yield* Effect.forEach(replayableSyncs(history.syncs), (sync) =>
+    Effect.gen(function* () {
+      const ours = yield* findForkParent(cwd, sync.theirs);
+      return yield* replayResolver({
+        cwd,
+        tag: sync.entry.tag,
+        refs: { base: sync.base, theirs: sync.theirs, ours },
+      });
+    }),
+  );
+});
+
+const RESOLVER_COLUMNS = [
+  ["seamed", (report: ResolverSyncReport) => report.seamedUnits],
+  ["match", (report: ResolverSyncReport) => report.matches],
+  ["no-outcome", (report: ResolverSyncReport) => report.missingOutcomes],
+  ["clean-no-outcome", (report: ResolverSyncReport) => report.cleanMergedMissing],
+] as const;
+
+const renderFailure = (tag: string, unit: UnitComparison): Array<string> => [
+  `${tag}  ${unit.path}${unit.missingOutcomes ? "  (missing seam outcomes)" : ""}`,
+  ...unit.mismatches.map((mismatch) => `    ${mismatch}`),
+];
+
+export function renderResolverReplay(reports: ReadonlyArray<ResolverSyncReport>): string {
+  const unseamed = reports.filter((report) => report.seamedUnits === 0).map((report) => report.tag);
+  return [
+    ...renderTable(
+      ["sync", ...RESOLVER_COLUMNS.map(([name]) => name)],
+      reports.map((report) => [report.tag, ...RESOLVER_COLUMNS.map(([, read]) => read(report))]),
+    ),
+    ...(unseamed.length === 0 ? [] : [`no seamed units, pass: ${unseamed.join(", ")}`]),
+    ...reports.flatMap((report) =>
+      report.failures.flatMap((unit) => renderFailure(report.tag, unit)),
+    ),
+    resolverReplayPassed(reports) ? "resolver replay: pass" : "resolver replay: FAIL",
+  ].join("\n");
+}
+
+const resolverCommand = Command.make("resolver", {
+  cwd: Flag.String("cwd").pipe(
+    Flag.withDescription("Repository directory with full history."),
+    Flag.withDefault("."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Replay the resolver over each historical sync and compare its stops with the seam replay.",
+  ),
+  Command.withHandler((config) =>
+    Effect.gen(function* () {
+      const reports = yield* replayResolverHistory(config.cwd);
+      yield* Console.log(renderResolverReplay(reports));
+      if (resolverReplayPassed(reports)) return;
+      return yield* new UpstreamReplayError({
+        message: "The resolver's stops differ from the seam replay on at least one sync.",
+      });
+    }),
   ),
 );
 

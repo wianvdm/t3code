@@ -16,6 +16,8 @@ const HOTSPOT_COMMENT_MARKER = "<!-- upstream-sync-hotspot-report -->";
 const DRY_RUN_WORKFLOW_FILE = "upstream-sync-dry-run.yml";
 const DRY_RUN_ARTIFACT_NAME = "upstream-sync-dry-run-report";
 const DRY_RUN_REPORT_FILE = "upstream-sync-report.json";
+// Mirrors DRY_RUN_REPORT_SCHEMA_VERSION in scripts/upstream-sync.ts; bump both together.
+const DRY_RUN_REPORT_SCHEMA_VERSION = 3;
 // Only the nightly schedule and manual dispatches produce trusted dry-run
 // reports; a PR-triggered or fork-branch run never feeds the hotspot report.
 const TRUSTED_DRY_RUN_EVENTS = new Set(["schedule", "workflow_dispatch"]);
@@ -238,11 +240,12 @@ function rankDryRunArtifactRuns(runs, { defaultBranch }) {
     .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
 }
 
-// Newest report whose tag/base/upstream match the real merge wins.
+// Newest report of the supported schema whose tag/base/upstream match the real merge wins.
 function selectMatchingReport(candidates, expected) {
   return (candidates ?? []).find(
     (candidate) =>
       candidate?.report &&
+      candidate.report.schemaVersion === DRY_RUN_REPORT_SCHEMA_VERSION &&
       candidate.report.tag === expected.tag &&
       candidate.report.baseSha === expected.baseSha &&
       candidate.report.upstreamSha === expected.upstreamSha,
@@ -703,6 +706,7 @@ if (require.main === module) {
 module.exports = {
   AUTHORIZED_PERMISSIONS,
   DRY_RUN_ARTIFACT_NAME,
+  DRY_RUN_REPORT_SCHEMA_VERSION,
   HOTSPOT_COMMENT_MARKER,
   OFFICIAL_ACTIONS_BOT,
   UPSTREAM_SYNC_LABEL,

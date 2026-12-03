@@ -490,19 +490,28 @@ test("rankDryRunArtifactRuns keeps only trusted provenance, newest first", () =>
 
 test("selectMatchingReport picks the newest report matching the real merge", () => {
   const expected = { tag: "v1.2.3", baseSha: "b".repeat(40), upstreamSha: "u".repeat(40) };
+  const current = { ...expected, schemaVersion: 3 };
   const candidates = [
-    { run: run({ id: 9 }), report: { ...expected, tag: "v9.9.9" } },
-    { run: run({ id: 8 }), report: { ...expected } },
-    { run: run({ id: 7 }), report: { ...expected } },
+    { run: run({ id: 9 }), report: { ...current, tag: "v9.9.9" } },
+    { run: run({ id: 8 }), report: { ...current } },
+    { run: run({ id: 7 }), report: { ...current } },
   ];
   assert.equal(selectMatchingReport(candidates, expected).run.id, 8);
   assert.equal(
     selectMatchingReport(
-      [{ run: run({ id: 9 }), report: { ...expected, tag: "v9.9.9" } }],
+      [{ run: run({ id: 9 }), report: { ...current, tag: "v9.9.9" } }],
       expected,
     ),
     undefined,
   );
+});
+
+test("selectMatchingReport accepts schemaVersion 3 and rejects 2", () => {
+  const expected = { tag: "v1.2.3", baseSha: "b".repeat(40), upstreamSha: "u".repeat(40) };
+  const accepted = { run: run({ id: 5 }), report: { ...expected, schemaVersion: 3 } };
+  const stale = { run: run({ id: 9 }), report: { ...expected, schemaVersion: 2 } };
+  assert.equal(selectMatchingReport([stale, accepted], expected), accepted);
+  assert.equal(selectMatchingReport([stale], expected), undefined);
 });
 
 // One bot comment, found by its marker; the PR body is never edited.
