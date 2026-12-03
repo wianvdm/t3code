@@ -4,7 +4,7 @@ import {
   type ProviderDriverKind,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { type ProviderInstanceEntry } from "~/plusplus/facade";
+import type { ProviderInstanceEntry } from "~/plusplus/facade";
 import {
   NO_PROVIDER_MODEL_SELECTION,
   providerInstanceEntriesFor,

@@ -17,7 +17,7 @@ This guide governs contributions and agent work in `WianVDM/t3code`. It takes pr
 
 Follow [plusplus/ARCHITECTURE.md](ARCHITECTURE.md) for ++ directory conventions, upstream ownership, and seam rules.
 
-++ code imports its workspace's upstream modules only through `src/plusplus/facade*.ts` (check 7).
+++ code imports its workspace's upstream modules only through `src/plusplus/facade.ts` or `facade.<area>.ts` (check 7).
 
 ## Upstream syncs and releases
 

@@ -754,7 +754,8 @@ export interface ImportLine {
   readonly text: string;
 }
 
-const FACADE_FILE = /\/src\/plusplus\/facade(?:\.[a-z][a-zA-Z0-9]*)?\.[cm]?tsx?$/;
+const FACADE_FILE =
+  /^(?:apps|packages)\/[^/]+\/src\/plusplus\/facade(?:\.[a-z][a-zA-Z0-9]*)?\.[cm]?tsx?$/;
 
 const facadePathOf = (workspace: string): string => `${workspace}/src/plusplus/facade.ts`;
 

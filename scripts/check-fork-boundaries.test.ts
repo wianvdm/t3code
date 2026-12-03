@@ -1517,8 +1517,9 @@ describe("facadeBypassFindings", () => {
     for (const path of [
       "apps/web/src/plusplus/facade.chat.helpers.ts",
       "apps/web/src/plusplus/facadeX.ts",
+      "apps/web/src/plusplus/x/src/plusplus/facade.y.ts",
     ]) {
-      assert.strictEqual(bypassesIn(path, 'import { App } from "../App";').length, 1);
+      assert.strictEqual(bypassesIn(path, 'import { store } from "~/lib/store";').length, 1);
     }
   });
 
