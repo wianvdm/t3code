@@ -566,6 +566,7 @@ test("--check-results passes a green run and fails unexplained results", () => {
     shared_persistence_compat: { result: "success", outputs: {} },
     windows: { result: "success", outputs: {} },
     sync: { result: "success", outputs: {} },
+    divergent_tests: { result: "success", outputs: {} },
   };
   const run = (needs) => {
     try {
@@ -608,6 +609,25 @@ test("--check-results passes a green run and fails unexplained results", () => {
   });
   assert.equal(syncSkippedOn.status, 1);
   assert.match(syncSkippedOn.output, /sync/);
+
+  // The divergent-tests job follows the same gate as the sync job.
+  const divergentSkippedOff = run({
+    ...green,
+    divergent_tests: { result: "skipped", outputs: {} },
+  });
+  assert.equal(divergentSkippedOff.status, 0);
+  const divergentSkippedOn = run({
+    ...green,
+    changes: {
+      result: "success",
+      outputs: { fail_open: "false", sync_designation_error: "false", upstream_sync: "true" },
+    },
+    divergent_tests: { result: "skipped", outputs: {} },
+  });
+  assert.equal(divergentSkippedOn.status, 1);
+  assert.match(divergentSkippedOn.output, /divergent_tests/);
+  const divergentFailed = run({ ...green, divergent_tests: { result: "failure", outputs: {} } });
+  assert.equal(divergentFailed.status, 1);
 
   // A designation error fails Check even when every job, sync included, is green.
   const designationError = run({
@@ -656,6 +676,52 @@ test("ci.yml wires the upstream-sync label gate and the sync merge job", () => {
   assert.match(workflow, /pull-requests: read/);
   const shardGate = workflow.slice(workflow.indexOf("Require healthy change detection"));
   assert.match(shardGate, /sync_designation_error/);
+});
+
+// The divergent-tests gate: sync PRs run the listed tests in every lane, each lane
+// writes a JSON report, and one job judges the union. Check requires that job.
+test("ci.yml wires the divergent-tests gate into the sync lanes and Check", () => {
+  const workflow = fs.readFileSync(
+    path.join(path.resolve(__dirname, "../.."), ".github/workflows/ci.yml"),
+    "utf8",
+  );
+  const job = workflow.slice(workflow.indexOf("\n  divergent_tests:\n"));
+  assert.match(
+    job,
+    /name: Divergent Tests\n    needs: \[changes, test, test_web, test_server\]\n    if: \$\{\{ !cancelled\(\) && needs\.changes\.outputs\.upstream_sync != 'false' \}\}/,
+  );
+  assert.match(job, /node scripts\/divergent-tests-gate\.ts check --reports/);
+  assert.match(job, /pattern: divergent-tests-report-\*/);
+  // Every lane runs its packages through run-lane (list on, JSON reporter, exit codes recorded)
+  // and uploads the reports. A lane that wrote none fails (collect-reports, if-no-files-found: error).
+  const lanes = ["test", "test_web", "test_server"].map((id) => {
+    const start = workflow.indexOf(`\n  ${id}:\n`);
+    return workflow.slice(start, workflow.indexOf("\n  # ", start + 1));
+  });
+  for (const lane of lanes) {
+    assert.match(lane, /divergent-tests-gate\.ts run-lane/);
+    assert.match(lane, /divergent-tests-gate\.ts collect-reports --out/);
+    assert.match(
+      lane,
+      /name: divergent-tests-report-test[^\n]*\n[^\n]*\n\s+if-no-files-found: error/,
+    );
+  }
+  // Normal PRs keep the cached server run.
+  assert.match(
+    lanes[2],
+    /- name: Test\n        if: steps\.changes\.outputs\.test_server != 'false' && steps\.changes\.outputs\.upstream_sync == 'false'/,
+  );
+});
+
+// The dry run (#49) replays the merge; its Linux lane also runs the divergent gate and
+// the gate's outcome joins check:changed in the verdict.
+test("the dry-run Linux lane runs the divergent-tests gate and records its outcome", () => {
+  assert.match(
+    dryRunWorkflow,
+    /- name: Verify the divergent tests\n\s+id: divergent\n\s+continue-on-error: true\n\s+run: node scripts\/divergent-tests-gate\.ts run-listed --reports/,
+  );
+  assert.match(dryRunWorkflow, /DIVERGENT_OUTCOME: \$\{\{ steps\.divergent\.outcome \}\}/);
+  assert.match(dryRunWorkflow, /success\/success\) result=passed ;;/);
 });
 
 // The upstream sync dry run (#49) is read-only automation: no write token,
