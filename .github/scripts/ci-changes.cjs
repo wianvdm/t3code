@@ -144,7 +144,7 @@ function ownersOf(file, packages) {
   return extra.length > 0 ? extra : null;
 }
 
-// Advisory and outside Check until a designated sync PR passes it (plusplus/ARCHITECTURE.md, "PR guard").
+// Required through its own check name in branch protection, so it stays out of Check's needs (plusplus/ARCHITECTURE.md, "PR guard").
 const SEPARATELY_REQUIRED_JOBS = ["fork_boundaries"];
 
 // The Check job's contract: every required CI job except `check` itself, and the
@@ -162,6 +162,7 @@ const EXPECTED_JOBS = {
   shared_persistence_compat: { gates: null },
   windows: { gates: ["windows"] },
   sync: { gates: ["upstream_sync"] },
+  divergent_tests: { gates: ["upstream_sync"] },
 };
 
 // Fail-closed result policy shared by CI's Check job (--check-results) and

@@ -6,7 +6,6 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Command } from "effect/cli";
 
 import {
   findForkParent,
@@ -14,17 +13,24 @@ import {
   intersects,
   lineRungs,
   measureBaseline,
+  compareSeamedUnit,
   measureSync,
   parseHunks,
   parseNameStatus,
+  renderResolverReplay,
+  resolverReplayPassed,
   selectUnits,
   statusVerdict,
+  summarizeSync,
   tokenize,
   touchesOrOverlaps,
-  upstreamReplayCommand,
   type Hunk,
+  type UnitComparison,
   type UnitOutcome,
 } from "./upstream-replay.ts";
+import type { Seam } from "./seamRegistry.ts";
+import type { ReplayResult, SeamResult } from "./seamReplay.ts";
+import type { PathDecision } from "./upstreamResolver.ts";
 
 const hunk = (start: number, end: number, added: Array<string> = []): Hunk => ({
   start,
@@ -499,13 +505,92 @@ describe("measureBaseline", () => {
   );
 });
 
-describe("resolver command", () => {
-  it.live("fails until the resolver lands", () =>
-    Effect.gen(function* () {
-      const error = yield* Effect.flip(
-        Command.runWith(upstreamReplayCommand, { version: "0.0.0" })(["resolver"]),
-      );
-      assert.include(String(error), "#164");
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
+describe("compareSeamedUnit", () => {
+  const seams = [{ id: "a" }, { id: "b" }] as unknown as ReadonlyArray<Seam>;
+  const seamResult = (
+    seamId: string,
+    outcome: SeamResult["outcome"],
+    reason = "r",
+  ): SeamResult => ({
+    seamId,
+    outcome,
+    ...(outcome === "halted" ? { stop: 1 as const } : {}),
+    reason,
+  });
+  const decisionOf = (
+    seamResults: ReadonlyArray<SeamResult>,
+    stops: PathDecision["stops"],
+  ): PathDecision => ({
+    path: "f.ts",
+    class: "seamed",
+    rule: "rule",
+    action: { _tag: "Stop" },
+    seamResults,
+    stops,
+    flags: [],
+  });
+  const compare = (decision: PathDecision, expected: ReplayResult | undefined) =>
+    compareSeamedUnit({ path: "f.ts", seams, decision, expected, mergedClean: true });
+
+  it("passes when the resolver's stops equal the replay's", () => {
+    const results = [seamResult("a", "applied"), seamResult("b", "halted", "moved")];
+    const stops = [{ stop: 1 as const, path: "f.ts", reason: "b: moved" }];
+    const comparison = compare(decisionOf(results, stops), { text: undefined, results });
+    assert.isFalse(comparison.missingOutcomes);
+    assert.deepStrictEqual(comparison.mismatches, []);
+  });
+
+  it("fails a seamed unit without a seam outcome per seam", () => {
+    const results = [seamResult("a", "applied"), seamResult("b", "applied")];
+    const comparison = compare(decisionOf([seamResult("a", "applied")], []), {
+      text: "",
+      results,
+    });
+    assert.isTrue(comparison.missingOutcomes);
+  });
+
+  it("fails a stop the replay does not yield and one it does", () => {
+    const results = [seamResult("a", "halted", "moved"), seamResult("b", "applied")];
+    const stops = [{ stop: 2 as const, path: "f.ts", reason: "b: other" }];
+    const comparison = compare(decisionOf(results, stops), { text: undefined, results });
+    assert.deepStrictEqual(comparison.mismatches, [
+      "missing stop 1: a: moved",
+      "unexpected stop 2: b: other",
+    ]);
+  });
+
+  it("requires a halt when there is nothing to replay", () => {
+    assert.lengthOf(compare(decisionOf([], []), undefined).mismatches, 1);
+    const stops = [{ stop: 1 as const, path: "f.ts", reason: "deleted" }];
+    assert.lengthOf(compare(decisionOf([], stops), undefined).mismatches, 0);
+  });
+});
+
+describe("summarizeSync", () => {
+  const unit = (path: string, fields: Partial<UnitComparison>): UnitComparison => ({
+    path,
+    mergedClean: false,
+    missingOutcomes: false,
+    mismatches: [],
+    ...fields,
+  });
+
+  it("passes a sync with no seamed units", () => {
+    const report = summarizeSync("v0", []);
+    assert.isTrue(resolverReplayPassed([report]));
+    assert.include(renderResolverReplay([report]), "no seamed units, pass: v0");
+  });
+
+  it("counts clean-merged units that lack outcomes and fails the run", () => {
+    const report = summarizeSync("v1", [
+      unit("ok.ts", {}),
+      unit("a.ts", { missingOutcomes: true, mergedClean: true }),
+      unit("b.ts", { mismatches: ["unexpected stop 1: x"] }),
+    ]);
+    assert.strictEqual(report.matches, 1);
+    assert.strictEqual(report.missingOutcomes, 1);
+    assert.strictEqual(report.cleanMergedMissing, 1);
+    assert.isFalse(resolverReplayPassed([report]));
+    assert.include(renderResolverReplay([report]), "resolver replay: FAIL");
+  });
 });
