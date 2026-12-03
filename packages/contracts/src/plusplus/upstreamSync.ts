@@ -5,8 +5,9 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentAuthorizationError,
-} from "../auth.ts";
-import { ProjectId, ThreadId } from "../baseSchemas.ts";
+  ProjectId,
+  ThreadId,
+} from "./facade.ts";
 
 export const UPSTREAM_SYNC_TAG_PATTERN = /^v\d+\.\d+\.\d+$/;
 const UPSTREAM_SYNC_RUN_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;

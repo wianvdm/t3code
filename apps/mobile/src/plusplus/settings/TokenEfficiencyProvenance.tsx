@@ -21,14 +21,8 @@ import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { Linking, View } from "react-native";
 
-import {
-  AppText as Text,
-  Button,
-  Dialog,
-  RelativeTime,
-  useAtomCommand,
-  type SettingsTarget,
-} from "../facade";
+import { AppText as Text } from "../facade.text";
+import { Button, Dialog, RelativeTime, useAtomCommand, type SettingsTarget } from "../facade";
 import { refreshTokenEfficiency, tokenEfficiencyView } from "../state/tokenEfficiency";
 
 const ATTRIBUTION_LINKS = [

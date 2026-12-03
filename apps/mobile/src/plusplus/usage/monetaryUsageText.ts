@@ -2,7 +2,7 @@ import type { ServerProviderMonetaryUsage } from "@t3tools/contracts";
 import { formatUsd } from "@t3tools/shared/usageFormat";
 import { msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../facade";
+import { m, type MessageResolver } from "../facade.text";
 
 export function monetaryUsageText(
   monetary: ServerProviderMonetaryUsage | undefined,

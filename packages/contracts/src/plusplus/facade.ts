@@ -1,5 +1,6 @@
 // The one place ++ contracts code reaches upstream contracts internals, so an upstream reshape is fixed here.
 export {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   EnvironmentAuthorizationError,

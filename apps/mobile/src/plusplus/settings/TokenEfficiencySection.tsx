@@ -4,8 +4,8 @@ import { TOKEN_EFFICIENCY_LINKS } from "@t3tools/plusplus-extensions/tokenEffici
 import { T, useGT, Var } from "gt-react-native";
 import { Linking, View } from "react-native";
 
+import { AppText as Text } from "../facade.text";
 import {
-  AppText as Text,
   resolveMobileSettingsTargets,
   SettingsSection,
   SettingsSwitchRow,
