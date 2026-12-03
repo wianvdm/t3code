@@ -188,6 +188,7 @@ describe("check:changed", () => {
     shared_persistence_compat: { result: "success" },
     windows: { result: "success" },
     sync: { result: "success" },
+    divergent_tests: { result: "success" },
   });
   const withJob = (needs: Needs, job: string, entry: JobEntry): Needs => ({
     ...needs,

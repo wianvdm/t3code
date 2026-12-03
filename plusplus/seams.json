@@ -60,6 +60,10 @@
     "upstream-sync": {
       "title": "Upstream sync service",
       "issue": 168
+    },
+    "divergent-tests": {
+      "title": "Expected-divergent upstream tests",
+      "issue": 167
     }
   },
   "files": {
@@ -115,7 +119,7 @@
       "legacy": true
     },
     ".github/scripts/ci-changes.cjs": {
-      "delta": [216, 19],
+      "delta": [217, 19],
       "legacy": true
     },
     ".github/scripts/ci-changes.d.cts": {
@@ -127,7 +131,7 @@
       "legacy": true
     },
     ".github/workflows/ci.yml": {
-      "delta": [241, 101],
+      "delta": [352, 96],
       "legacy": true
     },
     ".github/workflows/deploy-relay.yml": {
@@ -420,6 +424,31 @@
     "apps/desktop/src/wsl/DesktopWslBackend.ts": {
       "delta": [2, 1],
       "legacy": true
+    },
+    "apps/desktop/vite.config.ts": {
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "divergent-tests.desktop-unit-setup",
+          "feature": "divergent-tests",
+          "mechanism": "config",
+          "anchor": {
+            "text": "testing/longTempDir.ts"
+          },
+          "reason": "The desktop unit project loads the setup file that skips tests listed in divergentTests.",
+          "fingerprint": "sha256:23fdd07631ddef9d"
+        },
+        {
+          "id": "divergent-tests.desktop-dom-setup",
+          "feature": "divergent-tests",
+          "mechanism": "config",
+          "anchor": {
+            "text": "environment: \"jsdom\""
+          },
+          "reason": "The desktop dom project loads the setup file that skips tests listed in divergentTests.",
+          "fingerprint": "sha256:f3c54508a822e205"
+        }
+      ]
     },
     "apps/mobile/package.json": {
       "delta": [1, 0],
@@ -767,7 +796,7 @@
       ]
     },
     "apps/mobile/vite.config.ts": {
-      "delta": [1, 0],
+      "delta": [3, 0],
       "seams": [
         {
           "id": "token-efficiency.mobile-provenance-test-config",
@@ -778,6 +807,26 @@
           },
           "reason": "The ++ mobile provenance test needs the jsdom-backed React test project.",
           "fingerprint": "sha256:276b62ce8d267e8d"
+        },
+        {
+          "id": "divergent-tests.mobile-unit-setup",
+          "feature": "divergent-tests",
+          "mechanism": "config",
+          "anchor": {
+            "text": "testing/longTempDir.ts"
+          },
+          "reason": "The mobile unit project loads the setup file that skips tests listed in divergentTests.",
+          "fingerprint": "sha256:12ec51c1915e6ad1"
+        },
+        {
+          "id": "divergent-tests.mobile-react-setup",
+          "feature": "divergent-tests",
+          "mechanism": "config",
+          "anchor": {
+            "text": "environment: \"jsdom\""
+          },
+          "reason": "The mobile react project loads the setup file that skips tests listed in divergentTests.",
+          "fingerprint": "sha256:4a08e3d77af7e12d"
         }
       ]
     },
@@ -821,21 +870,6 @@
         }
       ]
     },
-    "apps/server/src/cli/pair.test.ts": {
-      "delta": [3, 4],
-      "seams": [
-        {
-          "id": "fork-cli.pair-protocol-hint-test",
-          "feature": "fork-cli",
-          "mechanism": "override",
-          "anchor": {
-            "text": "t3@0.0.45 pair --base-dir"
-          },
-          "reason": "The assertion follows the overridden hint text and guards it against an upstream restore.",
-          "fingerprint": "sha256:ef8a3196c787efab"
-        }
-      ]
-    },
     "apps/server/src/cli/pair.ts": {
       "delta": [3, 2],
       "seams": [
@@ -866,21 +900,6 @@
     "apps/server/src/cli/update.test.ts": {
       "delta": [9, 4],
       "legacy": true
-    },
-    "apps/server/src/cloud/servicePreflight.test.ts": {
-      "delta": [3, 1],
-      "seams": [
-        {
-          "id": "fork-installer.service-preflight-command-test",
-          "feature": "fork-installer",
-          "mechanism": "override",
-          "anchor": {
-            "text": "curl -fsSL https://t3.codes/install.sh | T3CODE_VERSION=9.8.7 sh"
-          },
-          "reason": "Issues #108 and #113: the assertion follows the overridden fork installer command and guards it against an upstream restore.",
-          "fingerprint": "sha256:007ec2464acd0489"
-        }
-      ]
     },
     "apps/server/src/cloud/servicePreflight.ts": {
       "delta": [2, 1],
@@ -1359,6 +1378,21 @@
           },
           "reason": "Issue #168 composes the thin upstream sync handlers into the server RPC group.",
           "fingerprint": "sha256:9918677a4ed36546"
+        }
+      ]
+    },
+    "apps/server/vite.config.ts": {
+      "delta": [1, 0],
+      "seams": [
+        {
+          "id": "divergent-tests.server-setup",
+          "feature": "divergent-tests",
+          "mechanism": "config",
+          "anchor": {
+            "text": "managedServiceEnv.setup.ts"
+          },
+          "reason": "The server project loads the setup file that skips tests listed in divergentTests.",
+          "fingerprint": "sha256:af48b2cbd0a7ac17"
         }
       ]
     },
@@ -1901,7 +1935,7 @@
       "legacy": true
     },
     "apps/web/vite.config.ts": {
-      "delta": [3, 0],
+      "delta": [10, 1],
       "legacy": true
     },
     "docs/README.md": {
@@ -2060,7 +2094,7 @@
       "legacy": true
     },
     "knip.jsonc": {
-      "delta": [16, 1],
+      "delta": [21, 1],
       "legacy": true
     },
     "package.json": {
@@ -2110,6 +2144,21 @@
             "text": "export type EnvironmentSubscriptionRpcTag ="
           },
           "fingerprint": "sha256:b9eee93f763c4430"
+        }
+      ]
+    },
+    "packages/client-runtime/vite.config.ts": {
+      "delta": [1, 0],
+      "seams": [
+        {
+          "id": "divergent-tests.client-runtime-setup",
+          "feature": "divergent-tests",
+          "mechanism": "config",
+          "anchor": {
+            "text": "testing/gitEnv.ts"
+          },
+          "reason": "The client-runtime project loads the setup file that skips tests listed in divergentTests.",
+          "fingerprint": "sha256:3e326daf88f72ddb"
         }
       ]
     },
@@ -2673,7 +2722,7 @@
       "legacy": true
     },
     "scripts/check-changed.test.ts": {
-      "delta": [171, 1],
+      "delta": [172, 1],
       "legacy": true
     },
     "scripts/check-changed.ts": {
@@ -2743,7 +2792,7 @@
       "legacy": true
     },
     "vite.config.ts": {
-      "delta": [0, 2],
+      "delta": [3, 2],
       "legacy": true
     }
   },
@@ -2824,6 +2873,20 @@
       "windows-tests.yml"
     ]
   },
+  "divergentTests": [
+    {
+      "file": "apps/server/src/cli/pair.test.ts",
+      "title": "t3 pair > rejects a server on another protocol before opening its database",
+      "fingerprint": "sha256:96c0f04cd24834a7",
+      "seam": "fork-cli.pair-protocol-hint"
+    },
+    {
+      "file": "apps/server/src/cloud/servicePreflight.test.ts",
+      "title": "blocks legacy launcher protocol 1 with exact recovery steps",
+      "fingerprint": "sha256:992e4c5c1805132b",
+      "seam": "fork-installer.service-preflight-command"
+    }
+  ],
   "identityAllowList": [
     ".github/ISSUE_TEMPLATE/config.yml",
     ".github/SECURITY.md",

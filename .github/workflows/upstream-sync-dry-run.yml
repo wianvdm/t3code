@@ -248,6 +248,14 @@ jobs:
           DRY_BASE_SHA: ${{ needs.merge.outputs.base_sha }}
         run: vp run check:changed "$DRY_BASE_SHA"
 
+      # check:changed runs only the changed test files, so this step runs the listed
+      # divergent test files itself with T3_RUN_DIVERGENT_TESTS=1 and requires the
+      # failing set to equal plusplus/seams.json `divergentTests` exactly.
+      - name: Verify the divergent tests
+        id: divergent
+        continue-on-error: true
+        run: node scripts/divergent-tests-gate.ts run-listed --reports "$RUNNER_TEMP/divergent-tests"
+
       # Anything that kept the check from running and failing on its own is an
       # infrastructure error, never a silent pass.
       - name: Record verification result
@@ -255,11 +263,12 @@ jobs:
         if: always()
         env:
           CHECK_OUTCOME: ${{ steps.check.outcome }}
+          DIVERGENT_OUTCOME: ${{ steps.divergent.outcome }}
         run: |
           result=error
-          case "$CHECK_OUTCOME" in
-            success) result=passed ;;
-            failure) result=verification_failed ;;
+          case "$CHECK_OUTCOME/$DIVERGENT_OUTCOME" in
+            success/success) result=passed ;;
+            success/failure | failure/success | failure/failure) result=verification_failed ;;
           esac
           echo "result=$result" >> "$GITHUB_OUTPUT"
 
