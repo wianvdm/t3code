@@ -1426,6 +1426,7 @@ describe("facadeBypassFindings", () => {
   const HEAD_PATHS = new Set([
     ...UPSTREAM_PATHS,
     "apps/web/src/plusplus/facade.ts",
+    "apps/web/src/plusplus/facade.chat.ts",
     "apps/web/src/plusplus/feature.ts",
     "apps/web/src/plusplus/other.ts",
   ]);
@@ -1446,7 +1447,7 @@ describe("facadeBypassFindings", () => {
     assert.strictEqual(finding?.path, FEATURE_PATH);
     assert.strictEqual(
       finding?.detail,
-      'line 1 imports "../App" (upstream-owned apps/web/src/App.tsx); import it through apps/web/src/plusplus/facade.ts',
+      'line 1 imports "../App" (upstream-owned apps/web/src/App.tsx); import it through apps/web/src/plusplus/facade.ts or facade.<area>.ts',
     );
   });
 
@@ -1499,6 +1500,26 @@ describe("facadeBypassFindings", () => {
       bypassesIn(FEATURE_PATH, 'import { App } from "~/plusplus/facade";'),
       [],
     );
+  });
+
+  it("allows an import through an area facade", () => {
+    assert.deepStrictEqual(bypassesIn(FEATURE_PATH, 'import { Chat } from "./facade.chat";'), []);
+  });
+
+  it("lets an area facade import upstream internals", () => {
+    assert.deepStrictEqual(
+      bypassesIn("apps/web/src/plusplus/facade.chat.ts", 'export { App } from "../App";'),
+      [],
+    );
+  });
+
+  it("does not exempt facade lookalikes", () => {
+    for (const path of [
+      "apps/web/src/plusplus/facade.chat.helpers.ts",
+      "apps/web/src/plusplus/facadeX.ts",
+    ]) {
+      assert.strictEqual(bypassesIn(path, 'import { App } from "../App";').length, 1);
+    }
   });
 
   it("lets the facade import upstream internals", () => {

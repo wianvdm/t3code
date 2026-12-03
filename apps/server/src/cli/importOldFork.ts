@@ -9,13 +9,13 @@ import * as CliError from "effect/cli/CliError";
 import { Command, Flag } from "effect/cli";
 
 import {
-  baseDirFlag,
   expandHomePath,
   isProcessAlive,
   readPersistedServerRuntimeState,
   resolveBaseDir,
   ServerConfig,
 } from "../plusplus/facade.ts";
+import { baseDirFlag } from "../plusplus/facade.cli.ts";
 import { importOldForkDatabase, mergeOldForkDatabase } from "../persistence/importOldFork.ts";
 
 export class ImportOldForkSourceMissingError extends Schema.TaggedError<ImportOldForkSourceMissingError>()(

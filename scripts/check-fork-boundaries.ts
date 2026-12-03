@@ -754,6 +754,8 @@ export interface ImportLine {
   readonly text: string;
 }
 
+const FACADE_FILE = /\/src\/plusplus\/facade(?:\.[a-z][a-zA-Z0-9]*)?\.[cm]?tsx?$/;
+
 const facadePathOf = (workspace: string): string => `${workspace}/src/plusplus/facade.ts`;
 
 const resolutionCandidates = (target: string): Array<string> => {
@@ -778,7 +780,7 @@ const specifierTarget = (workspace: string, path: string, specifier: string) => 
 };
 
 // Check 7: a ++ owned file (absent at upstreamRef) reaches its workspace's upstream-owned files
-// only through `<workspace>/src/plusplus/facade.ts`. `lines` are the import-looking lines of the
+// only through `<workspace>/src/plusplus/facade.ts` or `facade.<area>.ts`. `lines` are the import-looking lines of the
 // head tree; the first candidate present in the head tree is the module a bundler would load.
 export function facadeBypassFindings(input: {
   readonly lines: ReadonlyArray<ImportLine>;
@@ -790,7 +792,7 @@ export function facadeBypassFindings(input: {
   for (const { path, line, text } of lines) {
     const workspace = FACADE_WORKSPACE.exec(path)?.[1];
     if (workspace === undefined || upstreamPaths.has(path) || COMMENT_LINE.test(text)) continue;
-    if (!SOURCE_EXTENSION.test(path) || TEST_PATH.test(path) || path === facadePathOf(workspace)) {
+    if (!SOURCE_EXTENSION.test(path) || TEST_PATH.test(path) || FACADE_FILE.test(path)) {
       continue;
     }
     const specifiers = [...text.matchAll(IMPORT_SPECIFIER)].map((match) => match[2]!);
@@ -805,7 +807,7 @@ export function facadeBypassFindings(input: {
       findings.push({
         path,
         verdict: "FACADE_BYPASS",
-        detail: `line ${line} imports "${specifier}" (upstream-owned ${resolved}); import it through ${facadePathOf(workspace)}`,
+        detail: `line ${line} imports "${specifier}" (upstream-owned ${resolved}); import it through ${facadePathOf(workspace)} or facade.<area>.ts`,
       });
     }
   }

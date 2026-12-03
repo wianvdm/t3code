@@ -1,6 +1,5 @@
 // The one place ++ server code reaches upstream server internals, so an upstream API reshape is fixed here.
-// Read bindings only inside functions, never at module top level: the facade sits in import cycles through upstream files.
-export { baseDirFlag } from "../cli/config.ts";
+// A top-level read of a facade binding is safe only while its source module evaluates before the importer.
 export * as ServerConfig from "../config.ts";
 export { expandHomePath, resolveBaseDir } from "../os-jank.ts";
 export * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
