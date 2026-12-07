@@ -65,6 +65,7 @@ export type BoundaryVerdict =
   | "UPSTREAM_DELETED"
   | "LEGACY_ADDED"
   | "ANCHOR_BROKEN"
+  | "REPLAY_MISSING"
   | "REPLAY_MISMATCH"
   | "SYNC_REGISTRY_INCONSISTENT"
   | "IDENTITY_UPSTREAM"
@@ -360,6 +361,7 @@ export function classifyPath(facts: PathFacts): Array<BoundaryFinding> {
   }
   const legacyProblem = legacyAddedProblem(entry, baseEntry, forkPointEntry);
   if (legacyProblem !== undefined) fail("LEGACY_ADDED", legacyProblem);
+  for (const problem of replayMissingProblems(baseEntry, entry)) fail("REPLAY_MISSING", problem);
   for (const problem of facts.anchorProblems) fail("ANCHOR_BROKEN", problem);
   for (const problem of facts.replayProblems) fail("REPLAY_MISMATCH", problem);
 
@@ -408,6 +410,20 @@ const SEAM_REVIEWED_FIELDS = [
 // The fingerprint is left out: check 4 holds it to the upstream text.
 const changedSeamFields = (before: Seam, after: Seam): Array<string> =>
   SEAM_REVIEWED_FIELDS.filter((field) => !sameJson(before[field], after[field]));
+
+function replayMissingProblems(
+  baseEntry: RegistryFile | undefined,
+  entry: RegistryFile | undefined,
+): Array<string> {
+  if (entry === undefined || "legacy" in entry) return [];
+  const baseById = new Map(seamsOf(baseEntry).map((seam) => [seam.id, seam]));
+  return entry.seams.flatMap((seam) => {
+    if (seam.op !== undefined || seam.mechanism === "generated") return [];
+    const previous = baseById.get(seam.id);
+    if (previous !== undefined && changedSeamFields(previous, seam).length === 0) return [];
+    return [`seam ${seam.id} was added or edited without an op, so replay cannot prove it`];
+  });
+}
 
 function seamChanges(
   path: string,
