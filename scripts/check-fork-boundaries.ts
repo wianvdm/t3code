@@ -28,6 +28,7 @@ import {
   fingerprintOf,
   forkDeltas,
   locateRegion,
+  opRequiredIssues,
   parseSeamRegistry,
   readFileAt,
   registryProblems,
@@ -464,7 +465,6 @@ export function classifyPath(facts: PathFacts): Array<BoundaryFinding> {
   }
   const legacyProblem = legacyAddedProblem(entry, baseEntry, forkPointEntry);
   if (legacyProblem !== undefined) fail("LEGACY_ADDED", legacyProblem);
-  for (const problem of replayMissingProblems(baseEntry, entry)) fail("REPLAY_MISSING", problem);
   for (const problem of facts.anchorProblems) fail("ANCHOR_BROKEN", problem);
   for (const problem of facts.replayProblems) fail("REPLAY_MISMATCH", problem);
 
@@ -513,20 +513,6 @@ const SEAM_REVIEWED_FIELDS = [
 // The fingerprint is left out: check 4 holds it to the upstream text.
 const changedSeamFields = (before: Seam, after: Seam): Array<string> =>
   SEAM_REVIEWED_FIELDS.filter((field) => !sameJson(before[field], after[field]));
-
-function replayMissingProblems(
-  baseEntry: RegistryFile | undefined,
-  entry: RegistryFile | undefined,
-): Array<string> {
-  if (entry === undefined || "legacy" in entry) return [];
-  const baseById = new Map(seamsOf(baseEntry).map((seam) => [seam.id, seam]));
-  return entry.seams.flatMap((seam) => {
-    if (seam.op !== undefined || seam.mechanism === "generated") return [];
-    const previous = baseById.get(seam.id);
-    if (previous !== undefined && changedSeamFields(previous, seam).length === 0) return [];
-    return [`seam ${seam.id} was added or edited without an op, so replay cannot prove it`];
-  });
-}
 
 function seamChanges(
   path: string,
@@ -1012,14 +998,21 @@ const replayProblemsOf = Effect.fn("forkBoundaries.replayProblemsOf")(function* 
   },
 ) {
   const { path, seams, upstream } = file;
-  if (upstream === undefined || seams.length === 0 || seams.some((seam) => seam.op === undefined)) {
+  const replayable = seams.filter((seam) => seam.mechanism !== "generated");
+  if (
+    upstream === undefined ||
+    replayable.length === 0 ||
+    replayable.some((seam) => seam.op === undefined)
+  ) {
     return [];
   }
   const fork = yield* readFileAt(context.cwd, context.headTree, path).pipe(
     Effect.map(Option.getOrUndefined),
     Effect.mapError(registryError),
   );
-  return fork === undefined ? [] : replayIdentityProblems({ path, upstream, fork, seams });
+  return fork === undefined
+    ? []
+    : replayIdentityProblems({ path, upstream, fork, seams: replayable });
 });
 
 const classifyTouched = Effect.fn("forkBoundaries.classifyTouched")(function* (
@@ -1170,6 +1163,13 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     } satisfies BoundaryRun;
   }
 
+  const opRequired = opRequiredIssues(headRegistry).map((detail) => ({
+    path: / \((.+)\): /.exec(detail)?.[1] ?? SEAM_REGISTRY_PATH,
+    verdict: "REPLAY_MISSING" as const,
+    detail,
+  }));
+  const opRequiredPaths = new Set(opRequired.map(({ path }) => path));
+
   if (headRegistry.upstreamRef !== baseRegistry.upstreamRef) {
     const forkPointRef = (yield* registryAt(cwd, forkPoint))?.upstreamRef;
     const detail =
@@ -1178,7 +1178,10 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
         : `upstreamRef moves ${baseRegistry.upstreamRef} -> ${headRegistry.upstreamRef}; only a designated sync PR may move it`;
     return {
       ...checkedRun,
-      findings: [{ path: SEAM_REGISTRY_PATH, verdict: "UPSTREAM_REF_MOVED", detail }],
+      findings: [
+        ...opRequired,
+        { path: SEAM_REGISTRY_PATH, verdict: "UPSTREAM_REF_MOVED", detail },
+      ],
     } satisfies BoundaryRun;
   }
 
@@ -1220,7 +1223,8 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
       ...identity.additions,
     ],
     findings: sortFindings([
-      ...findings,
+      ...opRequired,
+      ...findings.filter((finding) => isViolation(finding) || !opRequiredPaths.has(finding.path)),
       ...migrations,
       ...identity.findings,
       ...facade,

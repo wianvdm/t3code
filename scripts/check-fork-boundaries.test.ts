@@ -91,10 +91,16 @@ const legacy = (added: number, removed: number): RegistryFile => ({
   legacy: true,
 });
 
+const APP_HOOK_ANCHOR: SeamAnchor = {
+  node: { symbol: "App", kind: "VariableStatement", text: "const first = 1;" },
+};
 const appEntry: RegistryFile = {
   delta: [1, 0],
   seams: [
-    seam("hook", { symbol: "App" }, fingerprintAt("App.tsx", UPSTREAM_APP, { symbol: "App" })),
+    {
+      ...seam("hook", APP_HOOK_ANCHOR, fingerprintAt("App.tsx", UPSTREAM_APP, APP_HOOK_ANCHOR)),
+      op: { kind: "insertStatement", text: "const hook = true;", position: "after" },
+    },
   ],
 };
 
@@ -103,7 +109,12 @@ const UPSTREAM_GUIDE = "# guide\n";
 const GUIDE_ANCHOR: SeamAnchor = { text: "# guide" };
 const GUIDE_ENTRY: RegistryFile = {
   delta: [1, 0],
-  seams: [seam("guide", GUIDE_ANCHOR, fingerprintAt(GUIDE_PATH, UPSTREAM_GUIDE, GUIDE_ANCHOR))],
+  seams: [
+    {
+      ...seam("guide", GUIDE_ANCHOR, fingerprintAt(GUIDE_PATH, UPSTREAM_GUIDE, GUIDE_ANCHOR)),
+      op: { kind: "replaceText", lines: ["# guide", "fork"] },
+    },
+  ],
 };
 
 const verdictsByPath = (findings: ReadonlyArray<BoundaryFinding>) => {
@@ -223,11 +234,6 @@ describe("classifyPath", () => {
       "a branch's untouched legacy entry the base has since replaced",
       { entry: legacy(1, 0), baseEntry: appEntry, forkPointEntry: legacy(1, 0), delta: [1, 0] },
       ["LEGACY_ADDED"],
-    ],
-    [
-      "a new entry with an op-less seam",
-      { entry: appEntry, baseEntry: undefined, delta: [1, 0] },
-      ["REPLAY_MISSING"],
     ],
     [
       "a broken anchor on a registered path",
@@ -1053,7 +1059,7 @@ describe("checkForkBoundaries", () => {
         project.write("apps/web/src/App.tsx", UPSTREAM_APP);
         const stale = yield* runCheck(project.root, project.base);
         assert.deepStrictEqual(verdictsByPath(stale.findings), {
-          "apps/web/src/App.tsx": ["STALE_ENTRY"],
+          "apps/web/src/App.tsx": ["STALE_ENTRY", "REPLAY_MISMATCH"],
         });
         project.writeRegistry({ "apps/web/src/App.tsx": null });
         const removed = yield* runOk(project.root, project.base);
@@ -1073,24 +1079,47 @@ describe("checkForkBoundaries", () => {
           "apps/web/src/App.tsx",
           FORK_APP.replace("return first;", "return first;\n  // x"),
         );
+        const commentAnchor: SeamAnchor = {
+          node: { symbol: "App", kind: "ReturnStatement", text: "return first;" },
+        };
+        const commentEntry: RegistryFile = {
+          ...appEntry,
+          delta: [2, 0],
+          seams: [
+            ...appEntry.seams,
+            {
+              ...seam(
+                "comment",
+                commentAnchor,
+                fingerprintAt("App.tsx", UPSTREAM_APP, commentAnchor),
+              ),
+              op: { kind: "insertStatement", text: "// x", position: "after" },
+            },
+          ],
+        };
+        project.writeRegistry({
+          "apps/web/src/App.tsx": { ...commentEntry, delta: [1, 0] },
+        });
         const exceeded = yield* runCheck(project.root, project.base);
         assert.deepStrictEqual(verdictsByPath(exceeded.findings), {
           "apps/web/src/App.tsx": ["DELTA_EXCEEDED"],
+          [SEAM_REGISTRY_PATH]: ["ALLOW_OWNED"],
         });
         assert.include(exceeded.findings[0]?.detail, "+2 -0");
 
         // Over-raising leaves slack later edits could grow into unlisted.
-        project.writeRegistry({ "apps/web/src/App.tsx": { ...appEntry, delta: [5, 0] } });
+        project.writeRegistry({ "apps/web/src/App.tsx": { ...commentEntry, delta: [5, 0] } });
         const overRaised = yield* runCheck(project.root, project.base);
         assert.deepStrictEqual(verdictsByPath(overRaised.findings), {
           "apps/web/src/App.tsx": ["DELTA_MISMATCH"],
           [SEAM_REGISTRY_PATH]: ["ALLOW_OWNED"],
         });
 
-        project.writeRegistry({ "apps/web/src/App.tsx": { ...appEntry, delta: [2, 0] } });
+        project.writeRegistry({ "apps/web/src/App.tsx": commentEntry });
         const raised = yield* runOk(project.root, project.base);
         assert.deepStrictEqual(raised.registryChanges, [
           { path: "apps/web/src/App.tsx", kind: "raised", detail: "+1 -0 -> +2 -0" },
+          { path: "apps/web/src/App.tsx", kind: "new seam", detail: "demo.comment (hook)" },
         ]);
       }),
     ),
@@ -1322,6 +1351,55 @@ describe("checkForkBoundaries", () => {
     ),
   );
 
+  it.live("check 4: an unchanged op'd seam does not hide a new seam's replay mismatch", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        const existing = hookSeam(HOOK_OP);
+        project.write(MAIN_PATH, replayedMain ?? "");
+        project.writeRegistry({ [MAIN_PATH]: { delta: [1, 0], seams: [existing] } });
+        const base = project.commit("existing op'd seam");
+        const anchor: SeamAnchor = {
+          node: { symbol: "main", kind: "NumericLiteral", text: "1" },
+        };
+        const added: Seam = {
+          ...seam("added", anchor, fingerprintAt("main.ts", UPSTREAM_MAIN, anchor)),
+          op: { kind: "insertStatement", text: "const added = 2;", position: "after" },
+        };
+        project.writeRegistry({ [MAIN_PATH]: { delta: [1, 0], seams: [existing, added] } });
+        const checked = yield* runCheck(project.root, base);
+        assert.deepStrictEqual(verdictsByPath(checked.findings), {
+          [MAIN_PATH]: ["REPLAY_MISMATCH"],
+          [SEAM_REGISTRY_PATH]: ["ALLOW_OWNED"],
+        });
+      }),
+    ),
+  );
+
+  it.live("check 4: an op-less generated seam does not suppress replay of other seams", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        const existing = hookSeam(HOOK_OP);
+        project.write(MAIN_PATH, replayedMain ?? "");
+        project.writeRegistry({ [MAIN_PATH]: { delta: [1, 0], seams: [existing] } });
+        const base = project.commit("existing op'd seam");
+        project.write(MAIN_PATH, `${replayedMain ?? ""}const extra = 2;\n`);
+        project.writeRegistry({
+          [MAIN_PATH]: {
+            delta: [2, 0],
+            seams: [existing, ...generatedMainEntry([2, 0]).seams],
+          },
+        });
+        const checked = yield* runCheck(project.root, base);
+        assert.deepStrictEqual(verdictsByPath(checked.findings), {
+          [MAIN_PATH]: ["REPLAY_MISMATCH"],
+          [SEAM_REGISTRY_PATH]: ["ALLOW_OWNED"],
+        });
+      }),
+    ),
+  );
+
   it.live("check 4: adding an op-less non-generated seam fails replay identity", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1334,8 +1412,8 @@ describe("checkForkBoundaries", () => {
           [SEAM_REGISTRY_PATH]: ["ALLOW_OWNED"],
         });
         assert.strictEqual(
-          checked.findings.find(({ verdict }) => verdict === "REPLAY_MISSING")?.detail,
-          "seam demo.main was added or edited without an op, so replay cannot prove it",
+          checked.findings[0]?.detail,
+          `demo.main (${MAIN_PATH}): a non-generated seam needs an op`,
         );
       }),
     ),
@@ -1380,20 +1458,21 @@ describe("checkForkBoundaries", () => {
     ),
   );
 
-  it.live("check 4: an unchanged op-less seam passes replay identity", () =>
+  it.live("check 4: the head registry rejects an unchanged non-generated op-less seam", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const project = yield* withFixture();
-        project.write(MAIN_PATH, `${UPSTREAM_MAIN}const first = 1;\n`);
-        project.writeRegistry({ [MAIN_PATH]: mainEntry([1, 0]) });
+        project.write(MAIN_PATH, EDITED_MAIN);
+        project.writeRegistry({ [MAIN_PATH]: mainEntry([1, 1]) });
         const base = project.commit("existing op-less seam");
-        project.write(MAIN_PATH, `${UPSTREAM_MAIN}const first = 1;\nconst second = 2;\n`);
-        project.writeRegistry({ [MAIN_PATH]: mainEntry([2, 0]) });
-        const checked = yield* runOk(project.root, base);
+        const checked = yield* runCheck(project.root, base);
         assert.deepStrictEqual(verdictsByPath(checked.findings), {
-          [MAIN_PATH]: ["ALLOW_REGISTERED"],
-          [SEAM_REGISTRY_PATH]: ["ALLOW_OWNED"],
+          [MAIN_PATH]: ["REPLAY_MISSING"],
         });
+        assert.strictEqual(
+          checked.findings[0]?.detail,
+          `demo.main (${MAIN_PATH}): a non-generated seam needs an op`,
+        );
       }),
     ),
   );
@@ -1405,7 +1484,7 @@ describe("checkForkBoundaries", () => {
         project.writeRegistry({
           "apps/web/src/App.tsx": {
             ...appEntry,
-            seams: [seam("hook", { symbol: "App" }, WRONG_FINGERPRINT)],
+            seams: [{ ...appEntry.seams[0]!, fingerprint: WRONG_FINGERPRINT }],
           },
         });
         const staleBase = project.commit("stale fingerprint in the base registry");
@@ -1477,8 +1556,8 @@ describe("checkForkBoundaries", () => {
         project.writeRegistry({ "apps/server/src/main.ts": mainEntry([0, 3]) });
         const checked = yield* runCheck(project.root, project.base);
         assert.deepStrictEqual(verdictsByPath(checked.findings)["apps/server/src/main.ts"], [
-          "UPSTREAM_DELETED",
           "REPLAY_MISSING",
+          "UPSTREAM_DELETED",
         ]);
         const exempt = yield* runCheck(project.root, project.base, { exempt: true });
         assert.strictEqual(exempt.mode, "exempt");
