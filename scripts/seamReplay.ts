@@ -848,7 +848,10 @@ function addKeysEdit(
       (key) => key !== undefined && compareText(key, entry[0]) > 0,
     );
     const following = parent.properties[followingIndex];
-    if (following !== undefined) {
+    const followingStart = following?.getStart() ?? 0;
+    const startsLine =
+      source.slice(source.lastIndexOf("\n", followingStart - 1) + 1, followingStart).trim() === "";
+    if (following !== undefined && startsLine) {
       const indent = lineIndent(source, following.getStart());
       return insertAt(following.getStart() - indent.length, `${render(indent)},\n`);
     }

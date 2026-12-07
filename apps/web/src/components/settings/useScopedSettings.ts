@@ -58,7 +58,7 @@ export function useScopedSettingSource(keys: readonly (keyof ServerSettings)[]) 
   return scopedSettingsSource(targets, keys);
 }
 
-export function useRunScopedPlan() {
+function useRunScopedPlan() {
   const persistServer = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   return (
     environments: Parameters<typeof writeScopedSettings>[0],
@@ -140,6 +140,7 @@ export function useRunScopedPlan() {
     });
   };
 }
+export { useRunScopedPlan };
 
 export function useUpdateScopedSettings() {
   const { scope, environments, deviceOnly } = useSettingsScope();
