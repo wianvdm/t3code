@@ -259,6 +259,9 @@ function anchorKindIssues(path: string, seam: Seam): Array<string> {
   if (op !== undefined && isScript && "text" in anchor && !("symbol" in anchor)) {
     issues.push("a text-only anchor is not allowed in a TypeScript or JavaScript file with an op");
   }
+  if ("import" in anchor && anchor.import.specifier === "") {
+    issues.push("an import anchor specifier must not be empty");
+  }
   if ("import" in anchor && anchor.import.specifier !== undefined && op?.kind !== "replaceNode") {
     issues.push("an import anchor with a specifier is only for replaceNode");
   }
@@ -376,6 +379,19 @@ export function validateSeamRegistry(registry: SeamRegistry): Array<string> {
   }
   if (registry.workflows !== undefined) issues.push(...validateWorkflows(registry.workflows));
   issues.push(...validateRegistryLists(registry, seenIds));
+  return issues;
+}
+
+export function opRequiredIssues(registry: SeamRegistry): Array<string> {
+  const issues: Array<string> = [];
+  for (const [path, entry] of Object.entries(registry.files)) {
+    if ("legacy" in entry) continue;
+    for (const seam of entry.seams) {
+      if (seam.mechanism !== "generated" && seam.op === undefined) {
+        issues.push(`${seam.id} (${path}): a non-generated seam needs an op`);
+      }
+    }
+  }
   return issues;
 }
 
@@ -1253,10 +1269,59 @@ export const registryProblems = Effect.fn("seamRegistry.problems")(function* (in
   ];
 });
 
+const replayRegistryProblems = Effect.fn("seamRegistry.replayProblems")(function* (input: {
+  readonly cwd: string;
+  readonly registry: SeamRegistry;
+  readonly forkTree: string;
+}) {
+  const { replayIdentity } = yield* Effect.promise(() => import("./seamReplay.ts"));
+  const problems: Array<string> = [];
+  for (const [path, entry] of Object.entries(input.registry.files)) {
+    if ("legacy" in entry || entry.seams.every((seam) => seam.mechanism === "generated")) {
+      continue;
+    }
+    const upstream = yield* readFileAt(input.cwd, input.registry.upstreamRef, path);
+    if (Option.isNone(upstream)) continue;
+    const fork = yield* readFileAt(input.cwd, input.forkTree, path);
+    if (Option.isNone(fork)) {
+      problems.push(`${path}: replay identity: file is absent from the working tree`);
+      continue;
+    }
+    const result = replayIdentity({
+      path,
+      upstream: upstream.value,
+      fork: fork.value,
+      seams: entry.seams,
+    });
+    if (result._tag === "Halted") {
+      problems.push(
+        ...result.results
+          .filter((seam) => seam.outcome === "halted")
+          .map(
+            (seam) =>
+              `${path}: replay identity: ${seam.seamId} halted ${seam.stop ?? 1}: ${seam.reason}`,
+          ),
+      );
+    } else if (result._tag === "Differs") {
+      problems.push(
+        `${path}: replay identity: line ${result.line} is not produced by any op: ` +
+          `fork \`${result.fork}\`, replay \`${result.replayed}\``,
+      );
+    } else if (result._tag === "Skipped") {
+      problems.push(`${path}: replay identity skipped: ${result.reason}`);
+    }
+  }
+  return problems;
+});
+
 export const checkRegistry = Effect.fn("seamRegistry.check")(function* (root: string) {
   const registry = yield* loadRegistryFile(root);
   const forkTree = yield* snapshotWorkingTree(root);
-  const problems = yield* registryProblems({ cwd: root, registry, forkTree });
+  const problems = [
+    ...opRequiredIssues(registry),
+    ...(yield* registryProblems({ cwd: root, registry, forkTree })),
+    ...(yield* replayRegistryProblems({ cwd: root, registry, forkTree })),
+  ];
   if (problems.length > 0) {
     return yield* new SeamRegistryError({
       message: `seam registry check failed:\n  ${problems.join("\n  ")}`,
