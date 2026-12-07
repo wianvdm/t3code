@@ -56,6 +56,7 @@ export type BoundaryVerdict =
   | "ALLOW_OWNED"
   | "ALLOW_UPSTREAM_EQUAL"
   | "ALLOW_REGISTERED"
+  | "CLASS_GREW"
   | "REGISTRY_INVALID"
   | "UPSTREAM_REF_MOVED"
   | "UNREGISTERED"
@@ -84,6 +85,66 @@ export const ALLOWED_VERDICTS: ReadonlySet<BoundaryVerdict> = new Set([
 
 export const isViolation = (finding: BoundaryFinding): boolean =>
   !ALLOWED_VERDICTS.has(finding.verdict);
+
+const ZERO_DELTA_CLASSES = ["docs", "i18n", "workflows", "tests"] as const;
+
+type ZeroDeltaClass = (typeof ZERO_DELTA_CLASSES)[number];
+export type ZeroDeltaTotals = Record<ZeroDeltaClass, { files: number; added: number }>;
+
+const MARKDOWN_PATH = /\.mdx?$/;
+const NON_UPSTREAM_MARKDOWN_PATH = /^(?:plusplus\/|apps\/marketing\/(?:src\/)?content\/)/;
+const I18N_CATALOG_PATH = /^apps\/(?:web|mobile)\/src\/i18n\/translations\/[^/]+\.json$/;
+const WORKFLOW_PATH = /^\.github\/workflows\//;
+const TEST_FILE_PATH = /(?:^|\/)__tests__\/|\.(?:test|browser)\.[^/]+$/;
+
+export function zeroDeltaClassOf(path: string): ZeroDeltaClass | undefined {
+  if (MARKDOWN_PATH.test(path)) {
+    return NON_UPSTREAM_MARKDOWN_PATH.test(path) ? undefined : "docs";
+  }
+  if (I18N_CATALOG_PATH.test(path)) return "i18n";
+  if (WORKFLOW_PATH.test(path)) return "workflows";
+  if (TEST_FILE_PATH.test(path)) return "tests";
+  return undefined;
+}
+
+export function zeroDeltaTotals(registry: SeamRegistry): ZeroDeltaTotals {
+  const totals: ZeroDeltaTotals = {
+    docs: { files: 0, added: 0 },
+    i18n: { files: 0, added: 0 },
+    workflows: { files: 0, added: 0 },
+    tests: { files: 0, added: 0 },
+  };
+  for (const [path, entry] of Object.entries(registry.files)) {
+    const className = zeroDeltaClassOf(path);
+    if (className === undefined) continue;
+    const current = totals[className];
+    totals[className] = {
+      files: current.files + 1,
+      added: current.added + entry.delta[0],
+    };
+  }
+  return totals;
+}
+
+const zeroDeltaGrowthFindings = (
+  baseRegistry: SeamRegistry,
+  headRegistry: SeamRegistry,
+): Array<BoundaryFinding> => {
+  const base = zeroDeltaTotals(baseRegistry);
+  const head = zeroDeltaTotals(headRegistry);
+  return ZERO_DELTA_CLASSES.flatMap((className) => {
+    const before = base[className];
+    const after = head[className];
+    if (after.files <= before.files && after.added <= before.added) return [];
+    return [
+      {
+        path: SEAM_REGISTRY_PATH,
+        verdict: "CLASS_GREW" as const,
+        detail: `${className}: ${before.files} files +${before.added} -> ${after.files} files +${after.added}; the count per class may only fall`,
+      },
+    ];
+  });
+};
 
 const git = Effect.fn("forkBoundaries.git")(function* (cwd: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -555,6 +616,9 @@ export interface BoundaryRun {
   readonly forkPoint: string;
   readonly upstreamRef: string;
   readonly mode: "checked" | "exempt";
+  readonly zeroDelta:
+    | { readonly base: ZeroDeltaTotals; readonly head: ZeroDeltaTotals }
+    | undefined;
   readonly registryChanges: ReadonlyArray<RegistryChange>;
   readonly findings: ReadonlyArray<BoundaryFinding>;
 }
@@ -575,9 +639,27 @@ export function renderReport(run: BoundaryRun): string {
     `- upstreamRef ${codeSpan(run.upstreamRef)}`,
     `- mode: ${mode}`,
     "",
+  ];
+  if (run.zeroDelta !== undefined) {
+    lines.push(
+      "### Zero-delta classes (base -> head)",
+      "",
+      "| Class | Files | Added |",
+      "| :-- | --: | --: |",
+    );
+    for (const className of ZERO_DELTA_CLASSES) {
+      const before = run.zeroDelta.base[className];
+      const after = run.zeroDelta.head[className];
+      lines.push(
+        `| ${className} | ${before.files} -> ${after.files} | +${before.added} -> +${after.added} |`,
+      );
+    }
+    lines.push("");
+  }
+  lines.push(
     `### Registry entries this PR adds, raises or changes (${run.registryChanges.length})`,
     "",
-  ];
+  );
   if (run.registryChanges.length === 0) {
     lines.push(run.mode === "exempt" ? "(skipped for a designated sync PR)" : "(none)");
   } else {
@@ -969,6 +1051,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     forkPoint,
     upstreamRef: baseRegistry.upstreamRef,
     mode: exempt ? "exempt" : "checked",
+    zeroDelta: undefined,
     registryChanges: [],
   } as const;
 
@@ -981,6 +1064,10 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     } satisfies BoundaryRun;
   }
   const headRegistry = headLoad.registry;
+  const checkedRun = {
+    ...run,
+    zeroDelta: { base: zeroDeltaTotals(baseRegistry), head: zeroDeltaTotals(headRegistry) },
+  } as const;
 
   if (exempt) {
     const deltas = yield* forkDeltas(cwd, headRegistry.upstreamRef, headTree).pipe(
@@ -1013,7 +1100,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
       upstreamPaths: yield* treePaths(cwd, headRegistry.upstreamRef),
     });
     return {
-      ...run,
+      ...checkedRun,
       registryChanges: identity.additions,
       findings: sortFindings([...inconsistent, ...identity.findings, ...facade]),
     } satisfies BoundaryRun;
@@ -1026,7 +1113,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
         ? `the base moved upstreamRef ${forkPointRef} -> ${baseRegistry.upstreamRef} after this branch forked; rebase onto the base`
         : `upstreamRef moves ${baseRegistry.upstreamRef} -> ${headRegistry.upstreamRef}; only a designated sync PR may move it`;
     return {
-      ...run,
+      ...checkedRun,
       findings: [{ path: SEAM_REGISTRY_PATH, verdict: "UPSTREAM_REF_MOVED", detail }],
     } satisfies BoundaryRun;
   }
@@ -1059,12 +1146,17 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
   });
   const facade = yield* facadeCheck({ cwd, headTree, upstreamPaths });
   return {
-    ...run,
+    ...checkedRun,
     registryChanges: [
       ...summarizeRegistryChanges(baseRegistry, headRegistry, deltas),
       ...identity.additions,
     ],
-    findings: sortFindings([...findings, ...identity.findings, ...facade]),
+    findings: sortFindings([
+      ...findings,
+      ...identity.findings,
+      ...facade,
+      ...zeroDeltaGrowthFindings(baseRegistry, headRegistry),
+    ]),
   } satisfies BoundaryRun;
 });
 
