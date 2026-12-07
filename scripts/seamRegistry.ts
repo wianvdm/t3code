@@ -41,12 +41,17 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Delta = Schema.Tuple([Count, Count]);
 export type Delta = typeof Delta.Type;
 
+const KeyPath = Schema.Union([Schema.String, Schema.NonEmptyArray(Schema.String)]);
+type KeyPath = typeof KeyPath.Type;
+
 // Order matters: {symbol, text} must be tried before {text}. The other members are told
-// apart by their one distinguishing key, and excess properties fail a member.
+// apart by their one distinguishing key, and excess properties fail a member. A node/symbol
+// scope of "$file" searches top-level anonymous expressions. Key paths accept either legacy
+// dotted strings or arrays of literal segments, including dots and slashes.
 export const SeamAnchor = Schema.Union([
   Schema.Struct({ symbol: Schema.String, text: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ text: Schema.String }),
-  Schema.Struct({ key: Schema.String }),
+  Schema.Struct({ key: KeyPath }),
   Schema.Struct({ file: Schema.Literal(true) }),
   Schema.Struct({
     import: Schema.Struct({ from: Schema.String, specifier: Schema.optionalKey(Schema.String) }),
@@ -70,11 +75,15 @@ export type SeamMechanism = typeof SeamMechanism.Type;
 const OpPosition = Schema.Literals(["before", "after"]);
 
 // A typed edit the resolver replays at the seam's anchor. Tagged by `kind`.
+// `insertProperty` adds at the start/end of the containing object's property list, not beside the anchor.
+// `insertImport.statement` is a complete raw import (namespace/default/multiline allowed);
+// it suppresses the default named-import renderer and same-module specifier merge.
 export const SeamOp = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("insertImport"),
     from: Schema.String,
     names: Schema.NonEmptyArray(Schema.String),
+    statement: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     kind: Schema.Literal("insertStatement"),
@@ -83,9 +92,14 @@ export const SeamOp = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("wrapCall"), callee: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("addArgument"), text: Schema.String, position: OpPosition }),
+  Schema.Struct({
+    kind: Schema.Literal("insertProperty"),
+    text: Schema.String,
+    position: OpPosition,
+  }),
   Schema.Struct({ kind: Schema.Literal("addJsxChild"), text: Schema.String, position: OpPosition }),
   Schema.Struct({ kind: Schema.Literal("replaceNode"), with: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("setKey"), path: Schema.String, value: Schema.Json }),
+  Schema.Struct({ kind: Schema.Literal("setKey"), path: KeyPath, value: Schema.Json }),
   Schema.Struct({ kind: Schema.Literal("replaceText"), lines: Schema.Array(Schema.String) }),
 ]);
 export type SeamOp = typeof SeamOp.Type;
@@ -248,6 +262,11 @@ function anchorKindIssues(path: string, seam: Seam): Array<string> {
   if ("import" in anchor && anchor.import.specifier !== undefined && op?.kind !== "replaceNode") {
     issues.push("an import anchor with a specifier is only for replaceNode");
   }
+  if (isScript && "symbol" in anchor && anchor.symbol === "$file" && anchor.text !== undefined) {
+    issues.push(
+      "a $file text anchor is not allowed in TypeScript or JavaScript; use a node anchor",
+    );
+  }
   const isWholeImport = "import" in anchor && anchor.import.specifier === undefined;
   if (isWholeImport && op !== undefined && op.kind !== "insertImport") {
     issues.push("an import anchor without a specifier is only for insertImport");
@@ -261,6 +280,19 @@ function opIssues(path: string, seam: Seam): Array<string> {
   const issues: Array<string> = [];
   if (op.kind === "insertImport" && !("import" in anchor)) {
     issues.push("an insertImport needs an import anchor");
+  }
+  if (op.kind === "insertImport" && op.statement !== undefined) {
+    const statements = parseScript(path, op.statement).statements;
+    const statement = statements.length === 1 ? statements[0] : undefined;
+    const from =
+      statement !== undefined &&
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier)
+        ? statement.moduleSpecifier.text
+        : undefined;
+    if (from !== op.from) {
+      issues.push("insertImport.statement must be exactly one import from the op's module");
+    }
   }
   if (op.kind === "setKey" && !("key" in anchor)) issues.push("a setKey needs a key anchor");
   if (op.kind === "replaceText" && SCRIPT_FILE_EXTENSION.test(path)) {
@@ -511,6 +543,7 @@ function preferValueDeclaration(candidates: Array<Declaration>): Array<Declarati
 }
 
 export function resolveSymbol(source: ts.SourceFile, symbol: string): Array<Declaration> {
+  if (symbol === "$file") return [{ region: source, scope: source }];
   const [first = "", ...rest] = symbol.split(".");
   let candidates = preferValueDeclaration(topLevelDeclarations(source, first));
   for (const segment of rest) {
@@ -553,9 +586,12 @@ function parseJsonc(text: string): unknown {
   return config;
 }
 
+export const keyPathSegments = (path: KeyPath): ReadonlyArray<string> =>
+  typeof path === "string" ? path.split(".") : path;
+
 function locateJsonKey(
   source: string,
-  dottedKey: string,
+  keyPath: KeyPath,
   parse: (text: string) => unknown,
 ): RegionLookup {
   let value: unknown;
@@ -564,7 +600,7 @@ function locateJsonKey(
   } catch {
     return MISSING;
   }
-  for (const segment of dottedKey.split(".")) {
+  for (const segment of keyPathSegments(keyPath)) {
     if (typeof value !== "object" || value === null || Array.isArray(value)) return MISSING;
     if (!Object.hasOwn(value, segment)) return MISSING;
     value = (value as Record<string, unknown>)[segment];
@@ -595,13 +631,13 @@ function yamlKeyOf(line: string): { indent: number; key: string } | undefined {
 }
 
 // Block mappings only: flow mappings, anchors, and aliases locate as missing.
-function locateYamlKey(source: string, dottedKey: string): RegionLookup {
+function locateYamlKey(source: string, keyPath: KeyPath): RegionLookup {
   const lines = stripBom(source).split(/\r?\n/);
   let from = 0;
   let to = lines.length;
   let parentIndent = -1;
   let region: ReadonlyArray<string> = [];
-  for (const segment of dottedKey.split(".")) {
+  for (const segment of keyPathSegments(keyPath)) {
     const childIndent = lines.slice(from, to).filter(isYamlContent).map(indentOf)[0];
     if (childIndent === undefined || childIndent <= parentIndent) return MISSING;
     const hits = lines.flatMap((line, index) => {
@@ -626,17 +662,35 @@ function locateYamlKey(source: string, dottedKey: string): RegionLookup {
 export const isValueImport = (statement: ts.Statement): statement is ts.ImportDeclaration =>
   ts.isImportDeclaration(statement) && statement.importClause?.isTypeOnly !== true;
 
-export function importedNames(declaration: ts.ImportDeclaration): Array<string> {
+export function importedNames(
+  declaration: ts.ImportDeclaration,
+  typeOnly: "include" | "exclude" = "include",
+): Array<string> {
   const clause = declaration.importClause;
   const bindings = clause?.namedBindings;
   const names = clause?.name === undefined ? [] : [clause.name.text];
   if (bindings === undefined) return names;
   if (ts.isNamespaceImport(bindings)) return [...names, bindings.name.text];
-  const valueElements = bindings.elements.filter((element) => !element.isTypeOnly);
+  const elements =
+    typeOnly === "include"
+      ? bindings.elements
+      : bindings.elements.filter((element) => !element.isTypeOnly);
   return [
     ...names,
-    ...valueElements.flatMap((element) => [element.name.text, element.propertyName?.text ?? ""]),
+    ...elements.flatMap((element) => [element.name.text, element.propertyName?.text ?? ""]),
   ];
+}
+
+export function importsMatchingSpecifier(
+  declarations: ReadonlyArray<ts.ImportDeclaration>,
+  specifier: string,
+): Array<ts.ImportDeclaration> {
+  const values = declarations.filter((declaration) =>
+    importedNames(declaration, "exclude").includes(specifier),
+  );
+  return values.length > 0
+    ? values
+    : declarations.filter((declaration) => importedNames(declaration).includes(specifier));
 }
 
 // A module with no value import yields an empty region: `insertImport` then anchors at the
@@ -655,9 +709,7 @@ function locateImport(
   if (anchor.specifier === undefined && fromModule.length === 0) return found("");
   const { specifier } = anchor;
   const matching =
-    specifier === undefined
-      ? fromModule
-      : fromModule.filter((declaration) => importedNames(declaration).includes(specifier));
+    specifier === undefined ? fromModule : importsMatchingSpecifier(fromModule, specifier);
   return lookupOf(matching.map((declaration) => declaration.getText(file)));
 }
 

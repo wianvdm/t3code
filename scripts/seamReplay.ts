@@ -5,10 +5,12 @@ import ts from "typescript-legacy";
 
 import {
   collapseWhitespace,
+  compareText,
   controlFlowAncestors,
-  importedNames,
+  importsMatchingSpecifier,
   innermostNodes,
   isValueImport,
+  keyPathSegments,
   locateRegion,
   parseScript,
   resolveSymbol,
@@ -73,7 +75,9 @@ const MARKDOWN_EXTENSION = /\.md$/;
 const SPACE_RUN = /(\S) {2,}/g;
 
 type OpOf<Kind extends SeamOp["kind"]> = Extract<SeamOp, { readonly kind: Kind }>;
-type NodeOp = OpOf<"insertStatement" | "addArgument" | "addJsxChild" | "wrapCall" | "replaceNode">;
+type NodeOp = OpOf<
+  "insertStatement" | "addArgument" | "insertProperty" | "addJsxChild" | "wrapCall" | "replaceNode"
+>;
 type NodeAnchor = Extract<SeamAnchor, { readonly node: unknown }>["node"];
 type ImportAnchor = Extract<SeamAnchor, { readonly import: unknown }>["import"];
 type Position = "before" | "after";
@@ -137,7 +141,7 @@ type LadderHit<Value> =
   | { readonly _tag: "Lost"; readonly reason: string };
 
 const describeLookup = (lookup: { readonly _tag: string; readonly matches?: number }): string =>
-  lookup._tag === "Ambiguous" ? `${lookup.matches} matches` : "no match";
+  lookup._tag === "Ambiguous" ? `ambiguous: ${lookup.matches} matches` : "no match";
 
 function climbLadder<Value>(rungs: ReadonlyArray<() => Lookup<Value>>): LadderHit<Value> {
   let last: Lookup<Value> = MISSING;
@@ -361,6 +365,11 @@ function planNodeOp(source: string, op: NodeOp, node: ts.Node): NodeSplice | und
       if (statement === undefined) return undefined;
       return { target: statement, edits: [insertStatementEdit(source, statement, op)] };
     }
+    case "insertProperty": {
+      const object = ts.findAncestor(node, ts.isObjectLiteralExpression);
+      if (object === undefined) return undefined;
+      return { target: object, edits: [listInsert(source, object.properties, op)] };
+    }
     case "addArgument": {
       const call = ts.findAncestor(node, isCallOrNew);
       if (call?.arguments === undefined) return undefined;
@@ -433,10 +442,13 @@ function nodeByBaseText(file: ts.SourceFile, baseNode: ts.Node, baseText: string
   return lookupOne(matches.filter((node) => collapseWhitespace(node.getText(file)) === baseText));
 }
 
-type AdditiveOp = OpOf<"insertStatement" | "addArgument" | "addJsxChild">;
+type AdditiveOp = OpOf<"insertStatement" | "addArgument" | "insertProperty" | "addJsxChild">;
 
 const isAdditiveNodeOp = (op: NodeOp): op is AdditiveOp =>
-  op.kind === "insertStatement" || op.kind === "addArgument" || op.kind === "addJsxChild";
+  op.kind === "insertStatement" ||
+  op.kind === "addArgument" ||
+  op.kind === "insertProperty" ||
+  op.kind === "addJsxChild";
 
 const collapsedText = (node: ts.Node): string => collapseWhitespace(node.getText());
 
@@ -446,6 +458,8 @@ function additiveItems(target: ts.Node, op: AdditiveOp): ReadonlyArray<ts.Node> 
       return isStatementContainer(target.parent) ? target.parent.statements : [];
     case "addArgument":
       return isCallOrNew(target) ? (target.arguments ?? []) : [];
+    case "insertProperty":
+      return ts.isObjectLiteralExpression(target) ? target.properties : [];
     case "addJsxChild":
       return isJsxContainer(target) ? target.children.filter(isNonBlankJsxChild) : [];
   }
@@ -582,7 +596,8 @@ function planNode(
   const baseText = collapseWhitespace(baseNode.value.getText(baseFile));
   const hit = climbLadder<ts.Node | undefined>([
     () => nodeMatches(theirsFile, anchor),
-    () => nodeByBaseText(theirsFile, baseNode.value, baseText),
+    () =>
+      anchor.symbol === "$file" ? MISSING : nodeByBaseText(theirsFile, baseNode.value, baseText),
     () =>
       lookupCount(
         occurrences(collapseWhitespace(ctx.theirs), collapseWhitespace(anchor.text)).length,
@@ -619,9 +634,7 @@ function importMatches(
   if (specifier === undefined) {
     return fromModule.length === 0 ? found(undefined) : lookupOne(fromModule);
   }
-  return lookupOne(
-    fromModule.filter((declaration) => importedNames(declaration).includes(specifier)),
-  );
+  return lookupOne(importsMatchingSpecifier(fromModule, specifier));
 }
 
 function importByBaseText(file: ts.SourceFile, base: ts.ImportDeclaration | undefined) {
@@ -705,6 +718,7 @@ function insertImportPlan(
   const { source, op } = input;
   const named = declaration?.importClause?.namedBindings;
   if (
+    op.statement === undefined &&
     declaration !== undefined &&
     named !== undefined &&
     ts.isNamedImports(named) &&
@@ -716,7 +730,7 @@ function insertImportPlan(
     });
     return splice([edit]);
   }
-  const line = `import { ${op.names.join(", ")} } from "${op.from}";`;
+  const line = op.statement ?? `import { ${op.names.join(", ")} } from "${op.from}";`;
   const after =
     declaration === undefined
       ? file.statements.filter(ts.isImportDeclaration).at(-1)
@@ -807,19 +821,39 @@ function replaceValueEdit(source: string, node: ts.Node, value: unknown): Edit {
 
 type KeyEntry = readonly [key: string, value: unknown];
 
-// New keys go after the last member, so they land after anything upstream appended.
+// Sorted parents keep new keys sorted; other parents append after anything upstream added.
 function addKeysEdit(
   source: string,
   parent: ts.ObjectLiteralExpression,
   entries: ReadonlyArray<KeyEntry>,
 ): Edit {
-  const last = parent.properties.at(-1);
   const render = (indent: string) =>
     entries
       .map(([key, value]) => {
         return `${indent}${JSON.stringify(key)}: ${indentValue(JSON.stringify(value, null, 2), indent)}`;
       })
       .join(",\n");
+  const keys = parent.properties.map((property) =>
+    ts.isPropertyAssignment(property) ? propertyKey(property) : undefined,
+  );
+  const sorted =
+    keys.length >= 2 &&
+    keys.every(
+      (key, index) => key !== undefined && (index === 0 || compareText(keys[index - 1]!, key) <= 0),
+    );
+  const [entry] = entries;
+  const multiline = source.slice(parent.getStart(), parent.end).includes("\n");
+  if (entries.length === 1 && entry !== undefined && sorted && multiline) {
+    const followingIndex = keys.findIndex(
+      (key) => key !== undefined && compareText(key, entry[0]) > 0,
+    );
+    const following = parent.properties[followingIndex];
+    if (following !== undefined) {
+      const indent = lineIndent(source, following.getStart());
+      return insertAt(following.getStart() - indent.length, `${render(indent)},\n`);
+    }
+  }
+  const last = parent.properties.at(-1);
   if (last !== undefined) {
     return insertAt(last.end, `,\n${render(lineIndent(source, last.getStart()))}`);
   }
@@ -879,7 +913,7 @@ function planKey(
   if (locateRegion(ctx.path, ctx.base, seam.anchor)._tag !== "Found") return BASE_LOST;
   const theirsRegion = locateRegion(ctx.path, ctx.theirs, seam.anchor);
   if (theirsRegion._tag !== "Found") return halt(1, `anchor lost: ${describeLookup(theirsRegion)}`);
-  const segments = op.path.split(".");
+  const segments = keyPathSegments(op.path);
   const theirsSlot = keySlot(ctx.path, ctx.theirs, segments);
   if (theirsSlot === undefined) return halt(1, "setKey has no parent object to write into");
   const edit = keyEdit(ctx.theirs, theirsSlot, op.value);
@@ -981,6 +1015,7 @@ function planSeam(ctx: ReplayContext, seam: Seam): Plan {
 const NODE_OP_KINDS: ReadonlySet<string> = new Set([
   "insertStatement",
   "addArgument",
+  "insertProperty",
   "addJsxChild",
   "wrapCall",
   "replaceNode",
@@ -988,8 +1023,14 @@ const NODE_OP_KINDS: ReadonlySet<string> = new Set([
 
 const isNodeOp = (op: SeamOp): op is NodeOp => NODE_OP_KINDS.has(op.kind);
 
-const isKeyPathAllowed = (anchorKey: string, opPath: string): boolean =>
-  opPath === anchorKey || opPath.startsWith(`${anchorKey}.`);
+const isKeyPathAllowed = (
+  anchorKey: Extract<SeamAnchor, { readonly key: unknown }>["key"],
+  opPath: OpOf<"setKey">["path"],
+): boolean => {
+  const anchor = keyPathSegments(anchorKey);
+  const path = keyPathSegments(opPath);
+  return anchor.length <= path.length && anchor.every((segment, index) => path[index] === segment);
+};
 
 const isTextTarget = (path: string, anchor: SeamAnchor): boolean =>
   "file" in anchor ||
