@@ -29,6 +29,7 @@ import {
   fingerprintOf,
   forkDeltas,
   locateRegion,
+  opRequiredIssues,
   parseSeamRegistry,
   readFileAt,
   registryProblems,
@@ -73,6 +74,7 @@ export type BoundaryVerdict =
   | "OVERRIDE_LIFETIME"
   | "LEGACY_GREW"
   | "ANCHOR_BROKEN"
+  | "REPLAY_MISSING"
   | "REPLAY_MISMATCH"
   | "SYNC_REGISTRY_INCONSISTENT"
   | "IDENTITY_UPSTREAM"
@@ -1034,14 +1036,21 @@ const replayProblemsOf = Effect.fn("forkBoundaries.replayProblemsOf")(function* 
   },
 ) {
   const { path, seams, upstream } = file;
-  if (upstream === undefined || seams.length === 0 || seams.some((seam) => seam.op === undefined)) {
+  const replayable = seams.filter((seam) => seam.mechanism !== "generated");
+  if (
+    upstream === undefined ||
+    replayable.length === 0 ||
+    replayable.some((seam) => seam.op === undefined)
+  ) {
     return [];
   }
   const fork = yield* readFileAt(context.cwd, context.headTree, path).pipe(
     Effect.map(Option.getOrUndefined),
     Effect.mapError(registryError),
   );
-  return fork === undefined ? [] : replayIdentityProblems({ path, upstream, fork, seams });
+  return fork === undefined
+    ? []
+    : replayIdentityProblems({ path, upstream, fork, seams: replayable });
 });
 
 const classifyTouched = Effect.fn("forkBoundaries.classifyTouched")(function* (
@@ -1215,6 +1224,13 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     } satisfies BoundaryRun;
   }
 
+  const opRequired = opRequiredIssues(headRegistry).map((detail) => ({
+    path: / \((.+)\): /.exec(detail)?.[1] ?? SEAM_REGISTRY_PATH,
+    verdict: "REPLAY_MISSING" as const,
+    detail,
+  }));
+  const opRequiredPaths = new Set(opRequired.map(({ path }) => path));
+
   if (headRegistry.upstreamRef !== baseRegistry.upstreamRef) {
     const forkPointRef = (yield* registryAt(cwd, forkPoint))?.upstreamRef;
     const detail =
@@ -1223,7 +1239,10 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
         : `upstreamRef moves ${baseRegistry.upstreamRef} -> ${headRegistry.upstreamRef}; only a designated sync PR may move it`;
     return {
       ...checkedRun,
-      findings: [{ path: SEAM_REGISTRY_PATH, verdict: "UPSTREAM_REF_MOVED", detail }],
+      findings: [
+        ...opRequired,
+        { path: SEAM_REGISTRY_PATH, verdict: "UPSTREAM_REF_MOVED", detail },
+      ],
     } satisfies BoundaryRun;
   }
 
@@ -1265,7 +1284,8 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
       ...identity.additions,
     ],
     findings: sortFindings([
-      ...findings,
+      ...opRequired,
+      ...findings.filter((finding) => isViolation(finding) || !opRequiredPaths.has(finding.path)),
       ...migrations,
       ...identity.findings,
       ...facade,
