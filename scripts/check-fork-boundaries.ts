@@ -69,6 +69,7 @@ export type BoundaryVerdict =
   | "UPSTREAM_DELETED"
   | "MIGRATION_FORK"
   | "LEGACY_ADDED"
+  | "OVERRIDE_LIFETIME"
   | "ANCHOR_BROKEN"
   | "REPLAY_MISMATCH"
   | "SYNC_REGISTRY_INCONSISTENT"
@@ -405,6 +406,9 @@ export interface PathFacts {
 
 const deltaText = ([added, removed]: Delta): string => `+${added} -${removed}`;
 
+const seamsOf = (entry: RegistryFile | undefined): ReadonlyArray<Seam> =>
+  entry === undefined || "legacy" in entry ? [] : entry.seams;
+
 const legacyShapeProblem = (baseEntry: RegistryFile | undefined): string | undefined => {
   if (baseEntry === undefined) {
     return "a new entry must record seams: legacy entries are bootstrap-only";
@@ -463,6 +467,16 @@ export function classifyPath(facts: PathFacts): Array<BoundaryFinding> {
   }
   const legacyProblem = legacyAddedProblem(entry, baseEntry, forkPointEntry);
   if (legacyProblem !== undefined) fail("LEGACY_ADDED", legacyProblem);
+  const baseSeams = new Map(seamsOf(baseEntry).map((seam) => [seam.id, seam]));
+  for (const seam of seamsOf(entry)) {
+    if (seam.mechanism !== "override") continue;
+    const previous = baseSeams.get(seam.id);
+    if (previous !== undefined && sameJson(previous, seam)) continue;
+    if (seam.issue !== undefined && (seam.expires !== undefined || seam.permanent === true)) {
+      continue;
+    }
+    fail("OVERRIDE_LIFETIME", `override ${seam.id} needs issue and expires, or permanent`);
+  }
   for (const problem of facts.anchorProblems) fail("ANCHOR_BROKEN", problem);
   for (const problem of facts.replayProblems) fail("REPLAY_MISMATCH", problem);
 
@@ -492,8 +506,15 @@ export interface RegistryChange {
   readonly detail: string;
 }
 
-const seamsOf = (entry: RegistryFile | undefined): ReadonlyArray<Seam> =>
-  entry === undefined || "legacy" in entry ? [] : entry.seams;
+export function expiredOverrides(registry: SeamRegistry, today: string) {
+  return Object.entries(registry.files).flatMap(([path, entry]) =>
+    seamsOf(entry).flatMap((seam) =>
+      seam.mechanism === "override" && seam.expires !== undefined && seam.expires < today
+        ? [{ path, id: seam.id, expires: seam.expires }]
+        : [],
+    ),
+  );
+}
 
 const SEAM_REVIEWED_FIELDS = [
   "feature",
@@ -662,6 +683,7 @@ export interface BoundaryRun {
     | { readonly base: ZeroDeltaTotals; readonly head: ZeroDeltaTotals }
     | undefined;
   readonly registryChanges: ReadonlyArray<RegistryChange>;
+  readonly expiredOverrides: ReturnType<typeof expiredOverrides>;
   readonly findings: ReadonlyArray<BoundaryFinding>;
 }
 
@@ -695,6 +717,13 @@ export function renderReport(run: BoundaryRun): string {
       lines.push(
         `| ${className} | ${before.files} -> ${after.files} | +${before.added} -> +${after.added} |`,
       );
+    }
+    lines.push("");
+  }
+  if (run.expiredOverrides.length > 0) {
+    lines.push("### Expired overrides", "");
+    for (const { path, id, expires } of run.expiredOverrides) {
+      lines.push(`- ${codeSpan(id)} (${codeSpan(path)}) expired ${codeSpan(expires)}`);
     }
     lines.push("");
   }
@@ -1095,6 +1124,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     mode: exempt ? "exempt" : "checked",
     zeroDelta: undefined,
     registryChanges: [],
+    expiredOverrides: [],
   } as const;
 
   const headLoad = yield* loadHeadRegistry(cwd, headTree);
@@ -1109,6 +1139,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
   const checkedRun = {
     ...run,
     zeroDelta: { base: zeroDeltaTotals(baseRegistry), head: zeroDeltaTotals(headRegistry) },
+    expiredOverrides: expiredOverrides(headRegistry, new Date().toISOString().slice(0, 10)),
   } as const;
 
   if (exempt) {
