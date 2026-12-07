@@ -755,6 +755,115 @@ describe("replaySeams", () => {
   });
 });
 
+describe("engine gaps", () => {
+  it("G2-sorted inserts into sorted dependency keys but appends to unsorted keys", () => {
+    const sorted = '{\n  "dependencies": {\n    "a": "1",\n    "c": "1"\n  }\n}\n';
+    const sortedSeam = seamOf(
+      "sorted",
+      { key: "dependencies" },
+      { kind: "setKey", path: "dependencies.b", value: "1" },
+    );
+    expect(unchanged("package.json", sorted, sortedSeam).text).toBe(
+      sorted.replace('    "c": "1"', '    "b": "1",\n    "c": "1"'),
+    );
+
+    const unsorted = '{\n  "scripts": {\n    "z": "1",\n    "a": "1"\n  }\n}\n';
+    const unsortedSeam = seamOf(
+      "unsorted",
+      { key: "scripts" },
+      { kind: "setKey", path: "scripts.m", value: "1" },
+    );
+    expect(unchanged("package.json", unsorted, unsortedSeam).text).toBe(
+      unsorted.replace('    "a": "1"', '    "a": "1",\n    "m": "1"'),
+    );
+  });
+
+  it.each([
+    [
+      "a default-export call",
+      'export default defineConfig({ setupFiles: ["a"] })\n',
+      nodeAnchor("$file", "StringLiteral", '"a"'),
+      '"a", "b"',
+      'export default defineConfig({ setupFiles: ["a", "b"] })\n',
+    ],
+    [
+      "a top-level describe call",
+      'describe("x", () => { it("y", () => {}) })\n',
+      nodeAnchor("$file", "StringLiteral", '"y"'),
+      '"z"',
+      'describe("x", () => { it("z", () => {}) })\n',
+    ],
+  ])("G1 scopes a node anchor to %s", (_name, source, anchor, replacement, expected) => {
+    const seam = seamOf("s", anchor, { kind: "replaceNode", with: replacement });
+    expect(
+      replayIdentity({ path: "a.ts", upstream: source, fork: expected, seams: [seam] }),
+    ).toEqual({ _tag: "Identical" });
+  });
+
+  it("G3 sets an export subpath through array key segments", () => {
+    const source =
+      '{\n  "exports": {\n    "./plusplus/tokenEfficiency": {\n      "types": "old"\n    }\n  }\n}\n';
+    const expected = source.replace('"types": "old"', '"types": "new",\n      "import": "./x.ts"');
+    const seam = seamOf(
+      "s",
+      { key: "exports" },
+      {
+        kind: "setKey",
+        path: ["exports", "./plusplus/tokenEfficiency"],
+        value: { types: "new", import: "./x.ts" },
+      },
+    );
+    expect(unchanged("package.json", source, seam).text).toBe(expected);
+  });
+
+  it("G4 applies ordered object-property inserts at one offset", () => {
+    const source = "const x = { a: 1 };\n";
+    const anchor = nodeAnchor("x", "PropertyAssignment", "a:");
+    const insert = (id: string, text: string) =>
+      seamOf(id, anchor, { kind: "insertProperty", text, position: "before" });
+    const result = unchanged("a.ts", source, insert("first", "...A"), insert("second", "...B"));
+    expect(result.text).toBe("const x = { ...A, ...B, a: 1 };\n");
+    expect(result.results.map((entry) => entry.outcome)).toEqual(["applied", "applied"]);
+  });
+
+  it("G5 replaces an import anchored by a type-only specifier", () => {
+    const source = 'import { type A, type B } from "x";\n';
+    const expected = 'import { type A, type B, type C } from "x";\n';
+    const seam = seamOf(
+      "s",
+      { import: { from: "x", specifier: "A" } },
+      { kind: "replaceNode", with: expected.trimEnd() },
+    );
+    expect(unchanged("a.ts", source, seam).text).toBe(expected);
+  });
+
+  it("G6 writes raw namespace and multiline default imports in registry order", () => {
+    const source = 'import { existing } from "x";\n';
+    const namespace = 'import * as A from "./a";';
+    const multiline = 'import Default, {\n  B,\n  C,\n} from "./b";';
+    const result = unchanged(
+      "a.ts",
+      source,
+      seamOf(
+        "namespace",
+        { import: { from: "x" } },
+        { kind: "insertImport", from: "./a", names: ["A"], statement: namespace },
+      ),
+      seamOf(
+        "multiline",
+        { import: { from: "x" } },
+        {
+          kind: "insertImport",
+          from: "./b",
+          names: ["Default", "B", "C"],
+          statement: multiline,
+        },
+      ),
+    );
+    expect(result.text).toBe(`${source.trimEnd()}\n${namespace}\n${multiline}\n`);
+  });
+});
+
 describe("replayIdentity", () => {
   const seam = seamOf("s", compute, { kind: "wrapCall", callee: "wrap" });
   const replayed = CODE.replace("compute(1, 2)", "wrap(compute(1, 2))");
