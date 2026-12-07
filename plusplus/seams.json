@@ -2705,7 +2705,7 @@
       ]
     },
     "evals/package.json": {
-      "delta": [1, 0],
+      "delta": [2, 1],
       "seams": [
         {
           "id": "token-efficiency.eval-script",
@@ -2737,7 +2737,7 @@
       "legacy": true
     },
     "package.json": {
-      "delta": [2, 1],
+      "delta": [3, 2],
       "seams": [
         {
           "id": "plusplus-workspace.knip-workspace",
@@ -2951,7 +2951,7 @@
       "legacy": true
     },
     "packages/contracts/src/settings.ts": {
-      "delta": [50, 1],
+      "delta": [50, 0],
       "seams": [
         {
           "id": "context-bridge.settings-schemas",
