@@ -839,14 +839,14 @@ const mainEntry = (delta: Delta): RegistryFile => ({
   seams: [seam("main", MAIN_ANCHOR, fingerprintAt("main.ts", UPSTREAM_MAIN, MAIN_ANCHOR))],
 });
 
+const generatedMainSeam: Seam = {
+  ...seam("generated", { file: true }, fingerprintOf(UPSTREAM_MAIN)),
+  mechanism: "generated",
+};
+
 const generatedMainEntry = (delta: Delta): RegistryFile => ({
   delta,
-  seams: [
-    {
-      ...seam("generated", { file: true }, fingerprintOf(UPSTREAM_MAIN)),
-      mechanism: "generated",
-    },
-  ],
+  seams: [generatedMainSeam],
 });
 
 const HOOK_OP: SeamOp = { kind: "insertStatement", text: "const hook = 1;", position: "after" };
@@ -1440,7 +1440,7 @@ describe("checkForkBoundaries", () => {
         project.writeRegistry({
           [MAIN_PATH]: {
             delta: [2, 0],
-            seams: [existing, ...generatedMainEntry([2, 0]).seams],
+            seams: [existing, generatedMainSeam],
           },
         });
         const checked = yield* runCheck(project.root, base);
