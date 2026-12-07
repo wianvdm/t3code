@@ -96,15 +96,12 @@ type ZeroDeltaClass = (typeof ZERO_DELTA_CLASSES)[number];
 export type ZeroDeltaTotals = Record<ZeroDeltaClass, { files: number; added: number }>;
 
 const MARKDOWN_PATH = /\.mdx?$/;
-const NON_UPSTREAM_MARKDOWN_PATH = /^(?:plusplus\/|apps\/marketing\/(?:src\/)?content\/)/;
 const I18N_CATALOG_PATH = /^apps\/(?:web|mobile)\/src\/i18n\/translations\/[^/]+\.json$/;
 const WORKFLOW_PATH = /^\.github\/workflows\//;
-const TEST_FILE_PATH = /(?:^|\/)__tests__\/|\.(?:test|browser)\.[^/]+$/;
+const TEST_FILE_PATH = /(?:^|\/)__tests__\/|\.test\.[^/]+$/;
 
 export function zeroDeltaClassOf(path: string): ZeroDeltaClass | undefined {
-  if (MARKDOWN_PATH.test(path)) {
-    return NON_UPSTREAM_MARKDOWN_PATH.test(path) ? undefined : "docs";
-  }
+  if (MARKDOWN_PATH.test(path)) return "docs";
   if (I18N_CATALOG_PATH.test(path)) return "i18n";
   if (WORKFLOW_PATH.test(path)) return "workflows";
   if (TEST_FILE_PATH.test(path)) return "tests";
