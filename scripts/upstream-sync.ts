@@ -193,6 +193,7 @@ export const DryRunReport = Schema.Struct({
   conflicts: Schema.Array(DryRunConflictEntry),
   seamRefreshProblems: Schema.Array(Schema.String),
   windowsPackages: Schema.Array(Schema.String),
+  legacyEntries: Schema.optionalKey(Schema.Struct({ before: Schema.Number, after: Schema.Number })),
   // Optional so reports from before the workflow gate still decode.
   workflowGate: Schema.optionalKey(Schema.Array(Schema.String)),
   resolver: Schema.optionalKey(ResolverReport),
@@ -537,6 +538,12 @@ export function renderDryRunSummary(report: DryRunReport, detail: string | null)
         : report.windowsPackages.map((dir) => `\`${dir}\``).join(" ")
     }`,
   ];
+  if (report.legacyEntries !== undefined) {
+    const { before, after } = report.legacyEntries;
+    const delta = after - before;
+    const trend = delta === 0 ? "unchanged" : `${delta > 0 ? "+" : ""}${delta}`;
+    lines.push(`- Legacy entries: ${before} -> ${after} (${trend})`);
+  }
   if (detail !== null) {
     lines.push("", `> ${detail.split(/\r?\n/).join("\n> ")}`);
   }
@@ -2632,6 +2639,7 @@ interface DryRunDraft {
   conflicts: Array<DryRunConflictEntry>;
   seamRefreshProblems: Array<string>;
   windowsPackages: Array<string>;
+  legacyEntries: { before: number; after: number } | undefined;
   workflowGate: Array<string>;
   resolver: ResolverReport | undefined;
 }
@@ -2651,6 +2659,7 @@ const emptyDryRunDraft = (requestedTag: string): DryRunDraft => ({
   conflicts: [],
   seamRefreshProblems: [],
   windowsPackages: [],
+  legacyEntries: undefined,
   workflowGate: [],
   resolver: undefined,
 });
@@ -2670,6 +2679,7 @@ const draftReport = (draft: DryRunDraft): DryRunReport => ({
   conflicts: draft.conflicts.map((conflict) => ({ ...conflict, stages: [...conflict.stages] })),
   seamRefreshProblems: [...draft.seamRefreshProblems],
   windowsPackages: [...draft.windowsPackages],
+  ...(draft.legacyEntries === undefined ? {} : { legacyEntries: draft.legacyEntries }),
   workflowGate: [...draft.workflowGate],
   ...(draft.resolver === undefined ? {} : { resolver: draft.resolver }),
 });
@@ -2891,6 +2901,9 @@ const diffRegions = Effect.fn("upstream-sync.diffRegions")(function* (
   const omitted = hunks.length - MAX_REGION_DIFF_LINES;
   return [...hunks.slice(0, MAX_REGION_DIFF_LINES), `… ${omitted} more lines`].join("\n");
 }, Effect.scoped);
+
+const countLegacyEntries = (registry: SeamRegistry): number =>
+  Object.values(registry.files).filter((entry) => "legacy" in entry).length;
 
 const seamsOfFeature = (
   registry: SeamRegistry,
@@ -3246,6 +3259,10 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
   }
   // A registry that cannot follow the tag is a finding, not a reason to skip the test lanes.
   draft.seamRefreshProblems = [...verification.state.seamProblems];
+  draft.legacyEntries = {
+    before: countLegacyEntries(registry),
+    after: countLegacyEntries(yield* readStagedRegistry(cwd)),
+  };
 
   yield* commitDetachedMerge(cwd);
   const identity = yield* readCommitIdentity(cwd);

@@ -1692,6 +1692,7 @@ describe("upstream-sync dry-run helpers", () => {
       conflicts: [{ path: 'weird "path"\t.ts', stages: [1, 2, 3] }],
       seamRefreshProblems: [],
       windowsPackages: [],
+      legacyEntries: { before: 291, after: 288 },
     };
     const summary = renderDryRunSummary(report, null);
     assert.include(summary, "## ++ impact");
@@ -1707,6 +1708,11 @@ describe("upstream-sync dry-run helpers", () => {
     // A 205-entry list shows 200 and names the remainder.
     assert.include(summary, "and 5 more");
     assert.include(summary, "Legacy files upstream touches (205)");
+    assert.include(summary, "- Legacy entries: 291 -> 288 (-3)");
+    assert.include(
+      renderDryRunSummary({ ...report, legacyEntries: { before: 291, after: 291 } }, null),
+      "- Legacy entries: 291 -> 291 (unchanged)",
+    );
     assert.include(summary, "Unregistered conflicts (1)");
     assert.include(summary, "prepare --tag v1.2.3");
     assert.include(renderDryRunSummary({ ...report, impact: null }, null), "(not computed)");
