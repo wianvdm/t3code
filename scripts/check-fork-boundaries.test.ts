@@ -1104,6 +1104,25 @@ describe("checkForkBoundaries", () => {
     ),
   );
 
+  it.live("check 2: a sync run rejects growth in the legacy count", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.mergeUpstream(project.upstreamRef);
+        project.git("rm", "-f", "--quiet", MAIN_PATH);
+        project.writeRegistry({ [MAIN_PATH]: legacy(0, 3) });
+        const checked = yield* runCheck(project.root, project.base, { exempt: true });
+        assert.deepStrictEqual(verdictsByPath(checked.findings), {
+          [SEAM_REGISTRY_PATH]: ["LEGACY_GREW"],
+        });
+        assert.strictEqual(
+          checked.findings[0]?.detail,
+          "legacy entries 1 -> 2: the legacy count may only fall",
+        );
+      }),
+    ),
+  );
+
   it.live("check 8: a sync run rejects a Migrations.ts registry entry", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1114,6 +1133,7 @@ describe("checkForkBoundaries", () => {
         const checked = yield* runCheck(project.root, project.base, { exempt: true });
         assert.deepStrictEqual(verdictsByPath(checked.findings), {
           [MIGRATION_REGISTRY_PATH]: ["MIGRATION_FORK"],
+          [SEAM_REGISTRY_PATH]: ["LEGACY_GREW"],
         });
       }),
     ),

@@ -193,8 +193,8 @@ export const DryRunReport = Schema.Struct({
   conflicts: Schema.Array(DryRunConflictEntry),
   seamRefreshProblems: Schema.Array(Schema.String),
   windowsPackages: Schema.Array(Schema.String),
-  legacyEntries: Schema.optionalKey(Schema.Struct({ before: Schema.Number, after: Schema.Number })),
-  // Optional so reports from before the workflow gate still decode.
+  // Optional so reports from before these fields existed still decode.
+  legacyEntries: Schema.optionalKey(Schema.Struct({ before: Schema.Int, after: Schema.Int })),
   workflowGate: Schema.optionalKey(Schema.Array(Schema.String)),
   resolver: Schema.optionalKey(ResolverReport),
 });
@@ -3259,10 +3259,12 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
   }
   // A registry that cannot follow the tag is a finding, not a reason to skip the test lanes.
   draft.seamRefreshProblems = [...verification.state.seamProblems];
-  draft.legacyEntries = {
-    before: countLegacyEntries(registry),
-    after: countLegacyEntries(yield* readStagedRegistry(cwd)),
-  };
+  if (verification.state.seamProblems.length === 0) {
+    draft.legacyEntries = {
+      before: countLegacyEntries(registry),
+      after: countLegacyEntries(yield* readStagedRegistry(cwd)),
+    };
+  }
 
   yield* commitDetachedMerge(cwd);
   const identity = yield* readCommitIdentity(cwd);
