@@ -1432,6 +1432,7 @@ export const ServerSettings = Schema.Struct({
   contextBridge: ContextBridgeSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(ContextBridgeSettings)({}))),
   ),
+
   /**
    * Absolute directory new worktrees are created under, e.g. `D:\worktrees`
    * or `~/worktrees`. Empty uses `<T3 home>/worktrees`.

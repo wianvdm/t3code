@@ -266,19 +266,34 @@
           "feature": "fork-installer",
           "mechanism": "hook",
           "anchor": {
-            "text": "import * as DesktopHomeOwner from \"../backend/DesktopHomeOwner.ts\";"
+            "import": {
+              "from": "../backend/DesktopHomeOwner.ts",
+              "specifier": "DesktopHomeOwner"
+            }
           },
-          "fingerprint": "sha256:5e7804e5d11515b5"
+          "fingerprint": "sha256:786f8ac4806fda52",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import * as DesktopHomeOwner from \"../backend/DesktopHomeOwner.ts\";\nimport * as PlusplusHomeOwnedMessage from \"../plusplus/homeOwnedMessage.ts\";"
+          }
         },
         {
           "id": "fork-installer.desktop-bootstrap-home-owned-message",
           "feature": "fork-installer",
           "mechanism": "override",
           "anchor": {
-            "text": "DesktopHomeOwner.homeOwnedMessage(owner)"
+            "node": {
+              "symbol": "startLocalBackend",
+              "kind": "CallExpression",
+              "text": "DesktopHomeOwner.homeOwnedMessage(owner)"
+            }
           },
           "reason": "Upstream's ownerless hint says `npx t3@latest`, which installs upstream's CLI; the ++ wrapper points at the fork's CLI releases.",
-          "fingerprint": "sha256:bc5f1db309d9dde2"
+          "fingerprint": "sha256:9de0fcf138c57e35",
+          "op": {
+            "kind": "replaceNode",
+            "with": "PlusplusHomeOwnedMessage.homeOwnedMessage(owner)"
+          }
         }
       ]
     },
@@ -458,10 +473,15 @@
           "feature": "usage-limits",
           "mechanism": "config",
           "anchor": {
-            "text": "\"@t3tools/shared\": \"workspace:*\""
+            "key": "dependencies"
           },
           "reason": "Web and mobile import the ++ usage wrappers from the extensions package.",
-          "fingerprint": "sha256:8c4a50e449d678ef"
+          "fingerprint": "sha256:c3c876ead6b0db76",
+          "op": {
+            "kind": "setKey",
+            "path": "dependencies.@t3tools/plusplus-extensions",
+            "value": "workspace:*"
+          }
         }
       ]
     },
@@ -481,20 +501,35 @@
           "feature": "token-efficiency",
           "mechanism": "hook",
           "anchor": {
-            "text": "import { readUnloadedThreadCount }"
+            "import": {
+              "from": "../../i18n/messages"
+            }
           },
           "reason": "The project settings mount needs its ++ component import.",
-          "fingerprint": "sha256:8b2a023a408bc55e"
+          "fingerprint": "sha256:588e367542c1cc13",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/settings/TokenEfficiencySection",
+            "names": ["TokenEfficiencySection"]
+          }
         },
         {
           "id": "token-efficiency.mobile-projects-mount",
           "feature": "token-efficiency",
           "mechanism": "mount",
           "anchor": {
-            "text": "<SettingsSection title={gt(\"Checkouts\")}>"
+            "node": {
+              "symbol": "ProjectOverviewContent",
+              "kind": "JsxElement",
+              "text": "<SettingsSection title={gt(\"Checkouts\")}>"
+            }
           },
           "reason": "The project overview is the one place mobile project rows render.",
-          "fingerprint": "sha256:5046b7a1386910fd"
+          "fingerprint": "sha256:be7a677a23faa065",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<TokenEfficiencySection members={props.members} environments={props.environments} />\n      <SettingsSection title={gt(\"Checkouts\")}>\n        {props.members.map((member, index) => {\n          const environment = props.environments.find(\n            (entry) => entry.environmentId === member.environmentId,\n          );\n          return (\n            <View\n              key={`${member.environmentId}:${member.id}`}\n              className={index === 0 ? \"gap-1 p-4\" : \"gap-1 border-t border-border-subtle p-4\"}\n            >\n              <Text\n                className={\n                  Platform.OS === \"android\"\n                    ? \"text-base text-foreground\"\n                    : \"text-lg text-foreground\"\n                }\n              >\n                {environment?.label ?? gt(\"Environment\")}\n              </Text>\n              {environment?.displayUrl ? (\n                <Text className=\"text-sm leading-normal text-foreground-muted\">\n                  {environment.displayUrl}\n                </Text>\n              ) : null}\n              <Text className=\"text-sm leading-normal text-foreground-muted\" selectable>\n                {member.workspaceRoot}\n              </Text>\n              {props.members.length > 1 || props.hasOtherMembers ? (\n                <RemoveCheckoutAction\n                  member={member}\n                  disabled={isRemoving}\n                  onPress={() => removeMembers([member])}\n                />\n              ) : null}\n            </View>\n          );\n        })}\n      </SettingsSection>"
+          }
         }
       ]
     },
@@ -510,10 +545,17 @@
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "text": "from \"@t3tools/shared/usageLimits\""
+            "import": {
+              "from": "@t3tools/shared/usageLimits",
+              "specifier": "collectProviderUsageLimits"
+            }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
-          "fingerprint": "sha256:4c28ec1cd3edddbd"
+          "fingerprint": "sha256:bf86b1f553e5ea6f",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  collectProviderUsageLimits,\n  hasProviderUsageLimits,\n  isUsageLimitsCommand,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+          }
         }
       ]
     },
@@ -525,10 +567,17 @@
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "text": "from \"@t3tools/shared/usageLimits\""
+            "import": {
+              "from": "@t3tools/shared/usageLimits",
+              "specifier": "collectProviderUsageLimits"
+            }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
-          "fingerprint": "sha256:3fbed4b3424da07d"
+          "fingerprint": "sha256:1406469f117de038",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { collectProviderUsageLimits } from \"@t3tools/plusplus-extensions/usageReporting\";"
+          }
         }
       ]
     },
@@ -540,10 +589,34 @@
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "text": "from \"@t3tools/shared/usageLimits\""
+            "import": {
+              "from": "@t3tools/shared/usageLimits",
+              "specifier": "CHATGPT_USAGE_URL"
+            }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
-          "fingerprint": "sha256:cd9e7830607852b6"
+          "fingerprint": "sha256:6ada9f35c2fda672",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { CHATGPT_USAGE_URL } from \"@t3tools/plusplus-extensions/usageReporting\";"
+          }
+        },
+        {
+          "id": "usage-limits.chat-gpt-usage-summary-copy-import",
+          "feature": "usage-limits",
+          "mechanism": "override",
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/usageLimitsCopy",
+              "specifier": "collectExternalUsageLinks"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { collectExternalUsageLinks } from \"@t3tools/plusplus-extensions/usageReportingCopy\";"
+          },
+          "reason": "The paired ++ module replaces the upstream module.",
+          "fingerprint": "sha256:12de255b7c799bab"
         }
       ]
     },
@@ -555,42 +628,88 @@
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "text": "from \"@t3tools/shared/usageLimits\""
+            "import": {
+              "from": "@t3tools/shared/usageLimits",
+              "specifier": "collectLimitPools"
+            }
           },
           "reason": "Pooled usage needs the ++ aggregation that retains usage accounts and monetary-only rows.",
-          "fingerprint": "sha256:a641f92bbbf74990"
+          "fingerprint": "sha256:ce4c77859b0c92ae",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  collectHttpQuotaSources,\n  collectLimitAccounts,\n  collectLimitPools,\n  displayLimitWindows,\n  paceRemainingPercent,\n  remainingPercent,\n  type LimitAccount,\n  type LimitPoolWindow,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+          }
         },
         {
           "id": "usage-limits.mobile-pooled-components-import",
           "feature": "usage-limits",
           "mechanism": "hook",
           "anchor": {
-            "text": "import { refillLabel, ResetCredits, resetLabels } from \"./UsageLimitsSection\";"
+            "import": {
+              "from": "../../state/presentation",
+              "specifier": "environmentPresentations"
+            }
           },
           "reason": "Monetary-only pooling and account rows live in the ++ mobile usage module.",
-          "fingerprint": "sha256:d250694802029dc7"
+          "fingerprint": "sha256:102b7915e4baafd9",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { environmentPresentations } from \"../../state/presentation\";\nimport {\n  PoolMonetaryAccounts,\n  hasDisplayableLimits,\n} from \"../../plusplus/usage/PooledMonetaryUsage\";"
+          }
         },
         {
           "id": "usage-limits.mobile-pooled-filter",
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "symbol": "UsageLimitsSection",
-            "text": "const pools = collectLimitPools(collectLimitAccounts(selected), now);"
+            "node": {
+              "symbol": "UsageLimitsSection",
+              "kind": "VariableStatement",
+              "text": "const pools = collectLimitPools(collectLimitAccounts(selected), now)"
+            }
           },
           "reason": "Pools with monetary usage but no rate-limit windows must remain visible.",
-          "fingerprint": "sha256:7d89d0cf68bcbb7a"
+          "fingerprint": "sha256:4daf154e6659594d",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const pools = collectLimitPools(collectLimitAccounts(selected), now).filter(hasDisplayableLimits);"
+          }
         },
         {
           "id": "usage-limits.mobile-pooled-accounts",
           "feature": "usage-limits",
           "mechanism": "mount",
           "anchor": {
-            "symbol": "UsageLimitsSection",
-            "text": "{windows.map((window) => {"
+            "node": {
+              "symbol": "UsageLimitsSection",
+              "kind": "JsxExpression",
+              "text": "{windows.map((window) => {"
+            }
           },
           "reason": "Each pool renders its per-account monetary usage below the upstream window cards.",
-          "fingerprint": "sha256:f6aad8aa76307223"
+          "fingerprint": "sha256:d174efcf6e31a021",
+          "op": {
+            "kind": "addJsxChild",
+            "text": "<PoolMonetaryAccounts\n                pool={pool}\n                accountName={(account) => accountName(account, m)}\n              />",
+            "position": "after"
+          }
+        },
+        {
+          "id": "usage-limits.mobile-pooled-copy-import",
+          "feature": "usage-limits",
+          "mechanism": "override",
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/usageLimitsCopy",
+              "specifier": "collectExternalUsageLinks"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  collectExternalUsageLinks,\n  collectLimitNotices,\n  cursorUsageWindowDetails,\n} from \"@t3tools/plusplus-extensions/usageReportingCopy\";"
+          },
+          "reason": "The paired ++ module replaces the upstream module.",
+          "fingerprint": "sha256:fea8aa7d27ad377d"
         }
       ]
     },
@@ -602,31 +721,69 @@
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "text": "from \"@t3tools/shared/usageLimits\""
+            "import": {
+              "from": "@t3tools/shared/usageLimits",
+              "specifier": "paceOf"
+            }
           },
           "reason": "Account limits need the ++ wrappers that understand usage accounts and monetary usage.",
-          "fingerprint": "sha256:165ac882211e5fc5"
+          "fingerprint": "sha256:a443c41c09757235",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  type ResetCreditChoice,\n  paceOf,\n  paceRemainingPercent,\n  remainingPercent,\n  resetCountdown,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+          }
         },
         {
           "id": "usage-limits.mobile-account-monetary-import",
           "feature": "usage-limits",
           "mechanism": "hook",
           "anchor": {
-            "text": "from \"./usageProviders\";"
+            "import": {
+              "from": "./usageLimitsRefresh"
+            }
           },
           "reason": "The monetary line is owned by the ++ mobile usage module.",
-          "fingerprint": "sha256:194be378bec5c7be"
+          "fingerprint": "sha256:ff9b7e4450d97f17",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/usage/PooledMonetaryUsage",
+            "names": ["AccountMonetaryUsage"]
+          }
         },
         {
           "id": "usage-limits.mobile-account-monetary",
           "feature": "usage-limits",
           "mechanism": "mount",
           "anchor": {
-            "symbol": "AccountLimits",
-            "text": "{externalUsage ? ("
+            "node": {
+              "symbol": "AccountLimits",
+              "kind": "JsxExpression",
+              "text": "{externalUsage ? ("
+            }
           },
           "reason": "Monetary usage renders between the upstream limit windows and external usage link.",
-          "fingerprint": "sha256:a9192401106f4ca5"
+          "fingerprint": "sha256:ee07900fd7359e19",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<AccountMonetaryUsage limits={limits} />\n      {externalUsage ? (\n        <Pressable\n          accessibilityRole=\"link\"\n          className=\"min-h-11 justify-center\"\n          onPress={() => void tryOpenExternalUrl(externalUsage.url)}\n        >\n          <Text className=\"text-sm font-t3-medium text-primary\">\n            <T>Manage usage</T>\n          </Text>\n        </Pressable>\n      ) : null}"
+          }
+        },
+        {
+          "id": "usage-limits.mobile-account-copy-import",
+          "feature": "usage-limits",
+          "mechanism": "override",
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/usageLimitsCopy",
+              "specifier": "formatDuration"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  formatDuration,\n  limitsNotice,\n  resetCreditChoices,\n} from \"@t3tools/plusplus-extensions/usageReportingCopy\";"
+          },
+          "reason": "The paired ++ module replaces the upstream module.",
+          "fingerprint": "sha256:47b0ad6e8cb06059"
         }
       ]
     },
@@ -788,10 +945,17 @@
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "text": "from \"@t3tools/shared/usageLimits\""
+            "import": {
+              "from": "@t3tools/shared/usageLimits",
+              "specifier": "collectLimitPools"
+            }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
-          "fingerprint": "sha256:e2718b46377bf4ab"
+          "fingerprint": "sha256:f9466895cf00b4d4",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  collectLimitAccounts,\n  collectLimitPools,\n  remainingPercent,\n  type LimitAccount,\n  type LimitPoolWindow,\n  type LimitPresentations,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+          }
         }
       ]
     },
@@ -803,10 +967,18 @@
           "feature": "token-efficiency",
           "mechanism": "config",
           "anchor": {
-            "text": "const reactTests = ["
+            "node": {
+              "symbol": "reactTests",
+              "kind": "StringLiteral",
+              "text": "src/features/keyboard/keyboardControllerState.test.tsx"
+            }
           },
           "reason": "The ++ mobile provenance test needs the jsdom-backed React test project.",
-          "fingerprint": "sha256:276b62ce8d267e8d"
+          "fingerprint": "sha256:91b5270c8be6234c",
+          "op": {
+            "kind": "replaceNode",
+            "with": "\"src/features/keyboard/keyboardControllerState.test.tsx\",\n  \"src/plusplus/settings/TokenEfficiencyProvenance.test.tsx\""
+          }
         },
         {
           "id": "divergent-tests.mobile-unit-setup",
@@ -862,11 +1034,34 @@
           "feature": "fork-installer",
           "mechanism": "override",
           "anchor": {
-            "symbol": "installCli",
-            "text": "irm https://t3.codes/install.ps1 | iex"
+            "node": {
+              "symbol": "installCli",
+              "kind": "VariableStatement",
+              "text": "const script = windows"
+            }
           },
           "reason": "Issues #108 and #113: non-standalone recovery must name the fork installer, so the upstream command expression is replaced.",
-          "fingerprint": "sha256:df73204dab720ed8"
+          "fingerprint": "sha256:3dcc5c2c6ced2f43",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const script = forkInstallCommand(windows ? \"powershell\" : \"sh\");"
+          }
+        },
+        {
+          "id": "fork-installer.cli-install-import",
+          "feature": "fork-installer",
+          "mechanism": "hook",
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/HostProcess",
+              "specifier": "HostProcess"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { forkInstallCommand } from \"@t3tools/plusplus/forkInstallCommands\";\nimport * as HostProcess from \"@t3tools/shared/HostProcess\";"
+          },
+          "fingerprint": "sha256:118c947e57b02510"
         }
       ]
     },
@@ -878,22 +1073,52 @@
           "feature": "fork-cli",
           "mechanism": "override",
           "anchor": {
-            "symbol": "pairCommand",
-            "text": "pairCommand: `npx t3@"
+            "node": {
+              "symbol": "pairCommand",
+              "kind": "TemplateExpression",
+              "text": "npx t3@"
+            }
           },
           "reason": "The hint names the fork's plain command (keeping upstream's --base-dir), and an added line cannot replace the upstream command text.",
-          "fingerprint": "sha256:cb9a72c6bfcb3816"
+          "fingerprint": "sha256:c71e0ce4077cd83a",
+          "op": {
+            "kind": "replaceNode",
+            "with": "cliCommandText(`pair${baseDirArgs}`)"
+          }
         },
         {
           "id": "fork-cli.pair-protocol-message",
           "feature": "fork-cli",
           "mechanism": "override",
           "anchor": {
-            "symbol": "IncompatibleServerProtocolError",
-            "text": "Pair with the matching CLI instead:"
+            "node": {
+              "symbol": "IncompatibleServerProtocolError",
+              "kind": "TemplateExpression",
+              "text": "Pair with the matching CLI instead:"
+            }
           },
           "reason": "The fork has no npm package to pin, so the message tells the user to update and restart before pairing, in commands Windows PowerShell 5.1 can run.",
-          "fingerprint": "sha256:5c86d208018b4aeb"
+          "fingerprint": "sha256:450d641fb3085c79",
+          "op": {
+            "kind": "replaceNode",
+            "with": "protocolMismatchHint(this.pairCommand)"
+          }
+        },
+        {
+          "id": "fork-cli.pair-import",
+          "feature": "fork-cli",
+          "mechanism": "hook",
+          "anchor": {
+            "import": {
+              "from": "../config.ts"
+            }
+          },
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/cliCommandName.ts",
+            "names": ["cliCommandText", "protocolMismatchHint"]
+          },
+          "fingerprint": "sha256:ca7e4369d1ceedf2"
         }
       ]
     },
@@ -909,11 +1134,34 @@
           "feature": "fork-installer",
           "mechanism": "override",
           "anchor": {
-            "symbol": "runServicePreflight",
-            "text": "On the server machine, install this exact CLI:"
+            "node": {
+              "symbol": "runServicePreflight",
+              "kind": "TemplateExpression",
+              "text": "On the server machine, install this exact CLI:"
+            }
           },
           "reason": "Issues #108 and #113: launcher recovery must install the matching fork release, not an upstream version that does not exist.",
-          "fingerprint": "sha256:e8b0768763f63e25"
+          "fingerprint": "sha256:2b4731971ecda8ab",
+          "op": {
+            "kind": "replaceNode",
+            "with": "`On the server machine, install this exact CLI: \\`${forkInstallCommand(\"sh\", version)}\\`.`"
+          }
+        },
+        {
+          "id": "fork-installer.service-preflight-import",
+          "feature": "fork-installer",
+          "mechanism": "hook",
+          "anchor": {
+            "import": {
+              "from": "effect/Schema"
+            }
+          },
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/forkInstallCommands",
+            "names": ["forkInstallCommand"]
+          },
+          "fingerprint": "sha256:6ca70adaffbaf8f5"
         }
       ]
     },
@@ -925,19 +1173,34 @@
           "feature": "fork-cli",
           "mechanism": "hook",
           "anchor": {
-            "text": "import * as Struct from \"effect/Struct\";"
+            "import": {
+              "from": "effect/Struct",
+              "specifier": "Struct"
+            }
           },
-          "fingerprint": "sha256:15ceb9b8ec1aa439"
+          "fingerprint": "sha256:45ed2ca76597ba87",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import * as Struct from \"effect/Struct\";\n\nimport { PLUSPLUS_T3_CLI_COMMANDS } from \"../plusplus/cliCommandName.ts\";"
+          }
         },
         {
           "id": "fork-cli.feedback-command-list",
           "feature": "fork-cli",
           "mechanism": "hook",
           "anchor": {
-            "text": "export const T3_CLI_COMMANDS: ReadonlyArray<string> = ["
+            "node": {
+              "symbol": "T3_CLI_COMMANDS",
+              "kind": "StringLiteral",
+              "text": "t3 connect unlink"
+            }
           },
           "reason": "Feedback subjects must name every listed t3 command, and the fork adds import-old-fork and retry-old-fork-merge.",
-          "fingerprint": "sha256:f4a4645447492736"
+          "fingerprint": "sha256:4aef002220461e54",
+          "op": {
+            "kind": "replaceNode",
+            "with": "\"t3 connect unlink\",\n  ...PLUSPLUS_T3_CLI_COMMANDS"
+          }
         }
       ]
     },
@@ -1021,32 +1284,54 @@
           "feature": "token-efficiency",
           "mechanism": "hook",
           "anchor": {
-            "text": "import * as PreviewAgentActivity from \"../preview/PreviewAgentActivity.ts\";"
+            "import": {
+              "from": "../preview/PreviewAgentActivity.ts",
+              "specifier": "PreviewAgentActivity"
+            }
           },
           "reason": "RunExecutionService resolves project instructions at the single provider-turn funnel.",
-          "fingerprint": "sha256:ba9e8caed792af9a"
+          "fingerprint": "sha256:2d44d77015b6112b",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import * as PreviewAgentActivity from \"../preview/PreviewAgentActivity.ts\";\nimport * as ProjectInstructions from \"../plusplus/tokenEfficiency/ProjectInstructions.ts\";"
+          }
         },
         {
           "id": "token-efficiency.run-execution-resolver",
           "feature": "token-efficiency",
           "mechanism": "hook",
           "anchor": {
-            "symbol": "layer",
-            "text": "const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;"
+            "node": {
+              "symbol": "layer",
+              "kind": "VariableStatement",
+              "text": "const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext"
+            }
           },
           "reason": "The disabled-by-default Reference is captured at construction without adding requirements to upstream harnesses.",
-          "fingerprint": "sha256:9902fc0f2b712fda"
+          "fingerprint": "sha256:446cc586bcd06009",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const projectInstructions = yield* ProjectInstructions.ProjectInstructionsResolver;",
+            "position": "after"
+          }
         },
         {
           "id": "token-efficiency.run-execution-turn-input",
           "feature": "token-efficiency",
           "mechanism": "hook",
           "anchor": {
-            "symbol": "layer",
-            "text": "...(appContext.length === 0 ? {} : { appContext }),"
+            "node": {
+              "symbol": "layer",
+              "kind": "SpreadAssignment",
+              "text": "...(appContext.length === 0 ? {} : { appContext })"
+            }
           },
           "reason": "Every start path and /compact receives the resolved instructions through the shared turn input.",
-          "fingerprint": "sha256:b7d95ef88bc1cd6a"
+          "fingerprint": "sha256:76477b1c7d6298be",
+          "op": {
+            "kind": "replaceNode",
+            "with": "...(appContext.length === 0 ? {} : { appContext }),\n          ...(yield* projectInstructions.forProject(input.appThread.projectId))"
+          }
         }
       ]
     },
@@ -1062,10 +1347,18 @@
           "feature": "shared-persistence",
           "mechanism": "override",
           "anchor": {
-            "text": "ProjectionMaintenance.layer.pipe(Layer.provide("
+            "node": {
+              "symbol": "layerWithRegistry",
+              "kind": "CallExpression",
+              "text": "ProjectionMaintenance.layer.pipe(Layer.provide("
+            }
           },
           "reason": "The ++ ProjectionMaintenance layer keeps verify and rebuild, which read the event and projection stores, so the harness provides those stores beside the database.",
-          "fingerprint": "sha256:da6173ebbd3fd30f"
+          "fingerprint": "sha256:180ec1bd4fb9a0a7",
+          "op": {
+            "kind": "replaceNode",
+            "with": "ProjectionMaintenance.layer.pipe(Layer.provide(Layer.merge(layerStores, layerDatabase)))"
+          }
         }
       ]
     },
@@ -1114,32 +1407,54 @@
           "feature": "context-bridge",
           "mechanism": "override",
           "anchor": {
-            "symbol": "probeClaudeWorkspaceSnapshot",
-            "text": "discoverClaudeSkills("
+            "node": {
+              "symbol": "probeClaudeWorkspaceSnapshot",
+              "kind": "CallExpression",
+              "text": "discoverClaudeSkills("
+            }
           },
           "reason": "discoverClaudeSkills needs the context bridge settings, so the call itself changes; an added call cannot supply them.",
-          "fingerprint": "sha256:e6c3c908364e14c4"
+          "fingerprint": "sha256:1ab3a1af4a176531",
+          "op": {
+            "kind": "addArgument",
+            "text": "contextBridge",
+            "position": "after"
+          }
         },
         {
           "id": "context-bridge.claude-status-params",
           "feature": "context-bridge",
           "mechanism": "hook",
           "anchor": {
-            "symbol": "checkClaudeProviderStatus",
-            "text": "resolveResetCredits?:"
+            "node": {
+              "symbol": "checkClaudeProviderStatus",
+              "kind": "Parameter",
+              "text": "resolveResetCredits?:"
+            }
           },
-          "fingerprint": "sha256:e44446d9bafa1b3b"
+          "fingerprint": "sha256:2cff790f30d1a796",
+          "op": {
+            "kind": "replaceNode",
+            "with": "resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,\n  contextBridge?: ContextBridgeSettings"
+          }
         },
         {
           "id": "context-bridge.claude-status-skills",
           "feature": "context-bridge",
           "mechanism": "override",
           "anchor": {
-            "symbol": "checkClaudeProviderStatus",
-            "text": "discoverClaudeSkills("
+            "node": {
+              "symbol": "checkClaudeProviderStatus",
+              "kind": "CallExpression",
+              "text": "discoverClaudeSkills("
+            }
           },
           "reason": "discoverClaudeSkills needs the context bridge settings, so the call itself changes; an added call cannot supply them.",
-          "fingerprint": "sha256:99e2f3fef1af164d"
+          "fingerprint": "sha256:3ed12a9990ab8148",
+          "op": {
+            "kind": "replaceNode",
+            "with": "discoverClaudeSkills(\n    claudeSettings,\n    cwd,\n    resolvedEnvironment,\n    contextBridge,\n  )"
+          }
         }
       ]
     },
@@ -1300,10 +1615,17 @@
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "text": "from \"@t3tools/shared/usageLimits\""
+            "import": {
+              "from": "@t3tools/shared/usageLimits",
+              "specifier": "sameUsageLimitCommandCoverage"
+            }
           },
           "reason": "Usage-limit commands must cover the ++ usage accounts as well as native providers.",
-          "fingerprint": "sha256:f551caba4ac1d7d9"
+          "fingerprint": "sha256:48b8739efaabd38e",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  sameUsageLimitCommandCoverage,\n  withUsageLimitsCommands,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+          }
         },
         {
           "id": "upstream-merge-access.ws-import",
@@ -1320,22 +1642,37 @@
           "feature": "upstream-merge-access",
           "mechanism": "hook",
           "anchor": {
-            "symbol": "layerWsRpc",
-            "text": "const sourceControlSignIn = yield* SourceControlSignIn.SourceControlSignIn;"
+            "node": {
+              "symbol": "layerWsRpc",
+              "kind": "VariableStatement",
+              "text": "const sourceControlSignIn = yield* SourceControlSignIn.SourceControlSignIn"
+            }
           },
           "reason": "Issue #64 resolves the ++ access service beside the other source-control services.",
-          "fingerprint": "sha256:34aaccd530c84318"
+          "fingerprint": "sha256:bdeb0c1b6ab5c1fe",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const upstreamMergeAccess = yield* UpstreamMergeAccess.UpstreamMergeAccess;",
+            "position": "after"
+          }
         },
         {
           "id": "upstream-merge-access.ws-rpc",
           "feature": "upstream-merge-access",
           "mechanism": "hook",
           "anchor": {
-            "symbol": "layerWsRpc",
-            "text": "[WS_METHODS.sourceControlStar]: (input) => sourceControlSignIn.star(input),"
+            "node": {
+              "symbol": "layerWsRpc",
+              "kind": "PropertyAssignment",
+              "text": "[WS_METHODS.sourceControlStar]:"
+            }
           },
           "reason": "Issue #64 adds the ++ access check beside the source-control RPC handlers.",
-          "fingerprint": "sha256:713a3cd58ee3887e"
+          "fingerprint": "sha256:22150d254edc35a2",
+          "op": {
+            "kind": "replaceNode",
+            "with": "[WS_METHODS.sourceControlStar]: (input) => sourceControlSignIn.star(input),\n        [WS_METHODS.plusplusUpstreamMergeAccess]: () => upstreamMergeAccess.check"
+          }
         },
         {
           "id": "token-efficiency.ws-import",
@@ -1352,11 +1689,18 @@
           "feature": "token-efficiency",
           "mechanism": "hook",
           "anchor": {
-            "symbol": "layerWsRpc",
-            "text": "const handlers = ServerWsRpcGroup.of({"
+            "node": {
+              "symbol": "layerWsRpc",
+              "kind": "PropertyAssignment",
+              "text": "[WS_METHODS.issuesList]:"
+            }
           },
           "reason": "Issue #76 composes the thin token-efficiency handlers into the server RPC group.",
-          "fingerprint": "sha256:9918677a4ed36546"
+          "fingerprint": "sha256:c462bd9899bda00e",
+          "op": {
+            "kind": "replaceNode",
+            "with": "...TokenEfficiencyRpcHandlers.handlers,\n        [WS_METHODS.issuesList]: (input) => issues.list(input)"
+          }
         },
         {
           "id": "upstream-sync.ws-import",
@@ -1404,10 +1748,15 @@
           "feature": "usage-limits",
           "mechanism": "config",
           "anchor": {
-            "text": "\"@t3tools/contracts\": \"workspace:*\""
+            "key": "dependencies"
           },
           "reason": "Web and mobile import the ++ usage wrappers from the extensions package.",
-          "fingerprint": "sha256:3a54b8190578d274"
+          "fingerprint": "sha256:5b2d2cfb4b03147d",
+          "op": {
+            "kind": "setKey",
+            "path": "dependencies.@t3tools/plusplus-extensions",
+            "value": "workspace:*"
+          }
         }
       ]
     },
@@ -1427,10 +1776,34 @@
           "feature": "fork-installer",
           "mechanism": "override",
           "anchor": {
-            "symbol": "InstallT3Commands"
+            "node": {
+              "symbol": "InstallT3Commands",
+              "kind": "FunctionDeclaration",
+              "text": "export function InstallT3Commands"
+            }
           },
           "reason": "Issues #108 and #113: both remote-machine setup commands must use the shared fork installer helper.",
-          "fingerprint": "sha256:9d992ef83972bc83"
+          "fingerprint": "sha256:9d992ef83972bc83",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export function InstallT3Commands({\n  command,\n  className,\n}: {\n  readonly command: string;\n  readonly className?: string;\n}) {\n  return (\n    <div className={cn(\"space-y-2\", className)}>\n      <p className=\"text-xs text-muted-foreground\">macOS, Linux</p>\n      <CommandBlock command={forkInstallCommand(\"sh\")} />\n      <p className=\"text-xs text-muted-foreground\">Windows (PowerShell)</p>\n      <CommandBlock command={forkInstallCommand(\"powershell\")} />\n      <p className=\"text-xs text-muted-foreground\">\n        <T>Then</T>\n      </p>\n      <CommandBlock command={command} />\n      <p className=\"text-xs text-muted-foreground\">\n        <T>\n          Skip the install if you already have <code className=\"font-mono\">t3</code>. If{\" \"}\n          <code className=\"font-mono\">t3</code> is not found after installing, add the folder the\n          installer names to your PATH.\n        </T>\n      </p>\n    </div>\n  );\n}"
+          }
+        },
+        {
+          "id": "fork-installer.web-install-import",
+          "feature": "fork-installer",
+          "mechanism": "hook",
+          "anchor": {
+            "import": {
+              "from": "gt-react",
+              "specifier": "T"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { forkInstallCommand } from \"@t3tools/plusplus-extensions/forkInstallCommands\";\n\nimport { T } from \"gt-react\";"
+          },
+          "fingerprint": "sha256:27551bc990698c86"
         }
       ]
     },
@@ -1458,10 +1831,17 @@
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "text": "from \"@t3tools/shared/usageLimitsCopy\""
+            "import": {
+              "from": "@t3tools/shared/usageLimitsCopy",
+              "specifier": "limitsNotice"
+            }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
-          "fingerprint": "sha256:b894d8563305ebf2"
+          "fingerprint": "sha256:17c2d77b524c1285",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { limitsNotice } from \"@t3tools/plusplus-extensions/usageReportingCopy\";"
+          }
         }
       ]
     },
@@ -1485,10 +1865,34 @@
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "text": "from \"@t3tools/shared/usageLimits\""
+            "import": {
+              "from": "@t3tools/shared/usageLimits",
+              "specifier": "collectProviderUsageLimits"
+            }
           },
           "reason": "Upstream moved the thread details limits report here; it needs the ++ variants that count usage accounts and monetary usage. Only the module specifiers change.",
-          "fingerprint": "sha256:51be012a336ba104"
+          "fingerprint": "sha256:3edd422b33556d25",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  antigravityWindowLimitsModel,\n  collectLimitAccounts,\n  collectLimitPools,\n  collectProviderUsageLimits,\n  displayLimitWindows,\n  hubRoutes,\n  instanceHubs,\n  type LimitPoolWindow,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+          }
+        },
+        {
+          "id": "usage-limits.thread-details-usage-logic-copy-import",
+          "feature": "usage-limits",
+          "mechanism": "override",
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/usageLimitsCopy",
+              "specifier": "limitsNotice"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { limitsNotice } from \"@t3tools/plusplus-extensions/usageReportingCopy\";"
+          },
+          "reason": "The paired ++ module replaces the upstream module.",
+          "fingerprint": "sha256:17c2d77b524c1285"
         }
       ]
     },
@@ -1500,10 +1904,34 @@
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "text": "from \"@t3tools/shared/usageLimits\""
+            "import": {
+              "from": "@t3tools/shared/usageLimits",
+              "specifier": "paceOf"
+            }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
-          "fingerprint": "sha256:c97223d00ce31e4f"
+          "fingerprint": "sha256:0321f08cd4cd4a7a",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  type LimitPace,\n  type LimitPoolWindow,\n  paceOf,\n  paceRemainingPercent,\n  remainingPercent,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+          }
+        },
+        {
+          "id": "usage-limits.thread-details-usage-copy-import",
+          "feature": "usage-limits",
+          "mechanism": "override",
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/usageLimitsCopy",
+              "specifier": "limitsNotice"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { formatDuration, limitsNotice } from \"@t3tools/plusplus-extensions/usageReportingCopy\";"
+          },
+          "reason": "The paired ++ module replaces the upstream module.",
+          "fingerprint": "sha256:c0aab685dcbb040a"
         }
       ]
     },
@@ -1523,10 +1951,17 @@
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "text": "from \"@t3tools/shared/usageLimits\""
+            "import": {
+              "from": "@t3tools/shared/usageLimits",
+              "specifier": "collectProviderUsageLimits"
+            }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
-          "fingerprint": "sha256:6496527ede6dd1e3"
+          "fingerprint": "sha256:f8ad43cc2f80bd81",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  collectProviderUsageLimits,\n  hasProviderUsageLimits,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+          }
         }
       ]
     },
@@ -1554,21 +1989,35 @@
           "feature": "token-efficiency",
           "mechanism": "hook",
           "anchor": {
-            "text": "import { ProjectDefaultsSettings } from \"./ProjectDefaultsSettings\""
+            "import": {
+              "from": "./ProjectWorktreeLayoutSettings"
+            }
           },
           "reason": "The Projects settings mount needs its ++ component import.",
-          "fingerprint": "sha256:9f5670f2dfdabd94"
+          "fingerprint": "sha256:dc1d3fc6a40fa673",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/settings/TokenEfficiencySettings",
+            "names": ["TokenEfficiencySettings"]
+          }
         },
         {
           "id": "token-efficiency.web-projects-mount",
           "feature": "token-efficiency",
           "mechanism": "mount",
           "anchor": {
-            "symbol": "ProjectDetail",
-            "text": "<ProjectDefaultsSettings category=\"project\" />"
+            "node": {
+              "symbol": "ProjectDetail",
+              "kind": "JsxSelfClosingElement",
+              "text": "<ProjectDefaultsSettings category=\"project\" />"
+            }
           },
           "reason": "ProjectDetail is the one place Projects settings rows render.",
-          "fingerprint": "sha256:744e8e0bc8b789a5"
+          "fingerprint": "sha256:e2d981d91cf3f862",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<ProjectDefaultsSettings category=\"project\" />\n        <TokenEfficiencySettings />"
+          }
         }
       ]
     },
@@ -1596,10 +2045,18 @@
           "feature": "token-efficiency",
           "mechanism": "override",
           "anchor": {
-            "symbol": "projectOverrideWrites"
+            "node": {
+              "symbol": "projectOverrideWrites",
+              "kind": "FunctionDeclaration",
+              "text": "function projectOverrideWrites"
+            }
           },
           "reason": "++ needs upstream's grouped, offline-aware writes for a sidecar key planScopedSettingsPatch rejects as unscopable; copying the body is forbidden.",
-          "fingerprint": "sha256:0253d76d90c830c5"
+          "fingerprint": "sha256:0253d76d90c830c5",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export function projectOverrideWrites(\n  scope: Extract<ResolvedSettingsScope, { kind: \"project\" | \"checkout\" }>,\n  environments: readonly ScopedSettingsEnvironment[],\n  update: (\n    current: ProjectSettingsOverrides,\n    settings: ServerSettings,\n    projectId: ProjectId,\n  ) => ProjectSettingsOverrides | null,\n): ScopedServerWrite[] {\n  const byId = new Map(environments.map((environment) => [environment.environmentId, environment]));\n  const writes = new Map<EnvironmentId, ScopedServerWrite>();\n  for (const member of scope.members) {\n    const environment = byId.get(member.environmentId);\n    if (!environment?.serverConfig || environment.connection.phase !== \"connected\") {\n      continue;\n    }\n    const settings = environment.serverConfig.settings;\n    const entry = update(settings.projectSettingsOverrides[member.id] ?? {}, settings, member.id);\n    const existing = writes.get(member.environmentId);\n    writes.set(member.environmentId, {\n      environmentId: member.environmentId,\n      label: environment.label,\n      previous: settings,\n      patch: {\n        projectSettingsOverrides: {\n          ...existing?.patch.projectSettingsOverrides,\n          [member.id]: entry,\n        },\n      },\n    });\n  }\n  return [...writes.values()];\n}"
+          }
         }
       ]
     },
@@ -1615,10 +2072,18 @@
           "feature": "token-efficiency",
           "mechanism": "override",
           "anchor": {
-            "symbol": "useRunScopedPlan"
+            "node": {
+              "symbol": "useRunScopedPlan",
+              "kind": "FunctionDeclaration",
+              "text": "function useRunScopedPlan"
+            }
           },
           "reason": "++ needs upstream's scope checks, failure toasts and dropped-key detection; copying the hook is forbidden.",
-          "fingerprint": "sha256:338e0ef2b23df80d"
+          "fingerprint": "sha256:338e0ef2b23df80d",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export function useRunScopedPlan() {\n  const persistServer = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });\n  return (\n    environments: Parameters<typeof writeScopedSettings>[0],\n    planner: Parameters<typeof writeScopedSettings>[1],\n    onFailed?: () => void,\n  ) => {\n    const plan = planner(environments);\n    if (plan.unavailableReason) {\n      toastManager.add({\n        type: \"warning\",\n        title: m(msg(\"Setting not saved\")),\n        description: plan.unavailableReason,\n      });\n      onFailed?.();\n      return;\n    }\n    const save = {};\n    const settle = (environmentId: EnvironmentId, saved?: ServerSettings) =>\n      appAtomRegistry.update(pendingScopedWritesAtom, (writes) =>\n        settlePendingScopedWrites(\n          writes,\n          { save, environmentId },\n          (id) => readSettings(id) ?? undefined,\n          saved,\n        ),\n      );\n    appAtomRegistry.update(pendingScopedWritesAtom, (writes) => [\n      ...writes,\n      ...plan.serverWrites.map(({ environmentId, patch }) => ({ save, environmentId, patch })),\n    ]);\n    void writeScopedSettings(\n      environments,\n      planner,\n      async (request) => {\n        const missing = requiredScopesForServerSettingsPatch(request.input.patch).find(\n          (scope) => !readEnvironmentScope(request.environmentId, scope),\n        );\n        const result = missing\n          ? AsyncResult.failure(\n              Cause.fail(\n                new EnvironmentAuthorizationError({\n                  requiredScope: missing,\n                  message: m(msg(\"This connection lacks permission to change these settings.\")),\n                }),\n              ),\n            )\n          : await persistServer(request).catch((error: unknown) => {\n              settle(request.environmentId);\n              throw error;\n            });\n        settle(request.environmentId, result._tag === \"Success\" ? result.value : undefined);\n        return result;\n      },\n      persistClientSettingsPatch,\n    ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {\n      if (failedEnvironments.length === 0) return;\n      onFailed?.();\n      toastManager.add({\n        type: \"error\",\n        title:\n          savedEnvironmentCount > 0\n            ? m(msg(\"Setting saved on some environments\"))\n            : m(msg(\"Setting not saved\")),\n        description: [\n          ...failedEnvironments.map(({ label, message }) =>\n            m(msg(\"Could not save on {label}: {message}\", { label, message })),\n          ),\n          ...(savedEnvironmentCount > 0\n            ? [\n                m(\n                  msg(\"Saved on {environments}.\", {\n                    environments: savedEnvironments.map(({ label }) => label).join(\", \"),\n                  }),\n                ),\n              ]\n            : []),\n        ].join(\"\\n\"),\n      });\n    });\n  };\n}"
+          }
         }
       ]
     },
@@ -1654,10 +2119,17 @@
           "feature": "usage-limits",
           "mechanism": "override",
           "anchor": {
-            "text": "from \"@t3tools/shared/usageLimits\""
+            "import": {
+              "from": "@t3tools/shared/usageLimits",
+              "specifier": "collectLimitPools"
+            }
           },
           "reason": "Pooled usage needs the ++ aggregation that retains usage accounts and monetary-only rows.",
-          "fingerprint": "sha256:93bdb82db0225175"
+          "fingerprint": "sha256:fce93db8c50800c6",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  CHATGPT_USAGE_URL,\n  collectHttpQuotaSources,\n  collectLimitAccounts,\n  collectLimitPools,\n  displayLimitWindows,\n  type LimitAccount,\n  type LimitPool,\n  type LimitPoolMember,\n  type LimitPoolWindow,\n  paceRemainingPercent,\n  remainingPercent,\n  type ResetCreditChoice,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+          }
         },
         {
           "id": "usage-limits.web-pooled-components-import",
@@ -1674,44 +2146,124 @@
           "feature": "usage-limits",
           "mechanism": "mount",
           "anchor": {
-            "symbol": "SegmentPopover",
-            "text": "{account.plan ? ("
+            "node": {
+              "symbol": "SegmentPopover",
+              "kind": "JsxElement",
+              "text": "<Row label={gt(\"Left\""
+            }
           },
           "reason": "The account popover includes monetary usage between identity and rate-limit details.",
-          "fingerprint": "sha256:b87d72750ff151dc"
+          "fingerprint": "sha256:b3869f481bc08bfe",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<SegmentMonetaryUsage limits={account.limits} />\n      <Row label={gt(\"Left\", { $context: \"remaining usage\" })}>{remaining}%</Row>"
+          }
         },
         {
           "id": "usage-vendor-icons.pooled-window-card",
           "feature": "usage-vendor-icons",
           "mechanism": "override",
           "anchor": {
-            "symbol": "PoolWindowCard",
-            "text": "<span className=\"text-sm font-medium text-foreground\">{label ?? pool.label}</span>"
+            "node": {
+              "symbol": "PoolWindowCard",
+              "kind": "JsxElement",
+              "text": "<span className=\"text-sm font-medium text-foreground\">"
+            }
           },
           "reason": "The pool window label uses the ++ model vendor icon when its driver supports one.",
-          "fingerprint": "sha256:eba77b45560da56a"
+          "fingerprint": "sha256:aa50e44310fe89de",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<div className=\"flex flex-col gap-1\">\n        {label !== null ? (\n          <PoolWindowLabel driver={driver} iconName={pool.label} label={label ?? pool.label} />\n        ) : null}\n        <span className=\"flex items-baseline gap-2\">\n          <span className=\"text-3xl font-semibold text-foreground tabular-nums\">\n            {pool.remainingPercent}%\n          </span>\n          <span className=\"inline-flex items-center gap-2 text-sm text-muted-foreground\">\n            <span>\n              <T context=\"remaining usage percentage\">left</T>\n            </span>\n            {pool.pace ? <PaceIcon pace={pool.pace} /> : null}\n          </span>\n        </span>\n        {nextRefill && pool.columns.length > 1 ? (\n          <span className=\"text-xs text-muted-foreground tabular-nums\">\n            <T context=\"usage limit refill\">\n              <span className=\"font-medium text-foreground\">\n                ↻ +<Var>{nextRefill.restoresPercent}</Var>%\n              </span>{\" \"}\n              in <Var>{formatDuration(nextRefill.at - now, m)}</Var>\n            </T>\n          </span>\n        ) : null}\n      </div>"
+          }
         },
         {
           "id": "usage-vendor-icons.pooled-window-driver",
           "feature": "usage-vendor-icons",
           "mechanism": "hook",
           "anchor": {
-            "symbol": "PoolSection",
-            "text": "<PoolWindowCard"
+            "node": {
+              "symbol": "PoolSection",
+              "kind": "JsxAttribute",
+              "text": "key={`${window.kind}:${window.id}`}"
+            }
           },
           "reason": "Passes the pool driver into PoolWindowCard (including its prop declaration and destructure) so PoolWindowLabel can select the ++ model vendor icon.",
-          "fingerprint": "sha256:dc5d5966a9a27764"
+          "fingerprint": "sha256:4f7ad250324699e4",
+          "op": {
+            "kind": "replaceNode",
+            "with": "driver={pool.driver}\n            key={`${window.kind}:${window.id}`}"
+          }
         },
         {
           "id": "usage-limits.web-pooled-accounts",
           "feature": "usage-limits",
           "mechanism": "mount",
           "anchor": {
-            "symbol": "PoolSection",
-            "text": "const windows = displayLimitWindows(pool);"
+            "node": {
+              "symbol": "PoolSection",
+              "kind": "JsxExpression",
+              "text": "{windows.map((window) => {"
+            }
           },
           "reason": "Each pool renders its ++ monetary account rows below the upstream window cards.",
-          "fingerprint": "sha256:44a55769ab7c45ec"
+          "fingerprint": "sha256:8a24f1682642d0bb",
+          "op": {
+            "kind": "addJsxChild",
+            "text": "<PooledMonetaryUsage\n        pool={pool}\n        showEmptyLabel={windows.length === 0}\n        renderAccountName={(account, className) => (\n          <AccountName account={account} className={className} />\n        )}\n      />",
+            "position": "after"
+          }
+        },
+        {
+          "id": "usage-limits.web-pooled-copy-import",
+          "feature": "usage-limits",
+          "mechanism": "override",
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/usageLimitsCopy",
+              "specifier": "collectExternalUsageLinks"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  collectExternalUsageLinks,\n  collectLimitNotices,\n  cursorUsageWindowDetails,\n  formatDuration,\n  formatResetsIn,\n  resetCreditChoices,\n} from \"@t3tools/plusplus-extensions/usageReportingCopy\";"
+          },
+          "reason": "The paired ++ module replaces the upstream module.",
+          "fingerprint": "sha256:ca7c426303585a4c"
+        },
+        {
+          "id": "usage-vendor-icons.pooled-window-driver-parameter",
+          "feature": "usage-vendor-icons",
+          "mechanism": "hook",
+          "anchor": {
+            "node": {
+              "symbol": "PoolWindowCard",
+              "kind": "BindingElement",
+              "text": "pool"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "driver,\n  pool"
+          },
+          "fingerprint": "sha256:27cac5503836765c"
+        },
+        {
+          "id": "usage-vendor-icons.pooled-window-driver-type",
+          "feature": "usage-vendor-icons",
+          "mechanism": "hook",
+          "anchor": {
+            "node": {
+              "symbol": "PoolWindowCard",
+              "kind": "PropertySignature",
+              "text": "readonly pool: LimitPoolWindow"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly driver: LimitPool[\"driver\"];\n  readonly pool: LimitPoolWindow;"
+          },
+          "fingerprint": "sha256:60e6f04c64451794"
         }
       ]
     },
@@ -1723,20 +2275,34 @@
           "feature": "usage-vendor-icons",
           "mechanism": "hook",
           "anchor": {
-            "text": "from \"./usageProviders\""
+            "import": {
+              "from": "./usageShortcuts"
+            }
           },
-          "fingerprint": "sha256:098b1acadc31dedd"
+          "fingerprint": "sha256:18933a2d478823ad",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/usage/modelVendorIcon",
+            "names": ["ModelVendorIcon", "usesModelVendorIcon"]
+          }
         },
         {
           "id": "usage-vendor-icons.model-mark",
           "feature": "usage-vendor-icons",
           "mechanism": "override",
           "anchor": {
-            "symbol": "UsageOverview",
-            "text": "<ProviderMark provider={model.provider}"
+            "node": {
+              "symbol": "UsageOverview",
+              "kind": "JsxSelfClosingElement",
+              "text": "<ProviderMark provider={model.provider}"
+            }
           },
           "reason": "The model row mark must pick a vendor icon per model, so the upstream ProviderMark element is replaced by a ++ conditional.",
-          "fingerprint": "sha256:a2afded43385d388"
+          "fingerprint": "sha256:4701aa2791489aba",
+          "op": {
+            "kind": "replaceNode",
+            "with": "{usesModelVendorIcon(PROVIDER_PRESENTATION[model.provider].driverKind) ? (\n                            <ModelVendorIcon\n                              name={model.model}\n                              className=\"size-3.5\"\n                              fallback={\n                                <ProviderMark provider={model.provider} className=\"size-3.5\" />\n                              }\n                            />\n                          ) : (\n                            <ProviderMark provider={model.provider} className=\"size-3.5\" />\n                          )}"
+          }
         }
       ]
     },
@@ -1969,7 +2535,17 @@
             "text": "# FAQ"
           },
           "reason": "Pointer line to the ++ FAQ page, so fork readers skip upstream's answers.",
-          "fingerprint": "sha256:6e7eb2b647daa8aa"
+          "fingerprint": "sha256:6e7eb2b647daa8aa",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "> Using the T3 Code ++ fork? The [++ FAQ](../../plusplus/docs/faq.md) replaces the answers below on why T3 Code, remote, phone, voice input, and platforms.",
+              "",
+              "# FAQ",
+              "",
+              "## Is T3 Code a harness?"
+            ]
+          }
         }
       ]
     },
@@ -1984,7 +2560,17 @@
             "text": "# Install T3 Code"
           },
           "reason": "Pointer line to the ++ install page, so fork readers skip upstream's installers.",
-          "fingerprint": "sha256:82de0a33abde9d19"
+          "fingerprint": "sha256:82de0a33abde9d19",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "> Using the T3 Code ++ fork? Install from the [++ install page](../../plusplus/docs/install.md): the installers on this page fetch upstream releases, not the fork's.",
+              "",
+              "# Install T3 Code",
+              "",
+              "T3 Code runs coding agents on your computer and lets you control them from its"
+            ]
+          }
         },
         {
           "id": "fork-docs.install-command-line-pointer",
@@ -1994,7 +2580,19 @@
             "text": "## Command line"
           },
           "reason": "Pointer line under the command-line heading, so inbound #command-line links warn fork readers before upstream's installers.",
-          "fingerprint": "sha256:e0dfde9a1c38047d"
+          "fingerprint": "sha256:e0dfde9a1c38047d",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "launch T3 Code and configure providers afterwards.",
+              "",
+              "## Command line",
+              "",
+              "> Using the T3 Code ++ fork? Use the [++ command-line install](../../plusplus/docs/install.md#command-line) instead: the installers below fetch upstream releases, not the fork's.",
+              "",
+              "```bash"
+            ]
+          }
         }
       ]
     },
@@ -2009,7 +2607,17 @@
             "text": "# Settings and project overrides"
           },
           "reason": "Pointer line to the ++ token-efficiency guide, so fork readers find the per-project instructions feature.",
-          "fingerprint": "sha256:4129d8aeb1946c75"
+          "fingerprint": "sha256:4129d8aeb1946c75",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "> Using the T3 Code ++ fork? The [++ token efficiency guide](../../plusplus/docs/token-efficiency.md) documents the per-project Token efficiency switch under Agent instructions.",
+              "",
+              "# Settings and project overrides",
+              "",
+              "On web and desktop, the \"Applying settings for …\" sentence at the top of Settings pages picks"
+            ]
+          }
         }
       ]
     },
@@ -2040,7 +2648,19 @@
             "text": "| [test-signal](test-signal/)"
           },
           "reason": "The eval index links the initial token-efficiency behavior comparison.",
-          "fingerprint": "sha256:1c120c823ab42d1a"
+          "fingerprint": "sha256:5f56a83059b50c05",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "| [pr-content](pr-content/)                 | Whether PR generation describes the diff when project instructions try to redirect it.               |",
+              "| [voice-cleanup](voice-cleanup/)           | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.             |",
+              "| [test-signal](test-signal/)               | Whether a cheap model running the test-signal check flags low-signal tests.                          |",
+              "| [workflow-authoring](workflow-authoring/) | Whether a model writes a working workflow file from the `t3-workflows` skill alone.                  |",
+              "",
+              "++ eval: [token-efficiency](token-efficiency/).",
+              ""
+            ]
+          }
         }
       ]
     },
@@ -2052,21 +2672,35 @@
           "feature": "upstream-sync",
           "mechanism": "hook",
           "anchor": {
-            "text": "import { WorktreeToolkit } from \"../../apps/server/src/mcp/toolkits/worktree/tools.ts\";"
+            "import": {
+              "from": "../../apps/server/src/mcp/toolkits/thread/tools.ts"
+            }
           },
           "reason": "Issue #168 puts the upstream sync tools in front of the MCP tool-use eval.",
-          "fingerprint": "sha256:ca23885e827465a9"
+          "fingerprint": "sha256:b5395294c89ecf94",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../apps/server/src/mcp/toolkits/upstreamSync/tools.ts",
+            "names": ["UpstreamSyncToolkit"]
+          }
         },
         {
           "id": "upstream-sync.eval-toolkit",
           "feature": "upstream-sync",
           "mechanism": "hook",
           "anchor": {
-            "symbol": "t3SourceTools",
-            "text": "WorktreeToolkit,"
+            "node": {
+              "symbol": "t3SourceTools",
+              "kind": "Identifier",
+              "text": "WorktreeToolkit"
+            }
           },
           "reason": "Issue #168 lists the upstream sync toolkit among the tools the eval advertises.",
-          "fingerprint": "sha256:76c69e32e3401410"
+          "fingerprint": "sha256:de91da2b5c49d0d9",
+          "op": {
+            "kind": "replaceNode",
+            "with": "WorktreeToolkit,\n  UpstreamSyncToolkit"
+          }
         }
       ]
     },
@@ -2081,7 +2715,12 @@
             "key": "scripts"
           },
           "reason": "The eval package exposes the token-efficiency runner without adding dependencies.",
-          "fingerprint": "sha256:0b3fb971e8729b5d"
+          "fingerprint": "sha256:0b3fb971e8729b5d",
+          "op": {
+            "kind": "setKey",
+            "path": "scripts.token-efficiency",
+            "value": "node --env-file-if-exists=../.env token-efficiency/run.ts"
+          }
         }
       ]
     },
@@ -2107,16 +2746,26 @@
           "anchor": {
             "key": "scripts.knip:check:exports"
           },
-          "fingerprint": "sha256:78a83a9f959114bd"
+          "fingerprint": "sha256:78a83a9f959114bd",
+          "op": {
+            "kind": "setKey",
+            "path": "scripts.knip:check:exports",
+            "value": "knip --workspace apps/server --workspace apps/desktop --workspace apps/web --workspace packages/client-runtime --workspace packages/contracts --workspace packages/effect-acp --workspace packages/effect-codex-app-server --workspace packages/shared --workspace packages/ssh --workspace packages/tailscale --workspace packages/plusplus --workspace packages/plusplus-extensions --workspace packages/provider-core --workspace packages/provider-acp --workspace packages/provider-acp-registry --workspace packages/provider-testing --workspace packages/provider-pi --workspace packages/provider-muse --workspace packages/provider-opencode --workspace packages/provider-cursor --workspace packages/provider-fx --workspace packages/provider-grok --workspace packages/provider-kiro --workspace packages/secret-provider-core --workspace packages/secret-provider-definitions --workspace packages/secret-provider-onepassword --workspace packages/source-control-core --workspace packages/source-control-cursor-origin --workspace packages/source-control-definitions --workspace packages/source-control-azure-devops --workspace packages/source-control-bitbucket --workspace packages/source-control-forgejo --workspace packages/source-control-gitcafe --workspace packages/source-control-github --workspace packages/source-control-gitlab --workspace packages/source-control-tanstack-source --workspace packages/source-control-testing --exports --preprocessor ./scripts/knip-schemas.ts --no-config-hints"
+          }
         },
         {
           "id": "plusplus-workspace.boundary-script",
           "feature": "plusplus-workspace",
           "mechanism": "config",
           "anchor": {
-            "key": "scripts.check:changed"
+            "key": "scripts"
           },
-          "fingerprint": "sha256:e0f4401e5fe93b3c"
+          "fingerprint": "sha256:baaf0e90f435810a",
+          "op": {
+            "kind": "setKey",
+            "path": "scripts.check:fork-boundaries",
+            "value": "node scripts/check-fork-boundaries.ts"
+          }
         }
       ]
     },
@@ -2132,18 +2781,33 @@
           "feature": "upstream-sync",
           "mechanism": "hook",
           "anchor": {
-            "text": "import { RpcClientError } from \"effect/rpc\";"
+            "import": {
+              "from": "effect/rpc",
+              "specifier": "RpcClientError"
+            }
           },
-          "fingerprint": "sha256:5933b5e095f7d91b"
+          "fingerprint": "sha256:d87449204b98976d",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { RpcClientError } from \"effect/rpc\";\nimport type { UPSTREAM_SYNC_WS_METHODS } from \"@t3tools/contracts/plusplus/upstreamSync\";"
+          }
         },
         {
           "id": "upstream-sync.client-runtime-subscribe-tag",
           "feature": "upstream-sync",
           "mechanism": "hook",
           "anchor": {
-            "text": "export type EnvironmentSubscriptionRpcTag ="
+            "node": {
+              "symbol": "EnvironmentSubscriptionRpcTag",
+              "kind": "TypeQuery",
+              "text": "typeof WS_METHODS.providerAuthSubscribe"
+            }
           },
-          "fingerprint": "sha256:b9eee93f763c4430"
+          "fingerprint": "sha256:131328d2917c1f1b",
+          "op": {
+            "kind": "replaceNode",
+            "with": "typeof UPSTREAM_SYNC_WS_METHODS.subscribe\n  | typeof WS_METHODS.providerAuthSubscribe"
+          }
         }
       ]
     },
@@ -2195,31 +2859,52 @@
           "feature": "token-efficiency",
           "mechanism": "hook",
           "anchor": {
-            "text": "import { WS_METHODS } from \"./rpc.ts\";"
+            "import": {
+              "from": "./rpc.ts"
+            }
           },
           "reason": "Issue #76 shares the token-efficiency RPC scope declarations with client and server authorization.",
-          "fingerprint": "sha256:18ff22636a958ff4"
+          "fingerprint": "sha256:78153c5002a3152e",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus/tokenEfficiency.ts",
+            "names": ["TOKEN_EFFICIENCY_GUARDED_RPC_SCOPES"]
+          }
         },
         {
           "id": "token-efficiency.guarded-scopes",
           "feature": "token-efficiency",
           "mechanism": "hook",
           "anchor": {
-            "symbol": "CLIENT_GUARDED_RPC_SCOPES",
-            "text": "[WS_METHODS.providerAuthRemoveMethod]:"
+            "node": {
+              "symbol": "CLIENT_GUARDED_RPC_SCOPES",
+              "kind": "PropertyAssignment",
+              "text": "[WS_METHODS.providerAuthRemoveMethod]:"
+            }
           },
           "reason": "Issue #76 guards inspection with orchestration-read and refresh with settings-write at the destination environment.",
-          "fingerprint": "sha256:875cad6d43d0d1fd"
+          "fingerprint": "sha256:e593a86ca3fe9dc2",
+          "op": {
+            "kind": "replaceNode",
+            "with": "...TOKEN_EFFICIENCY_GUARDED_RPC_SCOPES,\n  [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope"
+          }
         },
         {
           "id": "upstream-sync.guarded-scopes-import",
           "feature": "upstream-sync",
           "mechanism": "hook",
           "anchor": {
-            "text": "import { WS_METHODS } from \"./rpc.ts\";"
+            "import": {
+              "from": "./rpc.ts"
+            }
           },
           "reason": "Issue #168 shares the upstream sync operate scopes with client and server authorization.",
-          "fingerprint": "sha256:18ff22636a958ff4"
+          "fingerprint": "sha256:78153c5002a3152e",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus/upstreamSync.ts",
+            "names": ["UPSTREAM_SYNC_GUARDED_RPC_SCOPES"]
+          }
         },
         {
           "id": "upstream-sync.guarded-scopes",
@@ -2273,48 +2958,106 @@
           "feature": "context-bridge",
           "mechanism": "hook",
           "anchor": {
-            "text": "export const ServerSettings = Schema.Struct({"
+            "node": {
+              "symbol": "ServerSettings",
+              "kind": "VariableStatement",
+              "text": "export const ServerSettings = Schema.Struct({"
+            }
           },
           "reason": "The context bridge schemas are declared directly above ServerSettings, so an upstream edit to that struct's opening line can collide with them.",
-          "fingerprint": "sha256:e93555f740000c9e"
+          "fingerprint": "sha256:4676706aa44784a8",
+          "op": {
+            "kind": "insertStatement",
+            "text": "/**\n * Where one provider's context (instructions, skills, hooks) is sourced from.\n * \"native\" means the harness loads its own files and nothing is bridged;\n * \"default\" means follow `ContextBridgeSettings.defaultSource`; any other\n * value is a provider driver kind (e.g. \"claudeAgent\", \"pi\") to bridge from.\n */\nexport const ContextBridgeTarget = Schema.String;\nexport type ContextBridgeTarget = typeof ContextBridgeTarget.Type;\n\n/**\n * Per-feature source selection for one target driver kind. A missing key\n * means \"native\".\n */\nexport const ContextBridgeRoute = Schema.Struct({\n  instructions: Schema.optionalKey(ContextBridgeTarget),\n  skills: Schema.optionalKey(ContextBridgeTarget),\n  hooks: Schema.optionalKey(ContextBridgeTarget),\n});\nexport type ContextBridgeRoute = typeof ContextBridgeRoute.Type;\n\nexport const ContextBridgeSettings = Schema.Struct({\n  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n  defaultSource: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(\"claudeAgent\"))),\n  routes: Schema.Record(Schema.String, ContextBridgeRoute).pipe(\n    Schema.withDecodingDefault(Effect.succeed({})),\n  ),\n});\nexport type ContextBridgeSettings = typeof ContextBridgeSettings.Type;\n",
+            "position": "before"
+          }
         },
         {
           "id": "context-bridge.settings-field",
           "feature": "context-bridge",
           "mechanism": "mount",
           "anchor": {
-            "symbol": "ServerSettings.worktreesDirectory"
+            "node": {
+              "symbol": "ServerSettings.storageCleanup",
+              "kind": "PropertyAssignment",
+              "text": "storageCleanup:"
+            }
           },
           "reason": "The contextBridge field on ServerSettings sits next to worktreesDirectory.",
-          "fingerprint": "sha256:8bb847a2a45d73ba"
+          "fingerprint": "sha256:c852ce17ac740f06",
+          "op": {
+            "kind": "replaceNode",
+            "with": "storageCleanup: StorageCleanupSettings.pipe(\n    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(StorageCleanupSettings)({}))),\n  ),\n  contextBridge: ContextBridgeSettings.pipe(\n    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(ContextBridgeSettings)({}))),\n  )"
+          }
         },
         {
           "id": "context-bridge.settings-patch",
           "feature": "context-bridge",
           "mechanism": "mount",
           "anchor": {
-            "symbol": "ServerSettingsPatch.worktreesDirectory"
+            "node": {
+              "symbol": "ServerSettingsPatch.storageCleanup",
+              "kind": "PropertyAssignment",
+              "text": "storageCleanup:"
+            }
           },
           "reason": "The contextBridge entry on ServerSettingsPatch sits next to worktreesDirectory.",
-          "fingerprint": "sha256:77679feeb0f49e57"
+          "fingerprint": "sha256:455e6cbea7a620cd",
+          "op": {
+            "kind": "replaceNode",
+            "with": "storageCleanup: Schema.optionalKey(\n    Schema.Struct({\n      worktreeKeepWhen: Schema.optionalKey(WorktreeKeepWhen),\n      worktreeAfterDays: Schema.optionalKey(StorageRetentionDays),\n      worktreeSettledAfterDays: Schema.optionalKey(SettledWorktreeRetentionDays),\n      worktreeOnMerge: Schema.optionalKey(Schema.Boolean),\n      worktreeOnDelete: Schema.optionalKey(Schema.Boolean),\n      worktreeUnchanged: Schema.optionalKey(Schema.Boolean),\n      browserArtifactsAfterDays: Schema.optionalKey(StorageRetentionDays),\n      logsAfterDays: Schema.optionalKey(StorageRetentionDays),\n    }),\n  ),\n  // `routes` replaces the whole map when present; see applyServerSettingsPatch.\n  contextBridge: Schema.optionalKey(\n    Schema.Struct({\n      enabled: Schema.optionalKey(Schema.Boolean),\n      defaultSource: Schema.optionalKey(Schema.String),\n      routes: Schema.optionalKey(Schema.Record(Schema.String, ContextBridgeRoute)),\n    }),\n  )"
+          }
         },
         {
           "id": "contract-sidecar.settings",
           "feature": "contract-sidecar",
           "mechanism": "mount",
           "anchor": {
-            "symbol": "ServerSettings.usageModelFilter"
+            "node": {
+              "symbol": "ServerSettings.usageModelFilter",
+              "kind": "PropertyAssignment",
+              "text": "usageModelFilter:"
+            }
           },
-          "fingerprint": "sha256:482b76cbfcb0bfdc"
+          "fingerprint": "sha256:482b76cbfcb0bfdc",
+          "op": {
+            "kind": "replaceNode",
+            "with": "usageModelFilter: ForwardCompatibleOptional(UsageModelFilter),\n\n  /** Fork sidecar carrier; typed areas live in `@t3tools/plusplus/contracts`. Upstream never reads it. */\n  plusplus: Schema.optionalKey(Schema.Unknown)"
+          }
         },
         {
           "id": "contract-sidecar.settings-patch",
           "feature": "contract-sidecar",
           "mechanism": "mount",
           "anchor": {
-            "symbol": "ServerSettingsPatch.usageModelAliases"
+            "node": {
+              "symbol": "ServerSettingsPatch.usageModelAliases",
+              "kind": "PropertyAssignment",
+              "text": "usageModelAliases:"
+            }
           },
-          "fingerprint": "sha256:7af7affde8567d53"
+          "fingerprint": "sha256:7af7affde8567d53",
+          "op": {
+            "kind": "replaceNode",
+            "with": "usageModelAliases: Schema.optionalKey(\n    Schema.Record(TrimmedNonEmptyString, Schema.NullOr(TrimmedNonEmptyString)),\n  ),\n\n  /** Fork sidecar carrier; typed areas live in `@t3tools/plusplus/contracts`. Upstream never reads it. */\n  plusplus: Schema.optionalKey(Schema.Unknown)"
+          }
+        },
+        {
+          "id": "token-efficiency.settings-worktrees-doc",
+          "feature": "token-efficiency",
+          "mechanism": "hook",
+          "anchor": {
+            "node": {
+              "symbol": "ServerSettings.worktreesDirectory",
+              "kind": "PropertyAssignment",
+              "text": "worktreesDirectory:"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "/**\n   * Absolute directory new worktrees are created under, e.g. `D:\\worktrees`\n   * or `~/worktrees`. Empty uses `<T3 home>/worktrees`.\n   */\n  worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(\"\")))"
+          },
+          "fingerprint": "sha256:8bb847a2a45d73ba"
         }
       ]
     },
@@ -2350,21 +3093,35 @@
           "feature": "token-efficiency",
           "mechanism": "hook",
           "anchor": {
-            "text": "import type { OrchestrationV2HistoricalMessage } from \"@t3tools/contracts\";"
+            "import": {
+              "from": "@t3tools/contracts",
+              "specifier": "ChatAttachment"
+            }
           },
           "reason": "The shared turn-input contract uses the ++ project-instruction type.",
-          "fingerprint": "sha256:3ce50be447681887"
+          "fingerprint": "sha256:140bf0ad6d5acdf7",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import type { ProjectInstructions } from \"@t3tools/plusplus/projectInstructions\";\nimport {\n  type AgentFeedbackMode,\n  ChatAttachment,\n  CheckpointId,\n  MessageId,\n  ModelSelection,\n  NodeId,\n  OrchestrationV2AppThread,\n  OrchestrationV2ConversationMessage,\n  OrchestrationV2ExecutionNode,\n  OrchestrationV2PendingBackgroundTask,\n  OrchestrationV2ProviderSession,\n  OrchestrationV2PlanArtifact,\n  OrchestrationV2ProviderCapabilities,\n  OrchestrationV2ProviderFailure,\n  OrchestrationV2ProviderRetry,\n  OrchestrationV2ProviderThread,\n  OrchestrationV2ProviderTurn,\n  OrchestrationV2RuntimeRequest,\n  OrchestrationV2Subagent,\n  OrchestrationV2TurnItem,\n  ProviderApprovalDecision,\n  ProviderInteractionMode,\n  ProviderDriverKind,\n  ProviderInstanceId,\n  ProviderMcpSignInError,\n  PositiveInt,\n  ProviderUserInputAnswers,\n  ProviderSessionId,\n  ProviderThreadId,\n  ProviderTurnId,\n  RuntimeMode,\n  RuntimeRequestId,\n  RunAttemptId,\n  RunId,\n  ThreadId,\n  TurnItemId,\n} from \"@t3tools/contracts\";"
+          }
         },
         {
           "id": "token-efficiency.turn-input-field",
           "feature": "token-efficiency",
           "mechanism": "mount",
           "anchor": {
-            "symbol": "ProviderAdapterV2TurnInput",
-            "text": "readonly appContext?:"
+            "node": {
+              "symbol": "ProviderAdapterV2TurnInput",
+              "kind": "PropertySignature",
+              "text": "readonly appContext?:"
+            }
           },
           "reason": "Application-owned instructions stay separate from Codex's untrusted appContext.",
-          "fingerprint": "sha256:4f2a9f5ebaa51316"
+          "fingerprint": "sha256:82588fc41ee3e34e",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly appContext?: ReadonlyArray<{ readonly key: string; readonly text: string }>;\n  readonly projectInstructions?: ProjectInstructions;"
+          }
         }
       ]
     },
@@ -2508,48 +3265,138 @@
           "feature": "context-bridge",
           "mechanism": "override",
           "anchor": {
-            "text": "PI_T3_MCP_EXTENSION_SOURCE,"
+            "import": {
+              "from": "./mcpExtensionSource.ts",
+              "specifier": "PI_T3_MCP_EXTENSION_FILENAME"
+            }
           },
           "reason": "The static extension source import gives way to the builder that embeds a session's context bridge payload.",
-          "fingerprint": "sha256:fa6fecb3fa2f5092"
+          "fingerprint": "sha256:c7395ff2017b6c62",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  buildPiT3McpExtensionSource,\n  PI_T3_MCP_EXTENSION_FILENAME,\n  T3_MCP_BEARER_ENV,\n  T3_MCP_URL_ENV,\n  T3_PI_CONTEXT_BRIDGE_REPORT_PATH_ENV,\n  T3_PI_RUNTIME_MODE_ENV,\n  T3_PI_MCP_EXTENSION_PATH_ENV,\n  type PiContextBridgeExtensionPayload,\n} from \"./mcpExtensionSource.ts\";"
+          }
         },
         {
           "id": "context-bridge.pi-node-crypto",
           "feature": "context-bridge",
           "mechanism": "hook",
           "anchor": {
-            "text": "import { tokenizeCliArgs }"
+            "import": {
+              "from": "@t3tools/shared/cliArgs",
+              "specifier": "tokenizeCliArgs"
+            }
           },
-          "fingerprint": "sha256:2e34ef88593a2989"
+          "fingerprint": "sha256:256f52fed27647c0",
+          "op": {
+            "kind": "replaceNode",
+            "with": "// @effect-diagnostics nodeBuiltinImport:off -- Session file keys need a bounded synchronous SHA-256 before they become path components.\nimport { tokenizeCliArgs } from \"@t3tools/shared/cliArgs\";\nimport * as NodeCrypto from \"node:crypto\";"
+          }
         },
         {
           "id": "context-bridge.pi-session-paths",
           "feature": "context-bridge",
           "mechanism": "hook",
           "anchor": {
-            "symbol": "piT3McpExtensionDestPath"
+            "node": {
+              "symbol": "piT3McpExtensionDestPath",
+              "kind": "FunctionDeclaration",
+              "text": "function piT3McpExtensionDestPath"
+            }
           },
-          "fingerprint": "sha256:9c30add98fb530f6"
+          "fingerprint": "sha256:9c30add98fb530f6",
+          "op": {
+            "kind": "insertStatement",
+            "text": "\n// NTFS rejects a single component over 255 bytes, and jiti caches each extension\n// as `<name>.<hash>.mjs`, so a session id must be hashed before it becomes a name.\nconst MAX_SESSION_FILE_KEY_LENGTH = 64;\n\nfunction sanitizedSessionFileKey(sessionId: string): string {\n  if (sessionId.length <= MAX_SESSION_FILE_KEY_LENGTH) {\n    return sessionId.replace(/[^A-Za-z0-9_-]/g, \"_\");\n  }\n  return NodeCrypto.createHash(\"sha256\").update(sessionId).digest(\"hex\").slice(0, 32);\n}\n\n/**\n * Path of one pi session's context bridge report, written by the generated\n * extension for a planned server-side consumer.\n */\nexport function piT3ContextBridgeReportPath(cacheDir: string, sessionId: string): string {\n  return `${cacheDir.replace(/\\\\/g, \"/\")}/context-bridge/${sanitizedSessionFileKey(sessionId)}.json`;\n}\n\n/**\n * A session with a context bridge payload gets its own extension file: the\n * payload is session-specific (cwd-dependent), so the shared static file\n * cannot carry it.\n */\nfunction piT3SessionExtensionDestPath(cacheDir: string, sessionId: string): string {\n  return `${cacheDir.replace(/\\\\/g, \"/\")}/pi-t3-mcp-extension.${sanitizedSessionFileKey(sessionId)}.ts`;\n}",
+            "position": "after"
+          }
         },
         {
           "id": "context-bridge.pi-materialize",
           "feature": "context-bridge",
           "mechanism": "override",
           "anchor": {
-            "symbol": "materializePiT3McpExtension"
+            "node": {
+              "symbol": "materializePiT3McpExtension",
+              "kind": "VariableStatement",
+              "text": "export const materializePiT3McpExtension"
+            }
           },
           "reason": "The generated extension embeds a per-session payload, so the materializer builds its source instead of writing a constant.",
-          "fingerprint": "sha256:068658cf3a31cee6"
+          "fingerprint": "sha256:068658cf3a31cee6",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export const materializePiT3McpExtension = Effect.fn(\"materializePiT3McpExtension\")(function* (\n  cacheDir: string,\n  options?: {\n    readonly contextBridge?: PiContextBridgeExtensionPayload | undefined;\n    readonly sessionId?: string | undefined;\n  },\n) {\n  const fs = yield* FileSystem.FileSystem;\n  yield* fs.makeDirectory(cacheDir, { recursive: true });\n  const source = buildPiT3McpExtensionSource({ contextBridge: options?.contextBridge });\n  const dest =\n    options?.contextBridge !== undefined && options.sessionId !== undefined\n      ? piT3SessionExtensionDestPath(cacheDir, options.sessionId)\n      : piT3McpExtensionDestPath(cacheDir);\n  const existing = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => \"\"));\n  if (existing !== source) {\n    // Concurrent pi launches read this file: stage it in a per-call directory\n    // and rename so readers and other writers never see a partial file.\n    yield* Effect.scoped(\n      Effect.gen(function* () {\n        const stagingDir = yield* fs.makeTempDirectoryScoped({ directory: cacheDir });\n        const staging = `${stagingDir.replace(/\\\\/g, \"/\")}/${PI_T3_MCP_EXTENSION_FILENAME}`;\n        yield* fs.writeFileString(staging, source);\n        yield* fs.rename(staging, dest).pipe(Effect.retry({ times: 3 }));\n      }),\n    );\n  }\n  return dest;\n});"
+          }
         },
         {
           "id": "context-bridge.pi-launch",
           "feature": "context-bridge",
           "mechanism": "hook",
           "anchor": {
-            "symbol": "buildPiRpcLaunch",
-            "text": "delete environment[T3_PI_MCP_EXTENSION_PATH_ENV]"
+            "node": {
+              "symbol": "buildPiRpcLaunch",
+              "kind": "ExpressionStatement",
+              "text": "delete environment[T3_PI_MCP_EXTENSION_PATH_ENV]"
+            }
           },
-          "fingerprint": "sha256:891af19d0e029ed6"
+          "fingerprint": "sha256:59e29b50ed7737f5",
+          "op": {
+            "kind": "replaceNode",
+            "with": "delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];\n  delete environment[T3_PI_CONTEXT_BRIDGE_REPORT_PATH_ENV];"
+          }
+        },
+        {
+          "id": "context-bridge.pi-session-cleanup",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "anchor": {
+            "node": {
+              "symbol": "materializePiT3McpExtension",
+              "kind": "VariableStatement",
+              "text": "export const materializePiT3McpExtension"
+            }
+          },
+          "op": {
+            "kind": "insertStatement",
+            "text": "\n/**\n * Removes the files materialized for one bridged session: its extension file\n * and its context bridge report. The shared extension file is untouched.\n * Best-effort: a failed delete logs a warning and never fails teardown.\n */\nexport const removePiT3SessionScopedFiles = Effect.fn(\"removePiT3SessionScopedFiles\")(function* (\n  cacheDir: string,\n  sessionId: string,\n) {\n  const fs = yield* FileSystem.FileSystem;\n  for (const path of [\n    piT3SessionExtensionDestPath(cacheDir, sessionId),\n    piT3ContextBridgeReportPath(cacheDir, sessionId),\n  ]) {\n    yield* fs\n      .remove(path, { force: true })\n      .pipe(\n        Effect.catch((error) =>\n          Effect.logWarning(\"Failed to remove pi session-scoped file.\", { path, error }),\n        ),\n      );\n  }\n});",
+            "position": "after"
+          },
+          "fingerprint": "sha256:068658cf3a31cee6"
+        },
+        {
+          "id": "context-bridge.pi-launch-input",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "anchor": {
+            "node": {
+              "symbol": "buildPiRpcLaunch",
+              "kind": "PropertySignature",
+              "text": "readonly runtimeMode?:"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly runtimeMode?: \"approval-required\" | \"auto-accept-edits\" | \"auto\" | \"full-access\";\n  readonly contextBridgeReportPath?: string | undefined;"
+          },
+          "fingerprint": "sha256:ccf61e9424c847e3"
+        },
+        {
+          "id": "context-bridge.pi-launch-environment",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "anchor": {
+            "node": {
+              "symbol": "buildPiRpcLaunch",
+              "kind": "SpreadAssignment",
+              "text": "...(hasT3Extension && input.runtimeMode !== undefined"
+            }
+          },
+          "op": {
+            "kind": "replaceNode",
+            "with": "...(hasT3Extension && input.runtimeMode !== undefined\n        ? {\n            [T3_PI_RUNTIME_MODE_ENV]:\n              input.runtimeMode === \"auto\" ? \"approval-required\" : input.runtimeMode,\n          }\n        : {}),\n      ...(hasT3Extension && input.contextBridgeReportPath !== undefined\n        ? { [T3_PI_CONTEXT_BRIDGE_REPORT_PATH_ENV]: input.contextBridgeReportPath }\n        : {})"
+          },
+          "fingerprint": "sha256:53b3eb4da131a8b0"
         }
       ]
     },
@@ -2653,6 +3500,22 @@
           },
           "reason": "The assertion follows the fork's release download base from cliRelease instead of upstream's hard-coded URL.",
           "fingerprint": "sha256:2cfd3e67284b852c"
+        },
+        {
+          "id": "remote-ssh.download-url-test-import",
+          "feature": "remote-ssh",
+          "mechanism": "hook",
+          "anchor": {
+            "import": {
+              "from": "@effect/platform-node/NodeServices"
+            }
+          },
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/shared/cliRelease",
+            "names": ["cliReleaseDownloadBaseUrl"]
+          },
+          "fingerprint": "sha256:6a7c4b9594d9f6f3"
         }
       ]
     },
@@ -2664,10 +3527,18 @@
           "feature": "remote-ssh",
           "mechanism": "override",
           "anchor": {
-            "text": "T3_PLATFORM_KEY=\"linux-arm64\""
+            "node": {
+              "symbol": "REMOTE_RUNNER_SCRIPT",
+              "kind": "NoSubstitutionTemplateLiteral",
+              "text": "\"Linux arm64\" | \"Linux aarch64\""
+            }
           },
           "reason": "The fork publishes only linux-x64, win32-x64 and darwin-arm64 archives (CLI_ARCHIVE_PLATFORM_KEYS), so the Linux arm64/aarch64 case branch fails fast with an error naming the missing build instead of downloading a nonexistent archive. Maintainer decision on #115.",
-          "fingerprint": "sha256:5e2359d30e08b5c9"
+          "fingerprint": "sha256:a2c868b03554dd05",
+          "op": {
+            "kind": "replaceNode",
+            "with": "`#!/bin/sh\nset -eu\n@@T3_NODE_ENV_SCRIPT@@\nT3_NODE_SCRIPT_PATH=@@T3_NODE_SCRIPT_PATH@@\nif [ -n \"$T3_NODE_SCRIPT_PATH\" ]; then\n  # Dev mode: a source checkout on the remote. This is the only path that\n  # needs Node, so Node discovery runs here and nowhere else.\n  ensure_remote_node_path || true\n  if ! command -v node >/dev/null 2>&1; then\n    printf 'Remote host is missing node on PATH. Install Node or configure a supported version manager for non-interactive shells.\\\\n' >&2\n    exit 1\n  fi\n  exec node \"$T3_NODE_SCRIPT_PATH\" \"$@\"\nfi\nT3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@\nif [ -z \"$T3_ARCHIVE_VERSION\" ]; then\n  printf 'No t3 release version was provided for the remote runtime.\\\\n' >&2\n  exit 1\nfi\nT3_SYSTEM_EXECUTABLE=\"$(command -v t3 2>/dev/null || true)\"\nif [ -n \"$T3_SYSTEM_EXECUTABLE\" ] && T3_SYSTEM_VERSION=\"$(\"$T3_SYSTEM_EXECUTABLE\" --version 2>/dev/null)\" && [ \"$T3_SYSTEM_VERSION\" = \"t3 v$T3_ARCHIVE_VERSION\" ]; then\n  # A matching host-provided runtime supports platforms such as musl Linux,\n  # where the portable release archive cannot run.\n  exec \"$T3_SYSTEM_EXECUTABLE\" \"$@\"\nfi\n# Self-contained release archive: no Node, npm, or compiler on the remote.\n# Unpacked into the pinned-runtime layout so \\`t3 service install\\` reuses it.\nT3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@\nT3_RUNTIME_DIR=\"$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION\"\nt3_runtime_ready() {\n  [ -x \"$T3_RUNTIME_DIR/t3\" ] && [ \"$(cat \"$T3_RUNTIME_DIR/.install-complete\" 2>/dev/null)\" = \"$T3_ARCHIVE_VERSION\" ]\n}\nif ! t3_runtime_ready; then\n  mkdir -p \"$HOME/.t3/runtime/versions\"\n  T3_LOCK=\"$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock\"\n  # uutils mkdir can report success on EEXIST, so use shell noclobber.\n  # An empty lock gets a short grace period for its owner to publish a PID.\n  T3_LOCK_WAITED=0\n  T3_LOCK_UNOWNED=0\n  while ! (set -C; printf '%s\\\\n' \"$$\" > \"$T3_LOCK\") 2>/dev/null; do\n    T3_LOCK_OWNER=\"$(cat \"$T3_LOCK\" 2>/dev/null || true)\"\n    if [ -n \"$T3_LOCK_OWNER\" ]; then\n      T3_LOCK_UNOWNED=0\n      if ! kill -0 \"$T3_LOCK_OWNER\" 2>/dev/null; then\n        rm -rf \"$T3_LOCK\"\n        continue\n      fi\n    else\n      T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))\n      if [ \"$T3_LOCK_UNOWNED\" -ge 5 ]; then\n        rm -rf \"$T3_LOCK\"\n        continue\n      fi\n    fi\n    if [ \"$T3_LOCK_WAITED\" -ge @@T3_ARCHIVE_LOCK_WAIT_SECONDS@@ ]; then\n      printf 'Another t3 %s installation has held %s for too long.\\\\n' \"$T3_ARCHIVE_VERSION\" \"$T3_LOCK\" >&2\n      exit 1\n    fi\n    sleep 1\n    T3_LOCK_WAITED=$((T3_LOCK_WAITED + 1))\n  done\n  trap 'rm -rf \"$T3_LOCK\"' EXIT\nfi\nif ! t3_runtime_ready; then\n  # Keep aligned with CLI_ARCHIVE_PLATFORM_KEYS in packages/shared/src/cliRelease.ts.\n  case \"$(uname -s) $(uname -m)\" in\n    \"Darwin arm64\") T3_PLATFORM_KEY=\"darwin-arm64\" ;;\n    \"Linux arm64\" | \"Linux aarch64\") printf 'T3 Code ++ has no release build for %s (linux-arm64).\\\\n' \"$(uname -s) $(uname -m)\" >&2; exit 1 ;;\n    \"Linux x86_64\" | \"Linux amd64\") T3_PLATFORM_KEY=\"linux-x64\" ;;\n    *) printf 'Remote host %s has no t3 release archive.\\\\n' \"$(uname -s) $(uname -m)\" >&2; exit 1 ;;\n  esac\n  T3_ARCHIVE=\"t3-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz\"\n  if ! command -v tar >/dev/null 2>&1; then\n    printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\\\n' \"$T3_ARCHIVE\" >&2\n    exit 1\n  fi\n  T3_STAGING=\"$(mktemp -d \"$HOME/.t3/runtime/versions/.staging-XXXXXX\")\"\n  trap 'rm -rf \"$T3_STAGING\" \"$T3_LOCK\"' EXIT\n  t3_fetch() {\n    if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time \"$3\" \"$1\" -o \"$2\"\n    elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 \"$1\" -O \"$2\"\n    else printf 'Remote host needs curl or wget to download %s.\\\\n' \"$T3_ARCHIVE\" >&2; exit 1\n    fi || {\n      printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\\\n' \"$T3_ARCHIVE_VERSION\" \"$1\" \"$T3_ARCHIVE_VERSION\" \"$T3_ARCHIVE_VERSION\" >&2\n      exit 1\n    }\n  }\n  t3_fetch \"$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/SHA256SUMS\" \"$T3_STAGING/SHA256SUMS\" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@\n  t3_fetch \"$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/$T3_ARCHIVE\" \"$T3_STAGING/$T3_ARCHIVE\" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@\n  T3_EXPECTED=\"$(grep \" \\\\*\\\\{0,1\\\\}$T3_ARCHIVE$\" \"$T3_STAGING/SHA256SUMS\" | cut -d' ' -f1)\"\n  if command -v sha256sum >/dev/null 2>&1; then\n    T3_ACTUAL=\"$(sha256sum < \"$T3_STAGING/$T3_ARCHIVE\" | cut -d' ' -f1)\"\n  else\n    T3_ACTUAL=\"$(shasum -a 256 < \"$T3_STAGING/$T3_ARCHIVE\" | cut -d' ' -f1)\"\n  fi\n  if [ -z \"$T3_EXPECTED\" ] || [ \"$T3_ACTUAL\" != \"$T3_EXPECTED\" ]; then\n    printf 'Checksum mismatch for %s.\\\\n' \"$T3_ARCHIVE\" >&2; exit 1\n  fi\n  if ! T3_TAR_ERROR=\"$(tar -xzf \"$T3_STAGING/$T3_ARCHIVE\" -C \"$T3_STAGING\" --strip-components=1 2>&1)\"; then\n    # Some tars (BusyBox) gunzip internally, so gzip is only blamed once extraction fails.\n    if command -v gzip >/dev/null 2>&1; then printf '%s\\\\n' \"$T3_TAR_ERROR\" >&2\n    else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\\\n' \"$T3_ARCHIVE\" >&2\n    fi\n    exit 1\n  fi\n  rm -f \"$T3_STAGING/$T3_ARCHIVE\" \"$T3_STAGING/SHA256SUMS\"\n  # Prove the binary runs here (libc, arch) before marking it ready, or every\n  # later launch would exec a broken install instead of retrying.\n  if ! \"$T3_STAGING/t3\" --version >/dev/null 2>&1; then\n    printf 'The t3 %s executable does not run on this host.\\\\n' \"$T3_ARCHIVE_VERSION\" >&2; exit 1\n  fi\n  printf '%s\\\\n' \"$T3_ARCHIVE_VERSION\" > \"$T3_STAGING/.install-complete\"\n  rm -rf \"$T3_RUNTIME_DIR\"\n  mv \"$T3_STAGING\" \"$T3_RUNTIME_DIR\"\nfi\nif [ -n \"\\${T3_LOCK:-}\" ]; then\n  rm -rf \"$T3_LOCK\"\n  trap - EXIT\nfi\nexec \"$T3_RUNTIME_DIR/t3\" \"$@\"\n`"
+          }
         }
       ]
     },
