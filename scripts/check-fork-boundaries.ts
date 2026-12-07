@@ -69,6 +69,7 @@ export type BoundaryVerdict =
   | "UPSTREAM_DELETED"
   | "MIGRATION_FORK"
   | "LEGACY_ADDED"
+  | "LEGACY_GREW"
   | "ANCHOR_BROKEN"
   | "REPLAY_MISMATCH"
   | "SYNC_REGISTRY_INCONSISTENT"
@@ -244,6 +245,9 @@ export function collectChanges(diffOutput: string): BoundaryChange[] {
 
 const entryOf = (registry: SeamRegistry, path: string): RegistryFile | undefined =>
   Object.hasOwn(registry.files, path) ? registry.files[path] : undefined;
+
+const legacyEntryCount = (registry: SeamRegistry): number =>
+  Object.values(registry.files).filter((entry) => "legacy" in entry).length;
 
 const migrationFindings = (
   changes: ReadonlyArray<BoundaryChange>,
@@ -1147,10 +1151,28 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
       registries: { base: baseRegistry, head: headRegistry },
     });
     const facade = yield* facadeCheck({ cwd, headTree, upstreamPaths: upstreamPaths.head });
+    const before = legacyEntryCount(baseRegistry);
+    const after = legacyEntryCount(headRegistry);
+    const legacyGrowth: Array<BoundaryFinding> =
+      after > before
+        ? [
+            {
+              path: SEAM_REGISTRY_PATH,
+              verdict: "LEGACY_GREW",
+              detail: `legacy entries ${before} -> ${after}: the legacy count may only fall`,
+            },
+          ]
+        : [];
     return {
       ...checkedRun,
       registryChanges: identity.additions,
-      findings: sortFindings([...inconsistent, ...migrations, ...identity.findings, ...facade]),
+      findings: sortFindings([
+        ...inconsistent,
+        ...migrations,
+        ...identity.findings,
+        ...facade,
+        ...legacyGrowth,
+      ]),
     } satisfies BoundaryRun;
   }
 

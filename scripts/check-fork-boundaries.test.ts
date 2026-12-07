@@ -1086,6 +1086,38 @@ describe("checkForkBoundaries", () => {
     ),
   );
 
+  it.live("check 2: a legacy entry may retire by conversion or by restoring upstream", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const converted = yield* withFixture();
+        const oldText = "export const old = 1;\n";
+        const oldAnchor: SeamAnchor = { text: "export const old" };
+        converted.writeRegistry({
+          "scripts/old.ts": {
+            delta: [0, 1],
+            seams: [seam("old", oldAnchor, fingerprintAt("old.ts", oldText, oldAnchor))],
+          },
+        });
+        const conversion = yield* runOk(converted.root, converted.base);
+        assert.deepStrictEqual(verdictsByPath(conversion.findings), {
+          "scripts/old.ts": ["ALLOW_REGISTERED"],
+          [SEAM_REGISTRY_PATH]: ["ALLOW_OWNED"],
+        });
+
+        const restored = yield* withFixture();
+        restored.writeRegistry({ "apps/web/src/App.tsx": legacy(1, 0) });
+        const legacyBase = restored.commit("base with a legacy App entry");
+        restored.write("apps/web/src/App.tsx", UPSTREAM_APP);
+        restored.writeRegistry({ "apps/web/src/App.tsx": null });
+        const removal = yield* runOk(restored.root, legacyBase);
+        assert.deepStrictEqual(verdictsByPath(removal.findings), {
+          "apps/web/src/App.tsx": ["ALLOW_UPSTREAM_EQUAL"],
+          [SEAM_REGISTRY_PATH]: ["ALLOW_OWNED"],
+        });
+      }),
+    ),
+  );
+
   it.live("check 3: deleting or renaming an upstream file fails, deleting a ++ file does not", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1206,6 +1238,25 @@ describe("checkForkBoundaries", () => {
     ),
   );
 
+  it.live("check 2: a sync run rejects growth in the legacy count", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.mergeUpstream(project.upstreamRef);
+        project.git("rm", "-f", "--quiet", MAIN_PATH);
+        project.writeRegistry({ [MAIN_PATH]: legacy(0, 3) });
+        const checked = yield* runCheck(project.root, project.base, { exempt: true });
+        assert.deepStrictEqual(verdictsByPath(checked.findings), {
+          [SEAM_REGISTRY_PATH]: ["LEGACY_GREW"],
+        });
+        assert.strictEqual(
+          checked.findings[0]?.detail,
+          "legacy entries 1 -> 2: the legacy count may only fall",
+        );
+      }),
+    ),
+  );
+
   it.live("check 8: a sync run rejects a Migrations.ts registry entry", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1216,6 +1267,7 @@ describe("checkForkBoundaries", () => {
         const checked = yield* runCheck(project.root, project.base, { exempt: true });
         assert.deepStrictEqual(verdictsByPath(checked.findings), {
           [MIGRATION_REGISTRY_PATH]: ["MIGRATION_FORK"],
+          [SEAM_REGISTRY_PATH]: ["LEGACY_GREW"],
         });
       }),
     ),
