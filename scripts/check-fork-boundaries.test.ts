@@ -53,6 +53,10 @@ const UPSTREAM_APP = "export function App() {\n  const first = 1;\n  return firs
 const FORK_APP = UPSTREAM_APP.replace("const first = 1;", "const first = 1;\n  const hook = true;");
 const UPSTREAM_MAIN = "export const main = 1;\nconst shared = 1;\nconst shared2 = 2;\n";
 const MAIN_ANCHOR: SeamAnchor = { text: "export const main" };
+const MIGRATION_REGISTRY_PATH = "apps/server/src/persistence/Migrations.ts";
+const APPLIED_MIGRATION_PATH = "apps/server/src/persistence/Migrations/001_initial.ts";
+const MIGRATION_TEST_PATH = "apps/server/src/persistence/Migrations/001_initial.test.ts";
+const UPSTREAM_MIGRATION_PATH = "apps/server/src/persistence/Migrations/006_projection.ts";
 
 const fingerprintAt = (path: string, text: string, anchor: SeamAnchor): string => {
   const lookup = locateRegion(path, text, anchor);
@@ -643,6 +647,8 @@ function boundaryFixture(registryOverride?: string) {
   try {
     write("apps/web/src/App.tsx", UPSTREAM_APP);
     write("apps/server/src/main.ts", UPSTREAM_MAIN);
+    write(MIGRATION_REGISTRY_PATH, "export const migrations = [];\n");
+    write(UPSTREAM_MIGRATION_PATH, "export const migration = 6;\n");
     write("meta/app.xml", "<app/>\n");
     write("scripts/old.ts", "export const old = 1;\n");
     write("docs/guide.md", "# guide\n");
@@ -983,6 +989,118 @@ describe("checkForkBoundaries", () => {
         const headSha = project.git("rev-parse", "HEAD");
         const checked = yield* runCheck(project.root, project.base, { headSha });
         assert.include(verdictsByPath(checked.findings)[MAIN_PATH] ?? [], "UPSTREAM_DELETED");
+      }),
+    ),
+  );
+
+  it.live("check 8: a registry entry for Migrations.ts fails", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(MIGRATION_REGISTRY_PATH, "export const migrations = [1];\n");
+        project.writeRegistry({ [MIGRATION_REGISTRY_PATH]: legacy(1, 0) });
+        const base = project.commit("register migration fork");
+        const checked = yield* runCheck(project.root, base);
+        assert.deepStrictEqual(verdictsByPath(checked.findings), {
+          [MIGRATION_REGISTRY_PATH]: ["MIGRATION_FORK"],
+        });
+      }),
+    ),
+  );
+
+  it.live("check 8: renaming an applied migration fails", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(APPLIED_MIGRATION_PATH, "export const migration = 1;\n");
+        const base = project.commit("apply migration");
+        project.git(
+          "mv",
+          APPLIED_MIGRATION_PATH,
+          "apps/server/src/persistence/Migrations/001_renamed.ts",
+        );
+        const checked = yield* runCheck(project.root, base);
+        assert.include(
+          verdictsByPath(checked.findings)[APPLIED_MIGRATION_PATH] ?? [],
+          "MIGRATION_FORK",
+        );
+      }),
+    ),
+  );
+
+  it.live("check 8: deleting an applied migration fails", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(APPLIED_MIGRATION_PATH, "export const migration = 1;\n");
+        const base = project.commit("apply migration");
+        project.git("rm", "--quiet", APPLIED_MIGRATION_PATH);
+        const checked = yield* runCheck(project.root, base);
+        assert.include(
+          verdictsByPath(checked.findings)[APPLIED_MIGRATION_PATH] ?? [],
+          "MIGRATION_FORK",
+        );
+      }),
+    ),
+  );
+
+  it.live("check 8: deleting a migration test does not fail", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(MIGRATION_TEST_PATH, "export const test = 1;\n");
+        const base = project.commit("add migration test");
+        project.git("rm", "--quiet", MIGRATION_TEST_PATH);
+        const checked = yield* runOk(project.root, base);
+        assert.deepStrictEqual(verdictsByPath(checked.findings), {
+          [MIGRATION_TEST_PATH]: ["ALLOW_OWNED"],
+        });
+      }),
+    ),
+  );
+
+  it.live("check 8: adding a migration does not fail", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(APPLIED_MIGRATION_PATH, "export const migration = 1;\n");
+        const checked = yield* runOk(project.root, project.base);
+        assert.deepStrictEqual(verdictsByPath(checked.findings), {
+          [APPLIED_MIGRATION_PATH]: ["ALLOW_OWNED"],
+        });
+      }),
+    ),
+  );
+
+  it.live("check 8: a sync run rejects a Migrations.ts registry entry", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.mergeUpstream(project.upstreamRef);
+        project.write(MIGRATION_REGISTRY_PATH, "export const migrations = [1];\n");
+        project.writeRegistry({ [MIGRATION_REGISTRY_PATH]: legacy(1, 1) });
+        const checked = yield* runCheck(project.root, project.base, { exempt: true });
+        assert.deepStrictEqual(verdictsByPath(checked.findings), {
+          [MIGRATION_REGISTRY_PATH]: ["MIGRATION_FORK"],
+        });
+      }),
+    ),
+  );
+
+  it.live("check 8: a sync run allows a migration upstream deleted", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        const branch = project.git("branch", "--show-current");
+        project.git("checkout", "--quiet", project.upstreamRef);
+        project.git("rm", "--quiet", UPSTREAM_MIGRATION_PATH);
+        const upstreamRef = project.commit("upstream deletes migration");
+        project.git("checkout", "--quiet", branch);
+        project.mergeUpstream(upstreamRef);
+        project.writeRegistry({}, { upstreamRef });
+        project.git("rm", "--quiet", UPSTREAM_MIGRATION_PATH);
+        const checked = yield* runCheck(project.root, project.base, { exempt: true });
+        assert.deepStrictEqual(checked.findings, []);
       }),
     ),
   );
