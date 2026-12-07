@@ -47,6 +47,9 @@ export const DEFAULT_BASE_REF = "origin/main";
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const WORKING_TREE_LABEL = "working tree";
 const SYNC_DESIGNATION_ISSUE = 50;
+const MIGRATION_REGISTRY_PATH = "apps/server/src/persistence/Migrations.ts";
+const MIGRATION_DIRECTORY_PREFIX = "apps/server/src/persistence/Migrations/";
+const TEST_FILE_SUFFIX = ".test.ts";
 
 export type ChangeStatus = "A" | "D" | "M";
 
@@ -64,6 +67,7 @@ export type BoundaryVerdict =
   | "DELTA_EXCEEDED"
   | "DELTA_MISMATCH"
   | "UPSTREAM_DELETED"
+  | "MIGRATION_FORK"
   | "LEGACY_ADDED"
   | "ANCHOR_BROKEN"
   | "REPLAY_MISMATCH"
@@ -243,6 +247,47 @@ export function collectChanges(diffOutput: string): BoundaryChange[] {
 
 const entryOf = (registry: SeamRegistry, path: string): RegistryFile | undefined =>
   Object.hasOwn(registry.files, path) ? registry.files[path] : undefined;
+
+const migrationFindings = (
+  changes: ReadonlyArray<BoundaryChange>,
+  headRegistry: SeamRegistry,
+  paths: {
+    readonly base: ReadonlySet<string>;
+    readonly upstream?: {
+      readonly base: ReadonlySet<string>;
+      readonly head: ReadonlySet<string>;
+    };
+  },
+): Array<BoundaryFinding> => {
+  const findings: Array<BoundaryFinding> = [];
+  if (entryOf(headRegistry, MIGRATION_REGISTRY_PATH) !== undefined) {
+    findings.push({
+      path: MIGRATION_REGISTRY_PATH,
+      verdict: "MIGRATION_FORK",
+      detail: "the migration registry may not carry a ++ registry entry",
+    });
+  }
+  const upstream = paths.upstream;
+  for (const { path, status } of changes) {
+    const upstreamRemoved =
+      upstream !== undefined && upstream.base.has(path) && !upstream.head.has(path);
+    if (
+      status !== "D" ||
+      !path.startsWith(MIGRATION_DIRECTORY_PREFIX) ||
+      path.endsWith(TEST_FILE_SUFFIX) ||
+      !paths.base.has(path) ||
+      upstreamRemoved
+    ) {
+      continue;
+    }
+    findings.push({
+      path,
+      verdict: "MIGRATION_FORK",
+      detail: "an applied migration may not be deleted or renamed",
+    });
+  }
+  return findings;
+};
 
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -1073,6 +1118,18 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     const deltas = yield* forkDeltas(cwd, headRegistry.upstreamRef, headTree).pipe(
       Effect.mapError(registryError),
     );
+    const changes = collectChanges(
+      yield* git(cwd, ["diff", "--name-status", "--no-renames", "-z", forkPoint, headTree]),
+    );
+    const upstreamPaths = {
+      base: yield* treePaths(cwd, baseRegistry.upstreamRef),
+      head: yield* treePaths(cwd, headRegistry.upstreamRef),
+    };
+    // Only files the base still has count; the base may have deleted one after the fork point.
+    const migrations = migrationFindings(changes, headRegistry, {
+      base: yield* treePaths(cwd, base),
+      upstream: upstreamPaths,
+    });
     const problems = [
       ...(yield* syncParentProblems(cwd, headSha ?? "HEAD", headRegistry)),
       ...(yield* registryProblems({ cwd, registry: headRegistry, forkTree: headTree }).pipe(
@@ -1089,20 +1146,14 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     const identity = yield* identityCheck({
       cwd,
       headTree,
-      changes: collectChanges(
-        yield* git(cwd, ["diff", "--name-status", "--no-renames", "-z", forkPoint, headTree]),
-      ),
+      changes,
       registries: { base: baseRegistry, head: headRegistry },
     });
-    const facade = yield* facadeCheck({
-      cwd,
-      headTree,
-      upstreamPaths: yield* treePaths(cwd, headRegistry.upstreamRef),
-    });
+    const facade = yield* facadeCheck({ cwd, headTree, upstreamPaths: upstreamPaths.head });
     return {
       ...checkedRun,
       registryChanges: identity.additions,
-      findings: sortFindings([...inconsistent, ...identity.findings, ...facade]),
+      findings: sortFindings([...inconsistent, ...migrations, ...identity.findings, ...facade]),
     } satisfies BoundaryRun;
   }
 
@@ -1122,6 +1173,10 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     yield* git(cwd, ["diff", "--name-status", "--no-renames", "-z", forkPoint, headTree]),
   );
   const upstreamPaths = yield* treePaths(cwd, baseRegistry.upstreamRef);
+  // Only files the base still has count; the base may have deleted one after the fork point.
+  const migrations = migrationFindings(changes, headRegistry, {
+    base: yield* treePaths(cwd, base),
+  });
   const deltas = yield* forkDeltas(cwd, baseRegistry.upstreamRef, headTree).pipe(
     Effect.mapError(registryError),
   );
@@ -1153,6 +1208,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     ],
     findings: sortFindings([
       ...findings,
+      ...migrations,
       ...identity.findings,
       ...facade,
       ...zeroDeltaGrowthFindings(baseRegistry, headRegistry),
