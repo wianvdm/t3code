@@ -829,6 +829,21 @@ describe("engine gaps", () => {
     );
   });
 
+  it("G2-sorted appends when the next key shares a line", () => {
+    const source = '{\n  "dependencies": { "a": "1", "c": "1",\n    "d": "1" }\n}';
+    const seam = seamOf(
+      "s",
+      { key: "dependencies" },
+      { kind: "setKey", path: "dependencies.b", value: "1" },
+    );
+    const result = unchanged("package.json", source, seam);
+    expect(result.results[0]!.outcome).toBe("applied");
+    expect(result.text).toBe(source.replace('    "d": "1"', '    "d": "1",\n    "b": "1"'));
+    expect(JSON.parse(result.text!)).toEqual({
+      dependencies: { a: "1", c: "1", d: "1", b: "1" },
+    });
+  });
+
   it("G2 follows oxfmt's code-unit dependency order", () => {
     const source =
       '{\n  "dependencies": {\n    "@scope/Z": "1",\n    "B": "1",\n    "a": "1"\n  }\n}\n';

@@ -1,5 +1,4 @@
 import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
-import type { ProjectInstructions } from "@t3tools/plusplus/projectInstructions";
 import {
   type AgentFeedbackMode,
   ChatAttachment,
@@ -38,6 +37,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import type { ProjectInstructions } from "@t3tools/plusplus/projectInstructions";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";

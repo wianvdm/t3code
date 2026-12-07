@@ -6,17 +6,21 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
   SEAM_REGISTRY_PATH,
+  checkRegistry,
   fingerprintMismatches,
   fingerprintOf,
   locateRegion,
   seamFingerprint,
   normalizeRegion,
+  opRequiredIssues,
   parseSeamRegistry,
   readFileAt,
   refreshRegistry,
@@ -249,6 +253,7 @@ const baseRegistry = (): SeamRegistry => ({
           id: "demo.hook",
           feature: "demo",
           mechanism: "hook",
+          op: { kind: "wrapCall", callee: "withBridge" },
           anchor: { symbol: "checkProvider" },
           fingerprint: PLACEHOLDER,
         },
@@ -489,7 +494,13 @@ function refreshFixture() {
   }
 }
 
-const isolated = <A, E>(effect: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>) =>
+const isolated = <A, E>(
+  effect: Effect.Effect<
+    A,
+    E,
+    ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+  >,
+) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     return yield* effect.pipe(
@@ -508,7 +519,8 @@ const anchoredEntry = (symbol: string) =>
         id: "demo.hook",
         feature: "demo",
         mechanism: "hook",
-        anchor: { symbol },
+        op: { kind: "wrapCall", callee: "withBridge" },
+        anchor: { node: { symbol, kind: "CallExpression", text: "discoverSkills(" } },
         fingerprint: PLACEHOLDER,
       },
     ],
@@ -607,6 +619,81 @@ describe("refreshRegistry", () => {
           Effect.flip(readFileAt(project.root, "0".repeat(40), "docs/old.md")),
         );
         assert.include(failure.message, "git ls-tree");
+      }),
+    ),
+  );
+});
+
+describe("checkRegistry", () => {
+  it.live("reports required ops and skipped replay identity with the file and seam", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* Effect.acquireDisposable(Effect.sync(refreshFixture));
+        const entry = anchoredEntry("checkProvider");
+        const seeded: SeamRegistry = {
+          ...baseRegistry(),
+          files: {
+            "a.ts": {
+              ...entry,
+              seams: [(({ op: _op, ...seam }) => seam)(entry.seams[0])],
+            },
+          },
+        };
+        const refreshed = yield* isolated(
+          refreshRegistry({
+            cwd: project.root,
+            registry: seeded,
+            upstreamRef: project.upstreamRef,
+            forkTree: project.forkTree,
+          }),
+        );
+        const completed = withLegacyEntries(
+          refreshed.registry,
+          refreshed.unregistered.map((path) => ({
+            path,
+            delta: refreshed.deltas.get(path) ?? [0, 0],
+          })),
+        );
+        project.write(SEAM_REGISTRY_PATH, serializeRegistry(completed));
+
+        const error = yield* isolated(Effect.flip(checkRegistry(project.root)));
+        assert.include(error.message, "demo.hook (a.ts): a non-generated seam needs an op");
+        assert.include(
+          error.message,
+          "a.ts: replay identity skipped: a seam in this file has no op",
+        );
+      }),
+    ),
+  );
+
+  it.live("reports a replay identity mismatch with its file and reason", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* Effect.acquireDisposable(Effect.sync(refreshFixture));
+        const seeded: SeamRegistry = {
+          ...baseRegistry(),
+          files: { "a.ts": anchoredEntry("checkProvider") },
+        };
+        const refreshed = yield* isolated(
+          refreshRegistry({
+            cwd: project.root,
+            registry: seeded,
+            upstreamRef: project.upstreamRef,
+            forkTree: project.forkTree,
+          }),
+        );
+        const completed = withLegacyEntries(
+          refreshed.registry,
+          refreshed.unregistered.map((path) => ({
+            path,
+            delta: refreshed.deltas.get(path) ?? [0, 0],
+          })),
+        );
+        project.write(SEAM_REGISTRY_PATH, serializeRegistry(completed));
+
+        const error = yield* isolated(Effect.flip(checkRegistry(project.root)));
+        assert.include(error.message, "a.ts: replay identity: line");
+        assert.include(error.message, "is not produced by any op");
       }),
     ),
   );
@@ -1089,7 +1176,11 @@ describe("schema v2 decoders", () => {
 describe("schema v2 validation", () => {
   const withSeam = (path: string, patch: Record<string, unknown>): SeamRegistry => {
     const { divergentTests: _tests, identityAllowList: _paths, ...registry } = clone(V2_REGISTRY);
-    const seam = demoSeam({ id: "demo.subject", ...patch });
+    const seam = demoSeam({
+      id: "demo.subject",
+      op: { kind: "wrapCall", callee: "w" },
+      ...patch,
+    });
     return {
       ...registry,
       files: { [path]: { delta: [1, 1], seams: [seam] } },
@@ -1100,6 +1191,14 @@ describe("schema v2 validation", () => {
 
   it("accepts the valid v2 registry", () => {
     assert.deepStrictEqual(validateSeamRegistry(clone(V2_REGISTRY) as unknown as SeamRegistry), []);
+  });
+
+  it("leaves required-op enforcement to the check command", () => {
+    const registry = withSeam("a.ts", { op: undefined, anchor: importAnchor("x") });
+    assert.deepStrictEqual(validateSeamRegistry(registry), []);
+    assert.deepStrictEqual(opRequiredIssues(registry), [
+      "demo.subject (a.ts): a non-generated seam needs an op",
+    ]);
   });
 
   it("rejects each v2 rule violation by name", () => {
@@ -1140,6 +1239,14 @@ describe("schema v2 validation", () => {
           "text-only anchor in TypeScript with an op",
           withSeam("a.ts", { op: { kind: "wrapCall", callee: "w" }, anchor: { text: "x" } }),
           "text-only anchor is not allowed",
+        ],
+        [
+          "empty import specifier",
+          withSeam("a.ts", {
+            op: { kind: "replaceNode", with: "w" },
+            anchor: importAnchor("x", ""),
+          }),
+          "an import anchor specifier must not be empty",
         ],
         [
           "specifier on insertImport",
@@ -1263,7 +1370,10 @@ describe("schema v2 validation", () => {
 
   it("accepts the shapes the rules allow", () => {
     const cases: ReadonlyArray<readonly [name: string, registry: SeamRegistry]> = [
-      ["text-only anchor without an op in TypeScript", withSeam("a.ts", { anchor: { text: "x" } })],
+      [
+        "generated seam without an op",
+        withSeam("a.ts", { mechanism: "generated", op: undefined, anchor: { file: true } }),
+      ],
       [
         "text-only anchor with an op in Markdown",
         withSeam("a.md", { op: { kind: "replaceText", lines: ["x"] }, anchor: { text: "x" } }),
