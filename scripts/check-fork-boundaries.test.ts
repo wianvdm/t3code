@@ -1037,6 +1037,30 @@ describe("checkForkBoundaries", () => {
         project.write(MAIN_PATH, EDITED_MAIN);
         project.writeRegistry({ [MAIN_PATH]: overrideEntry() });
         const existingBase = project.commit("existing override without a lifetime");
+
+        project.writeRegistry({
+          [MAIN_PATH]: overrideEntry({ issue: 184, expires: "2027-01-01" }),
+        });
+        project.git("add", SEAM_REGISTRY_PATH);
+        const lifetimeTree = project.git("write-tree");
+        const lifetimeBase = project.git(
+          "commit-tree",
+          lifetimeTree,
+          "-p",
+          "HEAD",
+          "-m",
+          "base adds override lifetime",
+        );
+        project.git("reset", "--hard", "--quiet", existingBase);
+        const stale = yield* runCheck(project.root, lifetimeBase);
+        assert.strictEqual(stale.forkPoint, existingBase);
+        assert.deepStrictEqual(
+          stale.findings
+            .filter(({ verdict }) => verdict === "OVERRIDE_LIFETIME")
+            .map(({ detail }) => detail),
+          ["the base changed this entry after this branch forked; rebase onto the base"],
+        );
+
         project.write("docs/fork.md", "# fork v2\n");
         yield* runOk(project.root, existingBase);
 
@@ -1048,7 +1072,7 @@ describe("checkForkBoundaries", () => {
           missing.findings
             .filter(({ verdict }) => verdict === "OVERRIDE_LIFETIME")
             .map(({ detail }) => detail),
-          ["override demo.main needs issue and expires, or permanent"],
+          ["override demo.main needs issue plus expires or permanent: true"],
         );
 
         project.writeRegistry({
@@ -1473,7 +1497,12 @@ describe("checkForkBoundaries", () => {
         project.mergeUpstream(project.upstreamRef);
         // A consistent registry that deletes an upstream file: check 3 would fail it.
         project.git("rm", "-f", "--quiet", "apps/server/src/main.ts");
-        project.writeRegistry({ "apps/server/src/main.ts": mainEntry([0, 3]) });
+        project.writeRegistry({
+          "apps/server/src/main.ts": {
+            ...overrideEntry({ issue: 184, expires: "2000-01-01" }),
+            delta: [0, 3],
+          },
+        });
         const checked = yield* runCheck(project.root, project.base);
         assert.deepStrictEqual(verdictsByPath(checked.findings)["apps/server/src/main.ts"], [
           "UPSTREAM_DELETED",
@@ -1481,6 +1510,9 @@ describe("checkForkBoundaries", () => {
         const exempt = yield* runCheck(project.root, project.base, { exempt: true });
         assert.strictEqual(exempt.mode, "exempt");
         assert.deepStrictEqual(exempt.findings, []);
+        assert.deepStrictEqual(exempt.expiredOverrides, [
+          { path: MAIN_PATH, id: "demo.main", expires: "2000-01-01" },
+        ]);
 
         project.writeRegistry({ "apps/server/src/main.ts": mainEntry([1, 3]) });
         const mismatched = yield* runCheck(project.root, project.base, { exempt: true });

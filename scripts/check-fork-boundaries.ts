@@ -9,6 +9,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodePath from "node:path";
 import * as Console from "effect/Console";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -468,6 +469,7 @@ export function classifyPath(facts: PathFacts): Array<BoundaryFinding> {
   const legacyProblem = legacyAddedProblem(entry, baseEntry, forkPointEntry);
   if (legacyProblem !== undefined) fail("LEGACY_ADDED", legacyProblem);
   const baseSeams = new Map(seamsOf(baseEntry).map((seam) => [seam.id, seam]));
+  const forkPointSeams = new Map(seamsOf(forkPointEntry).map((seam) => [seam.id, seam]));
   for (const seam of seamsOf(entry)) {
     if (seam.mechanism !== "override") continue;
     const previous = baseSeams.get(seam.id);
@@ -475,7 +477,10 @@ export function classifyPath(facts: PathFacts): Array<BoundaryFinding> {
     if (seam.issue !== undefined && (seam.expires !== undefined || seam.permanent === true)) {
       continue;
     }
-    fail("OVERRIDE_LIFETIME", `override ${seam.id} needs issue and expires, or permanent`);
+    const detail = sameJson(seam, forkPointSeams.get(seam.id))
+      ? "the base changed this entry after this branch forked; rebase onto the base"
+      : `override ${seam.id} needs issue plus expires or permanent: true`;
+    fail("OVERRIDE_LIFETIME", detail);
   }
   for (const problem of facts.anchorProblems) fail("ANCHOR_BROKEN", problem);
   for (const problem of facts.replayProblems) fail("REPLAY_MISMATCH", problem);
@@ -683,7 +688,7 @@ export interface BoundaryRun {
     | { readonly base: ZeroDeltaTotals; readonly head: ZeroDeltaTotals }
     | undefined;
   readonly registryChanges: ReadonlyArray<RegistryChange>;
-  readonly expiredOverrides: ReturnType<typeof expiredOverrides>;
+  readonly expiredOverrides: ReadonlyArray<ReturnType<typeof expiredOverrides>[number]>;
   readonly findings: ReadonlyArray<BoundaryFinding>;
 }
 
@@ -1139,7 +1144,10 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
   const checkedRun = {
     ...run,
     zeroDelta: { base: zeroDeltaTotals(baseRegistry), head: zeroDeltaTotals(headRegistry) },
-    expiredOverrides: expiredOverrides(headRegistry, new Date().toISOString().slice(0, 10)),
+    expiredOverrides: expiredOverrides(
+      headRegistry,
+      DateTime.formatIso(yield* DateTime.now).slice(0, 10),
+    ),
   } as const;
 
   if (exempt) {
