@@ -245,7 +245,7 @@ interface ScopedServerWrite {
   readonly previous: ServerSettings;
 }
 
-export function projectOverrideWrites(
+function projectOverrideWrites(
   scope: Extract<ResolvedSettingsScope, { kind: "project" | "checkout" }>,
   environments: readonly ScopedSettingsEnvironment[],
   update: (
@@ -278,6 +278,7 @@ export function projectOverrideWrites(
   }
   return [...writes.values()];
 }
+export { projectOverrideWrites };
 
 /** Puts an idle compaction mode in the form each destination server reads. */
 function forDestination(previous: ServerSettings, patch: ServerSettingsPatch): ServerSettingsPatch {

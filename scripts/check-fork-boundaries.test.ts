@@ -26,6 +26,8 @@ import {
   seamAnchorProblems,
   summarizeRegistryChanges,
   touchedPaths,
+  zeroDeltaClassOf,
+  zeroDeltaTotals,
   type BoundaryFinding,
   type BoundaryRun,
   type CheckOptions,
@@ -96,6 +98,14 @@ const appEntry: RegistryFile = {
   ],
 };
 
+const GUIDE_PATH = "docs/guide.md";
+const UPSTREAM_GUIDE = "# guide\n";
+const GUIDE_ANCHOR: SeamAnchor = { text: "# guide" };
+const GUIDE_ENTRY: RegistryFile = {
+  delta: [1, 0],
+  seams: [seam("guide", GUIDE_ANCHOR, fingerprintAt(GUIDE_PATH, UPSTREAM_GUIDE, GUIDE_ANCHOR))],
+};
+
 const verdictsByPath = (findings: ReadonlyArray<BoundaryFinding>) => {
   const grouped: Record<string, Array<string>> = {};
   for (const finding of findings) (grouped[finding.path] ??= []).push(finding.verdict);
@@ -114,6 +124,44 @@ const baseFacts: PathFacts = {
   anchorProblems: [],
   replayProblems: [],
 };
+
+describe("zeroDeltaClassOf", () => {
+  const rows: ReadonlyArray<readonly [string, string | undefined]> = [
+    ["README.md", "docs"],
+    ["docs/internals/architecture.mdx", "docs"],
+    ["packages/shared/README.md", "docs"],
+    ["apps/web/src/i18n/translations/en.json", "i18n"],
+    ["apps/mobile/src/i18n/translations/fr.json", "i18n"],
+    ["apps/web/src/i18n/translations/nested/en.json", undefined],
+    [".github/workflows/ci.yml", "workflows"],
+    ["apps/server/src/main.test.ts", "tests"],
+    ["apps/web/src/routes/_chat.settings.browser.tsx", undefined],
+    ["packages/shared/src/__tests__/main.ts", "tests"],
+    ["apps/server/src/main.ts", undefined],
+    ["apps/web/src/i18n/en.json", undefined],
+  ];
+  it.each(rows)("classifies %s", (path, expected) => {
+    assert.strictEqual(zeroDeltaClassOf(path), expected);
+  });
+
+  it("totals files and added lines per class", () => {
+    const totals = zeroDeltaTotals(
+      registryOf({
+        "docs/guide.md": legacy(2, 1),
+        "apps/web/src/i18n/translations/en.json": legacy(3, 0),
+        ".github/workflows/ci.yml": legacy(4, 1),
+        "apps/server/src/main.test.ts": legacy(5, 2),
+        "apps/server/src/main.ts": legacy(6, 3),
+      }),
+    );
+    assert.deepStrictEqual(totals, {
+      docs: { files: 1, added: 2 },
+      i18n: { files: 1, added: 3 },
+      workflows: { files: 1, added: 4 },
+      tests: { files: 1, added: 5 },
+    });
+  });
+});
 
 describe("classifyPath", () => {
   const rows: ReadonlyArray<readonly [string, Partial<PathFacts>, ReadonlyArray<string>]> = [
@@ -563,6 +611,7 @@ describe("renderReport", () => {
     forkPoint: "b".repeat(40),
     upstreamRef: "c".repeat(40),
     mode: "checked",
+    zeroDelta: undefined,
     registryChanges: [{ path: "x`y.ts", kind: "raised", detail: "+1 -0 -> +2 -0" }],
     findings: [
       { path: "evil`|\npath.ts", verdict: "UNREGISTERED", detail: "no entry | `x`" },
@@ -591,6 +640,17 @@ describe("renderReport", () => {
     const report = renderReport({ ...run, mode: "exempt", registryChanges: [], findings: [] });
     assert.include(report, "exempt (designated upstream-sync PR, #50 designation)");
     assert.include(report, "(skipped for a designated sync PR)");
+  });
+
+  it("lists zero-delta class totals as base to head", () => {
+    const base = zeroDeltaTotals(registryOf({ "docs/guide.md": legacy(2, 0) }));
+    const head = zeroDeltaTotals(
+      registryOf({ "docs/guide.md": legacy(2, 0), "docs/other.md": legacy(1, 0) }),
+    );
+    const report = renderReport({ ...run, zeroDelta: { base, head } });
+    assert.include(report, "### Zero-delta classes (base -> head)");
+    assert.include(report, "| docs | 1 -> 2 | +2 -> +3 |");
+    assert.include(report, "| i18n | 0 -> 0 | +0 -> +0 |");
   });
 });
 
@@ -854,6 +914,80 @@ describe("checkForkBoundaries", () => {
           deleted.findings.find((finding) => finding.path === "docs/fork.md")?.verdict,
           "ALLOW_OWNED",
         );
+      }),
+    ),
+  );
+
+  it.live("rule 1 ratchet: a registered docs fork line grows its class", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(GUIDE_PATH, `${UPSTREAM_GUIDE}fork\n`);
+        project.writeRegistry({ [GUIDE_PATH]: GUIDE_ENTRY });
+        const checked = yield* runCheck(project.root, project.base);
+        const finding = checked.findings.find(({ verdict }) => verdict === "CLASS_GREW");
+        assert.strictEqual(finding?.path, SEAM_REGISTRY_PATH);
+        assert.strictEqual(
+          finding?.detail,
+          "docs: 0 files +0 -> 1 files +1; the count per class may only fall",
+        );
+      }),
+    ),
+  );
+
+  it.live("rule 1 ratchet: a registered test fork line grows its class", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        const path = "apps/server/src/demo.test.ts";
+        const upstream = "export const answer = 41;\n";
+        const anchor: SeamAnchor = { text: "answer = 41" };
+        project.write(path, upstream);
+        const base = project.commit("add upstream test");
+        project.write(path, upstream.replace("41", "42"));
+        project.writeRegistry({
+          [path]: {
+            delta: [1, 1],
+            seams: [seam("answer", anchor, fingerprintAt(path, upstream, anchor))],
+          },
+        });
+        const checked = yield* runCheck(project.root, base);
+        const finding = checked.findings.find(({ verdict }) => verdict === "CLASS_GREW");
+        assert.strictEqual(finding?.path, SEAM_REGISTRY_PATH);
+        assert.strictEqual(
+          finding?.detail,
+          "tests: 0 files +0 -> 1 files +1; the count per class may only fall",
+        );
+      }),
+    ),
+  );
+
+  it.live("rule 1 ratchet: lowering a class total passes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(GUIDE_PATH, `${UPSTREAM_GUIDE}fork\n`);
+        project.writeRegistry({ [GUIDE_PATH]: GUIDE_ENTRY });
+        const base = project.commit("registered docs delta");
+        project.write(GUIDE_PATH, UPSTREAM_GUIDE);
+        project.writeRegistry({ [GUIDE_PATH]: null });
+        const checked = yield* runOk(project.root, base);
+        assert.strictEqual(checked.zeroDelta?.base.docs.files, 1);
+        assert.strictEqual(checked.zeroDelta?.head.docs.files, 0);
+      }),
+    ),
+  );
+
+  it.live("rule 1 ratchet: a designated sync may raise a class", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.mergeUpstream(project.upstreamRef);
+        project.write(GUIDE_PATH, `${UPSTREAM_GUIDE}fork\n`);
+        project.writeRegistry({ [GUIDE_PATH]: GUIDE_ENTRY });
+        const sync = yield* runCheck(project.root, project.base, { exempt: true });
+        assert.deepStrictEqual(sync.findings, []);
+        assert.strictEqual(sync.zeroDelta?.head.docs.files, 1);
       }),
     ),
   );

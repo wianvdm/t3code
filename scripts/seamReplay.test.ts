@@ -132,6 +132,28 @@ const everyOpRows: ReadonlyArray<TableRow> = [
     "export const v = f(\n  1,\n  2,\n  3,\n);\n",
   ],
   [
+    "insertProperty before inserts at the object's first property",
+    "a.ts",
+    "const x = { a: 1, b: 2, c: 3 };\n",
+    seamOf("s", nodeAnchor("x", "PropertyAssignment", "b:"), {
+      kind: "insertProperty",
+      text: "...A",
+      position: "before",
+    }),
+    "const x = { ...A, a: 1, b: 2, c: 3 };\n",
+  ],
+  [
+    "insertProperty after inserts at the object's last property",
+    "a.ts",
+    "const x = { a: 1, b: 2, c: 3 };\n",
+    seamOf("s", nodeAnchor("x", "PropertyAssignment", "b:"), {
+      kind: "insertProperty",
+      text: "...A",
+      position: "after",
+    }),
+    "const x = { a: 1, b: 2, c: 3, ...A };\n",
+  ],
+  [
     "addJsxChild after",
     "a.tsx",
     JSX_SOURCE,
@@ -330,6 +352,16 @@ describe("replaySeams", () => {
       const theirs = 'export const w = "alpha";\nexport const v = ["alpha"];\n';
       const result = replay("a.ts", 'export const x = "alpha";\n', theirs, seam);
       expectHalt(result, 1, "2 matches");
+    });
+
+    it("reports $file ambiguity instead of using the base-text rung", () => {
+      const seam = seamOf("s", nodeAnchor("$file", "StringLiteral", "y"), {
+        kind: "replaceNode",
+        with: '"z"',
+      });
+      const base = 'describe("x", () => { it("y", () => {}) })\n';
+      const theirs = 'describe("x", () => { it("y", () => {}); it("yy", () => {}) })\n';
+      expectHalt(replay("a.ts", base, theirs, seam), 1, "ambiguous");
     });
 
     it("halts each member of the usageLimits split on its own", () => {
@@ -752,6 +784,174 @@ describe("replaySeams", () => {
       ];
       expect(unchanged("a.ts", CODE, ...seams)).toEqual(unchanged("a.ts", CODE, ...seams));
     });
+  });
+});
+
+describe("engine gaps", () => {
+  it("G2-sorted inserts into sorted dependency keys but appends to unsorted keys", () => {
+    const sorted = '{\n  "dependencies": {\n    "a": "1",\n    "c": "1"\n  }\n}\n';
+    const sortedSeam = seamOf(
+      "sorted",
+      { key: "dependencies" },
+      { kind: "setKey", path: "dependencies.b", value: "1" },
+    );
+    expect(unchanged("package.json", sorted, sortedSeam).text).toBe(
+      sorted.replace('    "c": "1"', '    "b": "1",\n    "c": "1"'),
+    );
+
+    const unsorted = '{\n  "scripts": {\n    "z": "1",\n    "a": "1"\n  }\n}\n';
+    const unsortedSeam = seamOf(
+      "unsorted",
+      { key: "scripts" },
+      { kind: "setKey", path: "scripts.m", value: "1" },
+    );
+    expect(unchanged("package.json", unsorted, unsortedSeam).text).toBe(
+      unsorted.replace('    "a": "1"', '    "a": "1",\n    "m": "1"'),
+    );
+
+    const singleLine = '{"dependencies":{"a":"1","c":"1"}}\n';
+    const singleLineResult = unchanged("package.json", singleLine, sortedSeam);
+    expect(singleLineResult.results[0]!.outcome).toBe("applied");
+    expect(JSON.parse(singleLineResult.text!)).toEqual({
+      dependencies: { a: "1", b: "1", c: "1" },
+    });
+  });
+
+  it("G2 appends to a single-key parent instead of treating it as sorted", () => {
+    const source = '{\n  "dependencies": {\n    "c": "1"\n  }\n}\n';
+    const seam = seamOf(
+      "s",
+      { key: "dependencies" },
+      { kind: "setKey", path: "dependencies.b", value: "1" },
+    );
+    expect(unchanged("package.json", source, seam).text).toBe(
+      source.replace('    "c": "1"', '    "c": "1",\n    "b": "1"'),
+    );
+  });
+
+  it("G2-sorted appends when the next key shares a line", () => {
+    const source = '{\n  "dependencies": { "a": "1", "c": "1",\n    "d": "1" }\n}';
+    const seam = seamOf(
+      "s",
+      { key: "dependencies" },
+      { kind: "setKey", path: "dependencies.b", value: "1" },
+    );
+    const result = unchanged("package.json", source, seam);
+    expect(result.results[0]!.outcome).toBe("applied");
+    expect(result.text).toBe(source.replace('    "d": "1"', '    "d": "1",\n    "b": "1"'));
+    expect(JSON.parse(result.text!)).toEqual({
+      dependencies: { a: "1", c: "1", d: "1", b: "1" },
+    });
+  });
+
+  it("G2 follows oxfmt's code-unit dependency order", () => {
+    const source =
+      '{\n  "dependencies": {\n    "@scope/Z": "1",\n    "B": "1",\n    "a": "1"\n  }\n}\n';
+    const seam = seamOf(
+      "s",
+      { key: "dependencies" },
+      { kind: "setKey", path: ["dependencies", "@scope/a"], value: "1" },
+    );
+    expect(unchanged("package.json", source, seam).text).toBe(
+      source.replace('    "B": "1"', '    "@scope/a": "1",\n    "B": "1"'),
+    );
+  });
+
+  it.each([
+    [
+      "a default-export call",
+      'export default defineConfig({ setupFiles: ["a"] })\n',
+      nodeAnchor("$file", "StringLiteral", '"a"'),
+      '"a", "b"',
+      'export default defineConfig({ setupFiles: ["a", "b"] })\n',
+    ],
+    [
+      "a top-level describe call",
+      'describe("x", () => { it("y", () => {}) })\n',
+      nodeAnchor("$file", "StringLiteral", '"y"'),
+      '"z"',
+      'describe("x", () => { it("z", () => {}) })\n',
+    ],
+  ])("G1 scopes a node anchor to %s", (_name, source, anchor, replacement, expected) => {
+    const seam = seamOf("s", anchor, { kind: "replaceNode", with: replacement });
+    expect(
+      replayIdentity({ path: "a.ts", upstream: source, fork: expected, seams: [seam] }),
+    ).toEqual({ _tag: "Identical" });
+  });
+
+  it("G3 sets an export subpath through array key segments", () => {
+    const source =
+      '{\n  "exports": {\n    "./plusplus/tokenEfficiency": {\n      "types": "old"\n    }\n  }\n}\n';
+    const expected = source.replace('"types": "old"', '"types": "new",\n      "import": "./x.ts"');
+    const seam = seamOf(
+      "s",
+      { key: "exports" },
+      {
+        kind: "setKey",
+        path: ["exports", "./plusplus/tokenEfficiency"],
+        value: { types: "new", import: "./x.ts" },
+      },
+    );
+    expect(unchanged("package.json", source, seam).text).toBe(expected);
+  });
+
+  it("G4 applies ordered object-property inserts at one offset", () => {
+    const source = "const x = { a: 1 };\n";
+    const anchor = nodeAnchor("x", "PropertyAssignment", "a:");
+    const insert = (id: string, text: string) =>
+      seamOf(id, anchor, { kind: "insertProperty", text, position: "before" });
+    const result = unchanged("a.ts", source, insert("first", "...A"), insert("second", "...B"));
+    expect(result.text).toBe("const x = { ...A, ...B, a: 1 };\n");
+    expect(result.results.map((entry) => entry.outcome)).toEqual(["applied", "applied"]);
+  });
+
+  it("G5 replaces an import anchored by a type-only specifier", () => {
+    const source = 'import { type A, type B } from "x";\n';
+    const expected = 'import { type A, type B, type C } from "x";\n';
+    const seam = seamOf(
+      "s",
+      { import: { from: "x", specifier: "A" } },
+      { kind: "replaceNode", with: expected.trimEnd() },
+    );
+    expect(unchanged("a.ts", source, seam).text).toBe(expected);
+  });
+
+  it("G5 prefers a value specifier over a type-only element with the same name", () => {
+    const source = 'import { A } from "x";\nimport { type A, type B } from "x";\n';
+    const seam = seamOf(
+      "s",
+      { import: { from: "x", specifier: "A" } },
+      { kind: "replaceNode", with: 'import { C } from "x";' },
+    );
+    expect(unchanged("a.ts", source, seam).text).toBe(
+      'import { C } from "x";\nimport { type A, type B } from "x";\n',
+    );
+  });
+
+  it("G6 writes raw namespace and multiline default imports in registry order", () => {
+    const source = 'import { existing } from "x";\n';
+    const namespace = 'import * as A from "./a";';
+    const multiline = 'import Default, {\n  B,\n  C,\n} from "./b";';
+    const result = unchanged(
+      "a.ts",
+      source,
+      seamOf(
+        "namespace",
+        { import: { from: "x" } },
+        { kind: "insertImport", from: "./a", names: ["A"], statement: namespace },
+      ),
+      seamOf(
+        "multiline",
+        { import: { from: "x" } },
+        {
+          kind: "insertImport",
+          from: "./b",
+          names: ["Default", "B", "C"],
+          statement: multiline,
+        },
+      ),
+    );
+    expect(result.text).toBe(`${source.trimEnd()}\n${namespace}\n${multiline}\n`);
   });
 });
 
