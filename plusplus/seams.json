@@ -2173,7 +2173,7 @@
       "legacy": true
     },
     "apps/web/src/components/settings/scopedSettings.ts": {
-      "delta": [2, 1],
+      "delta": [1, 0],
       "seams": [
         {
           "id": "token-efficiency.web-export-project-override-writes",
@@ -2201,7 +2201,7 @@
       "legacy": true
     },
     "apps/web/src/components/settings/useScopedSettings.ts": {
-      "delta": [2, 1],
+      "delta": [1, 0],
       "seams": [
         {
           "id": "token-efficiency.web-export-run-scoped-plan",

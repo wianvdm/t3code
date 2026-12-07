@@ -635,7 +635,7 @@ describe("checkRegistry", () => {
           files: {
             "a.ts": {
               ...entry,
-              seams: entry.seams.map(({ op: _op, ...seam }) => seam),
+              seams: [(({ op: _op, ...seam }) => seam)(entry.seams[0])],
             },
           },
         };
