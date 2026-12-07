@@ -132,6 +132,28 @@ const everyOpRows: ReadonlyArray<TableRow> = [
     "export const v = f(\n  1,\n  2,\n  3,\n);\n",
   ],
   [
+    "insertProperty before inserts at the object's first property",
+    "a.ts",
+    "const x = { a: 1, b: 2, c: 3 };\n",
+    seamOf("s", nodeAnchor("x", "PropertyAssignment", "b:"), {
+      kind: "insertProperty",
+      text: "...A",
+      position: "before",
+    }),
+    "const x = { ...A, a: 1, b: 2, c: 3 };\n",
+  ],
+  [
+    "insertProperty after inserts at the object's last property",
+    "a.ts",
+    "const x = { a: 1, b: 2, c: 3 };\n",
+    seamOf("s", nodeAnchor("x", "PropertyAssignment", "b:"), {
+      kind: "insertProperty",
+      text: "...A",
+      position: "after",
+    }),
+    "const x = { a: 1, b: 2, c: 3, ...A };\n",
+  ],
+  [
     "addJsxChild after",
     "a.tsx",
     JSX_SOURCE,
@@ -330,6 +352,16 @@ describe("replaySeams", () => {
       const theirs = 'export const w = "alpha";\nexport const v = ["alpha"];\n';
       const result = replay("a.ts", 'export const x = "alpha";\n', theirs, seam);
       expectHalt(result, 1, "2 matches");
+    });
+
+    it("reports $file ambiguity instead of using the base-text rung", () => {
+      const seam = seamOf("s", nodeAnchor("$file", "StringLiteral", "y"), {
+        kind: "replaceNode",
+        with: '"z"',
+      });
+      const base = 'describe("x", () => { it("y", () => {}) })\n';
+      const theirs = 'describe("x", () => { it("y", () => {}); it("yy", () => {}) })\n';
+      expectHalt(replay("a.ts", base, theirs, seam), 1, "ambiguous");
     });
 
     it("halts each member of the usageLimits split on its own", () => {
@@ -776,6 +808,38 @@ describe("engine gaps", () => {
     expect(unchanged("package.json", unsorted, unsortedSeam).text).toBe(
       unsorted.replace('    "a": "1"', '    "a": "1",\n    "m": "1"'),
     );
+
+    const singleLine = '{"dependencies":{"a":"1","c":"1"}}\n';
+    const singleLineResult = unchanged("package.json", singleLine, sortedSeam);
+    expect(singleLineResult.results[0]!.outcome).toBe("applied");
+    expect(JSON.parse(singleLineResult.text!)).toEqual({
+      dependencies: { a: "1", b: "1", c: "1" },
+    });
+  });
+
+  it("G2 appends to a single-key parent instead of treating it as sorted", () => {
+    const source = '{\n  "dependencies": {\n    "c": "1"\n  }\n}\n';
+    const seam = seamOf(
+      "s",
+      { key: "dependencies" },
+      { kind: "setKey", path: "dependencies.b", value: "1" },
+    );
+    expect(unchanged("package.json", source, seam).text).toBe(
+      source.replace('    "c": "1"', '    "c": "1",\n    "b": "1"'),
+    );
+  });
+
+  it("G2 follows oxfmt's code-unit dependency order", () => {
+    const source =
+      '{\n  "dependencies": {\n    "@scope/Z": "1",\n    "B": "1",\n    "a": "1"\n  }\n}\n';
+    const seam = seamOf(
+      "s",
+      { key: "dependencies" },
+      { kind: "setKey", path: ["dependencies", "@scope/a"], value: "1" },
+    );
+    expect(unchanged("package.json", source, seam).text).toBe(
+      source.replace('    "B": "1"', '    "@scope/a": "1",\n    "B": "1"'),
+    );
   });
 
   it.each([
@@ -835,6 +899,18 @@ describe("engine gaps", () => {
       { kind: "replaceNode", with: expected.trimEnd() },
     );
     expect(unchanged("a.ts", source, seam).text).toBe(expected);
+  });
+
+  it("G5 prefers a value specifier over a type-only element with the same name", () => {
+    const source = 'import { A } from "x";\nimport { type A, type B } from "x";\n';
+    const seam = seamOf(
+      "s",
+      { import: { from: "x", specifier: "A" } },
+      { kind: "replaceNode", with: 'import { C } from "x";' },
+    );
+    expect(unchanged("a.ts", source, seam).text).toBe(
+      'import { C } from "x";\nimport { type A, type B } from "x";\n',
+    );
   });
 
   it("G6 writes raw namespace and multiline default imports in registry order", () => {

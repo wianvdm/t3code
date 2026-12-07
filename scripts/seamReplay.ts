@@ -7,9 +7,10 @@ import {
   collapseWhitespace,
   compareText,
   controlFlowAncestors,
-  importedNames,
+  importsMatchingSpecifier,
   innermostNodes,
   isValueImport,
+  keyPathSegments,
   locateRegion,
   parseScript,
   resolveSymbol,
@@ -140,7 +141,7 @@ type LadderHit<Value> =
   | { readonly _tag: "Lost"; readonly reason: string };
 
 const describeLookup = (lookup: { readonly _tag: string; readonly matches?: number }): string =>
-  lookup._tag === "Ambiguous" ? `${lookup.matches} matches` : "no match";
+  lookup._tag === "Ambiguous" ? `ambiguous: ${lookup.matches} matches` : "no match";
 
 function climbLadder<Value>(rungs: ReadonlyArray<() => Lookup<Value>>): LadderHit<Value> {
   let last: Lookup<Value> = MISSING;
@@ -595,7 +596,8 @@ function planNode(
   const baseText = collapseWhitespace(baseNode.value.getText(baseFile));
   const hit = climbLadder<ts.Node | undefined>([
     () => nodeMatches(theirsFile, anchor),
-    () => nodeByBaseText(theirsFile, baseNode.value, baseText),
+    () =>
+      anchor.symbol === "$file" ? MISSING : nodeByBaseText(theirsFile, baseNode.value, baseText),
     () =>
       lookupCount(
         occurrences(collapseWhitespace(ctx.theirs), collapseWhitespace(anchor.text)).length,
@@ -632,9 +634,7 @@ function importMatches(
   if (specifier === undefined) {
     return fromModule.length === 0 ? found(undefined) : lookupOne(fromModule);
   }
-  return lookupOne(
-    fromModule.filter((declaration) => importedNames(declaration).includes(specifier)),
-  );
+  return lookupOne(importsMatchingSpecifier(fromModule, specifier));
 }
 
 function importByBaseText(file: ts.SourceFile, base: ts.ImportDeclaration | undefined) {
@@ -836,11 +836,14 @@ function addKeysEdit(
   const keys = parent.properties.map((property) =>
     ts.isPropertyAssignment(property) ? propertyKey(property) : undefined,
   );
-  const sorted = keys.every(
-    (key, index) => key !== undefined && (index === 0 || compareText(keys[index - 1]!, key) <= 0),
-  );
+  const sorted =
+    keys.length >= 2 &&
+    keys.every(
+      (key, index) => key !== undefined && (index === 0 || compareText(keys[index - 1]!, key) <= 0),
+    );
   const [entry] = entries;
-  if (entries.length === 1 && entry !== undefined && sorted) {
+  const multiline = source.slice(parent.getStart(), parent.end).includes("\n");
+  if (entries.length === 1 && entry !== undefined && sorted && multiline) {
     const followingIndex = keys.findIndex(
       (key) => key !== undefined && compareText(key, entry[0]) > 0,
     );
@@ -901,9 +904,6 @@ function mergedEdits(source: string, node: ts.Expression, value: unknown): Array
   }
   return added.length === 0 ? edits : [...edits, addKeysEdit(source, node, added)];
 }
-
-const keyPathSegments = (path: OpOf<"setKey">["path"]): ReadonlyArray<string> =>
-  typeof path === "string" ? path.split(".") : path;
 
 function planKey(
   ctx: ReplayContext,
