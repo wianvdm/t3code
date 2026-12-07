@@ -266,13 +266,14 @@
           "feature": "fork-installer",
           "mechanism": "hook",
           "op": {
-            "kind": "replaceNode",
-            "with": "import * as DesktopHomeOwner from \"../backend/DesktopHomeOwner.ts\";\nimport * as PlusplusHomeOwnedMessage from \"../plusplus/homeOwnedMessage.ts\";"
+            "kind": "insertImport",
+            "from": "../plusplus/homeOwnedMessage.ts",
+            "names": ["PlusplusHomeOwnedMessage"],
+            "statement": "import * as PlusplusHomeOwnedMessage from \"../plusplus/homeOwnedMessage.ts\";"
           },
           "anchor": {
             "import": {
-              "from": "../backend/DesktopHomeOwner.ts",
-              "specifier": "DesktopHomeOwner"
+              "from": "../backend/DesktopHomeOwner.ts"
             }
           },
           "fingerprint": "sha256:786f8ac4806fda52"
@@ -543,17 +544,17 @@
           "mechanism": "mount",
           "op": {
             "kind": "replaceNode",
-            "with": "<TokenEfficiencySection members={props.members} environments={props.environments} />\n      <SettingsSection title={gt(\"Checkouts\")}>\n        {props.members.map((member, index) => {\n          const environment = props.environments.find(\n            (entry) => entry.environmentId === member.environmentId,\n          );\n          return (\n            <View\n              key={`${member.environmentId}:${member.id}`}\n              className={index === 0 ? \"gap-1 p-4\" : \"gap-1 border-t border-border-subtle p-4\"}\n            >\n              <Text\n                className={\n                  Platform.OS === \"android\"\n                    ? \"text-base text-foreground\"\n                    : \"text-lg text-foreground\"\n                }\n              >\n                {environment?.label ?? gt(\"Environment\")}\n              </Text>\n              {environment?.displayUrl ? (\n                <Text className=\"text-sm leading-normal text-foreground-muted\">\n                  {environment.displayUrl}\n                </Text>\n              ) : null}\n              <Text className=\"text-sm leading-normal text-foreground-muted\" selectable>\n                {member.workspaceRoot}\n              </Text>\n              {props.members.length > 1 || props.hasOtherMembers ? (\n                <RemoveCheckoutAction\n                  member={member}\n                  disabled={isRemoving}\n                  onPress={() => removeMembers([member])}\n                />\n              ) : null}\n            </View>\n          );\n        })}\n      </SettingsSection>"
+            "with": "<TokenEfficiencySection members={props.members} environments={props.environments} />\n      <SettingsSection title={gt(\"Checkouts\")}>"
           },
           "anchor": {
             "node": {
               "symbol": "ProjectOverviewContent",
-              "kind": "JsxElement",
+              "kind": "JsxOpeningElement",
               "text": "<SettingsSection title={gt(\"Checkouts\")}>"
             }
           },
           "reason": "The project overview is the one place mobile project rows render.",
-          "fingerprint": "sha256:be7a677a23faa065"
+          "fingerprint": "sha256:9fb8516d63ac0bf2"
         }
       ]
     },
@@ -669,13 +670,14 @@
           "feature": "usage-limits",
           "mechanism": "hook",
           "op": {
-            "kind": "replaceNode",
-            "with": "import { environmentPresentations } from \"../../state/presentation\";\nimport {\n  PoolMonetaryAccounts,\n  hasDisplayableLimits,\n} from \"../../plusplus/usage/PooledMonetaryUsage\";"
+            "kind": "insertImport",
+            "from": "../../plusplus/usage/PooledMonetaryUsage",
+            "names": ["PoolMonetaryAccounts", "hasDisplayableLimits"],
+            "statement": "import {\n  PoolMonetaryAccounts,\n  hasDisplayableLimits,\n} from \"../../plusplus/usage/PooledMonetaryUsage\";"
           },
           "anchor": {
             "import": {
-              "from": "../../state/presentation",
-              "specifier": "environmentPresentations"
+              "from": "../../state/presentation"
             }
           },
           "reason": "Monetary-only pooling and account rows live in the ++ mobile usage module.",
@@ -1324,13 +1326,14 @@
           "feature": "token-efficiency",
           "mechanism": "hook",
           "op": {
-            "kind": "replaceNode",
-            "with": "import * as PreviewAgentActivity from \"../preview/PreviewAgentActivity.ts\";\nimport * as ProjectInstructions from \"../plusplus/tokenEfficiency/ProjectInstructions.ts\";"
+            "kind": "insertImport",
+            "from": "../plusplus/tokenEfficiency/ProjectInstructions.ts",
+            "names": ["ProjectInstructions"],
+            "statement": "import * as ProjectInstructions from \"../plusplus/tokenEfficiency/ProjectInstructions.ts\";"
           },
           "anchor": {
             "import": {
-              "from": "../preview/PreviewAgentActivity.ts",
-              "specifier": "PreviewAgentActivity"
+              "from": "../preview/PreviewAgentActivity.ts"
             }
           },
           "reason": "RunExecutionService resolves project instructions at the single provider-turn funnel.",
@@ -1886,22 +1889,40 @@
       "delta": [4, 2],
       "seams": [
         {
-          "id": "fork-installer.web-install-commands",
+          "id": "fork-installer.web-install-command-sh",
           "feature": "fork-installer",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "export function InstallT3Commands({\n  command,\n  className,\n}: {\n  readonly command: string;\n  readonly className?: string;\n}) {\n  return (\n    <div className={cn(\"space-y-2\", className)}>\n      <p className=\"text-xs text-muted-foreground\">macOS, Linux</p>\n      <CommandBlock command={forkInstallCommand(\"sh\")} />\n      <p className=\"text-xs text-muted-foreground\">Windows (PowerShell)</p>\n      <CommandBlock command={forkInstallCommand(\"powershell\")} />\n      <p className=\"text-xs text-muted-foreground\">\n        <T>Then</T>\n      </p>\n      <CommandBlock command={command} />\n      <p className=\"text-xs text-muted-foreground\">\n        <T>\n          Skip the install if you already have <code className=\"font-mono\">t3</code>. If{\" \"}\n          <code className=\"font-mono\">t3</code> is not found after installing, add the folder the\n          installer names to your PATH.\n        </T>\n      </p>\n    </div>\n  );\n}"
+            "with": "command={forkInstallCommand(\"sh\")}"
           },
           "anchor": {
             "node": {
               "symbol": "InstallT3Commands",
-              "kind": "FunctionDeclaration",
-              "text": "export function InstallT3Commands"
+              "kind": "JsxAttribute",
+              "text": "command=\"curl -fsSL https://t3.codes/install.sh | sh\""
             }
           },
-          "reason": "Issues #108 and #113: both remote-machine setup commands must use the shared fork installer helper.",
-          "fingerprint": "sha256:9d992ef83972bc83"
+          "reason": "Issue #108: the remote-machine shell setup command uses the shared fork installer helper.",
+          "fingerprint": "sha256:56c9b4e52686b5ae"
+        },
+        {
+          "id": "fork-installer.web-install-command-powershell",
+          "feature": "fork-installer",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "command={forkInstallCommand(\"powershell\")}"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "InstallT3Commands",
+              "kind": "JsxAttribute",
+              "text": "command=\"irm https://t3.codes/install.ps1 | iex\""
+            }
+          },
+          "reason": "Issue #113: the remote-machine PowerShell setup command uses the shared fork installer helper.",
+          "fingerprint": "sha256:9bc85e9b736f6c5b"
         },
         {
           "id": "fork-installer.web-install-import",
@@ -2152,15 +2173,16 @@
       "legacy": true
     },
     "apps/web/src/components/settings/scopedSettings.ts": {
-      "delta": [1, 1],
+      "delta": [2, 1],
       "seams": [
         {
           "id": "token-efficiency.web-export-project-override-writes",
           "feature": "token-efficiency",
           "mechanism": "override",
           "op": {
-            "kind": "replaceNode",
-            "with": "export function projectOverrideWrites(\n  scope: Extract<ResolvedSettingsScope, { kind: \"project\" | \"checkout\" }>,\n  environments: readonly ScopedSettingsEnvironment[],\n  update: (\n    current: ProjectSettingsOverrides,\n    settings: ServerSettings,\n    projectId: ProjectId,\n  ) => ProjectSettingsOverrides | null,\n): ScopedServerWrite[] {\n  const byId = new Map(environments.map((environment) => [environment.environmentId, environment]));\n  const writes = new Map<EnvironmentId, ScopedServerWrite>();\n  for (const member of scope.members) {\n    const environment = byId.get(member.environmentId);\n    if (!environment?.serverConfig || environment.connection.phase !== \"connected\") {\n      continue;\n    }\n    const settings = environment.serverConfig.settings;\n    const entry = update(settings.projectSettingsOverrides[member.id] ?? {}, settings, member.id);\n    const existing = writes.get(member.environmentId);\n    writes.set(member.environmentId, {\n      environmentId: member.environmentId,\n      label: environment.label,\n      previous: settings,\n      patch: {\n        projectSettingsOverrides: {\n          ...existing?.patch.projectSettingsOverrides,\n          [member.id]: entry,\n        },\n      },\n    });\n  }\n  return [...writes.values()];\n}"
+            "kind": "insertStatement",
+            "text": "export { projectOverrideWrites };",
+            "position": "after"
           },
           "anchor": {
             "node": {
@@ -2179,15 +2201,16 @@
       "legacy": true
     },
     "apps/web/src/components/settings/useScopedSettings.ts": {
-      "delta": [1, 1],
+      "delta": [2, 1],
       "seams": [
         {
           "id": "token-efficiency.web-export-run-scoped-plan",
           "feature": "token-efficiency",
           "mechanism": "override",
           "op": {
-            "kind": "replaceNode",
-            "with": "export function useRunScopedPlan() {\n  const persistServer = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });\n  return (\n    environments: Parameters<typeof writeScopedSettings>[0],\n    planner: Parameters<typeof writeScopedSettings>[1],\n    onFailed?: () => void,\n  ) => {\n    const plan = planner(environments);\n    if (plan.unavailableReason) {\n      toastManager.add({\n        type: \"warning\",\n        title: m(msg(\"Setting not saved\")),\n        description: plan.unavailableReason,\n      });\n      onFailed?.();\n      return;\n    }\n    const save = {};\n    const settle = (environmentId: EnvironmentId, saved?: ServerSettings) =>\n      appAtomRegistry.update(pendingScopedWritesAtom, (writes) =>\n        settlePendingScopedWrites(\n          writes,\n          { save, environmentId },\n          (id) => readSettings(id) ?? undefined,\n          saved,\n        ),\n      );\n    appAtomRegistry.update(pendingScopedWritesAtom, (writes) => [\n      ...writes,\n      ...plan.serverWrites.map(({ environmentId, patch }) => ({ save, environmentId, patch })),\n    ]);\n    void writeScopedSettings(\n      environments,\n      planner,\n      async (request) => {\n        const missing = requiredScopesForServerSettingsPatch(request.input.patch).find(\n          (scope) => !readEnvironmentScope(request.environmentId, scope),\n        );\n        const result = missing\n          ? AsyncResult.failure(\n              Cause.fail(\n                new EnvironmentAuthorizationError({\n                  requiredScope: missing,\n                  message: m(msg(\"This connection lacks permission to change these settings.\")),\n                }),\n              ),\n            )\n          : await persistServer(request).catch((error: unknown) => {\n              settle(request.environmentId);\n              throw error;\n            });\n        settle(request.environmentId, result._tag === \"Success\" ? result.value : undefined);\n        return result;\n      },\n      persistClientSettingsPatch,\n    ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {\n      if (failedEnvironments.length === 0) return;\n      onFailed?.();\n      toastManager.add({\n        type: \"error\",\n        title:\n          savedEnvironmentCount > 0\n            ? m(msg(\"Setting saved on some environments\"))\n            : m(msg(\"Setting not saved\")),\n        description: [\n          ...failedEnvironments.map(({ label, message }) =>\n            m(msg(\"Could not save on {label}: {message}\", { label, message })),\n          ),\n          ...(savedEnvironmentCount > 0\n            ? [\n                m(\n                  msg(\"Saved on {environments}.\", {\n                    environments: savedEnvironments.map(({ label }) => label).join(\", \"),\n                  }),\n                ),\n              ]\n            : []),\n        ].join(\"\\n\"),\n      });\n    });\n  };\n}"
+            "kind": "insertStatement",
+            "text": "export { useRunScopedPlan };",
+            "position": "after"
           },
           "anchor": {
             "node": {
@@ -2314,7 +2337,7 @@
               "text": "key={`${window.kind}:${window.id}`}"
             }
           },
-          "reason": "Passes the pool driver into PoolWindowCard (including its prop declaration and destructure) so PoolWindowLabel can select the ++ model vendor icon.",
+          "reason": "PoolSection passes each window's pool driver to PoolWindowCard.",
           "fingerprint": "sha256:4f7ad250324699e4"
         },
         {
@@ -2368,6 +2391,7 @@
               "text": "pool"
             }
           },
+          "reason": "PoolWindowCard destructures the driver passed by PoolSection.",
           "fingerprint": "sha256:27cac5503836765c"
         },
         {
@@ -2385,6 +2409,7 @@
               "text": "readonly pool: LimitPoolWindow"
             }
           },
+          "reason": "PoolWindowCard types the driver passed by PoolSection.",
           "fingerprint": "sha256:60e6f04c64451794"
         }
       ]
@@ -2903,13 +2928,14 @@
           "feature": "upstream-sync",
           "mechanism": "hook",
           "op": {
-            "kind": "replaceNode",
-            "with": "import { RpcClientError } from \"effect/rpc\";\nimport type { UPSTREAM_SYNC_WS_METHODS } from \"@t3tools/contracts/plusplus/upstreamSync\";"
+            "kind": "insertImport",
+            "from": "@t3tools/contracts/plusplus/upstreamSync",
+            "names": ["UPSTREAM_SYNC_WS_METHODS"],
+            "statement": "import type { UPSTREAM_SYNC_WS_METHODS } from \"@t3tools/contracts/plusplus/upstreamSync\";"
           },
           "anchor": {
             "import": {
-              "from": "effect/rpc",
-              "specifier": "RpcClientError"
+              "from": "effect/rpc"
             }
           },
           "fingerprint": "sha256:d87449204b98976d"
@@ -3106,7 +3132,7 @@
       "legacy": true
     },
     "packages/contracts/src/settings.ts": {
-      "delta": [50, 0],
+      "delta": [46, 0],
       "seams": [
         {
           "id": "context-bridge.settings-schemas",
@@ -3151,17 +3177,17 @@
           "mechanism": "mount",
           "op": {
             "kind": "replaceNode",
-            "with": "storageCleanup: Schema.optionalKey(\n    Schema.Struct({\n      worktreeKeepWhen: Schema.optionalKey(WorktreeKeepWhen),\n      worktreeAfterDays: Schema.optionalKey(StorageRetentionDays),\n      worktreeSettledAfterDays: Schema.optionalKey(SettledWorktreeRetentionDays),\n      worktreeOnMerge: Schema.optionalKey(Schema.Boolean),\n      worktreeOnDelete: Schema.optionalKey(Schema.Boolean),\n      worktreeUnchanged: Schema.optionalKey(Schema.Boolean),\n      browserArtifactsAfterDays: Schema.optionalKey(StorageRetentionDays),\n      logsAfterDays: Schema.optionalKey(StorageRetentionDays),\n    }),\n  ),\n  // `routes` replaces the whole map when present; see applyServerSettingsPatch.\n  contextBridge: Schema.optionalKey(\n    Schema.Struct({\n      enabled: Schema.optionalKey(Schema.Boolean),\n      defaultSource: Schema.optionalKey(Schema.String),\n      routes: Schema.optionalKey(Schema.Record(Schema.String, ContextBridgeRoute)),\n    }),\n  )"
+            "with": "// `routes` replaces the whole map when present; see applyServerSettingsPatch.\n  contextBridge: Schema.optionalKey(\n    Schema.Struct({\n      enabled: Schema.optionalKey(Schema.Boolean),\n      defaultSource: Schema.optionalKey(Schema.String),\n      routes: Schema.optionalKey(Schema.Record(Schema.String, ContextBridgeRoute)),\n    }),\n  ),\n  worktreesDirectory: Schema.optionalKey(TrimmedString)"
           },
           "anchor": {
             "node": {
-              "symbol": "ServerSettingsPatch.storageCleanup",
+              "symbol": "ServerSettingsPatch.worktreesDirectory",
               "kind": "PropertyAssignment",
-              "text": "storageCleanup:"
+              "text": "worktreesDirectory:"
             }
           },
           "reason": "The contextBridge entry on ServerSettingsPatch sits next to worktreesDirectory.",
-          "fingerprint": "sha256:455e6cbea7a620cd"
+          "fingerprint": "sha256:77679feeb0f49e57"
         },
         {
           "id": "contract-sidecar.settings",
@@ -3196,23 +3222,6 @@
             }
           },
           "fingerprint": "sha256:7af7affde8567d53"
-        },
-        {
-          "id": "token-efficiency.settings-worktrees-doc",
-          "feature": "token-efficiency",
-          "mechanism": "hook",
-          "op": {
-            "kind": "replaceNode",
-            "with": "/**\n   * Absolute directory new worktrees are created under, e.g. `D:\\worktrees`\n   * or `~/worktrees`. Empty uses `<T3 home>/worktrees`.\n   */\n  worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(\"\")))"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "ServerSettings.worktreesDirectory",
-              "kind": "PropertyAssignment",
-              "text": "worktreesDirectory:"
-            }
-          },
-          "fingerprint": "sha256:8bb847a2a45d73ba"
         }
       ]
     },
@@ -3248,13 +3257,14 @@
           "feature": "token-efficiency",
           "mechanism": "hook",
           "op": {
-            "kind": "replaceNode",
-            "with": "import type { ProjectInstructions } from \"@t3tools/plusplus/projectInstructions\";\nimport {\n  type AgentFeedbackMode,\n  ChatAttachment,\n  CheckpointId,\n  MessageId,\n  ModelSelection,\n  NodeId,\n  OrchestrationV2AppThread,\n  OrchestrationV2ConversationMessage,\n  OrchestrationV2ExecutionNode,\n  OrchestrationV2PendingBackgroundTask,\n  OrchestrationV2ProviderSession,\n  OrchestrationV2PlanArtifact,\n  OrchestrationV2ProviderCapabilities,\n  OrchestrationV2ProviderFailure,\n  OrchestrationV2ProviderRetry,\n  OrchestrationV2ProviderThread,\n  OrchestrationV2ProviderTurn,\n  OrchestrationV2RuntimeRequest,\n  OrchestrationV2Subagent,\n  OrchestrationV2TurnItem,\n  ProviderApprovalDecision,\n  ProviderInteractionMode,\n  ProviderDriverKind,\n  ProviderInstanceId,\n  ProviderMcpSignInError,\n  PositiveInt,\n  ProviderUserInputAnswers,\n  ProviderSessionId,\n  ProviderThreadId,\n  ProviderTurnId,\n  RuntimeMode,\n  RuntimeRequestId,\n  RunAttemptId,\n  RunId,\n  ThreadId,\n  TurnItemId,\n} from \"@t3tools/contracts\";"
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/projectInstructions",
+            "names": ["ProjectInstructions"],
+            "statement": "import type { ProjectInstructions } from \"@t3tools/plusplus/projectInstructions\";"
           },
           "anchor": {
             "import": {
-              "from": "@t3tools/contracts",
-              "specifier": "ChatAttachment"
+              "from": "@t3tools/contracts"
             }
           },
           "reason": "The shared turn-input contract uses the ++ project-instruction type.",

@@ -329,9 +329,6 @@ function validateSeam(
   if (seam.mechanism === "generated" && !isFileAnchor(seam.anchor)) {
     problem("a generated seam needs a {file:true} anchor");
   }
-  if (seam.mechanism !== "generated" && seam.op === undefined) {
-    problem("a non-generated seam needs an op");
-  }
   if (seam.target !== undefined && seam.mechanism !== "swap") {
     problem("only a swap carries a target");
   }
@@ -382,6 +379,19 @@ export function validateSeamRegistry(registry: SeamRegistry): Array<string> {
   }
   if (registry.workflows !== undefined) issues.push(...validateWorkflows(registry.workflows));
   issues.push(...validateRegistryLists(registry, seenIds));
+  return issues;
+}
+
+export function opRequiredIssues(registry: SeamRegistry): Array<string> {
+  const issues: Array<string> = [];
+  for (const [path, entry] of Object.entries(registry.files)) {
+    if ("legacy" in entry) continue;
+    for (const seam of entry.seams) {
+      if (seam.mechanism !== "generated" && seam.op === undefined) {
+        issues.push(`${seam.id} (${path}): a non-generated seam needs an op`);
+      }
+    }
+  }
   return issues;
 }
 
@@ -1267,7 +1277,9 @@ const replayRegistryProblems = Effect.fn("seamRegistry.replayProblems")(function
   const { replayIdentity } = yield* Effect.promise(() => import("./seamReplay.ts"));
   const problems: Array<string> = [];
   for (const [path, entry] of Object.entries(input.registry.files)) {
-    if ("legacy" in entry) continue;
+    if ("legacy" in entry || entry.seams.every((seam) => seam.mechanism === "generated")) {
+      continue;
+    }
     const upstream = yield* readFileAt(input.cwd, input.registry.upstreamRef, path);
     if (Option.isNone(upstream)) continue;
     const fork = yield* readFileAt(input.cwd, input.forkTree, path);
@@ -1295,6 +1307,8 @@ const replayRegistryProblems = Effect.fn("seamRegistry.replayProblems")(function
         `${path}: replay identity: line ${result.line} is not produced by any op: ` +
           `fork \`${result.fork}\`, replay \`${result.replayed}\``,
       );
+    } else if (result._tag === "Skipped") {
+      problems.push(`${path}: replay identity skipped: ${result.reason}`);
     }
   }
   return problems;
@@ -1304,6 +1318,7 @@ export const checkRegistry = Effect.fn("seamRegistry.check")(function* (root: st
   const registry = yield* loadRegistryFile(root);
   const forkTree = yield* snapshotWorkingTree(root);
   const problems = [
+    ...opRequiredIssues(registry),
     ...(yield* registryProblems({ cwd: root, registry, forkTree })),
     ...(yield* replayRegistryProblems({ cwd: root, registry, forkTree })),
   ];

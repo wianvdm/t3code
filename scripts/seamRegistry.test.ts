@@ -20,6 +20,7 @@ import {
   locateRegion,
   seamFingerprint,
   normalizeRegion,
+  opRequiredIssues,
   parseSeamRegistry,
   readFileAt,
   refreshRegistry,
@@ -624,6 +625,47 @@ describe("refreshRegistry", () => {
 });
 
 describe("checkRegistry", () => {
+  it.live("reports required ops and skipped replay identity with the file and seam", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* Effect.acquireDisposable(Effect.sync(refreshFixture));
+        const entry = anchoredEntry("checkProvider");
+        const seeded: SeamRegistry = {
+          ...baseRegistry(),
+          files: {
+            "a.ts": {
+              ...entry,
+              seams: entry.seams.map(({ op: _op, ...seam }) => seam),
+            },
+          },
+        };
+        const refreshed = yield* isolated(
+          refreshRegistry({
+            cwd: project.root,
+            registry: seeded,
+            upstreamRef: project.upstreamRef,
+            forkTree: project.forkTree,
+          }),
+        );
+        const completed = withLegacyEntries(
+          refreshed.registry,
+          refreshed.unregistered.map((path) => ({
+            path,
+            delta: refreshed.deltas.get(path) ?? [0, 0],
+          })),
+        );
+        project.write(SEAM_REGISTRY_PATH, serializeRegistry(completed));
+
+        const error = yield* isolated(Effect.flip(checkRegistry(project.root)));
+        assert.include(error.message, "demo.hook (a.ts): a non-generated seam needs an op");
+        assert.include(
+          error.message,
+          "a.ts: replay identity skipped: a seam in this file has no op",
+        );
+      }),
+    ),
+  );
+
   it.live("reports a replay identity mismatch with its file and reason", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1151,6 +1193,14 @@ describe("schema v2 validation", () => {
     assert.deepStrictEqual(validateSeamRegistry(clone(V2_REGISTRY) as unknown as SeamRegistry), []);
   });
 
+  it("leaves required-op enforcement to the check command", () => {
+    const registry = withSeam("a.ts", { op: undefined, anchor: importAnchor("x") });
+    assert.deepStrictEqual(validateSeamRegistry(registry), []);
+    assert.deepStrictEqual(opRequiredIssues(registry), [
+      "demo.subject (a.ts): a non-generated seam needs an op",
+    ]);
+  });
+
   it("rejects each v2 rule violation by name", () => {
     const cases: ReadonlyArray<readonly [name: string, registry: SeamRegistry, expected: string]> =
       [
@@ -1189,11 +1239,6 @@ describe("schema v2 validation", () => {
           "text-only anchor in TypeScript with an op",
           withSeam("a.ts", { op: { kind: "wrapCall", callee: "w" }, anchor: { text: "x" } }),
           "text-only anchor is not allowed",
-        ],
-        [
-          "empty-region import anchor without an op",
-          withSeam("a.ts", { op: undefined, anchor: importAnchor("x") }),
-          "demo.subject (a.ts): a non-generated seam needs an op",
         ],
         [
           "empty import specifier",
