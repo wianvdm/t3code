@@ -1692,6 +1692,7 @@ describe("upstream-sync dry-run helpers", () => {
       conflicts: [{ path: 'weird "path"\t.ts', stages: [1, 2, 3] }],
       seamRefreshProblems: [],
       windowsPackages: [],
+      legacyEntries: { before: 291, after: 288 },
     };
     const summary = renderDryRunSummary(report, null);
     assert.include(summary, "## ++ impact");
@@ -1707,6 +1708,11 @@ describe("upstream-sync dry-run helpers", () => {
     // A 205-entry list shows 200 and names the remainder.
     assert.include(summary, "and 5 more");
     assert.include(summary, "Legacy files upstream touches (205)");
+    assert.include(summary, "- Legacy entries: 291 -> 288 (-3)");
+    assert.include(
+      renderDryRunSummary({ ...report, legacyEntries: { before: 291, after: 291 } }, null),
+      "- Legacy entries: 291 -> 291 (unchanged)",
+    );
     assert.include(summary, "Unregistered conflicts (1)");
     assert.include(summary, "prepare --tag v1.2.3");
     assert.include(renderDryRunSummary({ ...report, impact: null }, null), "(not computed)");
@@ -1872,6 +1878,7 @@ it.live("dry-run merges on a detached ref and mutates no branch, tag, or remote"
           "scripts/dry-run-tool.txt": "tool\n",
         },
         upstreamRenames: [["README.md", "docs/README.md"]],
+        registryFiles: { "retired.txt": { delta: [1, 0], legacy: true } },
       });
       const spawner = yield* localFetchSpawner(fixture);
       const path = yield* Path.Path;
@@ -1904,6 +1911,7 @@ it.live("dry-run merges on a detached ref and mutates no branch, tag, or remote"
       assert.equal(report.schemaVersion, 3);
       assert.equal(report.status, "clean");
       assert.deepEqual(report.seamRefreshProblems, []);
+      assert.deepEqual(report.legacyEntries, { before: 1, after: 0 });
       assert.equal(report.requestedTag, TAG);
       assert.equal(report.tag, TAG);
       assert.equal(report.baseSha, fixture.forkHead);
@@ -2198,6 +2206,7 @@ it.live("dry-run records a registry refresh failure and still commits the clean 
       assert.isNull(returned.tree);
       assert.lengthOf(returned.seamRefreshProblems, 1);
       assert.match(returned.seamRefreshProblems[0] ?? "", /unregistered fork delta: x\.ts/);
+      assert.isUndefined(returned.legacyEntries);
 
       // The lanes still get every replay input, and the merge replays to the same tree.
       const mergeTree = (yield* fixture.git(["rev-parse", "--verify", "HEAD^{tree}"])).trim();
