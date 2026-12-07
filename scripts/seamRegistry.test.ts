@@ -173,6 +173,11 @@ describe("locateRegion anchors", () => {
     assert.deepStrictEqual(locateRegion("package.json", manifest("a"), { key: "scripts.nope" }), {
       _tag: "Missing",
     });
+    const exports = JSON.stringify({ exports: { "./plusplus/x": "x" } });
+    assert.strictEqual(
+      textOf("package.json", exports, { key: ["exports", "./plusplus/x"] }),
+      '"x"',
+    );
     assert.deepStrictEqual(locateRegion("package.json", "{oops", anchor), { _tag: "Missing" });
   });
 
@@ -671,8 +676,8 @@ describe("locateRegion import anchors", () => {
     }
   });
 
-  it("reports a type-only specifier and an unknown specifier as Missing", () => {
-    assert.deepStrictEqual(lookup(importAnchor("./lib", "B")), { _tag: "Missing" });
+  it("resolves a type-only specifier and reports an unknown specifier as Missing", () => {
+    assert.strictEqual(textOf("a.ts", IMPORT_SOURCE, importAnchor("./lib", "B")), LIB_IMPORT);
     assert.deepStrictEqual(lookup(importAnchor("./lib", "nope")), { _tag: "Missing" });
     assert.deepStrictEqual(lookup(importAnchor("./absent", "a")), { _tag: "Missing" });
   });
@@ -960,13 +965,21 @@ describe("schema v2 decoders", () => {
     const decode = Schema.decodeUnknownSync(SeamOpSchema, strict);
     const valid: ReadonlyArray<unknown> = [
       { kind: "insertImport", from: "x", names: ["a"] },
+      {
+        kind: "insertImport",
+        from: "x",
+        names: ["A"],
+        statement: 'import * as A from "x";',
+      },
       { kind: "insertStatement", text: "t", position: "before" },
       { kind: "wrapCall", callee: "w" },
       { kind: "addArgument", text: "t", position: "after" },
+      { kind: "insertProperty", text: "...A", position: "before" },
       { kind: "addJsxChild", text: "t", position: "before" },
       { kind: "replaceNode", with: "t" },
       { kind: "setKey", path: "a.b", value: [1, { c: null }] },
       { kind: "setKey", path: "a.b", value: "plain" },
+      { kind: "setKey", path: ["exports", "./plusplus/x"], value: "plain" },
       { kind: "replaceText", lines: [] },
     ];
     for (const op of valid) decode(op);
@@ -989,6 +1002,7 @@ describe("schema v2 decoders", () => {
       { symbol: "A", text: "t" },
       { text: "t" },
       { key: "a.b" },
+      { key: ["exports", "./plusplus/x"] },
       { file: true },
       { import: { from: "x" } },
       { import: { from: "x", specifier: "a" } },
