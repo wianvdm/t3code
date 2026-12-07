@@ -12,6 +12,7 @@ import {
   checkForkBoundaries,
   classifyPath,
   collectChanges,
+  expiredOverrides,
   facadeBypassFindings,
   isGrepNoMatch,
   parseGrepHit,
@@ -160,6 +161,27 @@ describe("zeroDeltaClassOf", () => {
       workflows: { files: 1, added: 4 },
       tests: { files: 1, added: 5 },
     });
+  });
+});
+
+describe("expiredOverrides", () => {
+  it("lists overrides whose expiry is before today, but not future expiries", () => {
+    const override = (id: string, expires: string): Seam => ({
+      ...seam(id, MAIN_ANCHOR, WRONG_FINGERPRINT),
+      mechanism: "override",
+      reason: "temporary replacement",
+      issue: 184,
+      expires,
+    });
+    const registry = registryOf({
+      "a.ts": {
+        delta: [1, 0],
+        seams: [override("past", "2026-01-01"), override("future", "2026-01-03")],
+      },
+    });
+    assert.deepStrictEqual(expiredOverrides(registry, "2026-01-02"), [
+      { path: "a.ts", id: "demo.past", expires: "2026-01-01" },
+    ]);
   });
 });
 
@@ -613,6 +635,7 @@ describe("renderReport", () => {
     mode: "checked",
     zeroDelta: undefined,
     registryChanges: [{ path: "x`y.ts", kind: "raised", detail: "+1 -0 -> +2 -0" }],
+    expiredOverrides: [],
     findings: [
       { path: "evil`|\npath.ts", verdict: "UNREGISTERED", detail: "no entry | `x`" },
       { path: "docs/fork.md", verdict: "ALLOW_OWNED", detail: "owned" },
@@ -640,6 +663,17 @@ describe("renderReport", () => {
     const report = renderReport({ ...run, mode: "exempt", registryChanges: [], findings: [] });
     assert.include(report, "exempt (designated upstream-sync PR, #50 designation)");
     assert.include(report, "(skipped for a designated sync PR)");
+  });
+
+  it("lists expired overrides only when non-empty, including on sync reports", () => {
+    assert.notInclude(renderReport(run), "### Expired overrides");
+    const report = renderReport({
+      ...run,
+      mode: "exempt",
+      expiredOverrides: [{ path: "a.ts", id: "demo.past", expires: "2026-01-01" }],
+    });
+    assert.include(report, "### Expired overrides");
+    assert.include(report, "- `demo.past` (`a.ts`) expired `2026-01-01`");
   });
 
   it("lists zero-delta class totals as base to head", () => {
@@ -833,6 +867,20 @@ const mainEntry = (delta: Delta): RegistryFile => ({
   seams: [seam("main", MAIN_ANCHOR, fingerprintAt("main.ts", UPSTREAM_MAIN, MAIN_ANCHOR))],
 });
 
+const overrideEntry = (
+  lifetime: Partial<Pick<Seam, "issue" | "expires" | "permanent">> = {},
+): RegistryFile => ({
+  delta: [1, 1],
+  seams: [
+    {
+      ...seam("main", MAIN_ANCHOR, fingerprintAt("main.ts", UPSTREAM_MAIN, MAIN_ANCHOR)),
+      mechanism: "override",
+      reason: "upstream needs this replacement",
+      ...lifetime,
+    },
+  ],
+});
+
 const HOOK_OP: SeamOp = { kind: "insertStatement", text: "const hook = 1;", position: "after" };
 const SHARED_ANCHOR: SeamAnchor = { node: { symbol: "shared", kind: "NumericLiteral", text: "1" } };
 
@@ -978,6 +1026,66 @@ describe("checkForkBoundaries", () => {
         const sync = yield* runCheck(project.root, project.base, { exempt: true });
         assert.deepStrictEqual(sync.findings, []);
         assert.strictEqual(sync.zeroDelta?.head.docs.files, 1);
+      }),
+    ),
+  );
+
+  it.live("rule 4: only new or edited overrides need a lifetime", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(MAIN_PATH, EDITED_MAIN);
+        project.writeRegistry({ [MAIN_PATH]: overrideEntry() });
+        const existingBase = project.commit("existing override without a lifetime");
+
+        project.writeRegistry({
+          [MAIN_PATH]: overrideEntry({ issue: 184, expires: "2027-01-01" }),
+        });
+        project.git("add", SEAM_REGISTRY_PATH);
+        const lifetimeTree = project.git("write-tree");
+        const lifetimeBase = project.git(
+          "commit-tree",
+          lifetimeTree,
+          "-p",
+          "HEAD",
+          "-m",
+          "base adds override lifetime",
+        );
+        project.git("reset", "--hard", "--quiet", existingBase);
+        const stale = yield* runCheck(project.root, lifetimeBase);
+        assert.strictEqual(stale.forkPoint, existingBase);
+        assert.deepStrictEqual(
+          stale.findings
+            .filter(({ verdict }) => verdict === "OVERRIDE_LIFETIME")
+            .map(({ detail }) => detail),
+          ["the base changed this entry after this branch forked; rebase onto the base"],
+        );
+
+        project.write("docs/fork.md", "# fork v2\n");
+        yield* runOk(project.root, existingBase);
+
+        project.git("reset", "--hard", "--quiet", project.base);
+        project.write(MAIN_PATH, EDITED_MAIN);
+        project.writeRegistry({ [MAIN_PATH]: overrideEntry() });
+        const missing = yield* runCheck(project.root, project.base);
+        assert.deepStrictEqual(
+          missing.findings
+            .filter(({ verdict }) => verdict === "OVERRIDE_LIFETIME")
+            .map(({ detail }) => detail),
+          ["override demo.main needs issue plus expires or permanent: true"],
+        );
+
+        project.writeRegistry({
+          [MAIN_PATH]: overrideEntry({ issue: 184, expires: "2027-01-01" }),
+        });
+        yield* runOk(project.root, project.base);
+        project.writeRegistry({ [MAIN_PATH]: overrideEntry({ issue: 184, permanent: true }) });
+        yield* runOk(project.root, project.base);
+
+        const permanentBase = project.commit("permanent override");
+        project.writeRegistry({ [MAIN_PATH]: overrideEntry({ issue: 184 }) });
+        const edited = yield* runCheck(project.root, permanentBase);
+        assert.isTrue(edited.findings.some(({ verdict }) => verdict === "OVERRIDE_LIFETIME"));
       }),
     ),
   );
@@ -1441,7 +1549,12 @@ describe("checkForkBoundaries", () => {
         project.mergeUpstream(project.upstreamRef);
         // A consistent registry that deletes an upstream file: check 3 would fail it.
         project.git("rm", "-f", "--quiet", "apps/server/src/main.ts");
-        project.writeRegistry({ "apps/server/src/main.ts": mainEntry([0, 3]) });
+        project.writeRegistry({
+          "apps/server/src/main.ts": {
+            ...overrideEntry({ issue: 184, expires: "2000-01-01" }),
+            delta: [0, 3],
+          },
+        });
         const checked = yield* runCheck(project.root, project.base);
         assert.deepStrictEqual(verdictsByPath(checked.findings)["apps/server/src/main.ts"], [
           "UPSTREAM_DELETED",
@@ -1449,6 +1562,9 @@ describe("checkForkBoundaries", () => {
         const exempt = yield* runCheck(project.root, project.base, { exempt: true });
         assert.strictEqual(exempt.mode, "exempt");
         assert.deepStrictEqual(exempt.findings, []);
+        assert.deepStrictEqual(exempt.expiredOverrides, [
+          { path: MAIN_PATH, id: "demo.main", expires: "2000-01-01" },
+        ]);
 
         project.writeRegistry({ "apps/server/src/main.ts": mainEntry([1, 3]) });
         const mismatched = yield* runCheck(project.root, project.base, { exempt: true });
