@@ -697,6 +697,14 @@ describe("locateRegion import anchors", () => {
     );
   });
 
+  it("prefers a value specifier over a type-only element with the same name", () => {
+    const source = 'import { A } from "./m";\nimport { type A, type B } from "./m";\n';
+    assert.strictEqual(
+      textOf("a.ts", source, importAnchor("./m", "A")),
+      'import { A } from "./m";',
+    );
+  });
+
   it("moves the fingerprint with the import statement only", () => {
     const anchor = importAnchor("./lib");
     const before = fingerprintAt(IMPORT_SOURCE, anchor);
@@ -1158,6 +1166,40 @@ describe("schema v2 validation", () => {
             anchor: SYMBOL,
           }),
           "insertImport needs an import anchor",
+        ],
+        [
+          "raw import from another module",
+          withSeam("a.ts", {
+            op: {
+              kind: "insertImport",
+              from: "x",
+              names: ["a"],
+              statement: 'import { a } from "y";',
+            },
+            anchor: importAnchor("x"),
+          }),
+          "exactly one import from the op's module",
+        ],
+        [
+          "raw import with a second statement",
+          withSeam("a.ts", {
+            op: {
+              kind: "insertImport",
+              from: "x",
+              names: ["a"],
+              statement: 'import { a } from "x"; const b = 1;',
+            },
+            anchor: importAnchor("x"),
+          }),
+          "exactly one import from the op's module",
+        ],
+        [
+          "$file text anchor in TypeScript",
+          withSeam("a.ts", {
+            op: { kind: "wrapCall", callee: "w" },
+            anchor: { symbol: "$file", text: "f(" },
+          }),
+          "$file text anchor",
         ],
         [
           "setKey on a symbol anchor",
