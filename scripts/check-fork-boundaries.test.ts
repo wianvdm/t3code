@@ -1130,11 +1130,18 @@ describe("checkForkBoundaries", () => {
       Effect.gen(function* () {
         const converted = yield* withFixture();
         const oldText = "export const old = 1;\n";
-        const oldAnchor: SeamAnchor = { text: "export const old" };
+        const oldAnchor: SeamAnchor = {
+          node: { symbol: "old", kind: "VariableStatement", text: "export const old = 1;" },
+        };
         converted.writeRegistry({
           "scripts/old.ts": {
             delta: [0, 1],
-            seams: [seam("old", oldAnchor, fingerprintAt("old.ts", oldText, oldAnchor))],
+            seams: [
+              {
+                ...seam("old", oldAnchor, fingerprintAt("old.ts", oldText, oldAnchor)),
+                op: { kind: "replaceNode", with: "" },
+              },
+            ],
           },
         });
         const conversion = yield* runOk(converted.root, converted.base);
