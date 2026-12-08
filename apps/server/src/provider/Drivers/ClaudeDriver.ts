@@ -17,7 +17,7 @@ import { ChildProcessSpawner } from "effect/process";
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { currentContextBridgeSettings } from "@t3tools/provider-core/server/contextBridgeRuntime";
+import { makeClaudeContextBridge } from "../../plusplus/adapters/claudeAdapterHooks.ts";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -112,7 +112,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const host = yield* ProviderHost.ProviderHost;
+    const claudeContextBridge = yield* makeClaudeContextBridge;
     // The server cwd is $HOME in packaged desktop builds, and `claude`
     // wrappers that scope themselves to their cwd refuse to run there.
     const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -277,34 +277,32 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
 
     const checkProvider = catalogService.refreshInBackground.pipe(
       Effect.andThen(
-        currentContextBridgeSettings(host).pipe(
-          Effect.flatMap((contextBridge) =>
-            modelCatalog.pipe(
-              Effect.flatMap((catalog) =>
-                checkClaudeProviderStatus(
-                  effectiveConfig,
-                  () => resolveCapabilities,
-                  processEnv,
-                  stateDir,
-                  catalog,
-                  scopedLimitNames,
-                  (version) =>
-                    ClaudeResetCredits.readClaudeResetCredits(configDir, version).pipe(
-                      Effect.provideService(HttpClient.HttpClient, httpClient),
-                      Effect.provideService(FileSystem.FileSystem, fileSystem),
-                      Effect.provideService(Path.Path, path),
-                    ),
-                  contextBridge,
-                ),
+        modelCatalog.pipe(
+          Effect.flatMap((catalog) =>
+            claudeContextBridge.with((contextBridge) =>
+              checkClaudeProviderStatus(
+                effectiveConfig,
+                () => resolveCapabilities,
+                processEnv,
+                stateDir,
+                catalog,
+                scopedLimitNames,
+                (version) =>
+                  ClaudeResetCredits.readClaudeResetCredits(configDir, version).pipe(
+                    Effect.provideService(HttpClient.HttpClient, httpClient),
+                    Effect.provideService(FileSystem.FileSystem, fileSystem),
+                    Effect.provideService(Path.Path, path),
+                  ),
+                contextBridge,
               ),
-              Effect.tap((provider) =>
-                provider.auth.status === "unauthenticated"
-                  ? Cache.invalidateAll(capabilitiesProbeCache)
-                  : Effect.void,
-              ),
-              Effect.map(stampIdentity),
             ),
           ),
+          Effect.tap((provider) =>
+            provider.auth.status === "unauthenticated"
+              ? Cache.invalidateAll(capabilitiesProbeCache)
+              : Effect.void,
+          ),
+          Effect.map(stampIdentity),
         ),
       ),
       // Disabled, failed version checks and interruption never reach the probe.
@@ -440,15 +438,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       snapshotForCwd: (cwd: string) =>
         snapshot.getSnapshot.pipe(
           Effect.flatMap((machineSnapshot) =>
-            currentContextBridgeSettings(host).pipe(
-              Effect.flatMap((contextBridge) =>
-                probeClaudeWorkspaceSnapshot(
-                  effectiveConfig,
-                  machineSnapshot,
-                  cwd,
-                  processEnv,
-                  contextBridge,
-                ),
+            claudeContextBridge.with((contextBridge) =>
+              probeClaudeWorkspaceSnapshot(
+                effectiveConfig,
+                machineSnapshot,
+                cwd,
+                processEnv,
+                contextBridge,
               ),
             ),
           ),

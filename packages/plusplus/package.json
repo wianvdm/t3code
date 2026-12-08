@@ -11,6 +11,10 @@
       "types": "./src/contracts.ts",
       "import": "./src/contracts.ts"
     },
+    "./backgroundTaskStartedAt": {
+      "types": "./src/backgroundTaskStartedAt.ts",
+      "import": "./src/backgroundTaskStartedAt.ts"
+    },
     "./forkRepository": {
       "types": "./src/forkRepository.ts",
       "import": "./src/forkRepository.ts"
