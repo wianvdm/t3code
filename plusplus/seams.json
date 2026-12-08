@@ -2025,7 +2025,7 @@
         {
           "id": "branding.desktop-environment-input-variant",
           "feature": "branding",
-          "mechanism": "hook",
+          "mechanism": "override",
           "op": {
             "kind": "replaceNode",
             "with": "readonly runningUnderArm64Translation: boolean;\n  /** Defaults to \"official\"; packaged fork builds carry the stamped value. */\n  readonly desktopVariant?: DesktopIdentity.DesktopVariant;"
@@ -2038,12 +2038,14 @@
             }
           },
           "reason": "Desktop construction accepts the stamped fork variant.",
+          "issue": 176,
+          "permanent": true,
           "fingerprint": "sha256:9844c0867cdd41dc"
         },
         {
           "id": "branding.desktop-environment-service-variant",
           "feature": "branding",
-          "mechanism": "hook",
+          "mechanism": "override",
           "op": {
             "kind": "replaceNode",
             "with": "readonly appUserModelId: string;\n    readonly desktopVariant: DesktopIdentity.DesktopVariant;"
@@ -2056,6 +2058,8 @@
             }
           },
           "reason": "Consumers such as asset resolution read the resolved desktop variant.",
+          "issue": 176,
+          "permanent": true,
           "fingerprint": "sha256:586374d39826d08c"
         },
         {
@@ -2081,7 +2085,7 @@
         {
           "id": "branding.desktop-environment-branding-variant",
           "feature": "branding",
-          "mechanism": "hook",
+          "mechanism": "override",
           "op": {
             "kind": "replaceNode",
             "with": "readonly appVersion: string;\n  readonly desktopVariant?: DesktopIdentity.DesktopVariant;"
@@ -2094,6 +2098,8 @@
             }
           },
           "reason": "Brand resolution accepts the fork variant.",
+          "issue": 176,
+          "permanent": true,
           "fingerprint": "sha256:c5101c5cb241828b"
         },
         {
@@ -2377,7 +2383,7 @@
         {
           "id": "branding.desktop-state-paths-variant",
           "feature": "branding",
-          "mechanism": "hook",
+          "mechanism": "override",
           "op": {
             "kind": "replaceNode",
             "with": "readonly t3Home: Option.Option<string>;\n  readonly desktopVariant?: DesktopIdentity.DesktopVariant;"
@@ -2390,6 +2396,8 @@
             }
           },
           "reason": "Base-dir resolution accepts the optional fork variant.",
+          "issue": 176,
+          "permanent": true,
           "fingerprint": "sha256:751753a4ea084d53"
         },
         {
@@ -2438,7 +2446,7 @@
         {
           "id": "branding.desktop-user-data-variant",
           "feature": "branding",
-          "mechanism": "hook",
+          "mechanism": "override",
           "op": {
             "kind": "replaceNode",
             "with": "readonly platform: NodeJS.Platform;\n    readonly desktopVariant?: DesktopIdentity.DesktopVariant;"
@@ -2451,6 +2459,8 @@
             }
           },
           "reason": "User-data resolution accepts the optional fork variant.",
+          "issue": 176,
+          "permanent": true,
           "fingerprint": "sha256:917db7bce40dda6d"
         },
         {
@@ -6351,27 +6361,13 @@
       "legacy": true
     },
     "apps/web/src/lib/bootError.ts": {
-      "delta": [6, 2],
+      "delta": [2, 2],
       "seams": [
-        {
-          "id": "fork-cli.boot-error-import",
-          "feature": "fork-cli",
-          "mechanism": "hook",
-          "op": {
-            "kind": "insertImport",
-            "from": "@t3tools/plusplus-extensions/forkIdentity",
-            "names": ["FORK_NEW_ISSUE_URL", "FORK_TRIAGE_CLI_COMMAND"],
-            "statement": "import {\n  FORK_NEW_ISSUE_URL,\n  FORK_TRIAGE_CLI_COMMAND,\n} from \"@t3tools/plusplus-extensions/forkIdentity\";"
-          },
-          "anchor": { "import": { "from": "@t3tools/contracts" } },
-          "reason": "Boot recovery reads the fork triage command and issue URL.",
-          "fingerprint": "sha256:e3b0c44298fc1c14"
-        },
         {
           "id": "fork-cli.boot-error-triage-command",
           "feature": "fork-cli",
           "mechanism": "override",
-          "op": { "kind": "replaceNode", "with": "FORK_TRIAGE_CLI_COMMAND" },
+          "op": { "kind": "replaceNode", "with": "\"t3 triage\"" },
           "anchor": {
             "node": {
               "symbol": "FALLBACK_TRIAGE_COMMAND",
@@ -6379,7 +6375,7 @@
               "text": "npx t3 triage"
             }
           },
-          "reason": "Boot recovery falls back to the installed fork triage command.",
+          "reason": "Boot recovery falls back to the installed fork triage command; the literal stays inline because bootError.ts must bundle standalone.",
           "issue": 176,
           "permanent": true,
           "fingerprint": "sha256:9c820741625ec1e8"
@@ -6388,7 +6384,10 @@
           "id": "branding.boot-error-issue-url",
           "feature": "branding",
           "mechanism": "override",
-          "op": { "kind": "replaceNode", "with": "FORK_NEW_ISSUE_URL" },
+          "op": {
+            "kind": "replaceNode",
+            "with": "\"https://github.com/WianVDM/t3code/issues/new\""
+          },
           "anchor": {
             "node": {
               "symbol": "ISSUE_URL",
@@ -6396,7 +6395,7 @@
               "text": "https://github.com/pingdotgg/t3code/issues/new"
             }
           },
-          "reason": "Boot recovery opens a new issue in the fork repository.",
+          "reason": "Boot recovery opens a new issue in the fork repository; the literal stays inline because bootError.ts must bundle standalone.",
           "issue": 176,
           "permanent": true,
           "fingerprint": "sha256:39040d4b26674a06"
