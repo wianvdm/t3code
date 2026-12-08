@@ -8,7 +8,7 @@ const prompt = buildUpstreamSyncHandoffPrompt({
   tag: "v1.2.3",
   worktreePath: WORKTREE,
   stops: [
-    { stop: 3, path: "src/a.ts", reason: "Merge conflict" },
+    { stop: 2, path: "src/a.ts", reason: "Merge conflict", seamId: "demo.a" },
     { stop: 3, path: "docs/with space.md", reason: "Merge conflict" },
     { stop: 4, reason: "check:changed failed" },
   ],
@@ -19,8 +19,12 @@ it("names the tag and the worktree", () => {
   expect(prompt).toContain(`Worktree: ${WORKTREE}`);
 });
 
-it("lists each conflicted path with its diff command", () => {
-  expect(prompt).toContain("- src/a.ts (stop 3: Merge conflict)");
+it("lists each path with its stop, seam resolution, and diff command", () => {
+  expect(prompt).toContain("- src/a.ts (seam demo.a): stop ② (2, genuine overlap); Merge conflict");
+  expect(prompt).toContain(
+    "Resolve: adapt the seam's op to replay against the new upstream, or drop the seam if upstream now ships the behaviour; record either change in plusplus/seams.json.",
+  );
+  expect(prompt).toContain("- docs/with space.md: stop ③ (3, no ops to replay); Merge conflict");
   expect(prompt).toContain(`git -C '${WORKTREE}' diff -- 'src/a.ts'`);
   expect(prompt).toContain(`git -C '${WORKTREE}' diff -- 'docs/with space.md'`);
 });
@@ -34,8 +38,9 @@ it("escapes embedded single quotes so a path cannot break out of its quotes", ()
   expect(quoted).toContain(`git -C '/work/it'\\''s' diff -- 'a'\\''; rm -rf x; '\\''.ts'`);
 });
 
-it("lists a stop without a path by its reason, with no diff command", () => {
-  expect(prompt).toContain("- Stop 4: check:changed failed");
+it("lists a gate stop with its code-only resolution and no diff command", () => {
+  expect(prompt).toContain("- stop ④ (4, gate failed): check:changed failed");
+  expect(prompt).toContain("Resolve: fix the failing gate in code, not in plusplus/seams.json.");
   expect(prompt.match(/diff --/g)).toHaveLength(2);
 });
 

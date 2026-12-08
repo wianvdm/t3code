@@ -159,6 +159,14 @@ const hasStartedPhase = (run: UpstreamSyncRun, phase: UpstreamSyncPhase): boolea
     (event) => event._tag === "phaseChanged" && event.phase === phase && event.status === "started",
   );
 
+const seamIdForStop = (run: UpstreamSyncRun, stop: UpstreamSyncStop) => {
+  const paths = [...(stop.path === undefined ? [] : [stop.path]), ...(stop.paths ?? [])];
+  const outcome = run.events.find(
+    (event) => event._tag === "seamOutcome" && paths.includes(event.path),
+  );
+  return outcome?._tag === "seamOutcome" ? outcome.seamId : undefined;
+};
+
 const syncScriptArgs = (subcommand: "prepare" | "resolve" | "verify" | "finish", tag: string) => [
   SYNC_SCRIPT,
   subcommand,
@@ -911,10 +919,14 @@ export const make = Effect.gen(function* () {
         "Only a halted sync with stops can hand off to an agent.",
       );
     }
+    const stops = run.stops.map((stop) => {
+      const seamId = seamIdForStop(run, stop);
+      return seamId === undefined ? stop : { ...stop, seamId };
+    });
     return buildUpstreamSyncHandoffPrompt({
       tag: run.tag,
       worktreePath: run.worktreePath,
-      stops: run.stops,
+      stops,
     });
   });
 

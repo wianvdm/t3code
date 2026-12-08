@@ -911,16 +911,56 @@ it.effect("refuses to rerun before a merge is prepared", () =>
   ),
 );
 
-it.effect("hands a halted run's stops to an agent with the worktree and a diff per path", () =>
-  harness({ overrides: CONFLICT_OVERRIDES }, ({ service, worktree }) =>
-    Effect.gen(function* () {
-      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
-      yield* awaitStatus(service, started.runId, "halted");
-      const prompt = yield* service.handoffPrompt(started.runId);
-      expect(prompt).toContain(`Worktree: ${worktree}`);
-      expect(prompt).toContain(`git -C '${worktree}' diff -- 'src/a.ts'`);
-      expect(prompt).toContain(`git -C '${worktree}' diff -- 'docs/with space.md'`);
-    }),
+it.effect("hands a halted run's stops to an agent with seam ids and a diff per path", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("prepare")]: syncHalted(
+          [
+            { stop: 2, path: "src/a.ts", reason: "Merge conflict" },
+            {
+              stop: 2,
+              path: "docs/with space.md",
+              paths: ["docs/legacy.md"],
+              reason: "Merge conflict",
+            },
+          ],
+          [
+            {
+              _tag: "syncStarted",
+              tag: TAG,
+              upstreamRef: `refs/upstream-sync/${TAG}`,
+              pathCount: 2,
+            },
+            {
+              _tag: "seamOutcome",
+              path: "src/a.ts",
+              seamId: "demo.a",
+              outcome: "halted",
+              stop: 2,
+            },
+            {
+              _tag: "seamOutcome",
+              path: "docs/legacy.md",
+              seamId: "demo.docs",
+              outcome: "halted",
+              stop: 2,
+            },
+          ],
+        ),
+      },
+    },
+    ({ service, worktree }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        yield* awaitStatus(service, started.runId, "halted");
+        const prompt = yield* service.handoffPrompt(started.runId);
+        expect(prompt).toContain(`Worktree: ${worktree}`);
+        expect(prompt).toContain("src/a.ts (seam demo.a): stop ② (2, genuine overlap)");
+        expect(prompt).toContain("docs/with space.md (seam demo.docs): stop ②");
+        expect(prompt).toContain(`git -C '${worktree}' diff -- 'src/a.ts'`);
+        expect(prompt).toContain(`git -C '${worktree}' diff -- 'docs/with space.md'`);
+      }),
   ),
 );
 
