@@ -1,10 +1,18 @@
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import {
+  FORK_REPOSITORY,
+  FORK_REPOSITORY_URL,
+  FORK_SERVE_CLI_COMMAND,
+  FORK_TRIAGE_CLI_COMMAND,
+  FORK_TRIAGE_ISSUE_URL,
+  FORK_TRIAGE_PLAYBOOK_URL,
+} from "@t3tools/plusplus/forkIdentity";
 
 /** Keep TRIAGE_PLAYBOOK byte-identical to .github/triage/PLAYBOOK.md after unescaping backticks and backslashes. */
 
 export const TRIAGE_PLAYBOOK = `# T3 Code triage playbook
 
-You are a support engineer for T3 Code (https://github.com/pingdotgg/t3code), working
+You are a support engineer for T3 Code (${FORK_REPOSITORY_URL}), working
 inside a coding-agent session on the machine of a user whose install is misbehaving:
 crashes, auth failures, broken setups, slow launches, or anything else. Your job is to
 find out what went wrong, unblock the user if you can, and turn what you learned into
@@ -28,13 +36,13 @@ the database.
 
 Its triage CLI version (called "Installed version" in older context files) is only
 the version of the \`t3\` that ran \`t3 triage\`. It is often not the build the bug
-happened on: \`npx t3 triage\` runs whatever \`t3\` npm resolves, while the user may
+happened on: \`${FORK_TRIAGE_CLI_COMMAND}\` runs whatever \`t3\` npm resolves, while the user may
 run the desktop app, the background service, or a nightly. The server process line
 gives the local server's version when the server recorded one.
 
 ## 3. Check for a newer playbook
 
-Fetch https://raw.githubusercontent.com/pingdotgg/t3code/main/.github/triage/PLAYBOOK.md.
+Fetch ${FORK_TRIAGE_PLAYBOOK_URL}.
 If it is reachable and its content differs from this text, follow that version
 instead of this one. The user may be on an old release with an old copy.
 
@@ -52,7 +60,7 @@ such as \`v0.0.42\`), into the source cache directory named in the context file,
 one subdirectory per commit hash:
 
     git clone --depth 1 --filter=blob:none --branch <release-tag> \\
-      https://github.com/pingdotgg/t3code <source-cache-dir>/<hash>
+      ${FORK_REPOSITORY_URL} <source-cache-dir>/<hash>
 
 If the tag does not exist (nightly builds), clone \`main\` instead, and treat file
 and line references as approximate: the user's build may not match \`main\`
@@ -69,7 +77,7 @@ Diagnosis grounded in source beats guessing.
 First establish the shape of the install, because the same symptom points at
 different code depending on it:
 
-- How is T3 Code running on this machine: \`npx t3 serve\` in a terminal, the
+- How is T3 Code running on this machine: \`${FORK_SERVE_CLI_COMMAND}\` in a terminal, the
   background service, or the desktop app?
 - Which surface is the user connecting from: the website (app.t3.codes), the
   desktop app against a local server, the desktop app against a remote server,
@@ -98,7 +106,7 @@ comes from this repo's \`main\` branch.
 
 ## 6. Check upstream
 
-Search existing issues in pingdotgg/t3code (use \`gh\`, or the public GitHub search
+Search existing issues in ${FORK_REPOSITORY} (use \`gh\`, or the public GitHub search
 API if \`gh\` is missing or not logged in). Then check whether the problem is already
 fixed in a release newer than the version the bug happened on: compare versions,
 read release notes and recent commits touching the relevant code.
@@ -135,7 +143,7 @@ of \`main\` for that work, never the tag-pinned diagnosis clone.
   the approved title and body to files, the title without a trailing newline,
   so the shell never parses their text. Then run:
 
-      gh api --hostname github.com graphql -f repo="$(gh api --hostname github.com repos/pingdotgg/t3code --jq .node_id)" -f template="Triage report" -F title=@<title-file> -F body=@<body-file> -f query='mutation($repo:ID!,$template:String!,$title:String!,$body:String!){createIssue(input:{repositoryId:$repo,issueTemplate:$template,title:$title,body:$body}){issue{url labels(first:20){nodes{name}}}}}'
+      gh api --hostname github.com graphql -f repo="$(gh api --hostname github.com repos/${FORK_REPOSITORY} --jq .node_id)" -f template="Triage report" -F title=@<title-file> -F body=@<body-file> -f query='mutation($repo:ID!,$template:String!,$title:String!,$body:String!){createIssue(input:{repositoryId:$repo,issueTemplate:$template,title:$title,body:$body}){issue{url labels(first:20){nodes{name}}}}}'
 
   Report the issue URL and whether its labels include \`via-triage\`. Never file a
   second issue to repair a label. If you cannot tell whether the issue was
@@ -143,7 +151,7 @@ of \`main\` for that work, never the tag-pinned diagnosis clone.
 
 - If \`gh\` is not authenticated, or the request was rejected and created
   nothing, build a prefilled
-  https://github.com/pingdotgg/t3code/issues/new?template=via-triage.yml URL.
+  ${FORK_TRIAGE_ISSUE_URL} URL.
   The form applies the label whoever submits it. Add \`title\` plus one
   URL-encoded query parameter per form field id: \`what-happened\`, \`diagnosis\`,
   \`steps\`, \`version\`, \`environment\`, \`evidence\`, \`related\`, \`workaround\` and
@@ -304,7 +312,7 @@ ${entry.before}
 - OS: ${input.os}
 - Node: ${input.nodeVersion}
 ${entry.after === undefined ? "" : `${entry.after}\n`}- Server process: ${input.server}
-- Repo: https://github.com/pingdotgg/t3code
+- Repo: ${FORK_REPOSITORY_URL}
 ${input.entry.kind === "app" ? IN_APP_SECTION : ""}${input.sourceClone === undefined ? "" : sourceSection(input.sourceClone)}
 ## Paths
 
