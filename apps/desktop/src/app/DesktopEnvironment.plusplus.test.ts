@@ -1,0 +1,91 @@
+import * as NodePath from "@effect/platform-node/NodePath";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as DesktopConfig from "./DesktopConfig.ts";
+
+const defaultInput = {
+  dirname: "/repo/apps/desktop/dist-electron",
+  homeDirectory: "/Users/alice",
+  platform: "darwin",
+  processArch: "arm64",
+  appVersion: "0.0.22",
+  appPath: "/Applications/T3 Code.app/Contents/Resources/app.asar",
+  isPackaged: false,
+  resourcesPath: "/Applications/T3 Code.app/Contents/Resources",
+  runningUnderArm64Translation: false,
+} satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
+
+const layerEnvironment = (
+  overrides: Partial<DesktopEnvironment.MakeDesktopEnvironmentInput> = {},
+  env: Record<string, string | undefined> = {},
+) =>
+  DesktopEnvironment.layer({
+    ...defaultInput,
+    ...overrides,
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(NodeServices.layer, NodePath.layerPosix, DesktopConfig.layerTest(env)),
+    ),
+  );
+
+const makeEnvironment = (
+  overrides: Partial<DesktopEnvironment.MakeDesktopEnvironmentInput> = {},
+  env: Record<string, string | undefined> = {},
+) => DesktopEnvironment.DesktopEnvironment.pipe(Effect.provide(layerEnvironment(overrides, env)));
+
+describe("DesktopEnvironment", () => {
+  it.effect("derives fork identity and state paths for the fork variant", () =>
+    Effect.gen(function* () {
+      const environment = yield* makeEnvironment({ desktopVariant: "fork" });
+
+      assert.equal(environment.desktopVariant, "fork");
+      assert.deepEqual(environment.branding, {
+        baseName: "T3 Code (Fork)",
+        stageLabel: "Beta",
+        displayName: "T3 Code (Fork)",
+      });
+      assert.equal(environment.displayName, "T3 Code (Fork)");
+      assert.equal(environment.appUserModelId, "com.wianvdm.t3code.fork");
+      assert.equal(environment.baseDir, "/Users/alice/.t3-fork");
+      assert.equal(environment.stateDir, "/Users/alice/.t3-fork/userdata");
+      assert.equal(environment.serverSettingsPath, "/Users/alice/.t3-fork/userdata/settings.json");
+    }),
+  );
+
+  it.effect("keeps the plusplus variant on the T3 Code ++ identity and .t3 paths", () =>
+    Effect.gen(function* () {
+      const environment = yield* makeEnvironment({ desktopVariant: "plusplus" });
+
+      assert.equal(environment.desktopVariant, "plusplus");
+      assert.deepEqual(environment.branding, {
+        baseName: "T3 Code ++",
+        stageLabel: "Beta",
+        displayName: "T3 Code ++ (Beta)",
+      });
+      assert.equal(environment.appUserModelId, "com.t3tools.t3code.plusplus");
+      assert.equal(environment.baseDir, "/Users/alice/.t3");
+      assert.equal(environment.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(environment.serverSettingsPath, "/Users/alice/.t3/userdata/settings.json");
+    }),
+  );
+
+  it.effect("lets explicit home and model id overrides win over the fork defaults", () =>
+    Effect.gen(function* () {
+      const environment = yield* makeEnvironment(
+        { desktopVariant: "fork" },
+        {
+          T3CODE_HOME: "/tmp/t3-shared",
+          T3CODE_DESKTOP_APP_USER_MODEL_ID: "com.example.override",
+        },
+      );
+
+      assert.equal(environment.baseDir, "/tmp/t3-shared");
+      assert.equal(environment.stateDir, "/tmp/t3-shared/userdata");
+      assert.equal(environment.appUserModelId, "com.example.override");
+    }),
+  );
+});
