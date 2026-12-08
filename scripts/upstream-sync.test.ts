@@ -45,6 +45,7 @@ import {
   renderHotspotReport,
   renderImpactReport,
   replayDryRun,
+  requireForgeWorkflowsDisabled,
   resolveDryRunOutcome,
   resolveUpstreamSync,
   selectLatestUpstreamTag,
@@ -4161,4 +4162,36 @@ describe("upstream-sync jsonl failure reporting", () => {
       decodeSyncEvent(line);
     }
   });
+});
+
+describe("upstream-sync jsonl workflow note", () => {
+  it.live("routes the unlisted-workflow note to stderr and keeps stdout empty", () =>
+    Effect.gen(function* () {
+      const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawner = ChildProcessSpawner.make((command) =>
+        native.spawn(
+          ChildProcess.isStandardCommand(command) && command.command === "gh"
+            ? fakeGhCommand({ stdout: "", stderr: "", exitCode: 0 })
+            : command,
+        ),
+      );
+      const stdout: Array<string> = [];
+      const stderr: Array<string> = [];
+      yield* withSpawner(spawner)(
+        requireForgeWorkflowsDisabled(
+          process.cwd(),
+          { disabled: ["release.yml"], allowed: [] },
+          { events: "jsonl" },
+        ),
+      ).pipe(
+        Effect.provideService(Console.Console, {
+          ...globalThis.console,
+          log: (...args: ReadonlyArray<unknown>) => void stdout.push(args.join(" ")),
+          error: (...args: ReadonlyArray<unknown>) => void stderr.push(args.join(" ")),
+        }),
+      );
+      assert.deepStrictEqual(stdout, []);
+      assert.match(stderr.join(" "), /Workflow gate: GitHub does not list/);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

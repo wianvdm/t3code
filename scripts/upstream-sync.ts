@@ -1321,22 +1321,26 @@ export function findUnknownDisabledWorkflows(
 const disableCommands = (files: ReadonlyArray<string>): string =>
   indentLines(files.map((file) => `gh workflow disable ${file} -R ${EXPECTED_REMOTES.origin}`));
 
-const requireForgeWorkflowsDisabled = Effect.fn("upstream-sync.requireForgeWorkflowsDisabled")(
-  function* (cwd: string, workflows: RegistryWorkflows) {
-    const states = yield* readForgeWorkflowStates(cwd);
-    const active = findActiveDisabledWorkflows(states, workflows.disabled);
-    if (active.length > 0) {
-      return yield* new UpstreamSyncError({
-        message: `Workflow gate (halt ④): workflows listed in workflows.disabled are active on ${EXPECTED_REMOTES.origin}. Disable them, then run verify again:\n${disableCommands(active)}`,
-      });
-    }
-    const unknown = findUnknownDisabledWorkflows(states, workflows.disabled);
-    if (unknown.length === 0) return;
-    yield* Console.log(
-      `Workflow gate: GitHub does not list these workflows.disabled entries yet, so they are not proven off. Disable each right after the first push of this branch:\n${disableCommands(unknown)}`,
-    );
-  },
-);
+export const requireForgeWorkflowsDisabled = Effect.fn(
+  "upstream-sync.requireForgeWorkflowsDisabled",
+)(function* (
+  cwd: string,
+  workflows: RegistryWorkflows,
+  options: { readonly events?: "jsonl" | undefined },
+) {
+  const states = yield* readForgeWorkflowStates(cwd);
+  const active = findActiveDisabledWorkflows(states, workflows.disabled);
+  if (active.length > 0) {
+    return yield* new UpstreamSyncError({
+      message: `Workflow gate (halt ④): workflows listed in workflows.disabled are active on ${EXPECTED_REMOTES.origin}. Disable them, then run verify again:\n${disableCommands(active)}`,
+    });
+  }
+  const unknown = findUnknownDisabledWorkflows(states, workflows.disabled);
+  if (unknown.length === 0) return;
+  const note = `Workflow gate: GitHub does not list these workflows.disabled entries yet, so they are not proven off. Disable each right after the first push of this branch:\n${disableCommands(unknown)}`;
+  // jsonl stdout carries events only, so the note goes to stderr instead of being dropped.
+  yield* options.events === "jsonl" ? Console.error(note) : Console.log(note);
+});
 
 // Merge resolver integration: classify every upstream-touched path, apply its class's rule to the
 // pending merge and record what is left to a person. The rules live in upstreamResolver.ts.
@@ -2497,7 +2501,7 @@ export const verifyUpstreamSync = Effect.fn("upstream-sync.verify")(function* (
     "lockfile-scope",
     requireLockfileScope({ cwd, tag, registry: stagedRegistry, targetRef: state.mergeHead }),
   );
-  yield* runGate(options, "workflow-forge", requireForgeWorkflowsDisabled(cwd, workflows));
+  yield* runGate(options, "workflow-forge", requireForgeWorkflowsDisabled(cwd, workflows, options));
   yield* writeVerifiedMergeRecord(cwd, state);
   yield* emitEvents(options, [{ _tag: "syncReady" }]);
   yield* say(options, `Verified pending merge of ${tag} at ${state.mergeHead}.`);
