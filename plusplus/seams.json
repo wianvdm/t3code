@@ -3621,8 +3621,59 @@
       "legacy": true
     },
     "apps/web/src/components/ServerUpdateAction.tsx": {
-      "delta": [18, 26],
-      "legacy": true
+      "delta": [9, 2],
+      "seams": [
+        {
+          "id": "release.server-update-action-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/updateOverrides",
+            "names": ["LegacyInstallGuidance", "shouldUseUpdateCommandForServerInstall"],
+            "statement": "import {\n  LegacyInstallGuidance,\n  shouldUseUpdateCommandForServerInstall,\n} from \"~/plusplus/updateOverrides\";"
+          },
+          "anchor": { "import": { "from": "~/versionSkew" } },
+          "reason": "Fork server-update copy and reinstall guidance live in the ++ update module.",
+          "fingerprint": "sha256:7cd7841c91b1d089"
+        },
+        {
+          "id": "release.server-update-action-copy-command",
+          "feature": "release",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "shouldUseUpdateCommandForServerInstall()" },
+          "anchor": {
+            "node": {
+              "symbol": "ServerUpdateAction",
+              "kind": "BinaryExpression",
+              "text": "installation?.kind === \"npm-global\" || installation?.kind === \"t3-launcher\""
+            }
+          },
+          "reason": "Every remaining manual command uses the fork's update-command copy flow.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:6b18d5022929185d"
+        },
+        {
+          "id": "release.server-update-action-legacy-guidance",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "if (selfUpdate === null && manualCommand === null) {\n    return <LegacyInstallGuidance />;\n  }",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ServerUpdateAction",
+              "kind": "VariableStatement",
+              "text": "const manualCommand ="
+            }
+          },
+          "reason": "Registry installs that cannot self-update show fork reinstall guidance.",
+          "fingerprint": "sha256:c5c00f1b7b9b2503"
+        }
+      ]
     },
     "apps/web/src/components/chat/ChatOverlayHosts.tsx": {
       "delta": [10, 4],
@@ -3771,16 +3822,109 @@
       "legacy": true
     },
     "apps/web/src/components/desktopUpdate.logic.ts": {
-      "delta": [1, 1],
-      "legacy": true
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "release.desktop-update-repository-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus-extensions/forkIdentity",
+            "names": ["FORK_REPOSITORY"]
+          },
+          "anchor": { "import": { "from": "@t3tools/shared/cliRelease" } },
+          "reason": "The desktop release fallback reads the fork repository identity.",
+          "fingerprint": "sha256:8a9ffded3f75d934"
+        },
+        {
+          "id": "release.desktop-update-repository",
+          "feature": "release",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "FORK_REPOSITORY" },
+          "anchor": {
+            "node": {
+              "symbol": "DEFAULT_DESKTOP_RELEASE_REPOSITORY",
+              "kind": "StringLiteral",
+              "text": "pingdotgg/t3code"
+            }
+          },
+          "reason": "Desktop release links default to the fork repository.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:54140e3ca22ae6af"
+        }
+      ]
     },
     "apps/web/src/components/settings/AboutVersionTitle.tsx": {
-      "delta": [2, 3],
-      "legacy": true
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "release.about-version-title-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/updateOverrides",
+            "names": ["AboutVersionLabel"]
+          },
+          "anchor": { "import": { "from": "../../hooks/useCopyToClipboard" } },
+          "reason": "The fork desktop variant's version label lives in the ++ update module.",
+          "fingerprint": "sha256:b9a87881fa8ef35d"
+        },
+        {
+          "id": "release.about-version-title-label",
+          "feature": "release",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "<AboutVersionLabel />" },
+          "anchor": {
+            "node": {
+              "symbol": "AboutVersionTitle",
+              "kind": "JsxElement",
+              "text": "<T>Version</T>"
+            }
+          },
+          "reason": "Fork desktop builds label the version as their fork version.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:f8e3ed031831d55a"
+        }
+      ]
     },
     "apps/web/src/components/settings/MultipleAccountsNote.tsx": {
-      "delta": [1, 1],
-      "legacy": true
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "branding.multiple-accounts-note-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus-extensions/forkIdentity",
+            "names": ["FORK_MULTIPLE_ACCOUNTS_FAQ_URL"]
+          },
+          "anchor": { "import": { "from": "gt-react" } },
+          "reason": "The multiple-accounts FAQ link reads the fork identity.",
+          "fingerprint": "sha256:ac39b1ca1347c800"
+        },
+        {
+          "id": "branding.multiple-accounts-note-faq",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "FORK_MULTIPLE_ACCOUNTS_FAQ_URL" },
+          "anchor": {
+            "node": {
+              "symbol": "MULTIPLE_ACCOUNTS_FAQ_URL",
+              "kind": "StringLiteral",
+              "text": "https://github.com/pingdotgg/t3code/blob/main/docs/user/faq.md"
+            }
+          },
+          "reason": "The multiple-accounts FAQ is maintained in the fork.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:e765b28789e1c940"
+        }
+      ]
     },
     "apps/web/src/components/settings/ProjectSettingsPanel.tsx": {
       "delta": [2, 0],
@@ -3835,8 +3979,94 @@
       "legacy": true
     },
     "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx": {
-      "delta": [20, 14],
-      "legacy": true
+      "delta": [8, 13],
+      "seams": [
+        {
+          "id": "release.update-track-switch-dialog-source",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { releaseMetadataAtom } from \"~/plusplus/state/releaseMetadata\";"
+          },
+          "anchor": { "import": { "from": "~/state/npmRelease", "specifier": "npmReleaseAtom" } },
+          "reason": "Track switches read fork GitHub release metadata instead of npm dist-tags.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:d480e0dfad50dfa3"
+        },
+        {
+          "id": "release.update-track-switch-dialog-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/updateOverrides",
+            "names": ["channelSwitchRelease", "releaseMetadataStatusMessage"],
+            "statement": "import {\n  channelSwitchRelease,\n  releaseMetadataStatusMessage,\n} from \"~/plusplus/updateOverrides\";"
+          },
+          "anchor": { "import": { "from": "~/state/npmRelease" } },
+          "reason": "Release metadata projection and status copy live in the ++ update module.",
+          "fingerprint": "sha256:d480e0dfad50dfa3"
+        },
+        {
+          "id": "release.update-track-switch-dialog-atom",
+          "feature": "release",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "releaseMetadataAtom(channel)" },
+          "anchor": {
+            "node": {
+              "symbol": "UpdateTrackSwitchDialog",
+              "kind": "CallExpression",
+              "text": "npmReleaseAtom(channel)"
+            }
+          },
+          "reason": "The selected track resolves through fork release metadata.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:20e35e55f4415fe2"
+        },
+        {
+          "id": "release.update-track-switch-dialog-release",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "channelSwitchRelease(channel, release.value)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "UpdateTrackSwitchDialog",
+              "kind": "ObjectLiteralExpression",
+              "text": "{ channel, ...release.value }"
+            }
+          },
+          "reason": "Only the track-switch fields from fork release metadata enter the switch plan.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:7659ba4b013dffcd"
+        },
+        {
+          "id": "release.update-track-switch-dialog-status",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "releaseMetadataStatusMessage(release, label, gt)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "UpdateTrackSwitchDialog",
+              "kind": "ConditionalExpression",
+              "text": "AsyncResult.isFailure(release)"
+            }
+          },
+          "reason": "Fork release metadata failures use the GitHub Releases guidance.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:e16fd5cf247a7463"
+        }
+      ]
     },
     "apps/web/src/components/settings/scopedSettings.ts": {
       "delta": [1, 0],
@@ -3896,15 +4126,81 @@
     },
     "apps/web/src/components/sidebar/SidebarUpdatePill.tsx": {
       "delta": [2, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "release.sidebar-update-pill-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/state/upstreamRelease",
+            "names": ["runManualUpstreamCheck"]
+          },
+          "anchor": { "import": { "from": "../../state/managedPolicy" } },
+          "reason": "Manual update checks also check whether upstream has releases to merge.",
+          "fingerprint": "sha256:f494429e50de9c79"
+        },
+        {
+          "id": "release.sidebar-update-pill-upstream-check",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "void runManualUpstreamCheck();",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "SidebarUpdateControl",
+              "kind": "IfStatement",
+              "text": "if (!prefersReducedMotion)"
+            }
+          },
+          "reason": "The upstream check starts beside the manual desktop and provider checks.",
+          "fingerprint": "sha256:ea5a16e0fc8097f7"
+        }
+      ]
     },
     "apps/web/src/components/sidebar/updateEverything.logic.test.ts": {
       "delta": [52, 1],
       "legacy": true
     },
     "apps/web/src/components/sidebar/updateEverything.logic.ts": {
-      "delta": [14, 6],
-      "legacy": true
+      "delta": [9, 0],
+      "seams": [
+        {
+          "id": "release.update-everything-logic-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/updateOverrides",
+            "names": ["legacyInstallReinstallReason"]
+          },
+          "anchor": { "import": { "from": "../ServerUpdateAction" } },
+          "reason": "The ++ update module decides which registry installs need reinstalling.",
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "release.update-everything-logic-reinstall-skip",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const reinstallReason = legacyInstallReinstallReason(\n      selfUpdate,\n      config.environment.capabilities.serverInstallation,\n    );\n    if (reinstallReason !== null) {\n      skip(reinstallReason);\n      continue;\n    }",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "collectServerUpdateTargets",
+              "kind": "VariableStatement",
+              "text": "const target: ServerUpdateTarget ="
+            }
+          },
+          "reason": "Update Everything skips installs whose old package command cannot update them.",
+          "fingerprint": "sha256:978d224c4e035358"
+        }
+      ]
     },
     "apps/web/src/components/usage/UsageLimits.tsx": {
       "delta": [4, 0],
@@ -4124,8 +4420,39 @@
       "legacy": true
     },
     "apps/web/src/hooks/useStartTriage.ts": {
-      "delta": [1, 1],
-      "legacy": true
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "fork-cli.use-start-triage-import",
+          "feature": "fork-cli",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus-extensions/forkIdentity",
+            "names": ["FORK_TRIAGE_CLI_COMMAND"]
+          },
+          "anchor": { "import": { "from": "gt-react" } },
+          "reason": "The triage command reads the installed fork CLI identity.",
+          "fingerprint": "sha256:5ee8211a6cdb1b03"
+        },
+        {
+          "id": "fork-cli.use-start-triage-command",
+          "feature": "fork-cli",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "FORK_TRIAGE_CLI_COMMAND" },
+          "anchor": {
+            "node": {
+              "symbol": "TRIAGE_CLI_COMMAND",
+              "kind": "StringLiteral",
+              "text": "npx t3 triage"
+            }
+          },
+          "reason": "Triage uses the installed fork CLI instead of fetching upstream with npx.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:9c820741625ec1e8"
+        }
+      ]
     },
     "apps/web/src/i18n/translations/de.json": {
       "delta": [182, 7],
@@ -4282,12 +4609,107 @@
       "legacy": true
     },
     "apps/web/src/lib/bootError.ts": {
-      "delta": [2, 2],
-      "legacy": true
+      "delta": [6, 2],
+      "seams": [
+        {
+          "id": "fork-cli.boot-error-import",
+          "feature": "fork-cli",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus-extensions/forkIdentity",
+            "names": ["FORK_NEW_ISSUE_URL", "FORK_TRIAGE_CLI_COMMAND"],
+            "statement": "import {\n  FORK_NEW_ISSUE_URL,\n  FORK_TRIAGE_CLI_COMMAND,\n} from \"@t3tools/plusplus-extensions/forkIdentity\";"
+          },
+          "anchor": { "import": { "from": "@t3tools/contracts" } },
+          "reason": "Boot recovery reads the fork triage command and issue URL.",
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "fork-cli.boot-error-triage-command",
+          "feature": "fork-cli",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "FORK_TRIAGE_CLI_COMMAND" },
+          "anchor": {
+            "node": {
+              "symbol": "FALLBACK_TRIAGE_COMMAND",
+              "kind": "StringLiteral",
+              "text": "npx t3 triage"
+            }
+          },
+          "reason": "Boot recovery falls back to the installed fork triage command.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:9c820741625ec1e8"
+        },
+        {
+          "id": "branding.boot-error-issue-url",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "FORK_NEW_ISSUE_URL" },
+          "anchor": {
+            "node": {
+              "symbol": "ISSUE_URL",
+              "kind": "StringLiteral",
+              "text": "https://github.com/pingdotgg/t3code/issues/new"
+            }
+          },
+          "reason": "Boot recovery opens a new issue in the fork repository.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:39040d4b26674a06"
+        }
+      ]
     },
     "apps/web/src/state/desktopUpdate.ts": {
       "delta": [5, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "release.desktop-update-registry-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/rpc/atomRegistry",
+            "names": ["appAtomRegistry"]
+          },
+          "anchor": { "import": { "from": "../i18n/messages" } },
+          "reason": "The non-React desktop update read uses the app registry.",
+          "fingerprint": "sha256:d33734ec859a13f8"
+        },
+        {
+          "id": "release.desktop-update-reader-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/updateOverrides",
+            "names": ["readDesktopUpdateStateFromAtom"]
+          },
+          "anchor": { "import": { "from": "~/rpc/atomRegistry" } },
+          "reason": "The ++ update module owns the outside-render desktop update read.",
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "release.desktop-update-reader",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export function readDesktopUpdateState(): DesktopUpdateState | null {\n  return readDesktopUpdateStateFromAtom(appAtomRegistry, desktopUpdateStateAtom);\n}",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "desktopUpdateStateAtom",
+              "kind": "VariableStatement",
+              "text": "export const desktopUpdateStateAtom ="
+            }
+          },
+          "reason": "Upstream merge notifications read desktop update state without mounting a hook.",
+          "fingerprint": "sha256:bceb9666d67fda81"
+        }
+      ]
     },
     "apps/web/src/state/use-orchestration-command.ts": {
       "delta": [1, 1],
@@ -4298,12 +4720,88 @@
       "legacy": true
     },
     "apps/web/src/versionSkew.ts": {
-      "delta": [15, 12],
-      "legacy": true
+      "delta": [12, 6],
+      "seams": [
+        {
+          "id": "release.version-skew-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/updateOverrides",
+            "names": ["overrideManualServerUpdateCommand", "shouldCompareFullVersions"],
+            "statement": "import {\n  overrideManualServerUpdateCommand,\n  shouldCompareFullVersions,\n} from \"~/plusplus/updateOverrides\";"
+          },
+          "anchor": { "import": { "from": "./i18n/messages" } },
+          "reason": "Fork version comparison and manual update commands live in the ++ update module.",
+          "fingerprint": "sha256:88b8976981916234"
+        },
+        {
+          "id": "release.version-skew-channel-comparison",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const clientChannel = parseSemver(normalizedClientVersion)?.prerelease[0];\n  const serverChannel = parseSemver(normalizedServerVersion)?.prerelease[0];\n  const compareNightlyBuilds = shouldCompareFullVersions(clientChannel, serverChannel);"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveVersionMismatch",
+              "kind": "VariableStatement",
+              "text": "const compareNightlyBuilds ="
+            }
+          },
+          "reason": "Fork stable builds compare their full plusplus prerelease revisions like nightlies.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:00b2f4ab2b51d40a"
+        },
+        {
+          "id": "release.version-skew-manual-command",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export function manualServerUpdateCommand(\n  targetVersion: string,\n  installation?: ServerInstallation,\n): string | null {\n  const forkCommand = overrideManualServerUpdateCommand(targetVersion, installation);\n  if (forkCommand !== undefined) return forkCommand;\n  const quote = (value: string) => `'${value.replaceAll(\"'\", \"'\\\\''\")}'`;\n  if (installation?.kind === \"npm-global\") {\n    return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;\n  }\n  if (installation?.kind === \"t3-launcher\") {\n    // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.\n    return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;\n  }\n  const runner =\n    installation?.kind === \"pnpm-dlx\" ? \"pnpm dlx\" : installation?.kind === \"bunx\" ? \"bunx\" : \"npx\";\n  return `${runner} t3@${targetVersion}`;\n}"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "manualServerUpdateCommand",
+              "kind": "FunctionDeclaration",
+              "text": "export function manualServerUpdateCommand"
+            }
+          },
+          "reason": "The fork intercepts legacy installs and its CLI update command while preserving the launcher path.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:e877108f3c5f01fe"
+        }
+      ]
     },
     "apps/web/src/vite-env.d.ts": {
       "delta": [1, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "branding.vite-env-desktop-variant",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly T3CODE_DESKTOP_UPDATE_REPOSITORY: string;\n  readonly T3CODE_DESKTOP_VARIANT: string;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ImportMetaEnv",
+              "kind": "PropertySignature",
+              "text": "T3CODE_DESKTOP_UPDATE_REPOSITORY"
+            }
+          },
+          "reason": "Desktop variant modules read the typed fork desktop variant environment setting.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:a96774b2a5d98573"
+        }
+      ]
     },
     "apps/web/vite.config.ts": {
       "delta": [10, 1],
