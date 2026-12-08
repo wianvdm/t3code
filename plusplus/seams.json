@@ -2003,10 +2003,6 @@
       "delta": [18, 26],
       "legacy": true
     },
-    "apps/web/src/components/ThreadStatusIndicators.tsx": {
-      "delta": [1, 1],
-      "legacy": true
-    },
     "apps/web/src/components/chat/ChatOverlayHosts.tsx": {
       "delta": [10, 4],
       "legacy": true
@@ -2122,10 +2118,6 @@
           "fingerprint": "sha256:c0aab685dcbb040a"
         }
       ]
-    },
-    "apps/web/src/components/chat/useComposerProviderModel.ts": {
-      "delta": [12, 95],
-      "legacy": true
     },
     "apps/web/src/components/chat/useThreadLifecycle.tsx": {
       "delta": [2, 0],
@@ -2670,14 +2662,6 @@
     },
     "apps/web/src/lib/bootError.ts": {
       "delta": [2, 2],
-      "legacy": true
-    },
-    "apps/web/src/lib/revealThreadTerminal.test.ts": {
-      "delta": [0, 58],
-      "legacy": true
-    },
-    "apps/web/src/lib/revealThreadTerminal.ts": {
-      "delta": [0, 23],
       "legacy": true
     },
     "apps/web/src/state/desktopUpdate.ts": {
