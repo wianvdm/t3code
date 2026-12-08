@@ -68,9 +68,15 @@ export interface UpstreamSyncStopGroup {
   readonly rows: ReadonlyArray<UpstreamSyncStopRow>;
 }
 
+export interface UpstreamSyncClassLane {
+  readonly pathClass: string;
+  readonly pathCount: number;
+}
+
 export interface UpstreamSyncLanes {
   readonly mergedClean: number;
   readonly conflicted: number;
+  readonly byClass: ReadonlyArray<UpstreamSyncClassLane>;
 }
 
 export interface UpstreamSyncView {
@@ -177,6 +183,24 @@ function stopRow(stop: UpstreamSyncStop, seams: ReadonlyMap<string, string>): Up
   };
 }
 
+function flaggedPathRows(
+  events: ReadonlyArray<UpstreamSyncEvent>,
+): ReadonlyArray<UpstreamSyncStopRow> {
+  return events.flatMap((event) => {
+    if (event._tag !== "pathResolved") return [];
+    return (event.flags ?? [])
+      .filter((stop) => FLAG_STOP_NUMBERS.includes(stop))
+      .map((stop) => ({
+        key: "",
+        stop,
+        numeral: stopNumeral(stop),
+        path: event.path,
+        seamId: undefined,
+        reason: event.rule,
+      }));
+  });
+}
+
 function flaggedSeamRows(
   events: ReadonlyArray<UpstreamSyncEvent>,
 ): ReadonlyArray<UpstreamSyncStopRow> {
@@ -228,8 +252,18 @@ function deriveLanes(
   const conflictedPaths = new Set(
     stopRows.flatMap((row) => (row.path === undefined ? [] : [row.path])),
   );
+  const classCounts = new Map<string, number>();
+  for (const event of events) {
+    if (event._tag === "pathResolved") {
+      classCounts.set(event.class, (classCounts.get(event.class) ?? 0) + 1);
+    }
+  }
   const conflicted = conflictedPaths.size;
-  return { conflicted, mergedClean: Math.max(0, started.pathCount - conflicted) };
+  return {
+    conflicted,
+    mergedClean: Math.max(0, started.pathCount - conflicted),
+    byClass: [...classCounts].map(([pathClass, pathCount]) => ({ pathClass, pathCount })),
+  };
 }
 
 /** Runbook steps 4 and 5, built from the run. The app only shows them; it never runs them. */
@@ -246,6 +280,7 @@ export function deriveUpstreamSyncView(run: UpstreamSyncRun): UpstreamSyncView {
   const haltingRows = allRows.filter((row) => !FLAG_STOP_NUMBERS.includes(row.stop));
   const flagRows = withUniqueKeys([
     ...allRows.filter((row) => FLAG_STOP_NUMBERS.includes(row.stop)),
+    ...flaggedPathRows(run.events),
     ...flaggedSeamRows(run.events),
   ]);
   const latestPhases = latestPhaseEvents(run.events);

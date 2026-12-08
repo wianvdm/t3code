@@ -185,6 +185,11 @@ function RunSummary({ run }: { readonly run: UpstreamSyncRun }) {
           <span className="text-destructive">
             {gt("{count} conflicted", { count: view.lanes.conflicted })}
           </span>
+          {view.lanes.byClass.map((lane) => (
+            <span key={lane.pathClass} className="text-muted-foreground">
+              {lane.pathClass}: {lane.pathCount}
+            </span>
+          ))}
         </p>
       )}
       {view.gates.length === 0 ? null : (

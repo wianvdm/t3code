@@ -174,6 +174,47 @@ const haltedRun = makeRun({
   ],
 });
 
+const resolverFixtureRun = makeRun({
+  status: "halted",
+  events: [
+    { ...startedEvent, pathCount: 2 },
+    {
+      _tag: "pathResolved",
+      path: "src/a.ts",
+      class: "seamed",
+      rule: "replay",
+      flags: [5],
+    },
+    {
+      _tag: "seamOutcome",
+      path: "src/a.ts",
+      seamId: "demo.a",
+      outcome: "halted",
+      stop: 1,
+      reason: "anchor lost",
+    },
+    {
+      _tag: "pathResolved",
+      path: "src/b.ts",
+      class: "add-add",
+      rule: "keep ours",
+      flags: [6],
+    },
+    {
+      _tag: "gateResult",
+      gate: "lockfile-scope",
+      status: "failed",
+      detail: "lockfile gate failed",
+    },
+  ],
+  stops: [
+    { stop: 1, path: "src/a.ts", reason: "anchor lost" },
+    { stop: 2, path: "src/a.ts", reason: "genuine overlap" },
+    { stop: 3, path: "src/b.ts", reason: "no ops to replay" },
+    { stop: 4, reason: "lockfile gate failed" },
+  ],
+});
+
 const openDialog = () => act(async () => appAtomRegistry.set(upstreamSyncDialogOpenAtom, true));
 const closeDialog = () => act(async () => appAtomRegistry.set(upstreamSyncDialogOpenAtom, false));
 const click = async (name: string) => {
@@ -243,6 +284,21 @@ it("walks a sync from running through a halt and a re-run to a confirmed finish"
   await expect.element(page.getByText(/git push origin/)).toBeVisible();
   await expect.element(page.getByText(/gh pr create .*--label upstream-sync/)).toBeVisible();
   await expect.element(page.getByText(/gh pr merge sync\/upstream-v0.1.13/)).toBeVisible();
+});
+
+it("shows resolver path class lanes and stop groups 1 through 6", async () => {
+  setup();
+  setRun(resolverFixtureRun);
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await expect.element(page.getByText("seamed: 1", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("add-add: 1", { exact: true })).toBeVisible();
+  for (const [index, numeral] of ["①", "②", "③", "④", "⑤", "⑥"].entries()) {
+    const stop = index + 1;
+    const text = stop <= 4 ? `${numeral} Stop ${stop}` : numeral;
+    await expect.element(page.getByText(text, { exact: true })).toBeVisible();
+  }
 });
 
 it("shows the same stops when a halted run is reopened from the stored run", async () => {

@@ -215,7 +215,11 @@ describe("deriveUpstreamSyncView", () => {
         { stop: 4, reason: "gate" },
       ],
     });
-    expect(deriveUpstreamSyncView(run).lanes).toEqual({ mergedClean: 8, conflicted: 2 });
+    expect(deriveUpstreamSyncView(run).lanes).toEqual({
+      mergedClean: 8,
+      conflicted: 2,
+      byClass: [],
+    });
   });
 
   it("has no lanes before the sync reports its path count", () => {
