@@ -16,6 +16,7 @@ export interface ProcessCommand {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly cwd: string;
+  readonly stdoutRetention?: "full";
 }
 
 export interface ProcessResult {
@@ -70,11 +71,19 @@ const appendTail = (current: string, chunk: string): string => {
   return next.length > OUTPUT_TAIL_LIMIT ? next.slice(next.length - OUTPUT_TAIL_LIMIT) : next;
 };
 
-const collectResult = (child: NodeChildProcess.ChildProcess): Promise<ProcessResult> =>
+const collectResult = (
+  child: NodeChildProcess.ChildProcess,
+  stdoutRetention: "full" | undefined,
+): Promise<ProcessResult> =>
   new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
-    child.stdout?.on("data", (chunk: Buffer) => (stdout = appendTail(stdout, chunk.toString())));
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout =
+        stdoutRetention === "full"
+          ? stdout + chunk.toString()
+          : appendTail(stdout, chunk.toString());
+    });
     child.stderr?.on("data", (chunk: Buffer) => (stderr = appendTail(stderr, chunk.toString())));
     child.once("error", (error) => resolve({ exitCode: -1, stdout, stderr: error.message }));
     child.once("close", (code) => resolve({ exitCode: code ?? -1, stdout, stderr }));
@@ -129,7 +138,11 @@ const make = Effect.gen(function* () {
       Effect.tryPromise({
         try: async () => {
           const child = await startChild({ ...resolved, cwd: command.cwd });
-          const tracked = { child, result: collectResult(child), exited: false };
+          const tracked = {
+            child,
+            result: collectResult(child, command.stdoutRetention),
+            exited: false,
+          };
           void tracked.result.then(() => (tracked.exited = true));
           return tracked;
         },

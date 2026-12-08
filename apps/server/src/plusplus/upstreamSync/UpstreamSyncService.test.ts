@@ -7,6 +7,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  UpstreamSyncEvent,
   UpstreamSyncRun,
   type UpstreamSyncRunStatus,
 } from "@t3tools/contracts/plusplus/upstreamSync";
@@ -50,8 +51,8 @@ const failed = (stderr: string): ProcessRunner.ProcessResult => ({
 
 const keyOf = (command: Pick<ProcessRunner.ProcessCommand, "command" | "args">) =>
   [command.command, ...command.args].join(" ");
-const syncKey = (subcommand: string) => `node ${SYNC_SCRIPT} ${subcommand} --tag ${TAG} --cwd .`;
-const UNMERGED_KEY = "git diff --name-only --diff-filter=U -z";
+const syncKey = (subcommand: "prepare" | "resolve" | "verify" | "finish") =>
+  `node ${SYNC_SCRIPT} ${subcommand} --tag ${TAG} --cwd .${subcommand === "finish" ? "" : " --events jsonl"}`;
 const BRANCH_KEY = `git rev-parse --verify --quiet refs/heads/${BRANCH}`;
 const MERGE_HEAD_KEY = "git rev-parse --verify --quiet MERGE_HEAD";
 const UPSTREAM_KEY = "git remote get-url upstream";
@@ -59,9 +60,33 @@ const ORIGIN_KEY = "git remote get-url origin";
 const GATE_KEY = "vp run check:changed HEAD";
 const FETCH_KEY = "git fetch --no-tags origin";
 
+const encodeSyncEvent = Schema.encodeSync(Schema.fromJsonString(UpstreamSyncEvent));
+const syncOutput = (events: ReadonlyArray<UpstreamSyncEvent>) =>
+  `${events.map((event) => encodeSyncEvent(event)).join("\n")}\n`;
+const syncSucceeded = (events: ReadonlyArray<UpstreamSyncEvent> = []) =>
+  ok(syncOutput([...events, { _tag: "syncReady" }]));
+const syncHalted = (
+  stops: Extract<UpstreamSyncEvent, { _tag: "syncHalted" }>["stops"],
+  events: ReadonlyArray<UpstreamSyncEvent> = [],
+): ProcessRunner.ProcessResult => ({
+  exitCode: 1,
+  stdout: syncOutput([...events, { _tag: "syncHalted", stops }]),
+  stderr: "resolver halted",
+});
+
+const CONFLICT_STOPS = [
+  { stop: 3, path: "src/a.ts", reason: "Merge conflict" },
+  { stop: 3, path: "docs/with space.md", reason: "Merge conflict" },
+];
 const CONFLICT_OVERRIDES: Overrides = {
-  [syncKey("prepare")]: failed("Automatic merge failed"),
-  [UNMERGED_KEY]: ok("src/a.ts\0docs/with space.md\0"),
+  [syncKey("prepare")]: syncHalted(CONFLICT_STOPS, [
+    {
+      _tag: "syncStarted",
+      tag: TAG,
+      upstreamRef: `refs/upstream-sync/${TAG}`,
+      pathCount: 2,
+    },
+  ]),
 };
 
 const healthyResponses: Overrides = {
@@ -73,10 +98,16 @@ const healthyResponses: Overrides = {
   [MERGE_HEAD_KEY]: failed(""),
   [FETCH_KEY]: ok(),
   "vp i": ok(),
-  "git diff --name-only -z HEAD": ok("a.ts\0b.ts\0c.ts\0"),
-  [UNMERGED_KEY]: ok(""),
-  [syncKey("prepare")]: ok(),
-  [syncKey("verify")]: ok(),
+  [syncKey("prepare")]: syncSucceeded([
+    {
+      _tag: "syncStarted",
+      tag: TAG,
+      upstreamRef: `refs/upstream-sync/${TAG}`,
+      pathCount: 3,
+    },
+  ]),
+  [syncKey("resolve")]: syncSucceeded(),
+  [syncKey("verify")]: syncSucceeded(),
   [syncKey("finish")]: ok(),
   [GATE_KEY]: ok(),
   [`git branch -D ${BRANCH}`]: ok(),
@@ -477,25 +508,177 @@ it.effect("halts preflight when the sync branch already exists", () =>
   ),
 );
 
-it.effect("turns each unmerged path into a conflict stop", () =>
+it.effect("records resolver path classes, seam outcomes, gates, and stops 1 through 6", () =>
   harness(
     {
       overrides: {
-        [syncKey("prepare")]: failed("Automatic merge failed"),
-        [UNMERGED_KEY]: ok("src/a.ts\0docs/with space.md\0"),
+        [syncKey("prepare")]: syncHalted(
+          [
+            { stop: 1, path: "src/a.ts", reason: "anchor lost" },
+            { stop: 2, path: "src/a.ts", reason: "genuine overlap" },
+            { stop: 3, path: "src/b.ts", reason: "no ops to replay" },
+            { stop: 4, reason: "lockfile gate failed" },
+          ],
+          [
+            {
+              _tag: "syncStarted",
+              tag: TAG,
+              upstreamRef: `refs/upstream-sync/${TAG}`,
+              pathCount: 2,
+            },
+            {
+              _tag: "pathResolved",
+              path: "src/a.ts",
+              class: "seamed",
+              rule: "replay",
+              flags: [5],
+            },
+            {
+              _tag: "seamOutcome",
+              path: "src/a.ts",
+              seamId: "demo.a",
+              outcome: "halted",
+              stop: 1,
+              reason: "anchor lost",
+            },
+            {
+              _tag: "pathResolved",
+              path: "src/b.ts",
+              class: "add-add",
+              rule: "keep ours",
+              flags: [6],
+            },
+            {
+              _tag: "gateResult",
+              gate: "lockfile-scope",
+              status: "failed",
+              detail: "lockfile gate failed",
+            },
+          ],
+        ),
       },
     },
     ({ service }) =>
       Effect.gen(function* () {
         const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
         const halted = yield* awaitStatus(service, started.runId, "halted");
-        const stops = [
-          { stop: 3, path: "src/a.ts", reason: "Merge conflict" },
-          { stop: 3, path: "docs/with space.md", reason: "Merge conflict" },
-        ];
-        expect(halted.stops).toEqual(stops);
-        expect(halted.events.at(-1)).toEqual({ _tag: "syncHalted", stops });
+        expect(halted.stops.map((stop) => stop.stop)).toEqual([1, 2, 3, 4]);
+        expect(
+          halted.events.flatMap((event) =>
+            event._tag === "pathResolved" ? (event.flags ?? []) : [],
+          ),
+        ).toEqual([5, 6]);
+        expect(halted.events.map((event) => event._tag)).toContain("seamOutcome");
+        expect(halted.events).toContainEqual({
+          _tag: "gateResult",
+          gate: "lockfile-scope",
+          status: "failed",
+          detail: "lockfile gate failed",
+        });
+        expect(halted.events.filter((event) => event._tag !== "phaseChanged")).toEqual([
+          {
+            _tag: "syncStarted",
+            tag: TAG,
+            upstreamRef: `refs/upstream-sync/${TAG}`,
+            pathCount: 2,
+          },
+          {
+            _tag: "pathResolved",
+            path: "src/a.ts",
+            class: "seamed",
+            rule: "replay",
+            flags: [5],
+          },
+          {
+            _tag: "seamOutcome",
+            path: "src/a.ts",
+            seamId: "demo.a",
+            outcome: "halted",
+            stop: 1,
+            reason: "anchor lost",
+          },
+          {
+            _tag: "pathResolved",
+            path: "src/b.ts",
+            class: "add-add",
+            rule: "keep ours",
+            flags: [6],
+          },
+          {
+            _tag: "gateResult",
+            gate: "lockfile-scope",
+            status: "failed",
+            detail: "lockfile gate failed",
+          },
+          { _tag: "syncHalted", stops: halted.stops },
+        ]);
         expect(halted.lastCompletedPhase).toBe("prepare");
+      }),
+  ),
+);
+
+it.effect("finishes without verifying when prepare reports an integrated tag", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("prepare")]: ok(
+          syncOutput([{ _tag: "syncAlreadyIntegrated", tag: TAG, baseRef: "origin/main" }]),
+        ),
+      },
+    },
+    ({ service, fake }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const finished = yield* awaitStatus(service, started.runId, "finished");
+        expect(finished.haltReason).toBe(
+          `${TAG} is already integrated into origin/main; no merge is needed.`,
+        );
+        expect(finished.events.at(-1)).toEqual({
+          _tag: "syncAlreadyIntegrated",
+          tag: TAG,
+          baseRef: "origin/main",
+        });
+        expect(yield* fake.countOf(syncKey("verify"))).toBe(0);
+      }),
+  ),
+);
+
+it.effect("fails the run when a resolver stdout line does not decode", () =>
+  harness({ overrides: { [syncKey("prepare")]: ok("not-json\n") } }, ({ service }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      const failedRun = yield* awaitStatus(service, started.runId, "failed");
+      expect(failedRun.haltReason).toBe("prepare emitted an invalid event on stdout line 1.");
+      expect(failedRun.events.at(-1)).toEqual({
+        _tag: "phaseChanged",
+        phase: "prepare",
+        status: "failed",
+      });
+    }),
+  ),
+);
+
+it.effect("fails the run when a resolver exits without a terminal event", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("prepare")]: ok(
+          syncOutput([
+            {
+              _tag: "syncStarted",
+              tag: TAG,
+              upstreamRef: `refs/upstream-sync/${TAG}`,
+              pathCount: 1,
+            },
+          ]),
+        ),
+      },
+    },
+    ({ service }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const failedRun = yield* awaitStatus(service, started.runId, "failed");
+        expect(failedRun.haltReason).toContain("without a terminal event");
       }),
   ),
 );
@@ -581,7 +764,7 @@ it.effect("resumes a cancelled run from its last completed phase", () =>
   ),
 );
 
-it.effect("skips a second prepare when an earlier attempt left its merge in the worktree", () =>
+it.effect("resolves an existing merge instead of preparing it again", () =>
   harness({ overrides: { [syncKey("prepare")]: "block" } }, ({ service, fake, overrides }) =>
     Effect.gen(function* () {
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
@@ -591,7 +774,7 @@ it.effect("skips a second prepare when an earlier attempt left its merge in the 
       yield* Ref.set(overrides, {
         [BRANCH_KEY]: ok(),
         [MERGE_HEAD_KEY]: ok(),
-        [UNMERGED_KEY]: ok("src/a.ts\u0000"),
+        [syncKey("resolve")]: syncHalted([{ stop: 3, path: "src/a.ts", reason: "Merge conflict" }]),
       });
       yield* service.resume(started.runId);
       const halted = yield* awaitStatus(service, started.runId, "halted");
@@ -599,6 +782,7 @@ it.effect("skips a second prepare when an earlier attempt left its merge in the 
       expect(halted.stops).toEqual([{ stop: 3, path: "src/a.ts", reason: "Merge conflict" }]);
       expect(halted.lastCompletedPhase).toBe("prepare");
       expect(yield* fake.countOf(syncKey("prepare"))).toBe(1);
+      expect(yield* fake.countOf(syncKey("resolve"))).toBe(1);
     }),
   ),
 );
@@ -676,13 +860,12 @@ it.effect("turns a run recorded as running into interrupted on boot, and resumes
   ),
 );
 
-it.effect("reruns verify and re-reads unmerged paths without preparing again", () =>
+it.effect("reruns resolve then verify without preparing again", () =>
   harness(
     {
       overrides: {
-        [syncKey("prepare")]: failed("Automatic merge failed"),
-        [UNMERGED_KEY]: ok("src/a.ts\0"),
-        [syncKey("verify")]: failed("Unmerged paths remain"),
+        [syncKey("prepare")]: syncHalted([{ stop: 3, path: "src/a.ts", reason: "Merge conflict" }]),
+        [syncKey("resolve")]: syncHalted([{ stop: 3, path: "src/a.ts", reason: "Merge conflict" }]),
       },
     },
     ({ service, fake, overrides }) =>
@@ -695,15 +878,25 @@ it.effect("reruns verify and re-reads unmerged paths without preparing again", (
         const stillHalted = yield* awaitStatus(service, started.runId, "halted");
         expect(stillHalted.stops.map((stop) => stop.path)).toEqual(["src/a.ts"]);
         expect(stillHalted.handoffThreadId).toBeUndefined();
+        expect(yield* fake.countOf(syncKey("verify"))).toBe(0);
 
         yield* Ref.set(overrides, {
-          [syncKey("prepare")]: failed("Automatic merge failed"),
+          [syncKey("prepare")]: syncHalted([
+            { stop: 3, path: "src/a.ts", reason: "Merge conflict" },
+          ]),
         });
         yield* service.rerun(started.runId);
         const ready = yield* awaitStatus(service, started.runId, "ready");
         expect(ready.stops).toEqual([]);
         expect(yield* fake.countOf(syncKey("prepare"))).toBe(1);
-        expect(yield* fake.countOf(syncKey("verify"))).toBe(2);
+        expect(yield* fake.countOf(syncKey("resolve"))).toBe(2);
+        expect(yield* fake.countOf(syncKey("verify"))).toBe(1);
+        const rerunCommands = (yield* Ref.get(fake.calls)).filter(
+          (call) =>
+            [syncKey("resolve"), syncKey("verify")].includes(keyOf(call)) &&
+            call.args.includes("--events"),
+        );
+        expect(rerunCommands.map(keyOf).slice(-2)).toEqual([syncKey("resolve"), syncKey("verify")]);
       }),
   ),
 );
@@ -860,30 +1053,23 @@ it.effect("returns a failed gate to halted with stop 4, and lets the user rerun"
 );
 
 it.effect("discards the worktree and branch, and then reports no current run", () =>
-  harness(
-    {
-      overrides: {
-        [syncKey("prepare")]: failed("Automatic merge failed"),
-        [UNMERGED_KEY]: ok("src/a.ts\0"),
-      },
-    },
-    ({ service, fake, overrides, checkout, worktree }) =>
-      Effect.gen(function* () {
-        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
-        yield* awaitStatus(service, started.runId, "halted");
-        yield* Ref.update(overrides, (current) => ({ ...current, [BRANCH_KEY]: ok() }));
+  harness({ overrides: CONFLICT_OVERRIDES }, ({ service, fake, overrides, checkout, worktree }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "halted");
+      yield* Ref.update(overrides, (current) => ({ ...current, [BRANCH_KEY]: ok() }));
 
-        const discarded = yield* service.discard(started.runId);
-        expect(discarded.status).toBe("discarded");
-        const calls = yield* Ref.get(fake.calls);
-        expect(calls.filter((command) => command.args[1] === "remove")).toEqual([
-          { command: "git", args: ["worktree", "remove", "--force", worktree], cwd: checkout },
-        ]);
-        expect(calls.filter((command) => command.args[0] === "branch")).toEqual([
-          { command: "git", args: ["branch", "-D", BRANCH], cwd: checkout },
-        ]);
-        expect(yield* service.current({ projectId: PROJECT_ID })).toBeNull();
-      }),
+      const discarded = yield* service.discard(started.runId);
+      expect(discarded.status).toBe("discarded");
+      const calls = yield* Ref.get(fake.calls);
+      expect(calls.filter((command) => command.args[1] === "remove")).toEqual([
+        { command: "git", args: ["worktree", "remove", "--force", worktree], cwd: checkout },
+      ]);
+      expect(calls.filter((command) => command.args[0] === "branch")).toEqual([
+        { command: "git", args: ["branch", "-D", BRANCH], cwd: checkout },
+      ]);
+      expect(yield* service.current({ projectId: PROJECT_ID })).toBeNull();
+    }),
   ),
 );
 
@@ -906,26 +1092,19 @@ it.effect(
 );
 
 it.effect("keeps the run discardable when removing its resources fails", () =>
-  harness(
-    {
-      overrides: {
-        [syncKey("prepare")]: failed("Automatic merge failed"),
-        [UNMERGED_KEY]: ok("src/a.ts "),
-      },
-    },
-    ({ service, fake, overrides, worktree }) =>
-      Effect.gen(function* () {
-        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
-        yield* awaitStatus(service, started.runId, "halted");
-        yield* Ref.update(overrides, (current) => ({
-          ...current,
-          [`git worktree remove --force ${worktree}`]: failed("locked"),
-        }));
-        const error = yield* Effect.flip(service.discard(started.runId));
-        expect(error.code).toBe("operation_failed");
-        expect((yield* service.status(started.runId)).status).toBe("halted");
-        expect(yield* fake.countOf(`git branch -D ${BRANCH}`)).toBe(0);
-      }),
+  harness({ overrides: CONFLICT_OVERRIDES }, ({ service, fake, overrides, worktree }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "halted");
+      yield* Ref.update(overrides, (current) => ({
+        ...current,
+        [`git worktree remove --force ${worktree}`]: failed("locked"),
+      }));
+      const error = yield* Effect.flip(service.discard(started.runId));
+      expect(error.code).toBe("operation_failed");
+      expect((yield* service.status(started.runId)).status).toBe("halted");
+      expect(yield* fake.countOf(`git branch -D ${BRANCH}`)).toBe(0);
+    }),
   ),
 );
 
@@ -996,7 +1175,12 @@ it.effect("carries the halt reason on the event that ends the run", () =>
         Stream.runHead,
         Effect.forkChild,
       );
-      yield* Ref.set(overrides, { [syncKey("verify")]: failed("lint broke") });
+      yield* Ref.set(overrides, {
+        [syncKey("verify")]: syncHalted(
+          [{ stop: 4, reason: "lint broke" }],
+          [{ _tag: "gateResult", gate: "identity-scan", status: "failed", detail: "lint broke" }],
+        ),
+      });
       yield* service.cancel(started.runId);
       yield* service.resume(started.runId);
       const halting = yield* Fiber.join(reader);
@@ -1004,7 +1188,7 @@ it.effect("carries the halt reason on the event that ends the run", () =>
       expect(Option.getOrUndefined(halting)).toMatchObject({
         _tag: "event",
         status: "halted",
-        haltReason: "verify failed: lint broke",
+        haltReason: "lint broke",
       });
     }),
   ),

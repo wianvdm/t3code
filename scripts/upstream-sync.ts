@@ -1343,6 +1343,8 @@ function humanLines(event: UpstreamSyncEvent): Array<string> {
       return [`Stops (${event.stops.length}):`, renderStops(event.stops)];
     case "syncReady":
       return ["Every upstream-touched path is resolved."];
+    case "syncAlreadyIntegrated":
+      return [`${event.tag} is already integrated into ${event.baseRef}; no merge is needed.`];
     default:
       return [];
   }
@@ -2121,7 +2123,7 @@ export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* 
   const ancestryArgs = ["merge-base", "--is-ancestor", releaseRef, "origin/main"];
   const ancestry = yield* runGit(cwd, ancestryArgs);
   if (ancestry.exitCode === 0) {
-    yield* say(options, `${tag} is already integrated into origin/main; no merge is needed.`);
+    yield* emitEvents(options, [{ _tag: "syncAlreadyIntegrated", tag, baseRef: DEFAULT_BASE_REF }]);
     return { branch: null };
   }
   if (ancestry.exitCode !== 1) {

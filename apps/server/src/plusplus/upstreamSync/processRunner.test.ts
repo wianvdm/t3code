@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as ProcessRunner from "./processRunner.ts";
 
 const NODE = process.execPath;
+const FULL_STDOUT_SIZE = 70 * 1024;
 const SLEEP_SOURCE = "setTimeout(() => {}, 60000)";
 const SLEEPING_TREE_SOURCE = `require("node:child_process").spawnSync(process.execPath, ["-e", ${JSON.stringify(SLEEP_SOURCE)}], { stdio: "inherit" })`;
 
@@ -77,6 +78,25 @@ it.live("kills a child, and the children holding its pipes, when its scope close
       const result = yield* child.result;
       expect(result.exitCode).not.toBe(0);
     }),
+  ),
+);
+
+it.live("retains the full stdout stream for JSONL consumers", () =>
+  provideRunner(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const child = yield* runner.spawn({
+          command: NODE,
+          args: ["-e", `process.stdout.write("x".repeat(${FULL_STDOUT_SIZE}))`],
+          cwd: process.cwd(),
+          stdoutRetention: "full",
+        });
+        const result = yield* child.result;
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout).toHaveLength(FULL_STDOUT_SIZE);
+      }),
+    ),
   ),
 );
 

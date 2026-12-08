@@ -83,6 +83,10 @@ export const UpstreamSyncEvent = Schema.Union([
   }),
   Schema.TaggedStruct("syncHalted", { stops: Schema.Array(UpstreamSyncStop) }),
   Schema.TaggedStruct("syncReady", {}),
+  Schema.TaggedStruct("syncAlreadyIntegrated", {
+    tag: Schema.String,
+    baseRef: Schema.String,
+  }),
   Schema.TaggedStruct("syncFinished", {
     branch: Schema.String,
     pushCommands: Schema.Array(Schema.String),

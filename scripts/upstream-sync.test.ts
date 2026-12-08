@@ -3514,3 +3514,36 @@ it.live("hotspot-report fails closed before rendering on any mismatch", () =>
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
+
+describe("upstream-sync already integrated events", () => {
+  it.live("emits the terminal event as JSONL and keeps the human message", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({ variant: "clean" });
+        const spawner = yield* localFetchSpawner(fixture);
+        const integratedTag = "v1.2.2";
+        yield* fixture.git(["tag", integratedTag, `${fixture.forkHead}^`]);
+        yield* fixture.git([
+          "push",
+          fixture.upstreamLocalUrl,
+          `refs/tags/${integratedTag}:refs/tags/${integratedTag}`,
+        ]);
+        const options = { tag: integratedTag, cwd: fixture.cwd };
+
+        const jsonl = yield* captureStdout(
+          withSpawner(spawner)(prepareUpstreamSync({ ...options, events: "jsonl" })),
+        );
+        assert.deepStrictEqual(jsonl.value, { branch: null });
+        assert.deepStrictEqual(
+          jsonl.lines.map((line) => decodeSyncEvent(line)),
+          [{ _tag: "syncAlreadyIntegrated", tag: integratedTag, baseRef: "origin/main" }],
+        );
+
+        const human = yield* captureStdout(withSpawner(spawner)(prepareUpstreamSync(options)));
+        assert.deepStrictEqual(human.lines, [
+          `${integratedTag} is already integrated into origin/main; no merge is needed.`,
+        ]);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
