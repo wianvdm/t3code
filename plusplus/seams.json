@@ -2935,8 +2935,227 @@
       "legacy": true
     },
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts": {
-      "delta": [165, 11],
-      "legacy": true
+      "delta": [41, 5],
+      "seams": [
+        {
+          "id": "context-bridge.claude-adapter-import",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/adapters/claudeAdapterHooks.ts",
+            "names": ["claudeEffectiveQueryKey", "makeClaudeAdapterHooks"],
+            "statement": "import {\n  claudeEffectiveQueryKey,\n  makeClaudeAdapterHooks,\n} from \"../../plusplus/adapters/claudeAdapterHooks.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../../serverSettings.ts"
+            }
+          },
+          "reason": "The adapter's lifecycle hooks and effective query key live in the ++ contributor.",
+          "fingerprint": "sha256:32fb87e5c1f21b38"
+        },
+        {
+          "id": "context-bridge.claude-adapter-open",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const claudePlusplus = yield* makeClaudeAdapterHooks;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeClaudeAdapterV2",
+              "kind": "VariableDeclaration",
+              "text": "serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService)"
+            }
+          },
+          "reason": "Adapter construction captures the ProviderHost once for all Claude lifecycle contributors.",
+          "fingerprint": "sha256:7819c3cd08af1539"
+        },
+        {
+          "id": "context-bridge.claude-adapter-skill-discovery",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "claudePlusplus.contextBridge",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeClaudeAdapterV2",
+              "kind": "CallExpression",
+              "text": "discoverClaudeSkills("
+            }
+          },
+          "reason": "Skill discovery re-reads bridge settings through the adapter-scoped effect.",
+          "fingerprint": "sha256:5e190282f044ff57"
+        },
+        {
+          "id": "contract-sidecar.claude-background-starts-open",
+          "feature": "contract-sidecar",
+          "group": "claude-started-at",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const backgroundTaskStarts = yield* claudePlusplus.openBackgroundTaskStarts({\n          liveRosters: pendingBackgroundTasksByNativeThread,\n          providerThreads: lastProviderThreadByNativeThread,\n          lastKnownOpaqueTasks,\n        });",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeClaudeAdapterV2",
+              "kind": "VariableDeclaration",
+              "text": "lastKnownOpaqueTasks = yield* Ref.make("
+            }
+          },
+          "reason": "Session-scoped startedAt state belongs to the ++ contributor rather than adapter closures.",
+          "fingerprint": "sha256:41bd5e70acd43437"
+        },
+        {
+          "id": "contract-sidecar.claude-background-starts-reset",
+          "feature": "contract-sidecar",
+          "group": "claude-started-at",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* backgroundTaskStarts.preserveForReset(\n            nativeThreadId,\n            roster,\n            remembered?.pendingBackgroundTasks,\n          );",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeClaudeAdapterV2",
+              "kind": "VariableDeclaration",
+              "text": "hadPersistedRoster = (remembered?.pendingBackgroundTasks?.length ?? 0) > 0"
+            }
+          },
+          "reason": "A process reset snapshots live and persisted task timing before clearing the roster.",
+          "fingerprint": "sha256:f92a51655e111479"
+        },
+        {
+          "id": "contract-sidecar.claude-background-starts-roster",
+          "feature": "contract-sidecar",
+          "group": "claude-started-at",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...(yield* backgroundTaskStarts.rosterEntryFields(\n                    input.nativeThreadId,\n                    task.taskId,\n                  ))",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeClaudeAdapterV2",
+              "kind": "ObjectLiteralExpression",
+              "text": "...backgroundTaskLaunch(input.activeContext, task.nativeItemId), ...task"
+            }
+          },
+          "reason": "Roster rebuilds retain known start stamps without inventing one for snapshot-only tasks.",
+          "fingerprint": "sha256:31eba3e643aa269e"
+        },
+        {
+          "id": "contract-sidecar.claude-background-starts-started",
+          "feature": "contract-sidecar",
+          "group": "claude-started-at",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...(yield* backgroundTaskStarts.taskStartedFields(\n                input.nativeThreadId,\n                message.task_id,\n              ))",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeClaudeAdapterV2",
+              "kind": "ObjectLiteralExpression",
+              "text": "...backgroundTaskLaunch(input.activeContext, message.tool_use_id), ...claudePendingBackgroundTask("
+            }
+          },
+          "reason": "Only an unseen task_started stamps the current time; replayed known tasks retain their timing state.",
+          "fingerprint": "sha256:c0de4f885be61371"
+        },
+        {
+          "id": "context-bridge.claude-query-input",
+          "feature": "context-bridge",
+          "group": "claude-turn-context",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly tools?: ClaudeAgentSdkQueryTools;\n  /** Context bridge block resolved for this turn; appended to the preset system prompt. */\n  readonly bridgedContext?: string | undefined;\n  readonly projectInstructions?: string | undefined;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeClaudeQueryOptions",
+              "kind": "PropertySignature",
+              "text": "readonly tools?: ClaudeAgentSdkQueryTools;"
+            }
+          },
+          "reason": "The inline query input type must carry per-turn bridge and project instruction fields.",
+          "issue": 179,
+          "permanent": true,
+          "fingerprint": "sha256:8b868f068fd63cbf"
+        },
+        {
+          "id": "context-bridge.claude-query-prompt",
+          "feature": "context-bridge",
+          "group": "claude-turn-context",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "bridgedContext: input.bridgedContext,\n          projectInstructions: input.projectInstructions",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeClaudeQueryOptions",
+              "kind": "ObjectLiteralExpression",
+              "text": "harness: \"Claude Code\", agentFeedback"
+            }
+          },
+          "reason": "The shared runtime instruction builder places bridged and project instructions in the preset prompt.",
+          "fingerprint": "sha256:5af6c97b892f004d"
+        },
+        {
+          "id": "context-bridge.claude-turn-context",
+          "feature": "context-bridge",
+          "group": "claude-turn-context",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...(yield* claudePlusplus.turnContext(turnInput))",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeClaudeAdapterV2",
+              "kind": "ObjectLiteralExpression",
+              "text": "agentFeedback: turnInput.agentFeedback ?? \"off\""
+            }
+          },
+          "reason": "Each turn resolves current bridge settings and project instructions immediately before query construction.",
+          "fingerprint": "sha256:e24489d4e5745b6e"
+        },
+        {
+          "id": "token-efficiency.claude-effective-query-key",
+          "feature": "token-efficiency",
+          "group": "claude-turn-context",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "yield* claudeEffectiveQueryKey({\n            base: claudeEffectiveQueryPolicyKey(\n              queryPolicy,\n              mcpOverrides,\n              turnInput.runtimePolicy.workspace,\n            ),\n            projectInstructions: turnInput.projectInstructions,\n            queryContext,\n            nativeThreadId,\n            backgroundBusy: liveProcessRunsBackgroundWork,\n          })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeClaudeAdapterV2",
+              "kind": "CallExpression",
+              "text": "claudeEffectiveQueryPolicyKey("
+            }
+          },
+          "reason": "Project instruction changes must reuse a busy native process while still changing the key when replacement is safe.",
+          "issue": 179,
+          "permanent": true,
+          "fingerprint": "sha256:30b1bd592eb3fd00"
+        }
+      ]
     },
     "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts": {
       "delta": [680, 2],
@@ -3203,24 +3422,242 @@
       "legacy": true
     },
     "apps/server/src/provider/Drivers/ClaudeDriver.ts": {
-      "delta": [38, 21],
-      "legacy": true
+      "delta": [27, 14],
+      "seams": [
+        {
+          "id": "context-bridge.claude-driver-import",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/adapters/claudeAdapterHooks.ts",
+            "names": ["makeClaudeContextBridge"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/ProviderHost"
+            }
+          },
+          "reason": "The driver captures its context bridge through the ++ lifecycle contributor.",
+          "fingerprint": "sha256:c8c3bcb3f5d5c249"
+        },
+        {
+          "id": "context-bridge.claude-driver-open",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const claudeContextBridge = yield* makeClaudeContextBridge;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ClaudeDriver",
+              "kind": "VariableDeclaration",
+              "text": "path = yield* Path.Path"
+            }
+          },
+          "reason": "Driver construction captures ProviderHost once while every probe re-reads its settings.",
+          "fingerprint": "sha256:fb7cf29f06745078"
+        },
+        {
+          "id": "context-bridge.claude-driver-status",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "claudeContextBridge.with((contextBridge) =>\n              checkClaudeProviderStatus(\n                effectiveConfig,\n                () => resolveCapabilities,\n                processEnv,\n                stateDir,\n                catalog,\n                scopedLimitNames,\n                (version) =>\n                  ClaudeResetCredits.readClaudeResetCredits(configDir, version).pipe(\n                    Effect.provideService(HttpClient.HttpClient, httpClient),\n                    Effect.provideService(FileSystem.FileSystem, fileSystem),\n                    Effect.provideService(Path.Path, path),\n                  ),\n                contextBridge,\n              ),\n            )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ClaudeDriver",
+              "kind": "CallExpression",
+              "text": "checkClaudeProviderStatus("
+            }
+          },
+          "reason": "The status probe needs a fresh bridge value without changing the upstream probe's other arguments.",
+          "issue": 179,
+          "permanent": true,
+          "fingerprint": "sha256:ed927c9a5dfdb2e7"
+        },
+        {
+          "id": "context-bridge.claude-driver-workspace",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "claudeContextBridge.with((contextBridge) =>\n              probeClaudeWorkspaceSnapshot(\n                effectiveConfig,\n                machineSnapshot,\n                cwd,\n                processEnv,\n                contextBridge,\n              ),\n            )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ClaudeDriver",
+              "kind": "CallExpression",
+              "text": "probeClaudeWorkspaceSnapshot("
+            }
+          },
+          "reason": "Each cwd snapshot resolves bridged skills from current settings.",
+          "issue": 179,
+          "permanent": true,
+          "fingerprint": "sha256:e201cf01506a2bc3"
+        }
+      ]
     },
     "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts": {
       "delta": [102, 1],
       "legacy": true
     },
     "apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts": {
-      "delta": [30, 2],
-      "legacy": true
+      "delta": [7, 1],
+      "seams": [
+        {
+          "id": "context-bridge.claude-skill-dispatch-import",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/adapters/claudeAdapterHooks.ts",
+            "names": ["CLAUDE_BUILTIN_LOCAL_COMMANDS", "claudeSkillCommand"],
+            "statement": "import {\n  CLAUDE_BUILTIN_LOCAL_COMMANDS,\n  claudeSkillCommand,\n} from \"../../plusplus/adapters/claudeAdapterHooks.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/contracts"
+            }
+          },
+          "reason": "Built-in shadowing and command planning live in the ++ contributor until upstream exposes an extension point.",
+          "issue": 179,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "context-bridge.claude-skill-dispatch-builtins-export",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export { CLAUDE_BUILTIN_LOCAL_COMMANDS };",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "SKILL_MENTION_PATTERN",
+              "kind": "VariableStatement",
+              "text": "const SKILL_MENTION_PATTERN"
+            }
+          },
+          "reason": "Existing dispatch coverage imports the built-in set from the upstream module, so the ++ constant is re-exported here.",
+          "issue": 179,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:9296cbae1b66effa"
+        },
+        {
+          "id": "context-bridge.claude-skill-dispatch-name",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly commandText: string;\n  readonly skillName: string;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ClaudeSkillDispatch",
+              "kind": "PropertySignature",
+              "text": "readonly commandText: string;"
+            }
+          },
+          "reason": "The dispatch result exposes the selected skill name alongside its rewritten command.",
+          "issue": 179,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:2b0952fc437f87f0"
+        },
+        {
+          "id": "context-bridge.claude-skill-dispatch-command",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "...claudeSkillCommand(last, prompt.slice(last.end))"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "planClaudeSkillDispatch",
+              "kind": "PropertyAssignment",
+              "text": "commandText: `/${last.name}"
+            }
+          },
+          "reason": "A built-in command that shadows a skill requires the ++ exact-file fallback instead of the native slash command.",
+          "issue": 179,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:b02c9a049075effe"
+        }
+      ]
     },
     "apps/server/src/provider/Drivers/ClaudeSkills.test.ts": {
       "delta": [2, 0],
       "legacy": true
     },
     "apps/server/src/provider/Drivers/ClaudeSkills.ts": {
-      "delta": [29, 2],
-      "legacy": true
+      "delta": [6, 0],
+      "seams": [
+        {
+          "id": "context-bridge.claude-skills-import",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/adapters/claudeAdapterHooks.ts",
+            "names": ["claudeBridgedSkillRoots", "ClaudeSkillContextBridge"],
+            "statement": "import {\n  claudeBridgedSkillRoots,\n  type ClaudeSkillContextBridge,\n} from \"../../plusplus/adapters/claudeAdapterHooks.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/pathExpansion"
+            }
+          },
+          "reason": "The upstream scanner delegates bridged root resolution to the ++ contributor.",
+          "fingerprint": "sha256:bda3a9e66fd6a2c4"
+        },
+        {
+          "id": "context-bridge.claude-skills-parameter",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "environment?: NodeJS.ProcessEnv,\n  contextBridge?: ClaudeSkillContextBridge"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "discoverClaudeSkills",
+              "kind": "Parameter",
+              "text": "environment?:"
+            }
+          },
+          "reason": "Skill discovery accepts either resolved bridge settings or the adapter's per-call settings effect.",
+          "issue": 179,
+          "permanent": true,
+          "fingerprint": "sha256:76767a3c50184160"
+        },
+        {
+          "id": "context-bridge.claude-skills-roots",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "...(yield* claudeBridgedSkillRoots(contextBridge, cwd)),\n    { directory: path.join(configDirPath, \"skills\"), scope: \"user\" }"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "discoverClaudeSkills",
+              "kind": "ObjectLiteralExpression",
+              "text": "{ directory: path.join(configDirPath, \"skills\"), scope: \"user\" }"
+            }
+          },
+          "reason": "Bridged roots precede native user and project roots so first-name-wins shadowing stays deterministic.",
+          "issue": 179,
+          "permanent": true,
+          "fingerprint": "sha256:aede5e3141a57928"
+        }
+      ]
     },
     "apps/server/src/provider/Drivers/CodexDriver.test.ts": {
       "delta": [103, 1],

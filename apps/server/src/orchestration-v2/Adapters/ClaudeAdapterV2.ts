@@ -28,10 +28,6 @@ import {
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import { pastedUrl } from "@t3tools/shared/oauthCallback";
 import {
-  pendingBackgroundTaskStartedAtFields,
-  readPendingBackgroundTaskStartedAt,
-} from "@t3tools/plusplus/contracts";
-import {
   addClaudeLedgerUsage,
   claudeLedgerDelta,
   claudeModelLedger,
@@ -101,7 +97,7 @@ import {
   type AgentFeedbackMode,
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  type ClaudeSettings,
+  ClaudeSettings,
   TrimmedNonEmptyString,
   defaultInstanceIdForDriver,
   isCompactionCommandMessage,
@@ -197,7 +193,10 @@ import * as ServerConfig from "../../config.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { claudeEffectiveQueryKey } from "../../plusplus/projectInstructions/claude.ts";
+import {
+  claudeEffectiveQueryKey,
+  makeClaudeAdapterHooks,
+} from "../../plusplus/adapters/claudeAdapterHooks.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
@@ -231,11 +230,6 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import {
-  bridgedInstructionsForTurn,
-  currentContextBridgeSettings,
-} from "@t3tools/provider-core/server/contextBridgeRuntime";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
@@ -4124,9 +4118,6 @@ function claudePendingBackgroundTask(input: {
   readonly description: string | undefined;
   // Undeclared SDK field: the subagent whose own background work this is.
   readonly parentTaskId: unknown;
-  // Genuine start stamped when this session saw the task's task_started. Never filled from a
-  // roster snapshot: a task that only ever appeared in snapshots has an unknown start.
-  readonly startedAt?: string;
   readonly toolUseId: string | undefined;
 }): OrchestrationV2PendingBackgroundTask {
   return {
@@ -4142,7 +4133,6 @@ function claudePendingBackgroundTask(input: {
     ...(typeof input.parentTaskId === "string" && input.parentTaskId.trim().length > 0
       ? { parentTaskId: input.parentTaskId }
       : {}),
-    ...pendingBackgroundTaskStartedAtFields(input.startedAt),
     ...(input.toolUseId === undefined ? {} : { nativeItemId: input.toolUseId }),
   };
 }
@@ -6025,7 +6015,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const host = yield* ProviderHost.ProviderHost;
+  const claudePlusplus = yield* makeClaudeAdapterHooks;
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
@@ -6242,15 +6232,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   });
 
   const userInvocableSkills = (cwd: string | null) =>
-    currentContextBridgeSettings(host).pipe(
-      Effect.flatMap((contextBridge) =>
-        discoverClaudeSkills(
-          adapterOptions.settings,
-          cwd ?? undefined,
-          adapterOptions.environment,
-          contextBridge,
-        ).pipe(Effect.withSpan("ClaudeAdapterV2.discoverUserInvocableSkills")),
-      ),
+    discoverClaudeSkills(
+      adapterOptions.settings,
+      cwd ?? undefined,
+      adapterOptions.environment,
+      claudePlusplus.contextBridge,
+    ).pipe(
       Effect.map(
         (skills) =>
           new Map(
@@ -6505,13 +6492,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const lastKnownOpaqueTasks = yield* Ref.make(
           new Map<string, OrchestrationV2PendingBackgroundTask>(),
         );
-        // Reset-time preservation keyed by native thread then task: sibling native threads
-        // reuse a task id, so the task id alone cannot key this. A null value records a
-        // known-but-untimed task. Replaced wholesale at each process reset, so it cannot
-        // grow unbounded.
-        const preservedBackgroundTaskStarts = yield* Ref.make(
-          new Map<string, ReadonlyMap<string, string | null>>(),
-        );
+        const backgroundTaskStarts = yield* claudePlusplus.openBackgroundTaskStarts({
+          liveRosters: pendingBackgroundTasksByNativeThread,
+          providerThreads: lastProviderThreadByNativeThread,
+          lastKnownOpaqueTasks,
+        });
         // Roster entries carry only Claude's task id; the timeline item is keyed by the tool call.
         const toolUseIdsByTaskId = yield* Ref.make(new Map<string, string>());
         const claudeMonitors = yield* Ref.make<{
@@ -7001,57 +6986,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
           });
 
-        // A roster reset on query open replaces the remembered roster with the new process's
-        // (initially empty) one. The persisted start stamps are the only timing a fresh
-        // process can truthfully report, so they are kept aside for wake-report naming.
-        // First stamp wins: an in-session task_started outranks a persisted stamp.
-        const seedPreservedStartedAt = (
-          tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
-        ) =>
-          Ref.update(lastKnownOpaqueTasks, (current) => {
-            const stamped = tasks.filter(
-              (task) =>
-                readPendingBackgroundTaskStartedAt(task) !== undefined && !current.has(task.taskId),
-            );
-            if (stamped.length === 0) return current;
-            const updated = new Map(current);
-            for (const task of stamped) updated.set(task.taskId, task);
-            for (const oldest of updated.keys()) {
-              if (updated.size <= 64) break;
-              updated.delete(oldest);
-            }
-            return updated;
-          });
-
-        // Full task identity (stamped and known-but-untimed alike) captured at reset,
-        // before the roster is cleared. Unlike the bounded wake-naming cache this is
-        // the source preservedStartedAt trusts, so eviction cannot fabricate a start.
-        const preserveBackgroundTaskStartsForReset = (
-          nativeThreadId: string,
-          liveRoster: ReadonlyMap<string, OrchestrationV2PendingBackgroundTask>,
-          persistedRoster: ReadonlyArray<OrchestrationV2PendingBackgroundTask> | undefined,
-        ) =>
-          Ref.update(preservedBackgroundTaskStarts, (current) => {
-            const snapshot = new Map<string, string | null>();
-            for (const task of persistedRoster ?? []) {
-              snapshot.set(task.taskId, readPendingBackgroundTaskStartedAt(task) ?? null);
-            }
-            // An in-session task_started stamp outranks the persisted stamp.
-            for (const [taskId, task] of liveRoster) {
-              snapshot.set(
-                taskId,
-                readPendingBackgroundTaskStartedAt(task) ?? snapshot.get(taskId) ?? null,
-              );
-            }
-            const updated = new Map(current);
-            if (snapshot.size === 0) {
-              updated.delete(nativeThreadId);
-            } else {
-              updated.set(nativeThreadId, snapshot);
-            }
-            return updated;
-          });
-
         // `claude --resume` shows the native title. A failed or timed-out rename forgets the
         // applied title so the next turn, even after a restart, sends it again.
         const applySessionTitle = Effect.fn("ClaudeAdapterV2.applySessionTitle")(function* (
@@ -7497,15 +7431,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const hadRoster = roster.size > 0;
           const remembered = (yield* Ref.get(lastProviderThreadByNativeThread)).get(nativeThreadId);
           const hadPersistedRoster = (remembered?.pendingBackgroundTasks?.length ?? 0) > 0;
-          // Keep the persisted start stamps reachable after the reset clears the roster,
-          // or a replayed task_started would invent a fresh start for a resumed task.
-          if (remembered?.pendingBackgroundTasks !== undefined) {
-            yield* seedPreservedStartedAt(remembered.pendingBackgroundTasks);
-          }
-          // Capture full task identity — stamped and known-but-untimed — before the
-          // roster clear below, so a replayed task_started can tell a known task apart
-          // from a new one. Untimed tasks must stay untimed, not pick up replay time.
-          yield* preserveBackgroundTaskStartsForReset(
+          yield* backgroundTaskStarts.preserveForReset(
             nativeThreadId,
             roster,
             remembered?.pendingBackgroundTasks,
@@ -11017,40 +10943,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const message = input.message;
           let rosterChanged = false;
 
-          // A start stamped by an earlier task_started survives roster rebuilds; it falls
-          // back to the reset-time snapshot and persisted roster so a resume keeps the stamp.
-          // The found/missing distinction matters: a task known but never observed starting
-          // stays untimed; only an unseen task may be stamped.
-          const preservedStartedAt = Effect.fnUntraced(function* (
-            taskId: string,
-          ): Effect.fn.Return<
-            | { readonly found: true; readonly startedAt: string | undefined }
-            | { readonly found: false }
-          > {
-            const live = rosterForNativeThread(
-              yield* Ref.get(pendingBackgroundTasksByNativeThread),
-              input.nativeThreadId,
-            ).get(taskId);
-            if (live !== undefined) {
-              return { found: true, startedAt: readPendingBackgroundTaskStartedAt(live) };
-            }
-            // A fresh process resets the roster when its query opens; the identity
-            // snapshot taken at that reset survives it, per native thread.
-            const seeded = (yield* Ref.get(preservedBackgroundTaskStarts))
-              .get(input.nativeThreadId)
-              ?.get(taskId);
-            if (seeded !== undefined) {
-              return { found: true, startedAt: seeded ?? undefined };
-            }
-            const persisted = (yield* Ref.get(lastProviderThreadByNativeThread))
-              .get(input.nativeThreadId)
-              ?.pendingBackgroundTasks?.find((task) => task.taskId === taskId);
-            if (persisted !== undefined) {
-              return { found: true, startedAt: readPendingBackgroundTaskStartedAt(persisted) };
-            }
-            return { found: false };
-          });
-
           if (isClaudeBackgroundTasksChangedMessage(message)) {
             const roster = Reflect.get(message, "tasks");
             if (!Array.isArray(roster)) {
@@ -11084,13 +10976,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             for (const entry of roster) {
               const task = parseClaudeBackgroundTaskEntry(entry, monitorTasks, toolUseIds);
               if (task !== null) {
-                const preserved = yield* preservedStartedAt(task.taskId);
-                const startedAt = preserved.found ? preserved.startedAt : undefined;
                 // A foreground command Claude moved to the background first appears here.
                 nextTasks.push({
                   ...backgroundTaskLaunch(input.activeContext, task.nativeItemId),
                   ...task,
-                  ...pendingBackgroundTaskStartedAtFields(startedAt),
+                  ...(yield* backgroundTaskStarts.rosterEntryFields(
+                    input.nativeThreadId,
+                    task.taskId,
+                  )),
                 });
               }
             }
@@ -11115,13 +11008,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (message.is_backgrounded === false) {
               return false;
             }
-            const preserved = yield* preservedStartedAt(message.task_id);
-            // A task already known to this native thread keeps its stamp — or its lack
-            // of one: a replayed task_started for a known-but-untimed task must not
-            // pick up the replay time. Only an unseen task is stamped now.
-            const startedAt = preserved.found
-              ? preserved.startedAt
-              : DateTime.formatIso(yield* DateTime.now);
             yield* upsertPendingBackgroundTask(input.nativeThreadId, {
               ...backgroundTaskLaunch(input.activeContext, message.tool_use_id),
               ...claudePendingBackgroundTask({
@@ -11136,8 +11022,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   typeof message.description === "string" ? message.description : undefined,
                 parentTaskId: Reflect.get(message, "parent_task_id"),
                 toolUseId,
-                ...(startedAt === undefined ? {} : { startedAt }),
               }),
+              ...(yield* backgroundTaskStarts.taskStartedFields(
+                input.nativeThreadId,
+                message.task_id,
+              )),
             });
             rosterChanged = true;
           } else if (message.type === "system" && message.subtype === "task_notification") {
@@ -13844,11 +13733,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          const bridgedContext = yield* bridgedInstructionsForTurn({
-            host,
-            targetDriver: CLAUDE_PROVIDER,
-            cwd: turnInput.runtimePolicy.cwd,
-          });
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -13861,8 +13745,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(turnInput.runtimePolicy.workspace === undefined
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),
-            bridgedContext,
-            projectInstructions: turnInput.projectInstructions?.text,
             attachmentsDir,
             settings: adapterOptions.settings,
             // Delegated threads have no one typing, so they never ask for suggestions.
@@ -13900,6 +13782,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+            ...(yield* claudePlusplus.turnContext(turnInput)),
           });
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")
@@ -15712,7 +15595,6 @@ export type ClaudeAdapterV2DriverEnv =
   | IdAllocator.IdAllocatorV2
   | McpProviderSessions.McpProviderSessions
   | Path.Path
-  | ProviderHost.ProviderHost
   | ProviderInstallationGate.ProviderInstallationGate
   | ServerConfig.ServerConfig;
 
