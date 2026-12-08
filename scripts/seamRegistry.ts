@@ -20,6 +20,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 export const SEAM_REGISTRY_PATH = "plusplus/seams.json";
 export const SYNC_HISTORY_PATH = "plusplus/sync-history.json";
+export const SYNC_STATS_PATH = "plusplus/sync-stats.json";
 
 const FEATURE_ID_PATTERN = /^[a-z0-9-]+$/;
 const SEAM_ID_SUFFIX_PATTERN = /^[a-z0-9-]+$/;
@@ -198,6 +199,72 @@ export const SyncHistory = Schema.Struct({
 export type SyncHistory = typeof SyncHistory.Type;
 export type SyncHistoryEntry = SyncHistory["syncs"][number];
 
+export const SeamState = Schema.Literals([
+  "same",
+  "changed",
+  "missing",
+  "ambiguous",
+  "file-deleted",
+]);
+export type SeamState = typeof SeamState.Type;
+
+const RateCount = Schema.Struct({ hit: Count, total: Count });
+
+export const SyncRates = Schema.Struct({ unit: RateCount, event: RateCount, sync: RateCount });
+export type SyncRates = typeof SyncRates.Type;
+
+export const GateHalt = Schema.Struct({
+  stop: Schema.Int,
+  path: Schema.String,
+  reason: Schema.String,
+});
+export type GateHalt = typeof GateHalt.Type;
+
+export const ConvergenceKind = Schema.Literals([
+  "add-add",
+  "override-anchor",
+  "export-name",
+  "registry-commits",
+]);
+
+export const SyncSignals = Schema.Struct({
+  convergence: Schema.Array(
+    Schema.Struct({
+      kind: ConvergenceKind,
+      path: Schema.optionalKey(Schema.String),
+      feature: Schema.optionalKey(Schema.String),
+      detail: Schema.String,
+    }),
+  ),
+  drift: Schema.Array(
+    Schema.Struct({ upstream: Schema.String, plusplus: Schema.String, state: SeamState }),
+  ),
+});
+export type SyncSignals = typeof SyncSignals.Type;
+
+// Per-tag conflict and stop statistics; a sidecar so sync-history.json keeps its shape.
+export const SyncStats = Schema.Struct({
+  version: Schema.Literal(1),
+  syncs: Schema.Array(
+    Schema.Struct({
+      tag: Schema.String,
+      upstreamRef: Schema.optionalKey(Sha),
+      rates: SyncRates,
+      stops: Schema.Array(
+        Schema.Struct({
+          stop: Schema.Int,
+          path: Schema.optionalKey(Schema.String),
+          reason: Schema.String,
+        }),
+      ),
+      gateHalts: Schema.Array(GateHalt),
+      signals: SyncSignals,
+    }),
+  ),
+});
+export type SyncStats = typeof SyncStats.Type;
+export type SyncStatsEntry = SyncStats["syncs"][number];
+
 export class SeamRegistryError extends Schema.TaggedError<SeamRegistryError>()(
   "SeamRegistryError",
   { message: Schema.String },
@@ -206,9 +273,9 @@ export class SeamRegistryError extends Schema.TaggedError<SeamRegistryError>()(
 const decodeRegistryJson = Schema.decodeUnknownEffect(Schema.fromJsonString(SeamRegistry), {
   onExcessProperty: "error",
 });
-const decodeSyncHistoryJson = Schema.decodeUnknownEffect(Schema.fromJsonString(SyncHistory), {
-  onExcessProperty: "error",
-});
+// Excess keys are ignored so a later additive field never breaks an older reader.
+const decodeSyncHistoryJson = Schema.decodeUnknownEffect(Schema.fromJsonString(SyncHistory));
+const decodeSyncStatsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(SyncStats));
 
 export const stripBom = (text: string): string =>
   text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
@@ -1142,6 +1209,13 @@ export function serializeRegistry(registry: SeamRegistry): string {
 
 export const serializeSyncHistory = (history: SyncHistory): string => serializeJson(history);
 
+export function upsertSyncStatsEntry(stats: SyncStats, entry: SyncStatsEntry): SyncStats {
+  const others = stats.syncs.filter((existing) => existing.tag !== entry.tag);
+  return { ...stats, syncs: [...others, entry] };
+}
+
+export const serializeSyncStats = (stats: SyncStats): string => serializeJson(stats);
+
 export const parseSeamRegistry = Effect.fn("seamRegistry.parse")(function* (text: string) {
   const registry = yield* decodeRegistryJson(text).pipe(
     Effect.mapError(
@@ -1163,6 +1237,15 @@ export const parseSyncHistory = Effect.fn("seamRegistry.parseHistory")(function*
     Effect.mapError(
       (cause) =>
         new SeamRegistryError({ message: `the sync history is not valid: ${cause.message}` }),
+    ),
+  );
+});
+
+export const parseSyncStats = Effect.fn("seamRegistry.parseStats")(function* (text: string) {
+  return yield* decodeSyncStatsJson(text).pipe(
+    Effect.mapError(
+      (cause) =>
+        new SeamRegistryError({ message: `the sync stats are not valid: ${cause.message}` }),
     ),
   );
 });

@@ -16,11 +16,13 @@ import { UpstreamSyncEvent } from "@t3tools/contracts/plusplus/upstreamSync";
 import {
   buildImpactReport,
   changedLockfileEntries,
+  computeSyncStats,
   computeFullWindowsPackages,
   decodeDryRunReport,
   dryRunUpstreamSync,
   DryRunReport,
   EXPECTED_REMOTES,
+  exportedNamesOf,
   findActiveDisabledWorkflows,
   findUnknownDisabledWorkflows,
   findAddedConflictMarkers,
@@ -29,6 +31,8 @@ import {
   generateHotspotReport,
   GitCommandError,
   nextForkTag,
+  parseAddedExports,
+  parseCommitPaths,
   parseConflictStages,
   parseGitHubRepository,
   parseNameStatus,
@@ -53,10 +57,13 @@ import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import {
   SEAM_REGISTRY_PATH,
   SYNC_HISTORY_PATH,
+  SYNC_STATS_PATH,
   parseSeamRegistry,
   parseSyncHistory,
+  parseSyncStats,
   serializeRegistry,
   serializeSyncHistory,
+  upsertSyncStatsEntry,
   type RegistryWorkflows,
   type Seam,
   type SeamAnchor,
@@ -64,7 +71,7 @@ import {
 } from "./seamRegistry.ts";
 import { replaySeams } from "./seamReplay.ts";
 
-import type { DryRunOutcomeInput, ImpactReport } from "./upstream-sync.ts";
+import type { DryRunOutcomeInput, ImpactReport, SyncStatsFacts } from "./upstream-sync.ts";
 
 const TAG = "v1.2.3";
 const NIGHTLY_TAG = "v0.1.8-nightly.20261108.4380";
@@ -192,6 +199,7 @@ const makeRepositoryFixture = Effect.fn("test.makeUpstreamSyncFixture")(function
   readonly baseFiles?: Readonly<Record<string, string>>;
   readonly forkFiles?: Readonly<Record<string, string>>;
   readonly registryFiles?: SeamRegistry["files"];
+  readonly siblings?: SeamRegistry["siblings"];
 }) {
   const conflict = options.variant === "conflict";
   const fs = yield* FileSystem.FileSystem;
@@ -231,6 +239,7 @@ const makeRepositoryFixture = Effect.fn("test.makeUpstreamSyncFixture")(function
   const registry: SeamRegistry = {
     ...demo,
     files: { ...demo.files, ...options.registryFiles },
+    siblings: options.siblings ?? demo.siblings,
     ...(options.workflows === undefined ? {} : { workflows: options.workflows }),
   };
 
@@ -1678,7 +1687,7 @@ describe("upstream-sync dry-run helpers", () => {
       unregisteredDeltas: [],
     };
     const report: DryRunReport = {
-      schemaVersion: 3,
+      schemaVersion: 4,
       requestedTag: "latest",
       tag: "v1.2.3",
       baseSha: "b".repeat(40),
@@ -1908,7 +1917,7 @@ it.live("dry-run merges on a detached ref and mutates no branch, tag, or remote"
         ),
       );
 
-      assert.equal(report.schemaVersion, 3);
+      assert.equal(report.schemaVersion, 4);
       assert.equal(report.status, "clean");
       assert.deepEqual(report.seamRefreshProblems, []);
       assert.deepEqual(report.legacyEntries, { before: 1, after: 0 });
@@ -2135,7 +2144,7 @@ it.live("dry-run reports a real conflict with stages and commits nothing", () =>
 
       const report = yield* readReportFile(paths.reportPath);
       assert.deepEqual(returned, report);
-      assert.equal(report.schemaVersion, 3);
+      assert.equal(report.schemaVersion, 4);
       assert.equal(report.status, "conflict");
       assert.deepEqual(report.conflicts, [{ path: "conflict.txt", stages: [1, 2, 3] }]);
       assert.deepEqual(report.resolver?.stops, [
@@ -2895,7 +2904,7 @@ describe("hotspot report validation", () => {
     impact: emptyImpact(sha("c")),
   };
   const report = (overrides: Partial<DryRunReport> = {}): DryRunReport => ({
-    schemaVersion: 3,
+    schemaVersion: 4,
     requestedTag: TAG,
     tag: TAG,
     baseSha: real.baseSha,
@@ -2928,7 +2937,7 @@ describe("hotspot report validation", () => {
   });
 
   it("rejects an old schema version, incoming-path mismatches, and a tampered impact", () => {
-    assert.isNotEmpty(validateHotspotReport({ ...report(), schemaVersion: 1 as 3 }, real));
+    assert.isNotEmpty(validateHotspotReport({ ...report(), schemaVersion: 1 as 4 }, real));
     assert.isNotEmpty(validateHotspotReport(report({ incomingPaths: ["bogus.txt"] }), real));
     assert.isNotEmpty(validateHotspotReport(report({ incomingPaths: [] }), real));
     assert.isNotEmpty(validateHotspotReport(report({ impact: null }), real));
@@ -3060,7 +3069,7 @@ describe("hotspot report rendering", () => {
   };
   const view = {
     report: {
-      schemaVersion: 3 as const,
+      schemaVersion: 4 as const,
       requestedTag: TAG,
       tag: TAG,
       baseSha: sha("b"),
@@ -3211,7 +3220,7 @@ const impactOf = (fixture: RepositoryFixture) =>
 
 const trustedReport = (overrides: Record<string, unknown>): string =>
   jsonText({
-    schemaVersion: 3,
+    schemaVersion: 4,
     requestedTag: TAG,
     tag: TAG,
     baseSha: null,
@@ -3514,3 +3523,434 @@ it.live("hotspot-report fails closed before rendering on any mismatch", () =>
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
+
+// Verbatim copy of the SyncHistory schema and strict decoder before sync-stats existed.
+const PreStatsSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
+const PreStatsCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const PreStatsSyncHistory = Schema.Struct({
+  version: Schema.Literal(1),
+  syncs: Schema.Array(
+    Schema.Struct({
+      tag: Schema.String,
+      upstreamRef: Schema.optionalKey(PreStatsSha),
+      previousUpstreamRef: Schema.optionalKey(PreStatsSha),
+      commit: Schema.optionalKey(PreStatsSha),
+      conflicts: Schema.Array(
+        Schema.Struct({
+          path: Schema.String,
+          hunks: Schema.optionalKey(PreStatsCount),
+          features: Schema.Array(Schema.String),
+        }),
+      ),
+      dropped: Schema.Array(Schema.String),
+    }),
+  ),
+});
+const decodePreStatsHistory = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(PreStatsSyncHistory),
+  {
+    onExcessProperty: "error",
+  },
+);
+
+describe("report rates and signals", () => {
+  const registry: SeamRegistry = {
+    version: 1,
+    upstreamRef: sha("a"),
+    features: { alpha: { title: "Alpha" }, beta: { title: "Beta" } },
+    files: {
+      "src/a.ts": {
+        delta: [1, 1],
+        seams: [
+          {
+            id: "alpha.one",
+            feature: "alpha",
+            group: "g1",
+            mechanism: "override",
+            anchor: { symbol: "one" },
+            fingerprint: PLACEHOLDER_FINGERPRINT,
+          },
+        ],
+      },
+      "src/b.ts": {
+        delta: [1, 1],
+        seams: [
+          {
+            id: "alpha.two",
+            feature: "alpha",
+            group: "g1",
+            mechanism: "hook",
+            anchor: { symbol: "two" },
+            fingerprint: PLACEHOLDER_FINGERPRINT,
+          },
+        ],
+      },
+      "src/c.ts": {
+        delta: [1, 1],
+        seams: [
+          {
+            id: "beta.one",
+            feature: "beta",
+            mechanism: "hook",
+            anchor: { symbol: "three" },
+            fingerprint: PLACEHOLDER_FINGERPRINT,
+          },
+        ],
+      },
+      "legacy.ts": { delta: [1, 1], legacy: true },
+    },
+    siblings: [
+      {
+        feature: "beta",
+        upstream: "up/sib.ts",
+        plusplus: "pp/sib.ts",
+        fingerprint: PLACEHOLDER_FINGERPRINT,
+      },
+    ],
+  };
+  const region = { conflict: false, diff: null };
+  const impact: ImpactReport = {
+    upstreamRef: sha("a"),
+    targetRef: sha("c"),
+    features: [
+      {
+        feature: "alpha",
+        title: "Alpha",
+        issue: null,
+        seams: [
+          { id: "alpha.one", path: "src/a.ts", mechanism: "override", state: "changed", ...region },
+          {
+            id: "alpha.two",
+            path: "src/b.ts",
+            mechanism: "hook",
+            state: "same",
+            conflict: true,
+            diff: null,
+          },
+        ],
+        siblings: [],
+      },
+      {
+        feature: "beta",
+        title: "Beta",
+        issue: null,
+        seams: [{ id: "beta.one", path: "src/c.ts", mechanism: "hook", state: "same", ...region }],
+        siblings: [{ upstream: "up/sib.ts", plusplus: "pp/sib.ts", state: "changed", ...region }],
+      },
+    ],
+    legacyTouched: [],
+    unregisteredConflicts: [],
+    unregisteredDeltas: [],
+  };
+  const facts: SyncStatsFacts = {
+    registry,
+    incomingPaths: ["src/a.ts", "src/b.ts", "src/c.ts", "legacy.ts", "other.ts"],
+    impact,
+    conflicts: [{ path: "src/b.ts", stages: [2, 3] }],
+    resolver: {
+      paths: [
+        { path: "up/sib.ts", class: "sibling", rule: "kept", flags: [6] },
+        { path: "legacy.ts", class: "legacy", rule: "kept", flags: [5] },
+      ],
+      stops: [{ stop: 3, path: "legacy.ts", reason: "legacy fork delta" }],
+    },
+    workflowHalts: [{ path: ".github/workflows/x.yml", reason: "new workflow" }],
+    commits: [
+      { sha: "1".repeat(40), paths: ["src/a.ts", "other.ts"] },
+      { sha: "2".repeat(40), paths: ["other.ts"] },
+      { sha: "3".repeat(40), paths: ["legacy.ts"] },
+    ],
+    upstreamExports: [
+      { name: "foo", path: "up/new.ts" },
+      { name: "bar", path: "src/a.ts" },
+    ],
+    plusplusExports: [
+      { name: "foo", path: "pp/foo.ts" },
+      { name: "bar", path: "src/a.ts" },
+    ],
+  };
+
+  it("report rates count units, events and the sync, a grouped seam once", () => {
+    const { rates } = computeSyncStats(facts);
+    // Four registry files are upstream-touched; src/b.ts conflicted and legacy.ts stopped.
+    assert.deepEqual(rates.unit, { hit: 2, total: 4 });
+    // g1 (two seams) and beta.one, plus the two commits touching no grouped seam.
+    assert.deepEqual(rates.event, { hit: 2, total: 4 });
+    assert.deepEqual(rates.sync, { hit: 1, total: 1 });
+    const quiet = computeSyncStats({
+      ...facts,
+      impact: null,
+      conflicts: [],
+      resolver: undefined,
+      workflowHalts: [],
+    });
+    assert.deepEqual(quiet.rates.sync, { hit: 0, total: 1 });
+    assert.deepEqual(quiet.rates.unit, { hit: 0, total: 4 });
+  });
+
+  it("report splits gate halts in ++ files from other stops", () => {
+    assert.deepEqual(computeSyncStats(facts).gateHalts, [
+      { stop: 3, path: "legacy.ts", reason: "legacy fork delta" },
+    ]);
+    const gate = computeSyncStats({
+      ...facts,
+      workflowHalts: [{ path: "src/c.ts", reason: "gate" }],
+    });
+    assert.include(
+      gate.gateHalts.map((halt) => `${halt.stop}:${halt.path}`),
+      "4:src/c.ts",
+    );
+  });
+
+  it("report signals cover each convergence kind and sibling drift", () => {
+    const { signals } = computeSyncStats(facts);
+    const byKind = (kind: string) => signals.convergence.filter((signal) => signal.kind === kind);
+    assert.deepEqual(
+      byKind("add-add").map((signal) => signal.path),
+      ["legacy.ts", "src/b.ts"],
+    );
+    assert.deepEqual(
+      byKind("override-anchor").map((signal) => [signal.feature, signal.path]),
+      [["alpha", "src/a.ts"]],
+    );
+    assert.deepEqual(
+      byKind("export-name").map((signal) => signal.path),
+      ["up/new.ts"],
+    );
+    assert.include(byKind("export-name")[0]?.detail, "pp/foo.ts");
+    assert.deepEqual(
+      byKind("registry-commits").map((signal) => signal.feature),
+      ["alpha"],
+    );
+    assert.include(byKind("registry-commits")[0]?.detail, "1111111");
+    // The impact state and resolver flag 6 name the same sibling once.
+    assert.deepEqual(signals.drift, [
+      { upstream: "up/sib.ts", plusplus: "pp/sib.ts", state: "changed" },
+    ]);
+    assert.deepEqual(computeSyncStats({ ...facts, impact: null }).signals.drift, [
+      { upstream: "up/sib.ts", plusplus: "pp/sib.ts", state: "changed" },
+    ]);
+  });
+
+  it("report parsers read commit paths, added exports and declared names", () => {
+    const log = "\u0001aaa\0\nx.ts\0y z.ts\0\u0001bbb\0\n";
+    assert.deepEqual(parseCommitPaths(log), [
+      { sha: "aaa", paths: ["x.ts", "y z.ts"] },
+      { sha: "bbb", paths: [] },
+    ]);
+    const diff = [
+      "+++ b/src/new file.ts\t",
+      "+export default async function load() {}",
+      "+export const value = 1;",
+      "+const hidden = 2;",
+      "+++ /dev/null",
+      "+export class Gone {}",
+    ].join("\n");
+    assert.deepEqual(parseAddedExports(diff), [
+      { name: "load", path: "src/new file.ts" },
+      { name: "value", path: "src/new file.ts" },
+    ]);
+    assert.deepEqual(
+      exportedNamesOf("pp.ts", "export type Alpha = 1;\nexport enum Beta {}\nlet gamma;\n"),
+      [
+        { name: "Alpha", path: "pp.ts" },
+        { name: "Beta", path: "pp.ts" },
+      ],
+    );
+  });
+
+  it("report summary renders rates, gate halts, signals and the legend", () => {
+    const stats = computeSyncStats(facts);
+    const base: DryRunReport = {
+      schemaVersion: 4,
+      requestedTag: TAG,
+      tag: TAG,
+      baseSha: sha("b"),
+      mergeBaseSha: sha("d"),
+      upstreamSha: sha("c"),
+      mergeCommit: null,
+      tree: null,
+      status: "conflict",
+      incomingPaths: [],
+      impact: null,
+      conflicts: [],
+      seamRefreshProblems: [],
+      windowsPackages: [],
+    };
+    const summary = renderDryRunSummary({ ...base, ...stats }, null);
+    assert.include(summary, "- Rate per unit: 2/4 (50%)");
+    assert.include(summary, "- Rate per upstream event: 2/4 (50%)");
+    assert.include(summary, "- Rate per sync: 1/1 (100%)");
+    assert.include(summary, "## Gate halts in ++ files (1)");
+    assert.include(summary, "③ `legacy.ts`: `legacy fork delta`");
+    assert.include(summary, "### Convergence (5) (5)");
+    assert.include(
+      summary,
+      "- override-anchor `alpha` `src/a.ts`: override alpha.one: anchor changed",
+    );
+    assert.include(summary, "### Sibling drift (6) (1)");
+    assert.include(summary, "- `up/sib.ts` -> `pp/sib.ts`: changed");
+    assert.include(summary, "Legend: Rate per unit:");
+    const old = renderDryRunSummary(base, null);
+    assert.notInclude(old, "Rate per unit");
+    assert.notInclude(old, "## Signals");
+  });
+
+  it("report accepts schemaVersion 4 and rejects 3", () => {
+    const real = {
+      tag: TAG,
+      baseSha: sha("b"),
+      upstreamSha: sha("c"),
+      headSha: sha("e"),
+      headTree: sha("f"),
+      mergeBaseSha: sha("d"),
+      incomingPaths: ["upstream.txt"],
+      impact: emptyImpact(sha("c")),
+    };
+    const current: DryRunReport = {
+      schemaVersion: 4,
+      requestedTag: TAG,
+      tag: TAG,
+      baseSha: real.baseSha,
+      mergeBaseSha: real.mergeBaseSha,
+      upstreamSha: real.upstreamSha,
+      mergeCommit: sha("a"),
+      tree: real.headTree,
+      status: "clean",
+      incomingPaths: ["upstream.txt"],
+      impact: real.impact,
+      conflicts: [],
+      seamRefreshProblems: [],
+      windowsPackages: [],
+    };
+    assert.deepEqual(validateHotspotReport(current, real), []);
+    assert.isNotEmpty(validateHotspotReport({ ...current, schemaVersion: 3 as 4 }, real));
+  });
+
+  it.effect("report decodes the committed sync history with the pre-stats strict decoder", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const text = yield* fs.readFileString(
+        NodeURL.fileURLToPath(new URL(`../${SYNC_HISTORY_PATH}`, import.meta.url)),
+      );
+      const strict = yield* decodePreStatsHistory(text);
+      assert.isAbove(strict.syncs.length, 0);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("report sync history decoding ignores an unknown key", () =>
+    Effect.gen(function* () {
+      const text = jsonText({
+        version: 1,
+        extra: true,
+        syncs: [{ tag: TAG, conflicts: [], dropped: [], futureField: 1 }],
+      });
+      const history = yield* parseSyncHistory(text);
+      assert.deepEqual(
+        history.syncs.map((entry) => entry.tag),
+        [TAG],
+      );
+      assert.isTrue((yield* Effect.flip(decodePreStatsHistory(text))) !== undefined);
+    }),
+  );
+
+  it("report sync stats upsert replaces the entry of the same tag", () => {
+    const entry = (rate: number, tag = TAG) => ({
+      tag,
+      rates: {
+        unit: { hit: rate, total: 4 },
+        event: { hit: 0, total: 0 },
+        sync: { hit: 0, total: 1 },
+      },
+      stops: [],
+      gateHalts: [],
+      signals: { convergence: [], drift: [] },
+    });
+    const first = upsertSyncStatsEntry(
+      { version: 1, syncs: [entry(1), entry(0, "v0.0.1")] },
+      entry(3),
+    );
+    assert.deepEqual(
+      first.syncs.map((sync) => [sync.tag, sync.rates.unit.hit]),
+      [
+        ["v0.0.1", 0],
+        [TAG, 3],
+      ],
+    );
+  });
+
+  it.live(
+    "report dry run records rates and signals and verify upserts the sync-stats sidecar",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = yield* makeRepositoryFixture({
+            variant: "clean",
+            baseFiles: { "sib.ts": "export const sib = 1;\n" },
+            forkFiles: { "pp.ts": "export const ppName = 1;\n" },
+            siblings: [
+              {
+                feature: "demo",
+                upstream: "sib.ts",
+                plusplus: "pp.ts",
+                fingerprint: PLACEHOLDER_FINGERPRINT,
+              },
+            ],
+            extraUpstreamFiles: {
+              "sib.ts": "export const sib = 2;\n",
+              "extra.ts": "export const ppName = 3;\n",
+            },
+          });
+          const spawner = yield* localFetchSpawner(fixture);
+          const path = yield* Path.Path;
+          const paths = dryRunPaths(fixture, path);
+
+          const report = yield* withSpawner(spawner)(
+            dryRunUpstreamSync({
+              tag: TAG,
+              cwd: fixture.cwd,
+              ...paths,
+              githubOutput: false,
+              windowsPackages: [],
+            }),
+          );
+          assert.equal(report.status, "clean");
+          assert.deepEqual(report.rates?.unit, { hit: 0, total: 0 });
+          assert.deepEqual(report.rates?.event, { hit: 0, total: 1 });
+          assert.deepEqual(report.rates?.sync, { hit: 0, total: 1 });
+          assert.deepEqual(report.signals?.drift, [
+            { upstream: "sib.ts", plusplus: "pp.ts", state: "changed" },
+          ]);
+          assert.deepEqual(report.gateHalts, []);
+          const kinds = report.signals?.convergence.map((signal) => signal.kind);
+          assert.deepEqual(kinds, ["export-name", "registry-commits"]);
+          assert.equal(report.signals?.convergence[0]?.path, "extra.ts");
+          assert.include(report.signals?.convergence[0]?.detail, "pp.ts");
+          assert.equal(report.signals?.convergence[1]?.feature, "demo");
+
+          yield* fixture.git(["switch", "--detach", fixture.forkHead]);
+          const options = { tag: TAG, cwd: fixture.cwd };
+          yield* Effect.gen(function* () {
+            yield* prepareUpstreamSync(options);
+            yield* verifyUpstreamSync(options);
+            const readStats = Effect.gen(function* () {
+              return yield* parseSyncStats(yield* fixture.git(["show", `:${SYNC_STATS_PATH}`]));
+            });
+            const stats = yield* readStats;
+            assert.deepEqual(
+              stats.syncs.map((sync) => sync.tag),
+              [TAG],
+            );
+            assert.equal(stats.syncs[0]?.upstreamRef, fixture.upstreamHead);
+            assert.deepEqual(stats.syncs[0]?.rates, report.rates);
+            assert.deepEqual(stats.syncs[0]?.signals, report.signals);
+            // The history keeps its shape: no key beyond the pre-stats schema.
+            const historyText = yield* fixture.git(["show", `:${SYNC_HISTORY_PATH}`]);
+            yield* decodePreStatsHistory(historyText);
+            yield* verifyUpstreamSync(options);
+            assert.equal((yield* readStats).syncs.length, 1);
+          }).pipe(withSpawner(spawner));
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
