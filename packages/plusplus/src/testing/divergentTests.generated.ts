@@ -32,4 +32,8 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     file: "apps/desktop/src/window/DesktopWindow.test.ts",
     title: "DesktopWindow > opens safe off-origin renderer navigations in the system browser",
   },
+  {
+    file: "apps/server/src/triage/triagePrompt.test.ts",
+    title: "stays byte-identical to .github/triage/PLAYBOOK.md",
+  },
 ];
