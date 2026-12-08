@@ -9,6 +9,7 @@ import {
   FORK_APP_LINK_PROTOCOL,
   FORK_APP_LINK_SCHEME,
   FORK_BROWSER_SETUP_COMMAND,
+  FORK_CLI_ARCHIVE_PLATFORM_KEYS,
   FORK_CLI_COMMAND_NAME,
   FORK_CLI_RELEASE_CHANNELS,
   FORK_CLI_UPDATE_COMMAND,
@@ -176,6 +177,10 @@ describe("fork identity", () => {
 });
 
 describe("fork release channels", () => {
+  it("lists the CLI archive platforms the release workflow publishes", () => {
+    expect(FORK_CLI_ARCHIVE_PLATFORM_KEYS).toEqual(["linux-x64", "win32-x64", "darwin-arm64"]);
+  });
+
   it("lists stable, nightly, and preview", () => {
     expect(FORK_CLI_RELEASE_CHANNELS).toEqual(["stable", "nightly", "preview"]);
   });

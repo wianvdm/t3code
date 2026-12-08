@@ -52,6 +52,9 @@ export function forkCliUpdateCommand(targetVersion: string): string {
 // The browser sandbox setup needs the installed fork CLI; npx would fetch upstream's `t3`.
 export const FORK_BROWSER_SETUP_COMMAND = "sudo t3 browser setup";
 
+// plusplus-release.yml publishes these CLI archives and none for ARM64 Windows or Linux.
+export const FORK_CLI_ARCHIVE_PLATFORM_KEYS = ["linux-x64", "win32-x64", "darwin-arm64"] as const;
+
 export type ForkCliReleaseChannel = "stable" | "nightly" | "preview";
 export const FORK_CLI_RELEASE_CHANNELS: ReadonlyArray<ForkCliReleaseChannel> = [
   "stable",

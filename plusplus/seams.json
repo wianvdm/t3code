@@ -2093,8 +2093,46 @@
       ]
     },
     "apps/mobile/src/features/connection/pairing.ts": {
-      "delta": [3, 14],
-      "legacy": true
+      "delta": [2, 2],
+      "seams": [
+        {
+          "id": "branding.mobile-pairing-reader-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/shared/remote",
+            "names": ["readPairingAppLink"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/remote"
+            }
+          },
+          "reason": "Mobile QR parsing reuses the shared reader that accepts ++ pairing links.",
+          "fingerprint": "sha256:28fee686d4135b26"
+        },
+        {
+          "id": "branding.mobile-pairing-reader",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readPairingAppLink(trimmed) !== null"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "extractPairingUrlFromQrPayload",
+              "kind": "BinaryExpression",
+              "text": "url.protocol === \"t3code:\""
+            }
+          },
+          "reason": "Mobile accepts both stock and ++ pair-link families through the shared reader.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:318ed2ab38ae4499"
+        }
+      ]
     },
     "apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx": {
       "delta": [2, 0],
@@ -3274,7 +3312,45 @@
     },
     "apps/server/src/serverOwnership.ts": {
       "delta": [2, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "release.server-ownership-release-url-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/shared/cliRelease",
+            "names": ["CLI_RELEASES_PAGE_URL"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/contracts"
+            }
+          },
+          "reason": "The ownership error directs users to the fork CLI releases through the shared facade.",
+          "fingerprint": "sha256:3bed5cd773e0c48c"
+        },
+        {
+          "id": "release.server-ownership-release-url",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "}\\` to each command, and install a current CLI from ${CLI_RELEASES_PAGE_URL} if \\`t3\\` is not installed or is outdated. Then retry. No server was stopped.`"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "LastTemplateToken",
+              "text": "npx t3@latest"
+            }
+          },
+          "reason": "The ownership recovery message installs from fork releases rather than the upstream npm package.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:5aed439e4892bf59"
+        }
+      ]
     },
     "apps/server/src/serverSettings.test.ts": {
       "delta": [39, 0],
@@ -5700,12 +5776,307 @@
       "reason": "Changed stable-release assertion for ++ versions has no existing seam id that explains it."
     },
     "packages/shared/src/cliRelease.ts": {
-      "delta": [55, 46],
-      "legacy": true
+      "delta": [50, 37],
+      "seams": [
+        {
+          "id": "release.cli-release-fork-identity-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/forkIdentity",
+            "names": ["FORK_BROWSER_SETUP_COMMAND"],
+            "statement": "import {\n  FORK_BROWSER_SETUP_COMMAND,\n  FORK_CLI_ARCHIVE_PLATFORM_KEYS,\n  FORK_CLI_RELEASE_CHANNELS as CLI_RELEASE_CHANNELS,\n  FORK_RELEASE_DOWNLOAD_BASE_URL as CLI_RELEASE_DEFAULT_BASE_URL,\n  FORK_RELEASES_URL as CLI_RELEASES_PAGE_URL,\n  forkCliReleaseChannelOf as cliReleaseChannelOf,\n  forkCliReleaseIndexPageUrl as cliReleaseIndexPageUrl,\n  newestForkCliReleaseVersion as newestCliReleaseVersion,\n  resolveForkGitHubPublishConfig,\n  type ForkCliReleaseChannel as CliReleaseChannel,\n} from \"@t3tools/plusplus/forkIdentity\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/Schema"
+            }
+          },
+          "reason": "The shared release facade reads fork identity and release behavior from the ++ module.",
+          "fingerprint": "sha256:6ca70adaffbaf8f5"
+        },
+        {
+          "id": "release.cli-release-fork-exports",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export {\n  CLI_RELEASES_PAGE_URL,\n  FORK_BROWSER_SETUP_COMMAND,\n  resolveForkGitHubPublishConfig,\n};"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const CLI_RELEASE_REPOSITORY"
+            }
+          },
+          "reason": "The facade re-exports the fork release page, browser setup command, and publish resolver from ++.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:9021f8c2173d3f77"
+        },
+        {
+          "id": "release.cli-release-page-url-removal",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": ""
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "export const CLI_RELEASES_PAGE_URL"
+            }
+          },
+          "reason": "The fork release page is re-exported from ++ instead of derived from the upstream repository.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:e6b38ac30a28d4e5"
+        },
+        {
+          "id": "release.cli-release-metadata-export",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export const CLI_RELEASE_METADATA_FILE = \"release-metadata.json\";",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "export const CLI_RELEASE_CHECKSUMS_FILE"
+            }
+          },
+          "reason": "Fork releases publish a metadata file beside the checksum manifest.",
+          "fingerprint": "sha256:9c03c2f4bd6b3581"
+        },
+        {
+          "id": "release.cli-release-archive-platforms",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "FORK_CLI_ARCHIVE_PLATFORM_KEYS"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ArrayLiteralExpression",
+              "text": "\"darwin-arm64\""
+            }
+          },
+          "reason": "Fork CLI archives cover only the platforms the ++ release workflow publishes.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:74ade518cd05ad85"
+        },
+        {
+          "id": "release.cli-release-metadata-url",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export function cliReleaseMetadataUrl(version: string): string {\n  return `${cliReleaseDownloadBaseUrl(version)}/${CLI_RELEASE_METADATA_FILE}`;\n}"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const CLI_RELEASE_DEFAULT_BASE_URL"
+            }
+          },
+          "reason": "The default download base is imported from ++ and fork releases expose their metadata URL.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:2ad8cd027cc6bdbf"
+        },
+        {
+          "id": "release.cli-release-channel-type",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export type { CliReleaseChannel };"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "TypeAliasDeclaration",
+              "text": "type CliReleaseChannel"
+            }
+          },
+          "reason": "The facade keeps the channel type export backed by ++.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:71abb67869ff12c9"
+        },
+        {
+          "id": "release.cli-release-channels",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export { CLI_RELEASE_CHANNELS };"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const CLI_RELEASE_CHANNELS"
+            }
+          },
+          "reason": "The facade keeps the channel list export backed by ++.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:275f1fb0f8aa6252"
+        },
+        {
+          "id": "release.cli-release-channel-classifier",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export { cliReleaseChannelOf };"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "FunctionDeclaration",
+              "text": "function cliReleaseChannelOf"
+            }
+          },
+          "reason": "The facade keeps the channel classifier export backed by ++.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:7bcc0f97eaf7b86d"
+        },
+        {
+          "id": "release.cli-release-index",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export { cliReleaseIndexPageUrl };"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "FunctionDeclaration",
+              "text": "function cliReleaseIndexPageUrl"
+            }
+          },
+          "reason": "The release index URL reads the fork repository from ++.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:06b52088f62e4609"
+        },
+        {
+          "id": "release.cli-release-newest-version",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export { newestCliReleaseVersion };"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "FunctionDeclaration",
+              "text": "function newestCliReleaseVersion"
+            }
+          },
+          "reason": "Stable release discovery uses the fork tag rules from ++.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:9c97d490896ed82a"
+        },
+        {
+          "id": "release.cli-release-metadata-schema",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export const ReleaseMetadataSchema = Schema.Struct({\n  version: Schema.NonEmptyString,\n  channel: Schema.Literals(CLI_RELEASE_CHANNELS),\n  /** Omitted by metadata written before the field existed. */\n  databaseMigration: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),\n});\nexport type ReleaseMetadata = typeof ReleaseMetadataSchema.Type;\n\nconst decodeReleaseMetadataJson = Schema.decodeUnknownOption(\n  Schema.fromJsonString(ReleaseMetadataSchema),\n);\n\n/** Decodes the `release-metadata.json` body served by `tag`. Unparseable or inconsistent\n * metadata yields nothing, so callers fail closed instead of assuming a version or channel. */\nexport function decodeReleaseMetadata(tag: string, json: string): Option.Option<ReleaseMetadata> {\n  return Option.filter(\n    decodeReleaseMetadataJson(json),\n    (metadata) =>\n      metadata.version === tag.replace(/^v/, \"\") &&\n      metadata.channel === cliReleaseChannelOf(metadata.version),\n  );\n}\n",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const NpmReleaseMigrationManifest"
+            }
+          },
+          "reason": "Fork release metadata carries the database migration and release channel.",
+          "fingerprint": "sha256:49b509f5cd223320"
+        }
+      ]
     },
     "packages/shared/src/codexAuthHandoff.ts": {
       "delta": [3, 2],
-      "legacy": true
+      "seams": [
+        {
+          "id": "branding.codex-auth-handoff-scheme-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./appLinkSchemes.ts",
+            "names": ["appLinkScheme"]
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/Schema"
+            }
+          },
+          "reason": "Codex handoff links read the fork app scheme from the ++ helper.",
+          "fingerprint": "sha256:6ca70adaffbaf8f5"
+        },
+        {
+          "id": "branding.codex-auth-handoff-build-scheme",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "`${appLinkScheme(development)}://auth/codex`"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "codexAuthHandoffUrl",
+              "kind": "TemplateExpression",
+              "text": "development ? \"t3code-dev\""
+            }
+          },
+          "reason": "Codex handoff links use the ++ app scheme.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:2f4d6c44a514f654"
+        },
+        {
+          "id": "branding.codex-auth-handoff-read-scheme",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "`${appLinkScheme(development)}:`"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "readCodexAuthHandoff",
+              "kind": "ParenthesizedExpression",
+              "text": "development ? \"t3code-dev:\""
+            }
+          },
+          "reason": "Codex handoff validation accepts the ++ app scheme.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:6e55a180928be737"
+        }
+      ]
     },
     "packages/shared/src/nodeSqliteClient.test.ts": {
       "delta": [4, 8],
@@ -5805,12 +6176,108 @@
       ]
     },
     "packages/shared/src/promptLinks.ts": {
-      "delta": [3, 3],
-      "legacy": true
+      "delta": [3, 2],
+      "seams": [
+        {
+          "id": "branding.prompt-links-scheme-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./appLinkSchemes.ts",
+            "names": ["APP_LINK_PROTOCOL", "APP_LINK_SCHEME"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./connectAuth.ts"
+            }
+          },
+          "reason": "Prompt links read the fork app scheme and protocol from the ++ helper.",
+          "fingerprint": "sha256:5224306fbc621441"
+        },
+        {
+          "id": "branding.prompt-links-protocol",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "APP_LINK_PROTOCOL"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "RegularExpressionLiteral",
+              "text": "^t3code"
+            }
+          },
+          "reason": "Prompt links accept both stock and ++ app-link families.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:77a7bb58b84a524e"
+        },
+        {
+          "id": "branding.prompt-links-default-scheme",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "APP_LINK_SCHEME"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "promptLinkDeepLink",
+              "kind": "StringLiteral",
+              "text": "\"t3code\""
+            }
+          },
+          "reason": "Generated prompt deep links use the ++ app scheme.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:093e8e7819152f91"
+        }
+      ]
     },
     "packages/shared/src/providerAuthReturnUrl.ts": {
       "delta": [2, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "branding.provider-auth-return-protocol-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./appLinkSchemes.ts",
+            "names": ["isAppLinkProtocol"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./preview.ts"
+            }
+          },
+          "reason": "Provider auth returns read the accepted app protocols from the ++ helper.",
+          "fingerprint": "sha256:7e61fbb5e85a184d"
+        },
+        {
+          "id": "branding.provider-auth-return-protocol",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "isAppLinkProtocol(url.protocol)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "providerAuthReturnUrl",
+              "kind": "CallExpression",
+              "text": "[\"t3code:\", \"t3code-dev:\"].includes(url.protocol)"
+            }
+          },
+          "reason": "Provider auth returns accept both stock and ++ desktop schemes.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:80aec5b591654b09"
+        }
+      ]
     },
     "packages/shared/src/relayClient.test.ts": {
       "delta": [36, 12],
@@ -5822,8 +6289,67 @@
       "legacy": true
     },
     "packages/shared/src/remote.ts": {
-      "delta": [5, 5],
-      "legacy": true
+      "delta": [6, 2],
+      "seams": [
+        {
+          "id": "branding.remote-pairing-scheme-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./appLinkSchemes.ts",
+            "names": ["APP_LINK_PROTOCOL", "APP_LINK_SCHEME"],
+            "statement": "import {\n  APP_LINK_PROTOCOL as APP_LINK_PROTOCOL_PATTERN,\n  APP_LINK_SCHEME,\n} from \"./appLinkSchemes.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/Schema"
+            }
+          },
+          "reason": "Pairing links read the fork app scheme and protocol from the ++ helper.",
+          "fingerprint": "sha256:6ca70adaffbaf8f5"
+        },
+        {
+          "id": "branding.remote-pairing-protocol",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "APP_LINK_PROTOCOL_PATTERN"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "RegularExpressionLiteral",
+              "text": "^t3code"
+            }
+          },
+          "reason": "Pairing links accept both stock and ++ app-link families.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:77a7bb58b84a524e"
+        },
+        {
+          "id": "branding.remote-pairing-build-scheme",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "`${APP_LINK_SCHEME}://pair?${new URLSearchParams([[PAIRING_APP_LINK_PARAM, pairingUrl]])}`"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "buildPairingAppLink",
+              "kind": "TemplateExpression",
+              "text": "t3code://pair"
+            }
+          },
+          "reason": "Generated pairing links use the ++ app scheme.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:840b6543f44cd9d2"
+        }
+      ]
     },
     "packages/shared/src/serverSettings.ts": {
       "delta": [24, 0],
