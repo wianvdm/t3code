@@ -2909,8 +2909,147 @@
       "legacy": true
     },
     "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts": {
-      "delta": [179, 4],
-      "legacy": true
+      "delta": [7, 0],
+      "seams": [
+        {
+          "id": "context-bridge.codex-adapter-hooks-import",
+          "feature": "context-bridge",
+          "group": "codex-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/adapters/codexAdapterHooks.ts",
+            "names": ["makeCodexAdapterHooks"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../../provider/CodexDeveloperInstructions.ts"
+            }
+          },
+          "reason": "Codex's ++ lifecycle hooks live in apps/server/src/plusplus/adapters/codexAdapterHooks.ts.",
+          "fingerprint": "sha256:225499cf380620b9"
+        },
+        {
+          "id": "context-bridge.codex-adapter-hooks-capture",
+          "feature": "context-bridge",
+          "group": "codex-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const codexHooks = yield* makeCodexAdapterHooks;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCodexAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const mcpSessions = yield* McpProviderSessions.McpProviderSessions"
+            }
+          },
+          "reason": "The adapter captures the ProviderHost and Path services once, because a session's open effect cannot require them.",
+          "fingerprint": "sha256:1eff3b599f4e55e9"
+        },
+        {
+          "id": "context-bridge.codex-adapter-hooks-session",
+          "feature": "context-bridge",
+          "group": "codex-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const plusPlus = yield* codexHooks.forSession({ client, fileSystem, ensureInitialized });",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCodexAdapterV2",
+              "kind": "IfStatement",
+              "text": "if (adapterOptions.compatibility !== undefined) yield* ensureInitialized"
+            }
+          },
+          "reason": "Each session owns its bridged-skill sync state.",
+          "fingerprint": "sha256:4dc66488794b6ec2"
+        },
+        {
+          "id": "context-bridge.codex-adapter-hooks-thread",
+          "feature": "context-bridge",
+          "group": "codex-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "Effect.andThen(plusPlus.ensureThread(threadInput.runtimePolicy.cwd))",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCodexAdapterV2",
+              "kind": "CallExpression",
+              "text": "rejectIfRetired.pipe("
+            }
+          },
+          "reason": "Skill roots sync after initialize and before thread/start.",
+          "fingerprint": "sha256:7af87d5f79cb001f"
+        },
+        {
+          "id": "context-bridge.codex-adapter-hooks-turn",
+          "feature": "context-bridge",
+          "group": "codex-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* plusPlus.onTurn(turnInput).pipe(withAppServerDeadline(\"skills/extraRoots/set\"));",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCodexAdapterV2",
+              "kind": "IfStatement",
+              "text": "appThreadByNativeThread.set(threadId, turnInput.threadId)"
+            }
+          },
+          "reason": "A turn syncs skill roots and rejects mentions of bridged skills the app-server cannot load.",
+          "fingerprint": "sha256:39a9c41941202853"
+        },
+        {
+          "id": "context-bridge.codex-adapter-hooks-turn-start",
+          "feature": "context-bridge",
+          "group": "codex-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* plusPlus.decorateTurnStart(turnStartParams, turnInput);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCodexAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const turnStartParams = yield* buildCodexTurnStartParams("
+            }
+          },
+          "reason": "The bridged block and project instructions join the decoded turn/start context.",
+          "fingerprint": "sha256:c312034d39b3e3ad"
+        },
+        {
+          "id": "token-efficiency.codex-adapter-hooks-compact",
+          "feature": "token-efficiency",
+          "group": "codex-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* plusPlus.beforeCompact(additionalContextByThread, threadId, turnInput);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCodexAdapterV2",
+              "kind": "ExpressionStatement",
+              "text": "new Map(current).set(threadId, turnInput)"
+            }
+          },
+          "reason": "Compaction replays the current project instructions.",
+          "fingerprint": "sha256:e7c59239df8c268e"
+        }
+      ]
     },
     "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts": {
       "delta": [9, 1],
@@ -3136,17 +3275,74 @@
         }
       ]
     },
-    "apps/server/src/provider/CodexDeveloperInstructions.ts": {
-      "delta": [2, 0],
-      "legacy": true
-    },
     "apps/server/src/provider/CodexProvider.test.ts": {
       "delta": [165, 1],
       "legacy": true
     },
     "apps/server/src/provider/CodexProvider.ts": {
-      "delta": [11, 1],
-      "legacy": true
+      "delta": [6, 1],
+      "seams": [
+        {
+          "id": "context-bridge.codex-provider-skills-import",
+          "feature": "context-bridge",
+          "group": "codex-provider-skills",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/adapters/codexSkillHooks.ts",
+            "names": ["CodexSkillsHost", "withCodexBridgedSkills"],
+            "statement": "import {\n  type CodexSkillsHost,\n  withCodexBridgedSkills,\n} from \"../plusplus/adapters/codexSkillHooks.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/pathExpansion"
+            }
+          },
+          "reason": "Codex's ++ lifecycle hooks live in apps/server/src/plusplus/adapters/codexSkillHooks.ts.",
+          "fingerprint": "sha256:bda3a9e66fd6a2c4"
+        },
+        {
+          "id": "context-bridge.codex-provider-skills-host",
+          "feature": "context-bridge",
+          "group": "codex-provider-skills",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly environment?: NodeJS.ProcessEnv;\n  readonly host: CodexSkillsHost;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "probeCodexSkillsForCwd",
+              "kind": "PropertySignature",
+              "text": "readonly environment?: NodeJS.ProcessEnv"
+            }
+          },
+          "reason": "The probe input carries the host so snapshots can merge bridged skills; a type member cannot be added any other way.",
+          "issue": 179,
+          "permanent": true,
+          "fingerprint": "sha256:140bc128d7acee7e"
+        },
+        {
+          "id": "context-bridge.codex-provider-skills-merge",
+          "feature": "context-bridge",
+          "group": "codex-provider-skills",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "withCodexBridgedSkills",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "probeCodexSkillsForCwd",
+              "kind": "CallExpression",
+              "text": "Effect.fn(\"probeCodexSkillsForCwd\")(function*"
+            }
+          },
+          "reason": "Snapshots merge bridged skills read-side.",
+          "fingerprint": "sha256:62f7061a5c646483"
+        }
+      ]
     },
     "apps/server/src/provider/Drivers/AntigravityDriver.test.ts": {
       "delta": [76, 26],
@@ -3189,12 +3385,110 @@
       "legacy": true
     },
     "apps/server/src/provider/Drivers/CodexDriver.ts": {
-      "delta": [15, 1],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "context-bridge.codex-driver-skills-import",
+          "feature": "context-bridge",
+          "group": "codex-driver-skills",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/adapters/codexSkillHooks.ts",
+            "names": ["withCodexBridgedSkillsProbe"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/pathExpansion"
+            }
+          },
+          "reason": "Codex's ++ lifecycle hooks live in apps/server/src/plusplus/adapters/codexSkillHooks.ts.",
+          "fingerprint": "sha256:bda3a9e66fd6a2c4"
+        },
+        {
+          "id": "context-bridge.codex-driver-skills-probe",
+          "feature": "context-bridge",
+          "group": "codex-driver-skills",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "Effect.flatMap(withCodexBridgedSkillsProbe)",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "CodexDriver",
+              "kind": "CallExpression",
+              "text": "makeCodexSkillsProbe().pipe("
+            }
+          },
+          "reason": "The workspace skills probe returns bridged skills too.",
+          "fingerprint": "sha256:2fa8bf06cc4c9e5b"
+        }
+      ]
     },
     "apps/server/src/provider/Drivers/CodexManagedProvider.ts": {
-      "delta": [11, 0],
-      "legacy": true
+      "delta": [3, 0],
+      "seams": [
+        {
+          "id": "context-bridge.codex-managed-skills-import",
+          "feature": "context-bridge",
+          "group": "codex-managed-skills",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/adapters/codexSkillHooks.ts",
+            "names": ["mergeCodexBridgedSnapshotSkills"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/ProviderHost"
+            }
+          },
+          "reason": "Codex's ++ lifecycle hooks live in apps/server/src/plusplus/adapters/codexSkillHooks.ts.",
+          "fingerprint": "sha256:c8c3bcb3f5d5c249"
+        },
+        {
+          "id": "context-bridge.codex-managed-skills-host",
+          "feature": "context-bridge",
+          "group": "codex-managed-skills",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "host",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeManagedCodexProvider",
+              "kind": "ObjectLiteralExpression",
+              "text": "environment: effective.environment"
+            }
+          },
+          "reason": "The managed probe passes the host to the bridged skill merge.",
+          "fingerprint": "sha256:b9db3ba12b4a4be6"
+        },
+        {
+          "id": "context-bridge.codex-managed-skills-signed-out",
+          "feature": "context-bridge",
+          "group": "codex-managed-skills",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "Effect.flatMap(mergeCodexBridgedSnapshotSkills(host, cwd))",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeManagedCodexProvider",
+              "kind": "CallExpression",
+              "text": "snapshot.getSnapshot.pipe( Effect.filterOrFail("
+            }
+          },
+          "reason": "The signed-out early return never probes, so it merges bridged skills here.",
+          "fingerprint": "sha256:60b092fe454231aa"
+        }
+      ]
     },
     "apps/server/src/provider/Drivers/antigravityUsageReader.test.ts": {
       "delta": [60, 2],

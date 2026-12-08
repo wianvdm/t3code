@@ -1,4 +1,9 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CodexSettings,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   MessageId,
   NodeId,
   ProjectId,
@@ -11,20 +16,29 @@ import {
 import type { ProjectInstructions } from "@t3tools/plusplus/projectInstructions";
 import { assert, describe, it } from "@effect/vitest";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
+import type * as CodexClient from "effect-codex-app-server/client";
 import * as CodexReplay from "effect-codex-app-server/replay";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import packageJson from "../../../package.json" with { type: "json" };
 
 import { CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES } from "../../provider/CodexDeveloperInstructions.ts";
+import { codexTurnAdditionalContext } from "../../plusplus/adapters/codexAdapterHooks.ts";
 import { refreshCodexProjectInstructionsCache } from "../../plusplus/projectInstructions/codex.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import * as CodexAdapterV2Testkit from "./CodexAdapterV2.testkit.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 
 const first = { id: "snapshot-1", text: "<token_efficiency>first</token_efficiency>" };
 const second = { id: "snapshot-2", text: "<token_efficiency>second</token_efficiency>" };
@@ -34,6 +48,7 @@ const runtimePolicy = {
   interactionMode: "default",
   cwd: null,
 } as const;
+const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
 const utf8Length = (text: string) => new TextEncoder().encode(text).byteLength;
 
 const buildParams = (input: {
@@ -47,11 +62,16 @@ const buildParams = (input: {
     runtimePolicy,
     modelSelection,
     ...(input.hasT3Mcp === undefined ? {} : { hasT3Mcp: input.hasT3Mcp }),
-    ...(input.projectInstructions === undefined
-      ? {}
-      : { projectInstructions: input.projectInstructions }),
     ...(input.appContext === undefined ? {} : { appContext: input.appContext }),
-  });
+  }).pipe(
+    Effect.map((params) => ({
+      ...params,
+      additionalContext: codexTurnAdditionalContext(params.additionalContext, {
+        bridgedContext: undefined,
+        projectInstructions: input.projectInstructions,
+      }),
+    })),
+  );
 
 const instructionEntries = (
   additionalContext: Record<string, V2TurnStartParams__AdditionalContextEntry> | undefined,
@@ -406,6 +426,147 @@ describe("Codex project instruction delivery", () => {
         });
         assert.isUndefined(result);
       }),
+    ),
+  );
+});
+
+describe("Codex context bridge delivery", () => {
+  const BRIDGED_INSTRUCTIONS = "Bridge the house style.";
+
+  it.effect("sends the bridged block inside the runtime entry of turn/start", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-codex-bridged-context-",
+      });
+      yield* fileSystem.writeFileString(path.join(cwd, "CLAUDE.md"), BRIDGED_INSTRUCTIONS);
+      const threadId = ThreadId.make("thread-codex-bridged-context");
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-bridged-context"),
+        threadId,
+        providerSessionId: "mcp-session-codex-bridged-context",
+        providerInstanceId: modelSelection.instanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer bridged-context-token",
+        browserToolsAvailable: true,
+      });
+      const requests: Array<{ method: string; params: unknown }> = [];
+      let turnCounter = 0;
+      const client: CodexClient.CodexAppServerClient["Service"] = {
+        raw: {} as never,
+        request: ((method: string, params: unknown): Effect.Effect<unknown, never> => {
+          requests.push({ method, params });
+          if (method === "initialize") {
+            return Effect.succeed({
+              userAgent: "mock-codex",
+              codexHome: "/tmp",
+              platformFamily: "unix",
+              platformOs: "macos",
+            });
+          }
+          if (method === "thread/start") {
+            return Effect.succeed({
+              thread: { id: "native-bridged-context", createdAt: 1000, updatedAt: 1000 },
+            });
+          }
+          if (method === "turn/start") {
+            return Effect.succeed({
+              turn: { id: `turn-${++turnCounter}`, status: "completed", items: [] },
+            });
+          }
+          if (method === "config/read") return Effect.succeed({ config: {} });
+          return Effect.succeed({});
+        }) as CodexClient.CodexAppServerClient["Service"]["request"],
+        notify: () => Effect.void,
+        handleServerRequest: () => Effect.void,
+        handleServerNotification: () => Effect.void,
+        handleUnknownServerRequest: () => Effect.void,
+        handleUnknownServerNotification: () => Effect.void,
+        awaitTermination: Effect.never,
+      };
+      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CODEX_SETTINGS,
+        environment: {},
+        clientFactory: { open: () => Effect.succeed(client) },
+        digest: yield* Digest.Digest,
+        fileSystem,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig("bridged-context").pipe(
+          Effect.orDie,
+        ),
+      });
+      const bridgedRuntimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd,
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-codex-bridged-context"),
+        modelSelection,
+        runtimePolicy: bridgedRuntimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy: bridgedRuntimePolicy,
+      });
+      const attemptId = RunAttemptId.make("attempt-codex-bridged-context");
+      yield* runtime.startTurn({
+        appThread: {
+          id: threadId,
+          projectId: ProjectId.make("project-codex-bridged-context"),
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        } as ProviderAdapter.ProviderAdapterV2TurnInput["appThread"],
+        threadId,
+        runId: RunId.make("run-codex-bridged-context"),
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId,
+        rootNodeId: NodeId.make("node-codex-bridged-context"),
+        providerThread,
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("message-codex-bridged-context"),
+          text: "Continue.",
+          attachments: [],
+        },
+        modelSelection,
+        runtimePolicy: bridgedRuntimePolicy,
+      });
+
+      const turnStart = requests.find((request) => request.method === "turn/start");
+      const turnStartParams = turnStart?.params as
+        | { additionalContext?: Record<string, V2TurnStartParams__AdditionalContextEntry> }
+        | undefined;
+      const additionalContext = turnStartParams?.additionalContext;
+      const runtimeEntry = additionalContext?.t3_code_runtime;
+      assert.equal(runtimeEntry?.kind, "application");
+      assert.include(runtimeEntry?.value ?? "", BRIDGED_INSTRUCTIONS);
+      assert.isTrue(runtimeEntry?.value.includes("<runtime_info>"));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+          TestProviderHost.layer({
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              contextBridge: {
+                enabled: true,
+                defaultSource: "claudeAgent",
+                routes: { codex: { instructions: "default" } },
+              },
+            },
+          }).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      ),
     ),
   );
 });

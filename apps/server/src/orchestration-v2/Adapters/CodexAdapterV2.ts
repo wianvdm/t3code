@@ -2,12 +2,6 @@ import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
-import {
-  bridgedInstructionsForTurn,
-  currentContextBridgeSettings,
-} from "@t3tools/provider-core/server/contextBridgeRuntime";
-import { resolveBridgedSkillRoots } from "@t3tools/provider-core/server/contextBridge";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
@@ -117,7 +111,6 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { parse as parseSkillYaml } from "yaml";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -125,11 +118,7 @@ import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
-import type { ProjectInstructions } from "@t3tools/plusplus/projectInstructions";
-import {
-  refreshCodexProjectInstructionsCache,
-  withCodexProjectInstructions,
-} from "../../plusplus/projectInstructions/codex.ts";
+import { makeCodexAdapterHooks } from "../../plusplus/adapters/codexAdapterHooks.ts";
 import {
   describeMcpElicitation,
   toMcpElicitationResponse,
@@ -568,24 +557,6 @@ function codexSkillMentionText(text: string): string {
   return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
 }
 
-const SKILL_FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-
-/**
- * Codex registers a bridged skill under its SKILL.md frontmatter `name`, so
- * the unsupported-roots mention guard must match that, not the directory
- * basename.
- */
-function bridgedSkillFrontmatterName(contents: string): string | null {
-  const frontmatter = SKILL_FRONTMATTER_PATTERN.exec(contents)?.[1];
-  if (frontmatter === undefined) return null;
-  try {
-    const parsed = parseSkillYaml(frontmatter) as { name?: unknown } | null;
-    return typeof parsed?.name === "string" && parsed.name.length > 0 ? parsed.name : null;
-  } catch {
-    return null;
-  }
-}
-
 const BACKGROUND_COMMAND_DETAIL_COMMAND_MAX_LENGTH = 200;
 const BACKGROUND_COMMAND_DETAIL_OUTPUT_TAIL_MAX_LENGTH = 1_000;
 
@@ -948,14 +919,11 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly modelSelection: ModelSelection;
     readonly hasT3Mcp?: boolean;
     readonly agentFeedback?: AgentFeedbackMode;
-    /** Context bridge block resolved for this turn; carried by the runtime context entry. */
-    readonly bridgedContext?: string | undefined;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
     /** ChatGPT token sharing does not accept service tiers. */
     readonly omitServiceTier?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
-    readonly projectInstructions?: ProjectInstructions | undefined;
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
@@ -1011,7 +979,6 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               model: input.modelSelection.model,
               reasoningEffort: effort ?? undefined,
               agentFeedback: input.agentFeedback ?? "off",
-              bridgedContext: input.bridgedContext,
             },
             {
               browser: input.browserToolsAvailable ?? true,
@@ -1025,14 +992,12 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
-    const additionalContext = withCodexProjectInstructions(
+    const additionalContext =
       t3Context === undefined &&
-        workspaceContext === undefined &&
-        Object.keys(appContext).length === 0
+      workspaceContext === undefined &&
+      Object.keys(appContext).length === 0
         ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext },
-      input.projectInstructions,
-    );
+        : { ...t3Context, ...workspaceContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -2066,7 +2031,6 @@ export type CodexAdapterV2DriverEnv =
   | IdAllocator.IdAllocatorV2
   | McpProviderSessions.McpProviderSessions
   | Path.Path
-  | ProviderHost.ProviderHost
   | PortScanner.PortDiscovery
   | ServerConfig;
 
@@ -2152,8 +2116,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  const host = yield* ProviderHost.ProviderHost;
-  const pathService = yield* Path.Path;
+  const codexHooks = yield* makeCodexAdapterHooks;
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
@@ -2305,107 +2268,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         );
         // A failed open is discarded, so the next turn spawns the updated binary.
         if (adapterOptions.compatibility !== undefined) yield* ensureInitialized;
-        const lastSyncedExtraRoots = yield* Ref.make<ReadonlyArray<string> | null>(null);
-        const extraRootsUnsupported = yield* Ref.make<boolean>(false);
-        // Real SKILL.md frontmatter names in the last resolved bridged roots;
-        // null when no external roots apply, so only those exact mentions can
-        // ever be rejected (never arbitrary $tokens or native-only skills).
-        const bridgedSkillNames = yield* Ref.make<ReadonlySet<string> | null>(null);
-        const syncBridgedSkillRoots = Effect.fn("CodexAdapterV2.syncBridgedSkillRoots")(function* (
-          cwd: string | null | undefined,
-        ) {
-          const settings = yield* currentContextBridgeSettings(host);
-          if (settings === undefined) {
-            yield* Ref.set(bridgedSkillNames, null);
-            return;
-          }
-          const userHome = yield* HostProcess.HomeDirectory;
-          // A synchronous throw here must not fail the turn: log and skip
-          // this sync, leaving the last synced state (and the latch) intact.
-          const resolved = yield* Effect.try({
-            try: () =>
-              resolveBridgedSkillRoots({
-                settings,
-                targetDriver: CODEX_DRIVER_KIND,
-                cwd: cwd ?? undefined,
-                userHome,
-              }),
-            catch: (cause) => new Cause.UnknownError(cause),
-          }).pipe(
-            Effect.asSome,
-            Effect.catch((cause) =>
-              Effect.logWarning("orchestration-v2.codex-extra-roots-resolve-failed", {
-                cause,
-              }).pipe(Effect.as(Option.none())),
-            ),
-          );
-          if (Option.isNone(resolved)) return;
-          const roots = resolved.value;
-          if (roots === null) {
-            yield* Ref.set(bridgedSkillNames, null);
-            const previous = yield* Ref.get(lastSyncedExtraRoots);
-            if (previous !== null) {
-              const unsupported = yield* Ref.get(extraRootsUnsupported);
-              if (!unsupported) {
-                yield* client.request("skills/extraRoots/set", { extraRoots: [] }).pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("orchestration-v2.codex-extra-roots-clear-failed", {
-                      cause,
-                    }),
-                  ),
-                );
-              }
-              yield* Ref.set(lastSyncedExtraRoots, null);
-            }
-            return;
-          }
-          const extraRoots = Array.from(new Set([...roots.global, ...roots.project]));
-          // Track bridged skill names before the RPC, and rescan every sync
-          // even when roots are unchanged so frontmatter renames are caught.
-          // Unregistered roots can only surface as the turn's rejected
-          // mention; any other mention of one would silently do nothing.
-          const skillNames = new Set<string>();
-          for (const root of extraRoots) {
-            const entries = yield* fileSystem
-              .readDirectory(root)
-              .pipe(Effect.orElseSucceed(() => [] as string[]));
-            for (const entry of entries) {
-              const contents = yield* fileSystem
-                .readFileString(pathService.join(root, entry, "SKILL.md"))
-                .pipe(Effect.orElseSucceed(() => null));
-              const name = contents === null ? null : bridgedSkillFrontmatterName(contents);
-              if (name !== null) skillNames.add(name);
-            }
-          }
-          yield* Ref.set(bridgedSkillNames, skillNames);
-          const previous = yield* Ref.get(lastSyncedExtraRoots);
-          if (
-            previous !== null &&
-            previous.length === extraRoots.length &&
-            previous.every((root, index) => root === extraRoots[index])
-          ) {
-            return;
-          }
-          const unsupported = yield* Ref.get(extraRootsUnsupported);
-          if (unsupported) return;
-          yield* client.request("skills/extraRoots/set", { extraRoots }).pipe(
-            Effect.tap(() => Ref.set(lastSyncedExtraRoots, extraRoots)),
-            // Every failure fails soft: never propagate into ensureThread or
-            // a turn. Latch only a permanent protocol rejection (method not
-            // found / invalid params); transient RPC errors stay fail-open
-            // and retry on a later sync.
-            Effect.catch((cause) =>
-              Effect.logWarning("orchestration-v2.codex-extra-roots-set-failed", { cause }).pipe(
-                Effect.andThen(
-                  cause._tag === "CodexAppServerRequestError" &&
-                    (cause.code === -32601 || cause.code === -32602)
-                    ? Ref.set(extraRootsUnsupported, true)
-                    : Effect.void,
-                ),
-              ),
-            ),
-          );
-        });
+        const plusPlus = yield* codexHooks.forSession({ client, fileSystem, ensureInitialized });
         // Failing the event stream makes the session manager release this app-server.
         // Queue.fail lets readers take items already buffered before they see the failure.
         // Buffered events drain before the session manager drops this runtime; refuse work meanwhile.
@@ -8157,38 +8020,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
             codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
           ) {
-            yield* syncBridgedSkillRoots(turnInput.runtimePolicy.cwd).pipe(
-              withAppServerDeadline("skills/extraRoots/set"),
-            );
-            const isUnsupported = yield* Ref.get(extraRootsUnsupported);
-            if (isUnsupported) {
-              const bridgedNames = yield* Ref.get(bridgedSkillNames);
-              const mentions =
-                bridgedNames === null
-                  ? []
-                  : [...turnInput.message.text.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) =>
-                      bridgedNames.has(match[2] ?? "") ? [match[2]!] : [],
-                    );
-              if (mentions.length > 0) {
-                return yield* toProtocolError(
-                  `Codex app-server cannot register external skill roots (skills/extraRoots/set), and this turn mentions bridged skill(s): ${mentions.join(
-                    ", ",
-                  )}.`,
-                );
-              }
-            }
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
             // A thread can reach its first turn without ensureThread or resumeThread, like a fork.
+            yield* plusPlus.onTurn(turnInput).pipe(withAppServerDeadline("skills/extraRoots/set"));
             if (!appThreadByNativeThread.has(threadId)) {
               appThreadByNativeThread.set(threadId, turnInput.threadId);
               yield* reportStartupPhase();
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-            const bridgedContext = yield* bridgedInstructionsForTurn({
-              host,
-              targetDriver: CODEX_DRIVER_KIND,
-              cwd: turnInput.runtimePolicy.cwd,
-            });
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const configuredReasoningSummary = yield* client
               .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
@@ -8205,18 +8044,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
-              bridgedContext,
               hasT3Mcp: mcpSession !== undefined,
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               omitServiceTier: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
-              ...(turnInput.projectInstructions === undefined
-                ? {}
-                : { projectInstructions: turnInput.projectInstructions }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
+            yield* plusPlus.decorateTurnStart(turnStartParams, turnInput);
             yield* Ref.update(pendingRootTurns, (current) => {
               const updated = new Map(current);
               updated.set(threadId, turnInput);
@@ -8608,8 +8444,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }),
           ensureThread: (threadInput) =>
             rejectIfRetired.pipe(
+              Effect.andThen(plusPlus.ensureThread(threadInput.runtimePolicy.cwd)),
               Effect.andThen(ensureInitialized),
-              Effect.andThen(syncBridgedSkillRoots(threadInput.runtimePolicy.cwd)),
               Effect.andThen(
                 Effect.all([
                   mcpSessions.read(threadInput.threadId),
@@ -8735,11 +8571,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* Ref.update(pendingRootTurns, (current) =>
                 new Map(current).set(threadId, turnInput),
               );
-              yield* refreshCodexProjectInstructionsCache(
-                additionalContextByThread,
-                threadId,
-                turnInput.projectInstructions,
-              );
+              yield* plusPlus.beforeCompact(additionalContextByThread, threadId, turnInput);
               // Clear on interruption; a late turn/started must not be adopted after an interrupted start.
               yield* client.request("thread/compact/start", { threadId }).pipe(
                 Effect.onError(() =>
