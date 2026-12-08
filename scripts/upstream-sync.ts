@@ -1258,6 +1258,32 @@ const requireIdentityGate = Effect.fn("upstream-sync.requireIdentityGate")(funct
   });
 });
 
+const I18N_OVERLAY_SCRIPT = "scripts/plusplus-i18n.ts";
+
+export const requireI18nOverlay = Effect.fn("upstream-sync.requireI18nOverlay")(function* (
+  cwd: string,
+  tag: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const hasOverlayScript = yield* fs
+    .exists(path.join(cwd, I18N_OVERLAY_SCRIPT))
+    .pipe(Effect.orElseSucceed(() => false));
+  if (!hasOverlayScript) return;
+  const result = yield* runProcess(cwd, {
+    command: process.execPath,
+    args: [I18N_OVERLAY_SCRIPT, "check"],
+  });
+  if (result.exitCode === 0) return;
+  return yield* new UpstreamSyncError({
+    message: [
+      `i18n overlay gate (halt ④): the merge of ${tag} leaves the ++ i18n overlay out of step with the source.`,
+      indentLines((result.stderr || result.stdout).trim().split("\n")),
+      `Run \`vp run i18n:plusplus:generate\`, translate new overlay keys in every locale, then run verify --tag ${tag}.`,
+    ].join("\n"),
+  });
+});
+
 const FORGE_WORKFLOW_STATES_JQ = '.workflows[] | "\\(.path)\\t\\(.state)"';
 const ACTIVE_WORKFLOW_STATE = "active";
 
@@ -2501,6 +2527,7 @@ export const verifyUpstreamSync = Effect.fn("upstream-sync.verify")(function* (
     "lockfile-scope",
     requireLockfileScope({ cwd, tag, registry: stagedRegistry, targetRef: state.mergeHead }),
   );
+  yield* runGate(options, "i18n-overlay", requireI18nOverlay(cwd, tag));
   yield* runGate(options, "workflow-forge", requireForgeWorkflowsDisabled(cwd, workflows, options));
   yield* writeVerifiedMergeRecord(cwd, state);
   yield* emitEvents(options, [{ _tag: "syncReady" }]);

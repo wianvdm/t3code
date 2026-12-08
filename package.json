@@ -65,7 +65,9 @@
     "release:smoke": "node scripts/release-smoke.ts",
     "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/*/dist apps/*/dist-electron packages/*/dist .vite-plus apps/*/.vite-plus packages/*/.vite-plus",
     "sync:repos": "node scripts/sync-reference-repos.ts",
-    "check:fork-boundaries": "node scripts/check-fork-boundaries.ts"
+    "check:fork-boundaries": "node scripts/check-fork-boundaries.ts",
+    "i18n:plusplus:generate": "node scripts/plusplus-i18n.ts generate",
+    "i18n:plusplus:check": "node scripts/plusplus-i18n.ts check"
   },
   "devDependencies": {
     "@coderabbitai/config": "1.2.0",
