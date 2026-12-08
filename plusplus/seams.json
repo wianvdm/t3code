@@ -279,7 +279,7 @@
     "apps/desktop/scripts/electron-launcher.test.mjs": {
       "delta": [17, 12],
       "legacy": true,
-      "reason": "Non-vitest launcher test; the divergent-tests skip hook cannot isolate its ++ assertions."
+      "reason": "The platform skip for the POSIX mode-bit launcher test is a named residual."
     },
     "apps/desktop/src/app/DesktopApp.ts": {
       "delta": [2, 1],
@@ -328,7 +328,7 @@
     "apps/desktop/src/app/DesktopClerk.test.ts": {
       "delta": [17, 14],
       "legacy": true,
-      "reason": "Changed POSIX path assertions have no existing seam; the scheme assertion changes remain in this legacy row too."
+      "reason": "This file mixes POSIX path changes no seam explains with scheme changes and appended ++ assertions, so the whole file stays legacy."
     },
     "apps/desktop/src/app/DesktopCliCommand.test.ts": {
       "delta": [9, 5],
@@ -359,12 +359,12 @@
     "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts": {
       "delta": [67, 63],
       "legacy": true,
-      "reason": "Platform skips for real-filesystem icon tests are named residuals; scheme assertion changes remain in this legacy row too."
+      "reason": "This file mixes platform skips no seam explains with scheme changes and appended ++ assertions, so the whole file stays legacy."
     },
     "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts": {
       "delta": [16, 9],
       "legacy": true,
-      "reason": "Changed Linux desktop-entry identity assertions have no existing seam."
+      "reason": "This file mixes Linux desktop-entry platform changes no seam explains with product-name changes and appended ++ assertions, so the whole file stays legacy."
     },
     "apps/desktop/src/app/DesktopStartupRecovery.ts": {
       "delta": [1, 1],
@@ -4412,31 +4412,25 @@
     {
       "file": "apps/desktop/src/app/DesktopAppIdentity.test.ts",
       "title": "DesktopAppIdentity > uses a valid native User-Agent product name for Beta",
-      "fingerprint": "sha256:e6dee23a0b4eb94e",
+      "fingerprint": "sha256:ac1c45a276a72e7a",
       "seam": "branding.desktop-product-name"
     },
     {
       "file": "apps/desktop/src/app/DesktopAppIdentity.test.ts",
       "title": "DesktopAppIdentity > uses a valid native User-Agent product name for Nightly",
-      "fingerprint": "sha256:e6dee23a0b4eb94e",
+      "fingerprint": "sha256:ac1c45a276a72e7a",
       "seam": "branding.desktop-product-name"
     },
     {
       "file": "apps/desktop/src/app/DesktopAppIdentity.test.ts",
       "title": "DesktopAppIdentity > uses a valid native User-Agent product name for Dev",
-      "fingerprint": "sha256:e6dee23a0b4eb94e",
+      "fingerprint": "sha256:ac1c45a276a72e7a",
       "seam": "branding.desktop-product-name"
-    },
-    {
-      "file": "apps/desktop/src/app/DesktopLifecycle.test.ts",
-      "title": "DesktopLifecycle > relaunches without the app link that launched it",
-      "fingerprint": "sha256:b86bbd3679423805",
-      "seam": "branding.shared-app-link-schemes-export"
     },
     {
       "file": "apps/desktop/src/window/DesktopWindow.test.ts",
       "title": "DesktopWindow > opens safe off-origin renderer navigations in the system browser",
-      "fingerprint": "sha256:636ed0a024e3f2ab",
+      "fingerprint": "sha256:e36fbbf7a9e350bd",
       "seam": "branding.shared-app-link-schemes-export"
     }
   ],

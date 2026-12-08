@@ -8,4 +8,20 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     file: "apps/server/src/cloud/servicePreflight.test.ts",
     title: "blocks legacy launcher protocol 1 with exact recovery steps",
   },
+  {
+    file: "apps/desktop/src/app/DesktopAppIdentity.test.ts",
+    title: "DesktopAppIdentity > uses a valid native User-Agent product name for Beta",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopAppIdentity.test.ts",
+    title: "DesktopAppIdentity > uses a valid native User-Agent product name for Nightly",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopAppIdentity.test.ts",
+    title: "DesktopAppIdentity > uses a valid native User-Agent product name for Dev",
+  },
+  {
+    file: "apps/desktop/src/window/DesktopWindow.test.ts",
+    title: "DesktopWindow > opens safe off-origin renderer navigations in the system browser",
+  },
 ];
