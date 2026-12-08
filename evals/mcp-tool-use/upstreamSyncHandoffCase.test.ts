@@ -18,7 +18,12 @@ it("keeps the handoff case prompt equal to the builder output", () => {
     tag: "v0.1.13",
     worktreePath: "/work/fork-upstream-sync-v0.1.13",
     stops: [
-      { stop: 3, path: "apps/server/src/ws.ts", reason: "Merge conflict" },
+      {
+        stop: 2,
+        path: "apps/server/src/ws.ts",
+        reason: "Merge conflict",
+        seamId: "server.ws",
+      },
       { stop: 3, path: "packages/contracts/src/rpc.ts", reason: "Merge conflict" },
     ],
   });

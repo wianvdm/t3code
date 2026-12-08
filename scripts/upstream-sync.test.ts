@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 
 import { UpstreamSyncEvent } from "@t3tools/contracts/plusplus/upstreamSync";
@@ -44,6 +45,7 @@ import {
   renderHotspotReport,
   renderImpactReport,
   replayDryRun,
+  requireForgeWorkflowsDisabled,
   resolveDryRunOutcome,
   resolveUpstreamSync,
   selectLatestUpstreamTag,
@@ -4100,5 +4102,96 @@ describe("report rates and signals", () => {
         }).pipe(withSpawner(spawner));
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("upstream-sync already integrated events", () => {
+  it.live("emits the terminal event as JSONL and keeps the human message", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({ variant: "clean" });
+        const spawner = yield* localFetchSpawner(fixture);
+        const integratedTag = "v1.2.2";
+        yield* fixture.git(["tag", integratedTag, `${fixture.forkHead}^`]);
+        yield* fixture.git([
+          "push",
+          fixture.upstreamLocalUrl,
+          `refs/tags/${integratedTag}:refs/tags/${integratedTag}`,
+        ]);
+        const options = { tag: integratedTag, cwd: fixture.cwd };
+
+        const jsonl = yield* captureStdout(
+          withSpawner(spawner)(prepareUpstreamSync({ ...options, events: "jsonl" })),
+        );
+        assert.deepStrictEqual(jsonl.value, { branch: null });
+        assert.deepStrictEqual(
+          jsonl.lines.map((line) => decodeSyncEvent(line)),
+          [{ _tag: "syncAlreadyIntegrated", tag: integratedTag, baseRef: "origin/main" }],
+        );
+
+        const human = yield* captureStdout(withSpawner(spawner)(prepareUpstreamSync(options)));
+        assert.deepStrictEqual(human.lines, [
+          `${integratedTag} is already integrated into origin/main; no merge is needed.`,
+        ]);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("upstream-sync jsonl failure reporting", () => {
+  it("keeps stdout decodable and reports the failure on stderr", () => {
+    const repoRoot = NodeURL.fileURLToPath(new URL("..", import.meta.url));
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [
+        "scripts/upstream-sync.ts",
+        "verify",
+        "--tag",
+        "bogus",
+        "--cwd",
+        repoRoot,
+        "--events",
+        "jsonl",
+      ],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+
+    assert.notStrictEqual(result.status, 0);
+    assert.notStrictEqual(result.stderr.trim(), "");
+    for (const line of result.stdout.split(/\r?\n/).filter((entry) => entry.trim() !== "")) {
+      decodeSyncEvent(line);
+    }
+  });
+});
+
+describe("upstream-sync jsonl workflow note", () => {
+  it.live("routes the unlisted-workflow note to stderr and keeps stdout empty", () =>
+    Effect.gen(function* () {
+      const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawner = ChildProcessSpawner.make((command) =>
+        native.spawn(
+          ChildProcess.isStandardCommand(command) && command.command === "gh"
+            ? fakeGhCommand({ stdout: "", stderr: "", exitCode: 0 })
+            : command,
+        ),
+      );
+      const stdout: Array<string> = [];
+      const stderr: Array<string> = [];
+      yield* withSpawner(spawner)(
+        requireForgeWorkflowsDisabled(
+          process.cwd(),
+          { disabled: ["release.yml"], allowed: [] },
+          { events: "jsonl" },
+        ),
+      ).pipe(
+        Effect.provideService(Console.Console, {
+          ...globalThis.console,
+          log: (...args: ReadonlyArray<unknown>) => void stdout.push(args.join(" ")),
+          error: (...args: ReadonlyArray<unknown>) => void stderr.push(args.join(" ")),
+        }),
+      );
+      assert.deepStrictEqual(stdout, []);
+      assert.match(stderr.join(" "), /Workflow gate: GitHub does not list/);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

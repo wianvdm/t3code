@@ -11,17 +11,21 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 const OUTPUT_TAIL_LIMIT = 64 * 1024;
+export const FULL_STDOUT_LIMIT_BYTES = 16 * 1024 * 1024;
 
 export interface ProcessCommand {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly cwd: string;
+  readonly stdoutRetention?: "full";
 }
 
 export interface ProcessResult {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+  /** Set when `stdoutRetention: "full"` hit FULL_STDOUT_LIMIT_BYTES; `stdout` then holds only the part before the cap. */
+  readonly stdoutTruncated?: true;
 }
 
 export interface RunningProcess {
@@ -70,14 +74,42 @@ const appendTail = (current: string, chunk: string): string => {
   return next.length > OUTPUT_TAIL_LIMIT ? next.slice(next.length - OUTPUT_TAIL_LIMIT) : next;
 };
 
-const collectResult = (child: NodeChildProcess.ChildProcess): Promise<ProcessResult> =>
+const collectResult = (
+  child: NodeChildProcess.ChildProcess,
+  stdoutRetention: "full" | undefined,
+): Promise<ProcessResult> =>
   new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
-    child.stdout?.on("data", (chunk: Buffer) => (stdout = appendTail(stdout, chunk.toString())));
-    child.stderr?.on("data", (chunk: Buffer) => (stderr = appendTail(stderr, chunk.toString())));
+    let stdoutBytes = 0;
+    let stdoutTruncated = false;
+    // Decoding on the stream keeps a multibyte character split across chunks intact.
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      if (stdoutRetention !== "full") {
+        stdout = appendTail(stdout, chunk);
+        return;
+      }
+      if (stdoutTruncated) return;
+      const chunkBytes = Buffer.byteLength(chunk);
+      if (stdoutBytes + chunkBytes > FULL_STDOUT_LIMIT_BYTES) {
+        stdoutTruncated = true;
+        return;
+      }
+      stdoutBytes += chunkBytes;
+      stdout += chunk;
+    });
+    child.stderr?.on("data", (chunk: string) => (stderr = appendTail(stderr, chunk)));
     child.once("error", (error) => resolve({ exitCode: -1, stdout, stderr: error.message }));
-    child.once("close", (code) => resolve({ exitCode: code ?? -1, stdout, stderr }));
+    child.once("close", (code) =>
+      resolve({
+        exitCode: code ?? -1,
+        stdout,
+        stderr,
+        ...(stdoutTruncated ? { stdoutTruncated: true as const } : {}),
+      }),
+    );
   });
 
 const make = Effect.gen(function* () {
@@ -129,7 +161,11 @@ const make = Effect.gen(function* () {
       Effect.tryPromise({
         try: async () => {
           const child = await startChild({ ...resolved, cwd: command.cwd });
-          const tracked = { child, result: collectResult(child), exited: false };
+          const tracked = {
+            child,
+            result: collectResult(child, command.stdoutRetention),
+            exited: false,
+          };
           void tracked.result.then(() => (tracked.exited = true));
           return tracked;
         },

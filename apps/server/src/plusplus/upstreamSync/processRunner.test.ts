@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as ProcessRunner from "./processRunner.ts";
 
 const NODE = process.execPath;
+const FULL_STDOUT_SIZE = 70 * 1024;
 const SLEEP_SOURCE = "setTimeout(() => {}, 60000)";
 const SLEEPING_TREE_SOURCE = `require("node:child_process").spawnSync(process.execPath, ["-e", ${JSON.stringify(SLEEP_SOURCE)}], { stdio: "inherit" })`;
 
@@ -32,6 +33,18 @@ it.live("captures the exit code and both output streams", () =>
         'console.log("out"); console.error("err"); process.exitCode = 3',
       );
       expect(result).toEqual({ exitCode: 3, stdout: "out\n", stderr: "err\n" });
+    }),
+  ),
+);
+
+it.live("keeps a multibyte character split across chunks intact", () =>
+  provideRunner(
+    Effect.gen(function* () {
+      const result = yield* run(
+        "-e",
+        'const bytes = Buffer.from("é"); process.stdout.write(bytes.subarray(0, 1)); setTimeout(() => process.stdout.write(bytes.subarray(1)), 50)',
+      );
+      expect(result.stdout).toBe("é");
     }),
   ),
 );
@@ -77,6 +90,46 @@ it.live("kills a child, and the children holding its pipes, when its scope close
       const result = yield* child.result;
       expect(result.exitCode).not.toBe(0);
     }),
+  ),
+);
+
+it.live("retains the full stdout stream for JSONL consumers", () =>
+  provideRunner(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const child = yield* runner.spawn({
+          command: NODE,
+          args: ["-e", `process.stdout.write("x".repeat(${FULL_STDOUT_SIZE}))`],
+          cwd: process.cwd(),
+          stdoutRetention: "full",
+        });
+        const result = yield* child.result;
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout).toHaveLength(FULL_STDOUT_SIZE);
+      }),
+    ),
+  ),
+);
+
+it.live("stops retaining full stdout at the cap and flags the result", () =>
+  provideRunner(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const oversize = ProcessRunner.FULL_STDOUT_LIMIT_BYTES + FULL_STDOUT_SIZE;
+        const child = yield* runner.spawn({
+          command: NODE,
+          args: ["-e", `process.stdout.write("x".repeat(${oversize}))`],
+          cwd: process.cwd(),
+          stdoutRetention: "full",
+        });
+        const result = yield* child.result;
+        expect(result.exitCode).toBe(0);
+        expect(result.stdoutTruncated).toBe(true);
+        expect(result.stdout.length).toBeLessThanOrEqual(ProcessRunner.FULL_STDOUT_LIMIT_BYTES);
+      }),
+    ),
   ),
 );
 

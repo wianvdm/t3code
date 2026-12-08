@@ -68,9 +68,15 @@ export interface UpstreamSyncStopGroup {
   readonly rows: ReadonlyArray<UpstreamSyncStopRow>;
 }
 
+export interface UpstreamSyncClassLane {
+  readonly pathClass: string;
+  readonly pathCount: number;
+}
+
 export interface UpstreamSyncLanes {
   readonly mergedClean: number;
   readonly conflicted: number;
+  readonly byClass: ReadonlyArray<UpstreamSyncClassLane>;
 }
 
 export interface UpstreamSyncView {
@@ -177,6 +183,26 @@ function stopRow(stop: UpstreamSyncStop, seams: ReadonlyMap<string, string>): Up
   };
 }
 
+function flaggedPathRows(
+  events: ReadonlyArray<UpstreamSyncEvent>,
+): ReadonlyArray<UpstreamSyncStopRow> {
+  const rows = new Map<string, UpstreamSyncStopRow>();
+  for (const event of events) {
+    if (event._tag !== "pathResolved") continue;
+    for (const stop of (event.flags ?? []).filter((flag) => FLAG_STOP_NUMBERS.includes(flag))) {
+      rows.set(`${event.path}:${stop}`, {
+        key: "",
+        stop,
+        numeral: stopNumeral(stop),
+        path: event.path,
+        seamId: undefined,
+        reason: event.rule,
+      });
+    }
+  }
+  return [...rows.values()];
+}
+
 function flaggedSeamRows(
   events: ReadonlyArray<UpstreamSyncEvent>,
 ): ReadonlyArray<UpstreamSyncStopRow> {
@@ -223,13 +249,25 @@ function deriveLanes(
   events: ReadonlyArray<UpstreamSyncEvent>,
   stopRows: ReadonlyArray<UpstreamSyncStopRow>,
 ): UpstreamSyncLanes | null {
-  const started = events.findLast((event) => event._tag === "syncStarted");
+  const started = events.find((event) => event._tag === "syncStarted");
   if (started === undefined) return null;
   const conflictedPaths = new Set(
     stopRows.flatMap((row) => (row.path === undefined ? [] : [row.path])),
   );
+  const classByPath = new Map<string, string>();
+  for (const event of events) {
+    if (event._tag === "pathResolved") classByPath.set(event.path, event.class);
+  }
+  const classCounts = new Map<string, number>();
+  for (const pathClass of classByPath.values()) {
+    classCounts.set(pathClass, (classCounts.get(pathClass) ?? 0) + 1);
+  }
   const conflicted = conflictedPaths.size;
-  return { conflicted, mergedClean: Math.max(0, started.pathCount - conflicted) };
+  return {
+    conflicted,
+    mergedClean: Math.max(0, started.pathCount - conflicted),
+    byClass: [...classCounts].map(([pathClass, pathCount]) => ({ pathClass, pathCount })),
+  };
 }
 
 /** Runbook steps 4 and 5, built from the run. The app only shows them; it never runs them. */
@@ -246,6 +284,7 @@ export function deriveUpstreamSyncView(run: UpstreamSyncRun): UpstreamSyncView {
   const haltingRows = allRows.filter((row) => !FLAG_STOP_NUMBERS.includes(row.stop));
   const flagRows = withUniqueKeys([
     ...allRows.filter((row) => FLAG_STOP_NUMBERS.includes(row.stop)),
+    ...flaggedPathRows(run.events),
     ...flaggedSeamRows(run.events),
   ]);
   const latestPhases = latestPhaseEvents(run.events);
