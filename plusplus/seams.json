@@ -532,10 +532,6 @@
         }
       ]
     },
-    "apps/mobile/src/features/connection/pairing.test.ts": {
-      "delta": [8, 0],
-      "legacy": true
-    },
     "apps/mobile/src/features/connection/pairing.ts": {
       "delta": [3, 14],
       "legacy": true
@@ -582,7 +578,8 @@
     },
     "apps/mobile/src/features/settings/environment-maintenance.test.ts": {
       "delta": [7, 5],
-      "legacy": true
+      "legacy": true,
+      "reason": "Changed release URL assertions depend on fork CLI release endpoints, but no existing seam id explains them."
     },
     "apps/mobile/src/features/threads/ThreadComposer.tsx": {
       "delta": [1, 1],
@@ -3269,10 +3266,6 @@
         }
       ]
     },
-    "packages/contracts/src/orchestrationV2.test.ts": {
-      "delta": [46, 0],
-      "legacy": true
-    },
     "packages/contracts/src/orchestrationV2.ts": {
       "delta": [10, 1],
       "legacy": true,
@@ -3287,18 +3280,10 @@
       "delta": [12, 0],
       "legacy": true
     },
-    "packages/contracts/src/server.test.ts": {
-      "delta": [13, 0],
-      "legacy": true
-    },
     "packages/contracts/src/server.ts": {
       "delta": [10, 1],
       "legacy": true,
       "reason": "The only ++ contract data dual-written next to the typed plusplus sidecar carrier are the four released legacy seam groups: SEAM-185 contextBridge on ServerSettings and its patch, SEAM-181 startedAt on PendingBackgroundTask, SEAM-182 monetaryUsage on ServerProviderUsageLimits, and SEAM-183 usageAccounts on ServerProvider. Released clients and stored payloads read those fields directly, so writers keep emitting them while sidecar-first reads prefer the typed carrier. All future ++ data must be sidecar-only; no new direct ++ fields may be added to upstream structs."
-    },
-    "packages/contracts/src/settings.test.ts": {
-      "delta": [64, 0],
-      "legacy": true
     },
     "packages/contracts/src/settings.ts": {
       "delta": [46, 0],
@@ -3394,21 +3379,14 @@
         }
       ]
     },
-    "packages/contracts/src/terminal.test.ts": {
-      "delta": [30, 0],
-      "legacy": true
-    },
     "packages/contracts/src/terminal.ts": {
       "delta": [5, 0],
       "legacy": true
     },
-    "packages/effect-codex-app-server/src/protocol.test.ts": {
-      "delta": [79, 0],
-      "legacy": true
-    },
     "packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts": {
       "delta": [4, 1],
-      "legacy": true
+      "legacy": true,
+      "reason": "Platform skip: this Linux/POSIX suite is skipped on Windows."
     },
     "packages/provider-acp/src/server/adapter.ts": {
       "delta": [28, 2],
@@ -3601,15 +3579,13 @@
     },
     "packages/provider-core/src/server/instanceEnvironment.test.ts": {
       "delta": [3, 1],
-      "legacy": true
+      "legacy": true,
+      "reason": "Changed Windows path assertion has no existing seam id that explains it."
     },
     "packages/provider-core/src/server/maintenanceResolver.test.ts": {
       "delta": [13, 7],
-      "legacy": true
-    },
-    "packages/provider-core/src/server/managedProvider.test.ts": {
-      "delta": [46, 0],
-      "legacy": true
+      "legacy": true,
+      "reason": "Changed Windows command/path assertions and fixtures have no existing seam id that explains them."
     },
     "packages/provider-core/src/server/managedProvider.ts": {
       "delta": [13, 8],
@@ -3621,10 +3597,6 @@
     },
     "packages/provider-core/src/server/runtimeInstructions.ts": {
       "delta": [11, 107],
-      "legacy": true
-    },
-    "packages/provider-core/src/server/snapshotProbe.test.ts": {
-      "delta": [42, 1],
       "legacy": true
     },
     "packages/provider-core/src/server/snapshotProbe.ts": {
@@ -3645,10 +3617,6 @@
     },
     "packages/provider-cursor/src/server/driver.ts": {
       "delta": [21, 15],
-      "legacy": true
-    },
-    "packages/provider-cursor/src/server/skills.test.ts": {
-      "delta": [49, 0],
       "legacy": true
     },
     "packages/provider-cursor/src/server/skills.ts": {
@@ -3984,18 +3952,16 @@
     },
     "packages/shared/src/atomicWrite.test.ts": {
       "delta": [1, 1],
-      "legacy": true
+      "legacy": true,
+      "reason": "Changed Windows symlink path assertion has no existing seam id that explains it."
     },
     "packages/shared/src/cliRelease.test.ts": {
       "delta": [180, 2],
-      "legacy": true
+      "legacy": true,
+      "reason": "Changed stable-release assertion for ++ versions has no existing seam id that explains it."
     },
     "packages/shared/src/cliRelease.ts": {
       "delta": [55, 46],
-      "legacy": true
-    },
-    "packages/shared/src/codexAuthHandoff.test.ts": {
-      "delta": [6, 0],
       "legacy": true
     },
     "packages/shared/src/codexAuthHandoff.ts": {
@@ -4004,7 +3970,8 @@
     },
     "packages/shared/src/nodeSqliteClient.test.ts": {
       "delta": [4, 8],
-      "legacy": true
+      "legacy": true,
+      "reason": "Windows-specific fixture rewrite of an existing upstream test has no explaining seam or independent ++ case to move."
     },
     "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts": {
       "delta": [435, 0],
@@ -4014,16 +3981,8 @@
       "delta": [152, 31],
       "legacy": true
     },
-    "packages/shared/src/promptLinks.test.ts": {
-      "delta": [15, 1],
-      "legacy": true
-    },
     "packages/shared/src/promptLinks.ts": {
       "delta": [3, 3],
-      "legacy": true
-    },
-    "packages/shared/src/providerAuthReturnUrl.test.ts": {
-      "delta": [2, 1],
       "legacy": true
     },
     "packages/shared/src/providerAuthReturnUrl.ts": {
@@ -4032,14 +3991,11 @@
     },
     "packages/shared/src/relayClient.test.ts": {
       "delta": [168, 12],
-      "legacy": true
+      "legacy": true,
+      "reason": "Windows platform changes remove upstream skips and change lock assertions; no existing seam id explains them."
     },
     "packages/shared/src/relayClient.ts": {
       "delta": [15, 4],
-      "legacy": true
-    },
-    "packages/shared/src/remote.test.ts": {
-      "delta": [7, 3],
       "legacy": true
     },
     "packages/shared/src/remote.ts": {
@@ -4056,11 +4012,8 @@
     },
     "packages/source-control-forgejo/src/server/ForgejoCheckout.test.ts": {
       "delta": [8, 0],
-      "legacy": true
-    },
-    "packages/source-control-github/src/server/driver.test.ts": {
-      "delta": [100, 1],
-      "legacy": true
+      "legacy": true,
+      "reason": "Windows-specific core.autocrlf setup was added inside an existing upstream test; there is no independent ++ case to move."
     },
     "packages/source-control-github/src/server/driver.ts": {
       "delta": [31, 3],
@@ -4413,6 +4366,18 @@
       "title": "blocks legacy launcher protocol 1 with exact recovery steps",
       "fingerprint": "sha256:992e4c5c1805132b",
       "seam": "fork-installer.service-preflight-command"
+    },
+    {
+      "file": "packages/shared/src/promptLinks.test.ts",
+      "title": "link round trips > opens a copied thread link in the app at that thread",
+      "fingerprint": "sha256:f500be229263306e",
+      "seam": "branding.shared-app-link-schemes-export"
+    },
+    {
+      "file": "packages/shared/src/remote.test.ts",
+      "title": "remote > round-trips pairing urls through app links on every channel scheme",
+      "fingerprint": "sha256:12c1b7c5590b472f",
+      "seam": "branding.shared-app-link-schemes-export"
     }
   ],
   "identityAllowList": [
