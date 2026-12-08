@@ -490,7 +490,7 @@ test("rankDryRunArtifactRuns keeps only trusted provenance, newest first", () =>
 
 test("selectMatchingReport picks the newest report matching the real merge", () => {
   const expected = { tag: "v1.2.3", baseSha: "b".repeat(40), upstreamSha: "u".repeat(40) };
-  const current = { ...expected, schemaVersion: 3 };
+  const current = { ...expected, schemaVersion: 4 };
   const candidates = [
     { run: run({ id: 9 }), report: { ...current, tag: "v9.9.9" } },
     { run: run({ id: 8 }), report: { ...current } },
@@ -506,10 +506,10 @@ test("selectMatchingReport picks the newest report matching the real merge", () 
   );
 });
 
-test("selectMatchingReport accepts schemaVersion 3 and rejects 2", () => {
+test("selectMatchingReport accepts schemaVersion 4 and rejects 3", () => {
   const expected = { tag: "v1.2.3", baseSha: "b".repeat(40), upstreamSha: "u".repeat(40) };
-  const accepted = { run: run({ id: 5 }), report: { ...expected, schemaVersion: 3 } };
-  const stale = { run: run({ id: 9 }), report: { ...expected, schemaVersion: 2 } };
+  const accepted = { run: run({ id: 5 }), report: { ...expected, schemaVersion: 4 } };
+  const stale = { run: run({ id: 9 }), report: { ...expected, schemaVersion: 3 } };
   assert.equal(selectMatchingReport([stale, accepted], expected), accepted);
   assert.equal(selectMatchingReport([stale], expected), undefined);
 });

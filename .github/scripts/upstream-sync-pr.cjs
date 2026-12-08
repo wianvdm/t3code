@@ -17,7 +17,7 @@ const DRY_RUN_WORKFLOW_FILE = "upstream-sync-dry-run.yml";
 const DRY_RUN_ARTIFACT_NAME = "upstream-sync-dry-run-report";
 const DRY_RUN_REPORT_FILE = "upstream-sync-report.json";
 // Mirrors DRY_RUN_REPORT_SCHEMA_VERSION in scripts/upstream-sync.ts; bump both together.
-const DRY_RUN_REPORT_SCHEMA_VERSION = 3;
+const DRY_RUN_REPORT_SCHEMA_VERSION = 4;
 // Only the nightly schedule and manual dispatches produce trusted dry-run
 // reports; a PR-triggered or fork-branch run never feeds the hotspot report.
 const TRUSTED_DRY_RUN_EVENTS = new Set(["schedule", "workflow_dispatch"]);

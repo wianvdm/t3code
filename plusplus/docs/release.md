@@ -319,7 +319,7 @@ outcome except **error** concludes green, so read the outcome rather than the ru
 A dry run is reconnaissance, not the sync. It changes no ref, so it cannot land upstream code. Its
 `upstream-sync-dry-run-report` artifact is also what the protected sync PR's hotspot report is
 built from, so keep the schedule running while a sync is planned. The report carries a
-`schemaVersion` (3 today, the resolver report) and the hotspot check rejects any other, so after a
+`schemaVersion` (4 today, the rates and signals) and the hotspot check rejects any other, so after a
 schema change run a fresh dry run on `main` before opening a sync PR.
 
 ### Measuring syncs against history
@@ -393,7 +393,10 @@ to run when the state the previous phase owes it is missing.
   `refs/upstream-sync/vX.Y.Z` ref, stages the merge without committing, and resolves every
   upstream-touched path by rule. It stops only where no rule decides: ① ② a seam cannot replay,
   ③ unregistered fork changes, ④ an unsafe generated or renamed file. Flags ⑤ (add/add rename) and
-  ⑥ (sibling source changed) ask for review but do not stop. Add `--events jsonl` for one JSON
+  ⑥ (sibling source changed) ask for review but do not stop. The dry-run report prints three
+  conflict-or-stop rates (per upstream-touched file, per upstream event, per sync), the halts that
+  hit ++-owned files, and the ⑤ convergence and ⑥ drift signals, with a legend of the definitions;
+  `verify` records the same per tag in `plusplus/sync-stats.json`. Add `--events jsonl` for one JSON
   event per line. The namespace exists so
   an upstream release can never clobber a same-named fork tag: every fetch runs `--no-tags`, and
   upstream tags must never be fetched into `refs/tags/`.

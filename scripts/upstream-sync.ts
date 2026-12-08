@@ -25,18 +25,26 @@ import {
 import {
   SEAM_REGISTRY_PATH,
   SYNC_HISTORY_PATH,
+  SYNC_STATS_PATH,
+  GateHalt,
   SeamMechanism,
+  SeamState,
+  SyncRates,
+  SyncSignals,
   collectStreamAsString,
   compareText,
   locateRegion,
   normalizeRegion,
   parseSeamRegistry,
   parseSyncHistory,
+  parseSyncStats,
   readFileAt,
   refreshRegistry,
   serializeRegistry,
   serializeSyncHistory,
+  serializeSyncStats,
   upsertSyncEntry,
+  upsertSyncStatsEntry,
   type RegionLookup,
   type RegistryWorkflows,
   type Seam,
@@ -44,6 +52,7 @@ import {
   type SeamRegistry,
   type SyncHistory,
   type SyncHistoryEntry,
+  type SyncStatsEntry,
 } from "./seamRegistry.ts";
 import { replayIdentity } from "./seamReplay.ts";
 import {
@@ -93,7 +102,7 @@ const VerifiedMergeRecordJson = Schema.fromJsonString(VerifiedMergeRecord);
 const encodeVerifiedMergeRecord = Schema.encodeEffect(VerifiedMergeRecordJson);
 const decodeVerifiedMergeRecord = Schema.decodeEffect(VerifiedMergeRecordJson);
 
-export const DRY_RUN_REPORT_SCHEMA_VERSION = 3;
+export const DRY_RUN_REPORT_SCHEMA_VERSION = 4;
 
 export const DryRunStatus = Schema.Literals([
   "already_integrated",
@@ -111,15 +120,6 @@ export const DryRunConflictEntry = Schema.Struct({
 export type DryRunConflictEntry = typeof DryRunConflictEntry.Type;
 
 const NullableHex = Schema.NullOr(Schema.String);
-
-export const SeamState = Schema.Literals([
-  "same",
-  "changed",
-  "missing",
-  "ambiguous",
-  "file-deleted",
-]);
-export type SeamState = typeof SeamState.Type;
 
 const RegionImpact = {
   state: SeamState,
@@ -197,6 +197,9 @@ export const DryRunReport = Schema.Struct({
   legacyEntries: Schema.optionalKey(Schema.Struct({ before: Schema.Int, after: Schema.Int })),
   workflowGate: Schema.optionalKey(Schema.Array(Schema.String)),
   resolver: Schema.optionalKey(ResolverReport),
+  rates: Schema.optionalKey(SyncRates),
+  gateHalts: Schema.optionalKey(Schema.Array(GateHalt)),
+  signals: Schema.optionalKey(SyncSignals),
 });
 export type DryRunReport = typeof DryRunReport.Type;
 
@@ -517,6 +520,64 @@ const renderWorkflowGateSection = (issues: ReadonlyArray<string>): Array<string>
         ...summaryList(issues.map((issue) => `- ${codeCell(JSON.stringify(issue))}`)),
       ];
 
+const RATES_LEGEND =
+  "Rate per unit: conflicted or stopped upstream-touched files over upstream-touched files the fork also changed (registry files). Rate per upstream event: events with a conflict or stop over events; an event is one seam group (or a seam with no group) upstream touched, deduplicated by its set of paths, or one upstream commit touching no seam path, counted once. Rate per sync: 1 if the sync had any conflict or stop, else 0. A ++-owned file is a registry file or a sibling ++ file. An export-name signal compares upstream's new exports with the exports of files the fork added (absent at the registry's upstream ref). Signals are flags, never stops.";
+
+const percentOf = (hit: number, total: number): string =>
+  total === 0 ? "n/a" : `${Math.round((hit / total) * 100)}%`;
+
+const renderRates = (rates: SyncRates): Array<string> =>
+  (
+    [
+      ["Rate per unit", rates.unit],
+      ["Rate per upstream event", rates.event],
+      ["Rate per sync", rates.sync],
+    ] as const
+  ).map(
+    ([label, rate]) => `- ${label}: ${rate.hit}/${rate.total} (${percentOf(rate.hit, rate.total)})`,
+  );
+
+const renderGateHaltsSection = (halts: ReadonlyArray<GateHalt>): Array<string> => [
+  "",
+  `## Gate halts in ++ files (${halts.length})`,
+  "",
+  ...(halts.length === 0
+    ? ["(none)"]
+    : summaryList(
+        halts.map(
+          (halt) => `- ${stopMark(halt.stop)} ${codeCell(halt.path)}: ${codeCell(halt.reason)}`,
+        ),
+      )),
+];
+
+const renderSignalsSection = (signals: SyncSignals): Array<string> => [
+  "",
+  "## Signals",
+  "",
+  `Legend: ${RATES_LEGEND}`,
+  "",
+  `### Convergence (5) (${signals.convergence.length})`,
+  "",
+  ...(signals.convergence.length === 0
+    ? ["(none)"]
+    : summaryList(
+        signals.convergence.map((signal) => {
+          const where = [signal.feature, signal.path].filter((part) => part !== undefined);
+          return `- ${signal.kind}${where.length === 0 ? "" : ` ${where.map(codeCell).join(" ")}`}: ${signal.detail.replace(/[\r\n]/g, " ")}`;
+        }),
+      )),
+  "",
+  `### Sibling drift (6) (${signals.drift.length})`,
+  "",
+  ...(signals.drift.length === 0
+    ? ["(none)"]
+    : summaryList(
+        signals.drift.map(
+          (entry) => `- ${codeCell(entry.upstream)} -> ${codeCell(entry.plusplus)}: ${entry.state}`,
+        ),
+      )),
+];
+
 export function renderDryRunSummary(report: DryRunReport, detail: string | null): string {
   const value = (label: string, text: string | null): string =>
     `- ${label}: ${text === null ? "(unresolved)" : `\`${text}\``}`;
@@ -544,6 +605,7 @@ export function renderDryRunSummary(report: DryRunReport, detail: string | null)
     const trend = delta === 0 ? "unchanged" : `${delta > 0 ? "+" : ""}${delta}`;
     lines.push(`- Legacy entries: ${before} -> ${after} (${trend})`);
   }
+  if (report.rates !== undefined) lines.push(...renderRates(report.rates));
   if (detail !== null) {
     lines.push("", `> ${detail.split(/\r?\n/).join("\n> ")}`);
   }
@@ -558,6 +620,8 @@ export function renderDryRunSummary(report: DryRunReport, detail: string | null)
     );
   }
   lines.push(...renderResolverSection(report.resolver));
+  if (report.gateHalts !== undefined) lines.push(...renderGateHaltsSection(report.gateHalts));
+  if (report.signals !== undefined) lines.push(...renderSignalsSection(report.signals));
   lines.push("", ...renderImpactSection(report.impact));
   lines.push(
     ...renderSeamRefreshSection(report.seamRefreshProblems),
@@ -1967,6 +2031,10 @@ const ResolverRecord = Schema.Struct({
       worktree: Schema.optionalKey(Schema.String),
     }),
   ),
+  // Prepare's full stop list and conflicted paths, kept for the sync-stats sidecar. Absent in
+  // records written by older versions.
+  stops: Schema.optionalKey(Schema.Array(UpstreamSyncStop)),
+  conflicts: Schema.optionalKey(Schema.Array(DryRunConflictEntry)),
 });
 type ResolverRecord = typeof ResolverRecord.Type;
 
@@ -2014,6 +2082,15 @@ const readResolverRecord = Effect.fn("upstream-sync.readResolverRecord")(functio
   return yield* decodeResolverRecord(text).pipe(Effect.mapError(asSyncError));
 });
 
+const readResolverRecordIfPresent = Effect.fn("upstream-sync.readResolverRecordIfPresent")(
+  function* (cwd: string, tag: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const recordPath = yield* resolverRecordPath(cwd);
+    const exists = yield* fs.exists(recordPath).pipe(Effect.mapError(asSyncError));
+    return exists ? yield* readResolverRecord(cwd, tag) : undefined;
+  },
+);
+
 const indexStates = Effect.fn("upstream-sync.indexStates")(function* (cwd: string) {
   const states = new Map<string, string>();
   for (const entry of parseNullSeparated(yield* git(cwd, ["ls-files", "-s", "-z"]))) {
@@ -2032,12 +2109,15 @@ const worktreeHash = Effect.fn("upstream-sync.worktreeHash")(function* (cwd: str
   return (yield* git(cwd, ["hash-object", "--", path])).trim();
 });
 
+const prepareFactsOf = ({ paths: _paths, ...facts }: ResolverRecord) => facts;
+
 // Records the index and working tree of each decided path; `kept` carries over earlier entries.
 const recordResolution = Effect.fn("upstream-sync.recordResolution")(function* (
   cwd: string,
   input: {
     readonly entries: ReadonlyArray<{ readonly path: string; readonly halted: boolean }>;
     readonly kept: ResolverRecord["paths"];
+    readonly carried?: Omit<ResolverRecord, "paths">;
   },
 ) {
   const states = yield* indexStates(cwd);
@@ -2048,7 +2128,7 @@ const recordResolution = Effect.fn("upstream-sync.recordResolution")(function* (
       ? { index, halted, worktree: yield* worktreeHash(cwd, path) }
       : { index, halted };
   }
-  yield* writeResolverRecord(cwd, { paths });
+  yield* writeResolverRecord(cwd, { paths, ...input.carried });
 });
 
 const recordedEntries = (decisions: ReadonlyArray<PathDecision>) =>
@@ -2167,12 +2247,18 @@ export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* 
   yield* emitEvents(options, [
     syncStartedEvent({ tag, upstreamRef: registry.upstreamRef, pathCount: decisions.length }),
   ]);
+  const conflicts = parseConflictStages(
+    yield* unmergedPathsOf(cwd),
+    yield* git(cwd, ["ls-files", "-u", "-s", "-z", "--"]),
+  );
   const regenerationStops = yield* applyResolution(cwd, { decisions, targetRef: releaseRef });
-  yield* recordResolution(cwd, { entries: recordedEntries(decisions), kept: {} });
-  const stops = [
-    ...(yield* resolutionStops(cwd, { decisions, regenerationStops })),
-    ...workflowStops(workflowIssues),
-  ];
+  const resolverStops = yield* resolutionStops(cwd, { decisions, regenerationStops });
+  yield* recordResolution(cwd, {
+    entries: recordedEntries(decisions),
+    kept: {},
+    carried: { stops: resolverStops, conflicts },
+  });
+  const stops = [...resolverStops, ...workflowStops(workflowIssues)];
   yield* emitEvents(options, resolutionEvents(decisions, stops));
   if (stops.length > 0) {
     const gateText = workflowIssues.length > 0 ? [renderWorkflowGateHalt(tag, workflowIssues)] : [];
@@ -2279,6 +2365,7 @@ export const resolveUpstreamSync = Effect.fn("upstream-sync.resolve")(function* 
       ...waiting.stagedByHand.map((entry) => ({ path: entry.path, halted: false })),
     ],
     kept: record.paths,
+    carried: prepareFactsOf(record),
   });
   yield* emitEvents(options, [
     ...waiting.stagedByHand.map((entry): UpstreamSyncEvent => ({
@@ -2642,6 +2729,7 @@ interface DryRunDraft {
   legacyEntries: { before: number; after: number } | undefined;
   workflowGate: Array<string>;
   resolver: ResolverReport | undefined;
+  stats: SyncStatsResult | undefined;
 }
 
 const emptyDryRunDraft = (requestedTag: string): DryRunDraft => ({
@@ -2662,6 +2750,7 @@ const emptyDryRunDraft = (requestedTag: string): DryRunDraft => ({
   legacyEntries: undefined,
   workflowGate: [],
   resolver: undefined,
+  stats: undefined,
 });
 
 const draftReport = (draft: DryRunDraft): DryRunReport => ({
@@ -2682,6 +2771,9 @@ const draftReport = (draft: DryRunDraft): DryRunReport => ({
   ...(draft.legacyEntries === undefined ? {} : { legacyEntries: draft.legacyEntries }),
   workflowGate: [...draft.workflowGate],
   ...(draft.resolver === undefined ? {} : { resolver: draft.resolver }),
+  ...(draft.stats === undefined
+    ? {}
+    : { rates: draft.stats.rates, gateHalts: draft.stats.gateHalts, signals: draft.stats.signals }),
 });
 
 const resolveDryRunContext = Effect.fn("upstream-sync.resolveDryRunContext")(function* (
@@ -2902,6 +2994,481 @@ const diffRegions = Effect.fn("upstream-sync.diffRegions")(function* (
   return [...hunks.slice(0, MAX_REGION_DIFF_LINES), `… ${omitted} more lines`].join("\n");
 }, Effect.scoped);
 
+const ANCHOR_LOST_STATES: ReadonlySet<SeamState> = new Set(["changed", "missing", "ambiguous"]);
+const COMMIT_SHA_DISPLAY_LENGTH = 7;
+const COMMIT_LIST_LIMIT = 5;
+const ADD_ADD_BASE_STAGE = 1;
+const ADD_ADD_RENAME_FLAG = 5;
+const SIBLING_CHANGED_FLAG = 6;
+const EXPORT_SOURCE_PATHSPECS = [
+  "*.ts",
+  "*.tsx",
+  "*.mts",
+  "*.cts",
+  "*.js",
+  "*.jsx",
+  "*.mjs",
+  "*.cjs",
+];
+const EXPORT_SOURCE_PATH = /\.[cm]?[jt]sx?$/;
+const EXPORT_DECLARATION_SOURCE =
+  "export (?:default )?(?:async )?(?:function|const|let|class|interface|type|enum) ([A-Za-z_$][\\w$]*)";
+const ADDED_EXPORT_LINE = new RegExp(`^\\+${EXPORT_DECLARATION_SOURCE}`);
+const EXPORT_LINE = new RegExp(`^${EXPORT_DECLARATION_SOURCE}`, "gm");
+const COMMIT_RECORD_START = "\u0001";
+const CONVERGENCE_KIND_ORDER = ["add-add", "override-anchor", "export-name", "registry-commits"];
+
+export interface UpstreamCommit {
+  readonly sha: string;
+  readonly paths: ReadonlyArray<string>;
+}
+
+export interface ExportedName {
+  readonly name: string;
+  readonly path: string;
+}
+
+export interface SyncStatsFacts {
+  readonly registry: SeamRegistry;
+  readonly incomingPaths: ReadonlyArray<string>;
+  readonly impact: ImpactReport | null;
+  readonly conflicts: ReadonlyArray<DryRunConflictEntry>;
+  readonly resolver: ResolverReport | undefined;
+  readonly workflowHalts: ReadonlyArray<{ readonly path: string; readonly reason: string }>;
+  readonly commits: ReadonlyArray<UpstreamCommit>;
+  readonly upstreamExports: ReadonlyArray<ExportedName>;
+  readonly plusplusExports: ReadonlyArray<ExportedName>;
+}
+
+export interface SyncStatsResult {
+  readonly rates: SyncRates;
+  readonly gateHalts: Array<GateHalt>;
+  readonly signals: SyncSignals;
+}
+
+// A ++-owned path is one the registry lists (seam, legacy row or sibling ++ file).
+function plusplusOwnedPaths(registry: SeamRegistry): Set<string> {
+  return new Set([
+    ...Object.keys(registry.files),
+    ...registry.siblings.map((sibling) => sibling.plusplus),
+  ]);
+}
+
+const stopPaths = (stop: ResolverReport["stops"][number]): ReadonlyArray<string> =>
+  stop.paths ?? (stop.path === undefined ? [] : [stop.path]);
+
+const featureConflictPathsOf = (feature: ImpactReport["features"][number]): Array<string> => [
+  ...feature.seams.filter((seam) => seam.conflict).map((seam) => seam.path),
+  ...feature.siblings.filter((sibling) => sibling.conflict).map((sibling) => sibling.upstream),
+];
+
+function conflictedPathsOf(facts: SyncStatsFacts): Set<string> {
+  return new Set([
+    ...facts.conflicts.map((conflict) => conflict.path),
+    ...(facts.impact?.features ?? []).flatMap(featureConflictPathsOf),
+    ...(facts.impact?.legacyTouched ?? []).filter((entry) => entry.conflict).map((e) => e.path),
+    ...(facts.impact?.unregisteredConflicts ?? []).map((entry) => entry.path),
+  ]);
+}
+
+function stoppedPathsOf(facts: SyncStatsFacts): Set<string> {
+  return new Set([
+    ...(facts.resolver?.stops ?? []).flatMap(stopPaths),
+    ...facts.workflowHalts.map((halt) => halt.path),
+  ]);
+}
+
+const ratePair = (hit: number, total: number) => ({ hit, total });
+
+const seamEntriesOf = (registry: SeamRegistry) =>
+  Object.entries(registry.files).flatMap(([path, entry]) =>
+    "legacy" in entry ? [] : entry.seams.map((seam) => ({ path, seam })),
+  );
+
+// An event is one seam group (or a seam without a group alone) upstream touched, deduplicated by
+// its path set, or one upstream commit touching no seam path; each counts once, as a hit when any
+// of its paths conflicted or stopped.
+function eventPaths(facts: SyncStatsFacts): Array<ReadonlyArray<string>> {
+  const incoming = new Set(facts.incomingPaths);
+  const seamEntries = seamEntriesOf(facts.registry);
+  const seamPaths = new Set(seamEntries.map((entry) => entry.path));
+  const pathsByEvent = new Map<string, Set<string>>();
+  for (const { path, seam } of seamEntries.filter((entry) => incoming.has(entry.path))) {
+    const key = seam.group === undefined ? `seam:${path}#${seam.id}` : `group:${seam.group}`;
+    pathsByEvent.set(key, (pathsByEvent.get(key) ?? new Set<string>()).add(path));
+  }
+  const seamEvents = new Map<string, ReadonlyArray<string>>();
+  for (const paths of pathsByEvent.values()) {
+    const sorted = [...paths].sort(compareText);
+    seamEvents.set(sorted.join("\0"), sorted);
+  }
+  const commitEvents = facts.commits
+    .filter((commit) => !commit.paths.some((path) => seamPaths.has(path)))
+    .map((commit) => commit.paths);
+  return [...seamEvents.values(), ...commitEvents];
+}
+
+function ratesOf(facts: SyncStatsFacts): SyncRates {
+  const problemPaths = new Set([...conflictedPathsOf(facts), ...stoppedPathsOf(facts)]);
+  const touchedFiles = facts.incomingPaths.filter((path) =>
+    Object.hasOwn(facts.registry.files, path),
+  );
+  const events = eventPaths(facts);
+  const hadStop = (facts.resolver?.stops.length ?? 0) > 0 || facts.workflowHalts.length > 0;
+  const syncHit = problemPaths.size > 0 || facts.conflicts.length > 0 || hadStop ? 1 : 0;
+  return {
+    unit: ratePair(
+      touchedFiles.filter((path) => problemPaths.has(path)).length,
+      touchedFiles.length,
+    ),
+    event: ratePair(
+      events.filter((paths) => paths.some((path) => problemPaths.has(path))).length,
+      events.length,
+    ),
+    sync: ratePair(syncHit, 1),
+  };
+}
+
+function gateHaltsOf(facts: SyncStatsFacts): Array<GateHalt> {
+  const owned = plusplusOwnedPaths(facts.registry);
+  const resolverHalts = (facts.resolver?.stops ?? []).flatMap((stop) =>
+    stopPaths(stop).map((path) => ({ stop: stop.stop, path, reason: stop.reason })),
+  );
+  const workflowHalts = facts.workflowHalts.map((halt) => ({
+    stop: GATE_FAILED_STOP,
+    path: halt.path,
+    reason: halt.reason,
+  }));
+  return [...resolverHalts, ...workflowHalts].filter((halt) => owned.has(halt.path));
+}
+
+type ConvergenceSignal = SyncSignals["convergence"][number];
+
+function addAddSignals(facts: SyncStatsFacts): Array<ConvergenceSignal> {
+  const owned = plusplusOwnedPaths(facts.registry);
+  const fromStages = facts.conflicts
+    .filter((conflict) => owned.has(conflict.path) && !conflict.stages.includes(ADD_ADD_BASE_STAGE))
+    .map((conflict) => ({
+      kind: "add-add" as const,
+      path: conflict.path,
+      detail: "add/add conflict: upstream added a file at a ++ path",
+    }));
+  const fromFlags = (facts.resolver?.paths ?? [])
+    .filter((entry) => entry.flags?.includes(ADD_ADD_RENAME_FLAG) === true)
+    .map((entry) => ({
+      kind: "add-add" as const,
+      path: entry.path,
+      detail: "add/add: the ++ file was moved aside for upstream's file",
+    }));
+  return [...fromStages, ...fromFlags].filter(
+    (signal, index, all) => all.findIndex((other) => other.path === signal.path) === index,
+  );
+}
+
+function overrideAnchorSignals(facts: SyncStatsFacts): Array<ConvergenceSignal> {
+  return (facts.impact?.features ?? []).flatMap((feature) =>
+    feature.seams
+      .filter((seam) => seam.mechanism === "override" && ANCHOR_LOST_STATES.has(seam.state))
+      .map((seam) => ({
+        kind: "override-anchor" as const,
+        path: seam.path,
+        feature: feature.feature,
+        detail: `override ${seam.id}: anchor ${seam.state}`,
+      })),
+  );
+}
+
+function exportNameSignals(facts: SyncStatsFacts): Array<ConvergenceSignal> {
+  const owners = new Map<string, Array<string>>();
+  for (const { name, path } of facts.plusplusExports) {
+    owners.set(name, [...(owners.get(name) ?? []), path]);
+  }
+  const signals = new Map<string, ConvergenceSignal>();
+  for (const { name, path } of facts.upstreamExports) {
+    const owner = owners.get(name)?.find((candidate) => candidate !== path);
+    if (owner === undefined) continue;
+    signals.set(`${name}\0${path}`, {
+      kind: "export-name",
+      path,
+      detail: `upstream adds export ${name}; ++ already exports it from ${owner}`,
+    });
+  }
+  return [...signals.values()];
+}
+
+function registryCommitSignals(facts: SyncStatsFacts): Array<ConvergenceSignal> {
+  const pathsByFeature = new Map<string, Set<string>>();
+  const listed = (feature: string, path: string) =>
+    pathsByFeature.set(feature, (pathsByFeature.get(feature) ?? new Set<string>()).add(path));
+  for (const [path, entry] of Object.entries(facts.registry.files)) {
+    if ("legacy" in entry) continue;
+    for (const seam of entry.seams) listed(seam.feature, path);
+  }
+  for (const sibling of facts.registry.siblings) listed(sibling.feature, sibling.upstream);
+  return [...pathsByFeature].flatMap(([feature, paths]) => {
+    const shas = facts.commits
+      .filter((commit) => commit.paths.some((path) => paths.has(path)))
+      .map((commit) => commit.sha.slice(0, COMMIT_SHA_DISPLAY_LENGTH));
+    if (shas.length === 0) return [];
+    const more = shas.length > COMMIT_LIST_LIMIT ? ` +${shas.length - COMMIT_LIST_LIMIT} more` : "";
+    return [
+      {
+        kind: "registry-commits" as const,
+        feature,
+        detail: `${shas.length} upstream commit(s) touch its files: ${shas.slice(0, COMMIT_LIST_LIMIT).join(" ")}${more}`,
+      },
+    ];
+  });
+}
+
+const convergenceOrder = (signal: ConvergenceSignal): string =>
+  [
+    String(CONVERGENCE_KIND_ORDER.indexOf(signal.kind)),
+    signal.feature ?? "",
+    signal.path ?? "",
+    signal.detail,
+  ].join("\0");
+
+type DriftEntry = SyncSignals["drift"][number];
+
+const siblingDriftOf = (facts: SyncStatsFacts): Array<DriftEntry> =>
+  (facts.impact?.features ?? [])
+    .flatMap((feature) => feature.siblings)
+    .filter((sibling) => sibling.state !== "same")
+    .map((sibling) => ({
+      upstream: sibling.upstream,
+      plusplus: sibling.plusplus,
+      state: sibling.state,
+    }));
+
+const flaggedDriftOf = (facts: SyncStatsFacts): Array<DriftEntry> => {
+  const flagged = new Set(
+    (facts.resolver?.paths ?? [])
+      .filter((entry) => entry.flags?.includes(SIBLING_CHANGED_FLAG) === true)
+      .map((entry) => entry.path),
+  );
+  return facts.registry.siblings
+    .filter((sibling) => flagged.has(sibling.upstream))
+    .map((sibling) => ({
+      upstream: sibling.upstream,
+      plusplus: sibling.plusplus,
+      state: "changed" as const,
+    }));
+};
+
+function driftOf(facts: SyncStatsFacts): SyncSignals["drift"] {
+  const drift = new Map<string, DriftEntry>();
+  for (const entry of [...flaggedDriftOf(facts), ...siblingDriftOf(facts)]) {
+    drift.set(`${entry.upstream}\0${entry.plusplus}`, entry);
+  }
+  return [...drift.values()].sort((a, b) =>
+    compareText(`${a.upstream}\0${a.plusplus}`, `${b.upstream}\0${b.plusplus}`),
+  );
+}
+
+export function computeSyncStats(facts: SyncStatsFacts): SyncStatsResult {
+  const convergence = [
+    ...addAddSignals(facts),
+    ...overrideAnchorSignals(facts),
+    ...exportNameSignals(facts),
+    ...registryCommitSignals(facts),
+  ].sort((a, b) => compareText(convergenceOrder(a), convergenceOrder(b)));
+  return {
+    rates: ratesOf(facts),
+    gateHalts: gateHaltsOf(facts),
+    signals: { convergence, drift: driftOf(facts) },
+  };
+}
+
+export function parseCommitPaths(output: string): Array<UpstreamCommit> {
+  return output
+    .split(COMMIT_RECORD_START)
+    .filter((record) => record.length > 0)
+    .map((record) => {
+      const [sha = "", ...rest] = record.split("\0");
+      return {
+        sha,
+        paths: rest.map((path) => path.replace(/^\n/, "")).filter((path) => path.length > 0),
+      };
+    });
+}
+
+export function parseAddedExports(diff: string): Array<ExportedName> {
+  const added: Array<ExportedName> = [];
+  let path: string | undefined;
+  for (const line of diff.split(/\r?\n/)) {
+    if (line.startsWith("+++ ")) {
+      const target = line.slice("+++ ".length).replace(/\t.*$/, "");
+      path = target.startsWith("b/") ? target.slice("b/".length) : undefined;
+      continue;
+    }
+    const name = ADDED_EXPORT_LINE.exec(line)?.[1];
+    if (name !== undefined && path !== undefined) added.push({ name, path });
+  }
+  return added;
+}
+
+export const exportedNamesOf = (path: string, text: string): Array<ExportedName> =>
+  [...text.matchAll(EXPORT_LINE)].flatMap((match) =>
+    match[1] === undefined ? [] : [{ name: match[1], path }],
+  );
+
+const upstreamCommitsOf = Effect.fn("upstream-sync.upstreamCommitsOf")(function* (
+  cwd: string,
+  range: { readonly mergeBaseSha: string; readonly upstreamSha: string },
+) {
+  return parseCommitPaths(
+    yield* git(cwd, [
+      "log",
+      "--no-merges",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      `--format=${COMMIT_RECORD_START}%H`,
+      `${range.mergeBaseSha}..${range.upstreamSha}`,
+      "--",
+    ]),
+  );
+});
+
+const upstreamAddedExports = Effect.fn("upstream-sync.upstreamAddedExports")(function* (
+  cwd: string,
+  range: { readonly mergeBaseSha: string; readonly upstreamSha: string },
+) {
+  return parseAddedExports(
+    yield* git(cwd, [
+      "-c",
+      "core.quotePath=false",
+      "diff",
+      "-U0",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-renames",
+      range.mergeBaseSha,
+      range.upstreamSha,
+      "--",
+      ...EXPORT_SOURCE_PATHSPECS,
+    ]),
+  );
+});
+
+const plusplusExportsAt = Effect.fn("upstream-sync.plusplusExportsAt")(function* (
+  cwd: string,
+  input: { readonly registry: SeamRegistry; readonly baseSha: string },
+) {
+  const blobs = yield* treeBlobs(cwd, input.baseSha);
+  const forkAdded = parseNullSeparated(
+    yield* git(cwd, [
+      "diff",
+      "--name-only",
+      "--no-renames",
+      "--diff-filter=A",
+      "-z",
+      input.registry.upstreamRef,
+      input.baseSha,
+      "--",
+    ]),
+  );
+  const owned = forkAdded.filter((path) => EXPORT_SOURCE_PATH.test(path) && blobs.has(path));
+  const texts = yield* readBlobTexts(cwd, [
+    ...new Set(owned.map((path) => blobs.get(path)).filter((sha) => sha !== undefined)),
+  ]);
+  return owned.flatMap((path) => exportedNamesOf(path, texts.get(blobs.get(path) ?? "") ?? ""));
+});
+
+export interface SyncStatsInput {
+  readonly registry: SeamRegistry;
+  readonly baseSha: string;
+  readonly mergeBaseSha: string;
+  readonly upstreamSha: string;
+  readonly incomingPaths: ReadonlyArray<string>;
+  readonly impact: ImpactReport | null;
+  readonly conflicts: ReadonlyArray<DryRunConflictEntry>;
+  readonly resolver: ResolverReport | undefined;
+  readonly workflowIssues: ReadonlyArray<WorkflowGateIssue>;
+}
+
+// The one place the dry-run report and the sync-stats sidecar get their numbers from.
+const syncStatsOf = Effect.fn("upstream-sync.syncStatsOf")(function* (
+  cwd: string,
+  input: SyncStatsInput,
+) {
+  const range = { mergeBaseSha: input.mergeBaseSha, upstreamSha: input.upstreamSha };
+  return computeSyncStats({
+    registry: input.registry,
+    incomingPaths: input.incomingPaths,
+    impact: input.impact,
+    conflicts: input.conflicts,
+    resolver: input.resolver,
+    workflowHalts: input.workflowIssues.map((issue) => ({
+      path: `${WORKFLOWS_DIRECTORY}/${issue.file}`,
+      reason: issue.reason,
+    })),
+    commits: yield* upstreamCommitsOf(cwd, range),
+    upstreamExports: yield* upstreamAddedExports(cwd, range),
+    plusplusExports: yield* plusplusExportsAt(cwd, input),
+  });
+});
+
+// The sidecar records the stops and conflicts prepare raised, read back from the resolver record;
+// a record without them (older prepare) falls back to the stops a fresh classification raises.
+const syncStatsEntryOf = Effect.fn("upstream-sync.syncStatsEntryOf")(function* (
+  cwd: string,
+  input: { readonly registry: SeamRegistry; readonly tag: string; readonly upstreamSha: string },
+) {
+  const { registry, tag, upstreamSha } = input;
+  const baseSha = (yield* git(cwd, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
+  const mergeBaseSha = (yield* git(cwd, ["merge-base", baseSha, upstreamSha])).trim();
+  const decisions = yield* classifyUpstreamPaths(cwd, { registry, targetRef: upstreamSha });
+  const recorded = yield* readResolverRecordIfPresent(cwd, tag);
+  const stops = recorded?.stops ?? mergeStops(decisions.flatMap((entry) => entry.stops));
+  const workflowIssues = yield* workflowGateIssues(
+    cwd,
+    { upstreamRef: registry.upstreamRef, targetRef: upstreamSha },
+    registry.workflows,
+  );
+  const stats = yield* syncStatsOf(cwd, {
+    registry,
+    baseSha,
+    mergeBaseSha,
+    upstreamSha,
+    incomingPaths: parseNullSeparated(
+      yield* git(cwd, [
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        `${mergeBaseSha}...${upstreamSha}`,
+        "--",
+      ]),
+    ),
+    impact: yield* buildImpactReport({ cwd, registry, forkSha: baseSha, targetSha: upstreamSha }),
+    conflicts: recorded?.conflicts ?? [],
+    resolver: resolverReportOf(decisions, stops),
+    workflowIssues,
+  });
+  const entry: SyncStatsEntry = {
+    tag,
+    upstreamRef: upstreamSha,
+    rates: stats.rates,
+    stops: [
+      ...stops.flatMap((stop) => {
+        const paths = stopPaths(stop);
+        if (paths.length === 0) return [{ stop: stop.stop, reason: stop.reason }];
+        return paths.map((path) => ({ stop: stop.stop, path, reason: stop.reason }));
+      }),
+      ...workflowStops(workflowIssues).map((stop) => ({
+        stop: stop.stop,
+        ...(stop.path === undefined ? {} : { path: stop.path }),
+        reason: stop.reason,
+      })),
+    ],
+    gateHalts: stats.gateHalts,
+    signals: stats.signals,
+  };
+  return entry;
+});
+
 const countLegacyEntries = (registry: SeamRegistry): number =>
   Object.values(registry.files).filter((entry) => "legacy" in entry).length;
 
@@ -3089,6 +3656,16 @@ const stageSeamRefresh = Effect.fn("upstream-sync.stageSeamRefresh")(function* (
     () => jsonText({ version: 1, syncs: [] }),
   );
   const history = yield* parseSyncHistory(historyText).pipe(Effect.mapError(asSyncError));
+  const statsText = Option.getOrElse(
+    yield* readFileAt(cwd, forkTree, SYNC_STATS_PATH).pipe(Effect.mapError(asSyncError)),
+    () => jsonText({ version: 1, syncs: [] }),
+  );
+  const stats = yield* parseSyncStats(statsText).pipe(Effect.mapError(asSyncError));
+  const statsEntry = yield* syncStatsEntryOf(cwd, {
+    registry: yield* readRegistryAt(cwd, "HEAD"),
+    tag,
+    upstreamSha: mergeHead,
+  });
   const existing = history.syncs.find((sync) => sync.upstreamRef === mergeHead);
   const conflicts = existing === undefined ? yield* mergeTreeConflicts(cwd, head, mergeHead) : null;
   const entry: SyncHistoryEntry = existing ?? {
@@ -3111,7 +3688,7 @@ const stageSeamRefresh = Effect.fn("upstream-sync.stageSeamRefresh")(function* (
   ]) {
     yield* requireNoLeftoverPaths(
       cwd,
-      [...listing, "-z", "--", SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH],
+      [...listing, "-z", "--", SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH, SYNC_STATS_PATH],
       "The seam registry refresh would overwrite unstaged edits. Stage or revert these paths",
     );
   }
@@ -3119,11 +3696,12 @@ const stageSeamRefresh = Effect.fn("upstream-sync.stageSeamRefresh")(function* (
   const writes = [
     [SEAM_REGISTRY_PATH, serializeRegistry(refreshed.registry)],
     [SYNC_HISTORY_PATH, serializeSyncHistory(nextHistory)],
+    [SYNC_STATS_PATH, serializeSyncStats(upsertSyncStatsEntry(stats, statsEntry))],
   ] as const;
   for (const [target, contents] of writes) {
     yield* fs.writeFileString(path.join(cwd, target), contents).pipe(Effect.mapError(asSyncError));
   }
-  yield* git(cwd, ["add", "--", SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH]);
+  yield* git(cwd, ["add", "--", SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH, SYNC_STATS_PATH]);
   return [];
 });
 
@@ -3223,9 +3801,25 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
 
   // Report-only: the resolver rewrites this disposable detached worktree, never the fork's branch.
   const decisions = yield* classifyUpstreamPaths(cwd, { registry, targetRef: upstreamSha });
+  // Captured before resolution, as prepare does, so the sidecar stats match the real sync.
+  const preResolutionConflicts = parseConflictStages(
+    yield* unmergedPathsOf(cwd),
+    yield* git(cwd, ["ls-files", "-u", "-s", "-z", "--"]),
+  );
   const regenerationStops = yield* applyResolution(cwd, { decisions, targetRef: upstreamSha });
   const stops = yield* resolutionStops(cwd, { decisions, regenerationStops });
   draft.resolver = resolverReportOf(decisions, stops);
+  const statsInput: SyncStatsInput = {
+    registry,
+    baseSha,
+    mergeBaseSha,
+    upstreamSha,
+    incomingPaths: draft.incomingPaths,
+    impact: draft.impact,
+    conflicts: preResolutionConflicts,
+    resolver: draft.resolver,
+    workflowIssues,
+  };
   yield* emitEvents(options, [
     syncStartedEvent({ tag, upstreamRef: registry.upstreamRef, pathCount: decisions.length }),
     ...resolutionEvents(decisions, stops),
@@ -3236,6 +3830,7 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
       conflicts,
       yield* git(cwd, ["ls-files", "-u", "-s", "-z", "--"]),
     );
+    draft.stats = yield* syncStatsOf(cwd, { ...statsInput, conflicts: draft.conflicts });
     draft.status = "conflict";
     const recovery =
       parseUpstreamTagKind(tag) === "stable"
@@ -3246,6 +3841,8 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
       stops,
     });
   }
+
+  draft.stats = yield* syncStatsOf(cwd, statsInput);
 
   const verification = yield* verifyMergeState(cwd, tag).pipe(
     Effect.map((state) => ({ state }) as const),
@@ -3670,6 +4267,9 @@ export function renderHotspotReport(view: HotspotReportView): string {
       ),
     );
   }
+  if (report.rates !== undefined) lines.push("", ...renderRates(report.rates));
+  if (report.gateHalts !== undefined) lines.push(...renderGateHaltsSection(report.gateHalts));
+  if (report.signals !== undefined) lines.push(...renderSignalsSection(report.signals));
   lines.push("", ...renderImpactReport(real.impact));
   lines.push(...renderSeamRefreshSection(report.seamRefreshProblems));
   return `${lines.join("\n")}\n`;
