@@ -10,6 +10,7 @@ import {
   ServerProviderUsageLimits,
   type UsageLimitSourceAccount,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -18,6 +19,7 @@ import {
   mergeContextBridgeSettingsPatch,
   mergeSidecarCarriers,
   newlyEnabledTokenEfficiencyProjects,
+  pendingBackgroundItemStartedAtFields,
   pendingBackgroundTaskStartedAtFields,
   readContextBridgeSettings,
   readMonetaryUsage,
@@ -215,6 +217,20 @@ describe("pending background task startedAt", () => {
       plusplus: { startedAt: "2026-09-03T12:00:00.000Z" },
     });
     expect(pendingBackgroundTaskStartedAtFields(undefined)).toEqual({});
+  });
+
+  it("stamps an item's own start and omits both fields when it is unknown", () => {
+    expect(
+      pendingBackgroundItemStartedAtFields({
+        id: "item-1",
+        startedAt: DateTime.makeUnsafe("2026-09-03T12:00:00.000Z"),
+      }),
+    ).toEqual({
+      startedAt: "2026-09-03T12:00:00.000Z",
+      plusplus: { startedAt: "2026-09-03T12:00:00.000Z" },
+    });
+    expect(pendingBackgroundItemStartedAtFields({ id: "item-1" })).toEqual({});
+    expect(pendingBackgroundItemStartedAtFields({ id: "item-1", startedAt: null })).toEqual({});
   });
 
   it("round-trips a sidecar task through the released schema", () => {
