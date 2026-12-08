@@ -118,6 +118,8 @@ interface PhaseOutcome {
   /** Emitted before the phase's own completed or failed event. */
   readonly events: ReadonlyArray<UpstreamSyncEvent>;
   readonly completed: boolean;
+  /** False for the resolve step of a rerun: verify still has to run, so a restart must not skip it. */
+  readonly recordsCompletion?: false;
   readonly end?: {
     readonly status: UpstreamSyncRunStatus;
     readonly haltReason?: string;
@@ -159,10 +161,22 @@ const hasStartedPhase = (run: UpstreamSyncRun, phase: UpstreamSyncPhase): boolea
     (event) => event._tag === "phaseChanged" && event.phase === phase && event.status === "started",
   );
 
+const lastFailedGateDetail = (events: ReadonlyArray<UpstreamSyncEvent>): string | undefined => {
+  const failedGate = events.findLast(
+    (event) => event._tag === "gateResult" && event.status === "failed",
+  );
+  return failedGate?._tag === "gateResult" ? failedGate.detail : undefined;
+};
+
+/** The latest unapplied outcome wins: a rerun re-emits outcomes, so the first match can be stale. */
 const seamIdForStop = (run: UpstreamSyncRun, stop: UpstreamSyncStop) => {
   const paths = [...(stop.path === undefined ? [] : [stop.path]), ...(stop.paths ?? [])];
-  const outcome = run.events.find(
-    (event) => event._tag === "seamOutcome" && paths.includes(event.path),
+  const outcome = run.events.findLast(
+    (event) =>
+      event._tag === "seamOutcome" &&
+      event.outcome !== "applied" &&
+      event.stop === stop.stop &&
+      paths.includes(event.path),
   );
   return outcome?._tag === "seamOutcome" ? outcome.seamId : undefined;
 };
@@ -400,6 +414,36 @@ export const make = Effect.gen(function* () {
     end: { status: "failed", haltReason: haltReason.slice(0, REASON_MAX_LENGTH), stops: [] },
   });
 
+  /** The script's verify exits nonzero with only a failed gate event, or none, when a gate fails. */
+  const noTerminalOutcome = (
+    run: UpstreamSyncRun,
+    subcommand: "prepare" | "resolve" | "verify",
+    output: {
+      readonly result: ProcessRunner.ProcessResult;
+      readonly events: ReadonlyArray<UpstreamSyncEvent>;
+    },
+  ): PhaseOutcome => {
+    const { result, events } = output;
+    if (subcommand === "verify" && result.exitCode !== 0) {
+      const reason = (lastFailedGateDetail(events) ?? firstLine(result)).slice(
+        0,
+        REASON_MAX_LENGTH,
+      );
+      return {
+        events,
+        completed: false,
+        end: haltedOutcome([{ stop: GATE_STOP, reason }], reason),
+      };
+    }
+    const unterminated = `${subcommand} exited with code ${result.exitCode} without a terminal event: ${firstLine(result)}`;
+    return failedResolverOutcome(
+      events,
+      subcommand === "resolve" && run.phase === "prepare"
+        ? `${PARTIAL_PREPARE_REASON(run.branch)} ${unterminated}`
+        : unterminated,
+    );
+  };
+
   const resolverPhase = Effect.fn("UpstreamSyncService.resolver")(function* (
     run: UpstreamSyncRun,
     subcommand: "prepare" | "resolve" | "verify",
@@ -411,6 +455,12 @@ export const make = Effect.gen(function* () {
       cwd: run.worktreePath,
       stdoutRetention: "full",
     });
+    if (result.stdoutTruncated) {
+      return failedResolverOutcome(
+        [],
+        `${subcommand} output exceeded ${ProcessRunner.FULL_STDOUT_LIMIT_BYTES} bytes.`,
+      );
+    }
     const events: Array<UpstreamSyncEvent> = [];
     const lines = result.stdout.split(/\r?\n/);
     if (lines.at(-1) === "") lines.pop();
@@ -432,17 +482,11 @@ export const make = Effect.gen(function* () {
         terminal._tag !== "syncReady" &&
         terminal._tag !== "syncAlreadyIntegrated")
     ) {
-      return failedResolverOutcome(
-        events,
-        `${subcommand} exited with code ${result.exitCode} without a terminal event: ${firstLine(result)}`,
-      );
+      return noTerminalOutcome(run, subcommand, { result, events });
     }
     const preceding = events.slice(0, -1);
     if (terminal._tag === "syncHalted" && result.exitCode !== 0) {
-      const failedGate = preceding.findLast(
-        (event) => event._tag === "gateResult" && event.status === "failed",
-      );
-      const detail = failedGate?._tag === "gateResult" ? failedGate.detail : undefined;
+      const detail = lastFailedGateDetail(preceding);
       return {
         events: preceding,
         completed: phase === "prepare",
@@ -450,7 +494,13 @@ export const make = Effect.gen(function* () {
       };
     }
     if (terminal._tag === "syncReady" && result.exitCode === 0) {
-      if (subcommand !== "verify") return { events, completed: true };
+      if (subcommand !== "verify") {
+        return {
+          events,
+          completed: true,
+          ...(phase === "verify" ? { recordsCompletion: false } : {}),
+        };
+      }
       return {
         events: preceding,
         completed: true,
@@ -561,7 +611,9 @@ export const make = Effect.gen(function* () {
       const change: RunChange = {
         requireStatus: ["running"],
         event,
-        ...(event === phaseEvent && outcome.completed ? { lastCompletedPhase: phase } : {}),
+        ...(event === phaseEvent && outcome.completed && outcome.recordsCompletion !== false
+          ? { lastCompletedPhase: phase }
+          : {}),
         ...(isFinal && outcome.end !== undefined
           ? {
               status: outcome.end.status,
@@ -810,6 +862,7 @@ export const make = Effect.gen(function* () {
           requireStatus: RERUNNABLE_STATUSES,
           status: "running",
           phase: "verify",
+          lastCompletedPhase: "prepare",
           haltReason: null,
           handoffThreadId: null,
           stops: [],

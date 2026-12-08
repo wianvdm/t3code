@@ -74,6 +74,13 @@ const syncHalted = (
   stderr: "resolver halted",
 });
 
+/** What the real script's verify prints when a gate fails: the gate event, no syncHalted, exit 1. */
+const verifyGateFailed = (detail: string): ProcessRunner.ProcessResult => ({
+  exitCode: 1,
+  stdout: syncOutput([{ _tag: "gateResult", gate: "identity-scan", status: "failed", detail }]),
+  stderr: "",
+});
+
 const CONFLICT_STOPS = [
   { stop: 3, path: "src/a.ts", reason: "Merge conflict" },
   { stop: 3, path: "docs/with space.md", reason: "Merge conflict" },
@@ -683,6 +690,119 @@ it.effect("fails the run when a resolver exits without a terminal event", () =>
   ),
 );
 
+it.effect("halts at stop 4 when verify reports a failed gate without a terminal event", () =>
+  harness(
+    { overrides: { [syncKey("verify")]: verifyGateFailed("lint broke") } },
+    ({ service, overrides }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        expect(halted.stops).toEqual([{ stop: 4, reason: "lint broke" }]);
+        expect(halted.haltReason).toBe("lint broke");
+        expect(halted.lastCompletedPhase).toBe("prepare");
+        expect(halted.events.at(-1)).toEqual({ _tag: "syncHalted", stops: halted.stops });
+
+        yield* Ref.set(overrides, {});
+        yield* service.rerun(started.runId);
+        expect((yield* awaitStatus(service, started.runId, "ready")).stops).toEqual([]);
+      }),
+  ),
+);
+
+it.effect("halts at stop 4 with the first stderr line when verify exits without any event", () =>
+  harness(
+    { overrides: { [syncKey("verify")]: failed("merge state is dirty\nmore detail") } },
+    ({ service }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        expect(halted.stops).toEqual([{ stop: 4, reason: "merge state is dirty" }]);
+        expect(halted.haltReason).toBe("merge state is dirty");
+      }),
+  ),
+);
+
+it.effect("verifies again when a rerun is cancelled after its resolve step", () =>
+  harness({ overrides: CONFLICT_OVERRIDES }, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "halted");
+
+      yield* Ref.set(overrides, { [syncKey("verify")]: "block" });
+      yield* service.rerun(started.runId);
+      yield* Queue.take(fake.blockedPids);
+      const cancelled = yield* service.cancel(started.runId);
+      expect(cancelled.lastCompletedPhase).toBe("prepare");
+
+      yield* Ref.set(overrides, {});
+      const resumed = yield* service.resume(started.runId);
+      expect(resumed.phase).toBe("verify");
+      yield* awaitStatus(service, started.runId, "ready");
+      expect(yield* fake.countOf(syncKey("verify"))).toBe(2);
+    }),
+  ),
+);
+
+it.effect("verifies again when a ready run's rerun is cancelled during verify", () =>
+  harness({}, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+
+      yield* Ref.set(overrides, { [syncKey("verify")]: "block" });
+      yield* service.rerun(started.runId);
+      yield* Queue.take(fake.blockedPids);
+      const cancelled = yield* service.cancel(started.runId);
+      expect(cancelled.lastCompletedPhase).toBe("prepare");
+
+      yield* Ref.set(overrides, {});
+      yield* service.resume(started.runId);
+      yield* awaitStatus(service, started.runId, "ready");
+      expect(yield* fake.countOf(syncKey("verify"))).toBe(3);
+    }),
+  ),
+);
+
+it.effect("fails a phase whose resolver output passes the retention cap", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("prepare")]: { exitCode: 0, stdout: "", stderr: "", stdoutTruncated: true },
+      },
+    },
+    ({ service }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const failedRun = yield* awaitStatus(service, started.runId, "failed");
+        expect(failedRun.haltReason).toBe(
+          `prepare output exceeded ${ProcessRunner.FULL_STDOUT_LIMIT_BYTES} bytes.`,
+        );
+      }),
+  ),
+);
+
+it.effect("tells the user to discard when a resumed prepare cannot resolve its merge", () =>
+  harness({ overrides: { [syncKey("prepare")]: "block" } }, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* Queue.take(fake.blockedPids);
+      yield* service.cancel(started.runId);
+
+      yield* Ref.set(overrides, {
+        [BRANCH_KEY]: ok(),
+        [MERGE_HEAD_KEY]: ok(),
+        [syncKey("resolve")]: failed("no recorded resolution"),
+      });
+      yield* service.resume(started.runId);
+      const failedRun = yield* awaitStatus(service, started.runId, "failed");
+
+      expect(failedRun.haltReason).toContain("Discard this run");
+      expect(failedRun.haltReason).toContain(BRANCH);
+      expect(failedRun.haltReason).toContain("no recorded resolution");
+    }),
+  ),
+);
+
 it.effect("cancels by the captured pid and keeps the worktree", () =>
   harness({ overrides: { "vp i": "block" } }, ({ service, fake, worktree }) =>
     Effect.gen(function* () {
@@ -964,6 +1084,38 @@ it.effect("hands a halted run's stops to an agent with seam ids and a diff per p
   ),
 );
 
+it.effect("names the latest unapplied seam outcome for the stop's number and path", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("prepare")]: syncHalted(
+          [{ stop: 2, path: "src/a.ts", reason: "Merge conflict" }],
+          [
+            { _tag: "seamOutcome", path: "src/a.ts", seamId: "old.a", outcome: "halted", stop: 2 },
+            { _tag: "seamOutcome", path: "src/a.ts", seamId: "new.a", outcome: "halted", stop: 2 },
+            {
+              _tag: "seamOutcome",
+              path: "src/a.ts",
+              seamId: "other.a",
+              outcome: "halted",
+              stop: 1,
+            },
+            { _tag: "seamOutcome", path: "src/a.ts", seamId: "done.a", outcome: "applied" },
+          ],
+        ),
+      },
+    },
+    ({ service }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        yield* awaitStatus(service, started.runId, "halted");
+        const prompt = yield* service.handoffPrompt(started.runId);
+        expect(prompt).toContain("src/a.ts (seam new.a)");
+        for (const stale of ["old.a", "other.a", "done.a"]) expect(prompt).not.toContain(stale);
+      }),
+  ),
+);
+
 it.effect("offers no handoff for a halted run without stops or a run that is not halted", () =>
   harness({ overrides: { [UPSTREAM_KEY]: failed("no remote") } }, ({ service }) =>
     Effect.gen(function* () {
@@ -1215,12 +1367,7 @@ it.effect("carries the halt reason on the event that ends the run", () =>
         Stream.runHead,
         Effect.forkChild,
       );
-      yield* Ref.set(overrides, {
-        [syncKey("verify")]: syncHalted(
-          [{ stop: 4, reason: "lint broke" }],
-          [{ _tag: "gateResult", gate: "identity-scan", status: "failed", detail: "lint broke" }],
-        ),
-      });
+      yield* Ref.set(overrides, { [syncKey("verify")]: verifyGateFailed("lint broke") });
       yield* service.cancel(started.runId);
       yield* service.resume(started.runId);
       const halting = yield* Fiber.join(reader);

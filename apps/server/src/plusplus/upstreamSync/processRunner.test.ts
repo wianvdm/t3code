@@ -100,6 +100,27 @@ it.live("retains the full stdout stream for JSONL consumers", () =>
   ),
 );
 
+it.live("stops retaining full stdout at the cap and flags the result", () =>
+  provideRunner(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const oversize = ProcessRunner.FULL_STDOUT_LIMIT_BYTES + FULL_STDOUT_SIZE;
+        const child = yield* runner.spawn({
+          command: NODE,
+          args: ["-e", `process.stdout.write("x".repeat(${oversize}))`],
+          cwd: process.cwd(),
+          stdoutRetention: "full",
+        });
+        const result = yield* child.result;
+        expect(result.exitCode).toBe(0);
+        expect(result.stdoutTruncated).toBe(true);
+        expect(result.stdout.length).toBeLessThanOrEqual(ProcessRunner.FULL_STDOUT_LIMIT_BYTES);
+      }),
+    ),
+  ),
+);
+
 const NPM_EXECUTABLE_SHIM = [
   "@ECHO off",
   "GOTO start",

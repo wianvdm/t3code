@@ -222,6 +222,44 @@ describe("deriveUpstreamSyncView", () => {
     });
   });
 
+  it("counts each path once in its latest class and flag when a rerun re-emits resolved paths", () => {
+    const started = {
+      _tag: "syncStarted",
+      tag: "v0.1.13",
+      upstreamRef: "refs/x",
+      pathCount: 4,
+    } as const;
+    const resolved = (path: string, pathClass: string): UpstreamSyncEvent => ({
+      _tag: "pathResolved",
+      path,
+      class: pathClass,
+      rule: "keep ours",
+      flags: [6],
+    });
+    const run = makeRun({
+      status: "halted",
+      events: [
+        started,
+        resolved("a.ts", "seamed"),
+        resolved("b.ts", "add-add"),
+        { ...started, pathCount: 2 },
+        resolved("a.ts", "seamed"),
+        resolved("b.ts", "conflicted"),
+      ],
+      stops: [{ stop: 3, path: "b.ts", reason: "Merge conflict" }],
+    });
+    const view = deriveUpstreamSyncView(run);
+    expect(view.lanes).toEqual({
+      mergedClean: 3,
+      conflicted: 1,
+      byClass: [
+        { pathClass: "seamed", pathCount: 1 },
+        { pathClass: "conflicted", pathCount: 1 },
+      ],
+    });
+    expect(view.flags.map((row) => `${row.path}:${row.stop}`)).toEqual(["a.ts:6", "b.ts:6"]);
+  });
+
   it("has no lanes before the sync reports its path count", () => {
     expect(deriveUpstreamSyncView(makeRun()).lanes).toBeNull();
   });

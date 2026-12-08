@@ -187,7 +187,7 @@ function RunSummary({ run }: { readonly run: UpstreamSyncRun }) {
           </span>
           {view.lanes.byClass.map((lane) => (
             <span key={lane.pathClass} className="text-muted-foreground">
-              {lane.pathClass}: {lane.pathCount}
+              {gt("{label}: {value}", { label: lane.pathClass, value: lane.pathCount })}
             </span>
           ))}
         </p>

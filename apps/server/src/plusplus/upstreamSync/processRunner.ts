@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 const OUTPUT_TAIL_LIMIT = 64 * 1024;
+export const FULL_STDOUT_LIMIT_BYTES = 16 * 1024 * 1024;
 
 export interface ProcessCommand {
   readonly command: string;
@@ -23,6 +24,8 @@ export interface ProcessResult {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+  /** Set when `stdoutRetention: "full"` hit FULL_STDOUT_LIMIT_BYTES; `stdout` then holds only the part before the cap. */
+  readonly stdoutTruncated?: true;
 }
 
 export interface RunningProcess {
@@ -78,15 +81,31 @@ const collectResult = (
   new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
+    let stdoutBytes = 0;
+    let stdoutTruncated = false;
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdout =
-        stdoutRetention === "full"
-          ? stdout + chunk.toString()
-          : appendTail(stdout, chunk.toString());
+      if (stdoutRetention !== "full") {
+        stdout = appendTail(stdout, chunk.toString());
+        return;
+      }
+      if (stdoutTruncated) return;
+      if (stdoutBytes + chunk.length > FULL_STDOUT_LIMIT_BYTES) {
+        stdoutTruncated = true;
+        return;
+      }
+      stdoutBytes += chunk.length;
+      stdout += chunk.toString();
     });
     child.stderr?.on("data", (chunk: Buffer) => (stderr = appendTail(stderr, chunk.toString())));
     child.once("error", (error) => resolve({ exitCode: -1, stdout, stderr: error.message }));
-    child.once("close", (code) => resolve({ exitCode: code ?? -1, stdout, stderr }));
+    child.once("close", (code) =>
+      resolve({
+        exitCode: code ?? -1,
+        stdout,
+        stderr,
+        ...(stdoutTruncated ? { stdoutTruncated: true as const } : {}),
+      }),
+    );
   });
 
 const make = Effect.gen(function* () {
