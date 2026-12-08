@@ -39,6 +39,7 @@ import { useManagedPolicy } from "~/state/managedPolicy";
 import { environmentPresentations } from "~/state/presentation";
 import { ManagedControl } from "./ManagedPolicy";
 import { manualServerUpdateCommand } from "~/versionSkew";
+import { LegacyInstallGuidance } from "~/plusplus/updateOverrides";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
@@ -66,9 +67,6 @@ function readUpdatesDenial(environmentId: EnvironmentId): string | undefined {
     m,
   );
 }
-
-const LEGACY_INSTALL_GUIDANCE =
-  "npm/dlx installs are no longer supported. Reinstall from GitHub Releases, then use t3 update.";
 
 /** Hosts refuse a Stable/Nightly crossing outside a track switch, which checks the database first. */
 function refusedCrossing(
@@ -309,19 +307,23 @@ export function ServerUpdateAction({
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
   const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
   const update = useServerUpdate();
+  const copyTarget = {
+    target: "update command",
+    unavailableMessage: msg("Clipboard API is unavailable while copying update command."),
+    failureMessage: msg("Failed to copy update command to the clipboard."),
+  };
   const { copyToClipboard } = useCopyToClipboard<{ command: string }>({
-    target: {
-      target: "update command",
-      unavailableMessage: msg("Clipboard API is unavailable while copying update command."),
-      failureMessage: msg("Failed to copy update command to the clipboard."),
-    },
+    target: copyTarget,
     onCopy: ({ command }) => {
       toastManager.add({
         type: "success",
         title: gt("Update command copied"),
         description: gt(
           "Run `{command}` on {serverLabel}, then restart t3 with your usual options.",
-          { command, serverLabel },
+          {
+            command,
+            serverLabel,
+          },
         ),
       });
     },
@@ -390,9 +392,8 @@ export function ServerUpdateAction({
 
   const manualCommand =
     selfUpdate === null ? manualServerUpdateCommand(targetVersion, installation) : null;
-  // A registry descriptor marks an install the CLI can no longer update in place.
   if (selfUpdate === null && manualCommand === null) {
-    return <span className="text-muted-foreground text-xs">{LEGACY_INSTALL_GUIDANCE}</span>;
+    return <LegacyInstallGuidance />;
   }
   const actionLabel =
     manualCommand !== null

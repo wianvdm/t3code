@@ -1816,7 +1816,7 @@
       ]
     },
     "apps/desktop/package.json": {
-      "delta": [1, 1],
+      "delta": [2, 1],
       "seams": [
         {
           "id": "branding.desktop-product-name",
@@ -1834,6 +1834,21 @@
           "issue": 28,
           "permanent": true,
           "fingerprint": "sha256:79b321349de77199"
+        },
+        {
+          "id": "plusplus-workspace.desktop-dependency",
+          "feature": "plusplus-workspace",
+          "mechanism": "config",
+          "op": {
+            "kind": "setKey",
+            "path": "dependencies.@t3tools/plusplus",
+            "value": "workspace:*"
+          },
+          "anchor": {
+            "key": "dependencies"
+          },
+          "reason": "The desktop ++ identity module reads @t3tools/plusplus/forkIdentity.",
+          "fingerprint": "sha256:c65f64072cd2153d"
         }
       ]
     },
@@ -1887,8 +1902,46 @@
       ]
     },
     "apps/desktop/src/app/DesktopAssets.ts": {
-      "delta": [13, 0],
-      "legacy": true
+      "delta": [3, 0],
+      "seams": [
+        {
+          "id": "branding.desktop-assets-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/desktopIdentity.ts",
+            "names": ["DesktopIdentity"],
+            "statement": "import * as DesktopIdentity from \"../plusplus/desktopIdentity.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "./DesktopEnvironment.ts"
+            }
+          },
+          "reason": "Fork source-tree icon selection lives in the desktop ++ identity module.",
+          "fingerprint": "sha256:aee2a41e64225bf2"
+        },
+        {
+          "id": "branding.desktop-assets-fork-icon",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const forkIconPath = DesktopIdentity.resolveForkSourceTreeIconPath(environment, ext);\n  if (forkIconPath !== null) return forkIconPath;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveSourceTreeIconPath",
+              "kind": "IfStatement",
+              "text": "if (environment.isPackaged || ext === \"icns\")"
+            }
+          },
+          "reason": "The fork has only Windows artwork; null preserves upstream's official source-tree probing.",
+          "fingerprint": "sha256:1f1d113132c6ae8c"
+        }
+      ]
     },
     "apps/desktop/src/app/DesktopClerk.test.ts": {
       "delta": [17, 14],
@@ -1906,20 +1959,346 @@
       "reason": "Platform skips for POSIX launcher tests are named residuals and cannot move to divergentTests."
     },
     "apps/desktop/src/app/DesktopEarlyElectronStartup.ts": {
-      "delta": [1, 1],
-      "legacy": true
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "branding.desktop-early-startup-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/desktopIdentity.ts",
+            "names": ["DesktopIdentity"],
+            "statement": "import * as DesktopIdentity from \"../plusplus/desktopIdentity.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "./DesktopStatePaths.ts"
+            }
+          },
+          "reason": "Linux desktop entry names come from the desktop ++ identity module.",
+          "fingerprint": "sha256:0f4eb099daddb1af"
+        },
+        {
+          "id": "branding.desktop-early-startup-linux-entry",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "DesktopIdentity.resolveLinuxDesktopEntryName(isDevelopment)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveLinuxDesktopEntryName",
+              "kind": "ConditionalExpression",
+              "text": "isDevelopment ?"
+            }
+          },
+          "reason": "The ++ Linux desktop entry names are permanent fork identity.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:6df445ec5530ef00"
+        }
+      ]
     },
     "apps/desktop/src/app/DesktopEnvironment.ts": {
-      "delta": [22, 2],
-      "legacy": true
+      "delta": [16, 2],
+      "seams": [
+        {
+          "id": "branding.desktop-environment-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/desktopIdentity.ts",
+            "names": ["DesktopIdentity"],
+            "statement": "import * as DesktopIdentity from \"../plusplus/desktopIdentity.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "./DesktopStatePaths.ts"
+            }
+          },
+          "reason": "Desktop branding, variant and state-path behavior lives in the ++ identity module.",
+          "fingerprint": "sha256:117311093d249894"
+        },
+        {
+          "id": "branding.desktop-environment-input-variant",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly runningUnderArm64Translation: boolean;\n  /** Defaults to \"official\"; packaged fork builds carry the stamped value. */\n  readonly desktopVariant?: DesktopIdentity.DesktopVariant;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "MakeDesktopEnvironmentInput",
+              "kind": "PropertySignature",
+              "text": "readonly runningUnderArm64Translation"
+            }
+          },
+          "reason": "Desktop construction accepts the stamped fork variant.",
+          "fingerprint": "sha256:9844c0867cdd41dc"
+        },
+        {
+          "id": "branding.desktop-environment-service-variant",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly appUserModelId: string;\n    readonly desktopVariant: DesktopIdentity.DesktopVariant;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "DesktopEnvironment",
+              "kind": "PropertySignature",
+              "text": "readonly appUserModelId: string"
+            }
+          },
+          "reason": "Consumers such as asset resolution read the resolved desktop variant.",
+          "fingerprint": "sha256:586374d39826d08c"
+        },
+        {
+          "id": "branding.desktop-environment-base-name",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "DesktopIdentity.FORK_DESKTOP_DISPLAY_NAME"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "APP_BASE_NAME",
+              "kind": "StringLiteral",
+              "text": "\"T3 Code\""
+            }
+          },
+          "reason": "The ++ desktop display name is permanent fork identity.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:5fc9b8e43a79da71"
+        },
+        {
+          "id": "branding.desktop-environment-branding-variant",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly appVersion: string;\n  readonly desktopVariant?: DesktopIdentity.DesktopVariant;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveDesktopAppBranding",
+              "kind": "PropertySignature",
+              "text": "readonly appVersion: string"
+            }
+          },
+          "reason": "Brand resolution accepts the fork variant.",
+          "fingerprint": "sha256:c5101c5cb241828b"
+        },
+        {
+          "id": "branding.desktop-environment-fork-branding",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const forkBranding = DesktopIdentity.resolveForkDesktopAppBranding(\n    input.desktopVariant,\n    stageLabel,\n  );\n  if (forkBranding !== undefined) return forkBranding;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveDesktopAppBranding",
+              "kind": "VariableStatement",
+              "text": "const stageLabel"
+            }
+          },
+          "reason": "Fork branding returns before upstream's stage-suffixed ++ branding.",
+          "fingerprint": "sha256:cfff9d98107c6b01"
+        },
+        {
+          "id": "branding.desktop-environment-variant",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const desktopVariant = DesktopIdentity.normalizeDesktopVariant(input.desktopVariant);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "VariableStatement",
+              "text": "const isDevelopment = Option.isSome(devServerUrl)"
+            }
+          },
+          "reason": "A missing variant retains upstream's official default.",
+          "fingerprint": "sha256:3903491be9c3d12c"
+        },
+        {
+          "id": "branding.desktop-environment-base-dir-variant",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "desktopVariant",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "ObjectLiteralExpression",
+              "text": "homeDirectory, joinPath: path.join, t3Home: config.t3Home"
+            }
+          },
+          "reason": "Base-dir resolution selects the fork home only for the fork variant.",
+          "fingerprint": "sha256:307a59728170f59c"
+        },
+        {
+          "id": "branding.desktop-environment-branding-input",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "desktopVariant",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "ObjectLiteralExpression",
+              "text": "{ isDevelopment, appVersion: input.appVersion"
+            }
+          },
+          "reason": "Brand resolution receives the normalized variant.",
+          "fingerprint": "sha256:1e595f802097c2c8"
+        },
+        {
+          "id": "branding.desktop-environment-return-variant",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "desktopVariant",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "ObjectLiteralExpression",
+              "text": "branding, displayName, appUserModelId:"
+            }
+          },
+          "reason": "The environment exposes the resolved variant to asset and user-data behavior.",
+          "fingerprint": "sha256:85c7b67c6a820a9b"
+        },
+        {
+          "id": "branding.desktop-environment-app-user-model-id",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "DesktopIdentity.resolveDesktopAppUserModelId(desktopVariant, isDevelopment)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "ConditionalExpression",
+              "text": "isDevelopment ? \"com.t3tools.t3code.dev\""
+            }
+          },
+          "reason": "Fork and ++ Windows application ids are permanent identity overrides.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:7dd06665fea5eca7"
+        }
+      ]
     },
     "apps/desktop/src/app/DesktopLegacyLocalStorage.ts": {
-      "delta": [2, 2],
-      "legacy": true
+      "delta": [3, 2],
+      "seams": [
+        {
+          "id": "branding.desktop-legacy-local-storage-import",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import * as DesktopIdentity from \"../plusplus/desktopIdentity.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../electron/ElectronProtocol.ts",
+              "specifier": "ElectronProtocol"
+            }
+          },
+          "reason": "The ElectronProtocol import went with the origin override: the stock V1 origin is a constant, so the protocol helper import is replaced.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:1c1c45fdce98e900"
+        },
+        {
+          "id": "branding.desktop-legacy-local-storage-origin",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "// V1 profiles stored Local Storage under the stock renderer origin; keep reading that key.\n    const origin = DesktopIdentity.LEGACY_DESKTOP_LOCAL_STORAGE_ORIGIN;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "VariableStatement",
+              "text": "const origin = ElectronProtocol.getDesktopUrl"
+            }
+          },
+          "reason": "V1 migration must keep reading the stock renderer origin after the ++ scheme changes.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:1b2d89c121222acb"
+        }
+      ]
     },
     "apps/desktop/src/app/DesktopLifecycle.ts": {
-      "delta": [9, 3],
-      "legacy": true
+      "delta": [3, 1],
+      "seams": [
+        {
+          "id": "branding.desktop-lifecycle-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/desktopIdentity.ts",
+            "names": ["DesktopIdentity"],
+            "statement": "\nimport * as DesktopIdentity from \"../plusplus/desktopIdentity.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/HostProcess"
+            }
+          },
+          "reason": "The ++ relaunch filter removes every accepted stock and fork app-link family.",
+          "fingerprint": "sha256:118c947e57b02510"
+        },
+        {
+          "id": "branding.desktop-lifecycle-app-link-filter",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "DesktopIdentity.filterAppLinkArguments(args.slice(1), appLinkPrefix)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "CallExpression",
+              "text": "args.slice(1).filter"
+            }
+          },
+          "reason": "Relaunch must not replay either stock or fork app links.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:ab63f7dd0e2ace7b"
+        }
+      ]
     },
     "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts": {
       "delta": [67, 63],
@@ -1932,16 +2311,188 @@
       "reason": "This file mixes desktop-entry id, scheme and product-name changes with an appended ++ assertion, so the whole file stays legacy."
     },
     "apps/desktop/src/app/DesktopStartupRecovery.ts": {
-      "delta": [1, 1],
-      "legacy": true
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "release.desktop-startup-recovery-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/desktopIdentity.ts",
+            "names": ["DesktopIdentity"],
+            "statement": "import * as DesktopIdentity from \"../plusplus/desktopIdentity.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "./DesktopState.ts"
+            }
+          },
+          "reason": "Startup recovery opens the fork's releases page.",
+          "fingerprint": "sha256:826f0276e10146ff"
+        },
+        {
+          "id": "release.desktop-startup-recovery-releases-url",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "DesktopIdentity.FORK_RELEASES_URL"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "RELEASES_URL",
+              "kind": "StringLiteral",
+              "text": "https://github.com/pingdotgg/t3code/releases"
+            }
+          },
+          "reason": "Startup recovery permanently targets fork releases.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:535d2c677f7d6f57"
+        }
+      ]
     },
     "apps/desktop/src/app/DesktopStatePaths.ts": {
       "delta": [7, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "branding.desktop-state-paths-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/desktopIdentity.ts",
+            "names": ["DesktopIdentity"],
+            "statement": "\nimport * as DesktopIdentity from \"../plusplus/desktopIdentity.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/Option"
+            }
+          },
+          "reason": "The fork variant's default home directory lives in the ++ identity module.",
+          "fingerprint": "sha256:10893564d581e349"
+        },
+        {
+          "id": "branding.desktop-state-paths-variant",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly t3Home: Option.Option<string>;\n  readonly desktopVariant?: DesktopIdentity.DesktopVariant;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveDesktopBaseDir",
+              "kind": "PropertySignature",
+              "text": "readonly t3Home"
+            }
+          },
+          "reason": "Base-dir resolution accepts the optional fork variant.",
+          "fingerprint": "sha256:751753a4ea084d53"
+        },
+        {
+          "id": "branding.desktop-state-paths-home-dir",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "input.joinPath(\n      input.homeDirectory,\n      DesktopIdentity.resolveDesktopHomeDirName(input.desktopVariant),\n    )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveDesktopBaseDir",
+              "kind": "CallExpression",
+              "text": "input.joinPath(input.homeDirectory, \".t3\")"
+            }
+          },
+          "reason": "The fork uses its own default home while explicit T3CODE_HOME still wins upstream.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:4d47aed23e65a5b5"
+        }
+      ]
     },
     "apps/desktop/src/app/DesktopUserData.ts": {
       "delta": [8, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "branding.desktop-user-data-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/desktopIdentity.ts",
+            "names": ["DesktopIdentity"],
+            "statement": "\nimport * as DesktopIdentity from \"../plusplus/desktopIdentity.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/Schema"
+            }
+          },
+          "reason": "Fork user-data naming and migration policy live in the ++ identity module.",
+          "fingerprint": "sha256:6ca70adaffbaf8f5"
+        },
+        {
+          "id": "branding.desktop-user-data-variant",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly platform: NodeJS.Platform;\n    readonly desktopVariant?: DesktopIdentity.DesktopVariant;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveUserDataPath",
+              "kind": "PropertySignature",
+              "text": "readonly platform: NodeJS.Platform"
+            }
+          },
+          "reason": "User-data resolution accepts the optional fork variant.",
+          "fingerprint": "sha256:917db7bce40dda6d"
+        },
+        {
+          "id": "branding.desktop-user-data-names",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "DesktopIdentity.resolveDesktopUserDataNames(input.desktopVariant)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveUserDataPath",
+              "kind": "ObjectLiteralExpression",
+              "text": "current: \"t3code-v2\""
+            }
+          },
+          "reason": "Fork production profiles never reuse the official profile names.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:63bdf2cc5a331dde"
+        },
+        {
+          "id": "branding.desktop-user-data-migration",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "// The fork never migrates the official app's Chromium profile or safeStorage keys.\n    if (DesktopIdentity.shouldSkipDesktopUserDataMigration(input.desktopVariant)) {\n      return destinationPath;\n    }",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveUserDataPath",
+              "kind": "IfStatement",
+              "text": "if (input.isDevelopment)"
+            }
+          },
+          "reason": "The fork returns its destination before upstream's official-profile migration.",
+          "fingerprint": "sha256:36ec340873ad16f0"
+        }
+      ]
     },
     "apps/desktop/src/backend/DesktopBackendConfiguration.test.ts": {
       "delta": [32, 28],
@@ -1968,15 +2519,170 @@
     },
     "apps/desktop/src/backend/DesktopBackendPool.ts": {
       "delta": [2, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "fork-installer.desktop-backend-pool-import",
+          "feature": "fork-installer",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/homeOwnedMessage.ts",
+            "names": ["PlusplusHomeOwnedMessage"],
+            "statement": "import * as PlusplusHomeOwnedMessage from \"../plusplus/homeOwnedMessage.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "./DesktopHomeOwner.ts"
+            }
+          },
+          "reason": "The home-owned dialog uses the ++ install guidance.",
+          "fingerprint": "sha256:7cb47525539140d4"
+        },
+        {
+          "id": "fork-installer.desktop-backend-pool-home-owned-message",
+          "feature": "fork-installer",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "PlusplusHomeOwnedMessage.homeOwnedMessage(owner)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "layer",
+              "kind": "CallExpression",
+              "text": "DesktopHomeOwner.homeOwnedMessage(owner)"
+            }
+          },
+          "reason": "The fork publishes no npm CLI, so the permanent message points to fork releases.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:af15c732da958f33"
+        }
+      ]
     },
     "apps/desktop/src/electron/ElectronProtocol.ts": {
-      "delta": [5, 5],
-      "legacy": true
+      "delta": [4, 2],
+      "seams": [
+        {
+          "id": "branding.electron-protocol-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/desktopIdentity.ts",
+            "names": ["DesktopIdentity"],
+            "statement": "\nimport * as DesktopIdentity from \"../plusplus/desktopIdentity.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "electron"
+            }
+          },
+          "reason": "Electron protocol identities come from the desktop ++ identity module.",
+          "fingerprint": "sha256:5bd208dbb4d3a353"
+        },
+        {
+          "id": "branding.electron-protocol-production-scheme",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "DesktopIdentity.APP_LINK_SCHEME"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "DESKTOP_PRODUCTION_SCHEME",
+              "kind": "StringLiteral",
+              "text": "\"t3code\""
+            }
+          },
+          "reason": "The ++ production protocol scheme is permanent fork identity.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:093e8e7819152f91"
+        },
+        {
+          "id": "branding.electron-protocol-development-scheme",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "DesktopIdentity.APP_LINK_DEVELOPMENT_SCHEME"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "DESKTOP_DEVELOPMENT_SCHEME",
+              "kind": "StringLiteral",
+              "text": "\"t3code-dev\""
+            }
+          },
+          "reason": "The ++ development protocol scheme is permanent fork identity.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:8169b6bece3bd108"
+        }
+      ]
     },
     "apps/desktop/src/main.ts": {
-      "delta": [11, 0],
-      "legacy": true
+      "delta": [3, 0],
+      "seams": [
+        {
+          "id": "branding.desktop-main-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus/desktopIdentity.ts",
+            "names": ["DesktopIdentity"],
+            "statement": "import * as DesktopIdentity from \"./plusplus/desktopIdentity.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "./app/DesktopManagedPolicy.ts"
+            }
+          },
+          "reason": "Startup resolves the stamped desktop variant through the ++ identity module.",
+          "fingerprint": "sha256:fb36c4e93e090fe2"
+        },
+        {
+          "id": "branding.desktop-main-variant-resolution",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const desktopVariant = yield* DesktopIdentity.resolveDesktopVariantFromMetadata(metadata);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "layerDesktopEnvironment",
+              "kind": "VariableStatement",
+              "text": "const processArch"
+            }
+          },
+          "reason": "Packaged builds read their stamp and unpackaged builds read the environment in ++ code.",
+          "fingerprint": "sha256:cfb293343eb4a6bb"
+        },
+        {
+          "id": "branding.desktop-main-environment-variant",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "desktopVariant",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "layerDesktopEnvironment",
+              "kind": "SpreadAssignment",
+              "text": "...metadata"
+            }
+          },
+          "reason": "The resolved variant reaches desktop environment construction.",
+          "fingerprint": "sha256:762988e6a41d863a"
+        }
+      ]
     },
     "apps/desktop/src/preview/DesktopBrowserHost.test.ts": {
       "delta": [2, 1],
@@ -2029,7 +2735,45 @@
     },
     "apps/desktop/src/wsl/DesktopWslBackend.ts": {
       "delta": [2, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "release.desktop-wsl-backend-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/shared/cliRelease",
+            "names": ["CLI_RELEASES_PAGE_URL"]
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/Semaphore"
+            }
+          },
+          "reason": "WSL ownership recovery links to fork CLI releases.",
+          "fingerprint": "sha256:8854a2d4b8c30675"
+        },
+        {
+          "id": "release.desktop-wsl-backend-home-owned-message",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "`Another T3 Code server is using this distro's T3 home, or an older background service is set up for it. Stop that server or pair with it, or try \\`t3 update\\` in the distro. If the older launcher cannot update, run \\`t3 service uninstall\\` and optionally reinstall with \\`t3 service install\\` from a current CLI in the distro. If \\`t3\\` is missing or outdated, install a current CLI from ${CLI_RELEASES_PAGE_URL}, and pass \\`--base-dir\\` with the service's T3 home to each command.`"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "layer",
+              "kind": "StringLiteral",
+              "text": "Another T3 Code server is using this distro's T3 home"
+            }
+          },
+          "reason": "The fork publishes no npm CLI, so WSL recovery permanently links to fork releases.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:597732a055a0aa09"
+        }
+      ]
     },
     "apps/desktop/vite.config.ts": {
       "delta": [2, 0],
@@ -4247,8 +4991,132 @@
       "legacy": true
     },
     "apps/web/src/components/ServerUpdateAction.tsx": {
-      "delta": [18, 26],
-      "legacy": true
+      "delta": [19, 26],
+      "seams": [
+        {
+          "id": "release.server-update-action-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/updateOverrides",
+            "names": ["LegacyInstallGuidance"]
+          },
+          "anchor": { "import": { "from": "~/versionSkew" } },
+          "reason": "Fork server-update copy and reinstall guidance live in the ++ update module.",
+          "fingerprint": "sha256:7cd7841c91b1d089"
+        },
+        {
+          "id": "release.server-update-action-install-flag",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const copyTarget = {\n    target: \"update command\",\n    unavailableMessage: msg(\"Clipboard API is unavailable while copying update command.\"),\n    failureMessage: msg(\"Failed to copy update command to the clipboard.\"),\n  };"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ServerUpdateAction",
+              "kind": "VariableStatement",
+              "text": "const updatesInstall ="
+            }
+          },
+          "reason": "Every manual command uses the fork's update-command copy flow, so the copy target is a constant.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:3a3a199f0c178489"
+        },
+        {
+          "id": "release.server-update-action-copy-target",
+          "feature": "release",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "copyTarget" },
+          "anchor": {
+            "node": {
+              "symbol": "ServerUpdateAction",
+              "kind": "ConditionalExpression",
+              "text": "updatesInstall ? { target: \"update command\""
+            }
+          },
+          "reason": "The clipboard target is always the update command.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:2849f730e21dc167"
+        },
+        {
+          "id": "release.server-update-action-copy-title",
+          "feature": "release",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "gt(\"Update command copied\")" },
+          "anchor": {
+            "node": {
+              "symbol": "ServerUpdateAction",
+              "kind": "ConditionalExpression",
+              "text": "updatesInstall ? gt(\"Update command copied\")"
+            }
+          },
+          "reason": "The copy toast title is always the update command.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:ce2f18e2f69e7e71"
+        },
+        {
+          "id": "release.server-update-action-copy-description",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "gt(\n          \"Run `{command}` on {serverLabel}, then restart t3 with your usual options.\",\n          {\n            command,\n            serverLabel,\n          },\n        )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ServerUpdateAction",
+              "kind": "ConditionalExpression",
+              "text": "updatesInstall ? gt(\"Run `{command}`"
+            }
+          },
+          "reason": "The copy toast description is always the update-command guidance.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:b2b4f7f9ac11190d"
+        },
+        {
+          "id": "release.server-update-action-copy-label",
+          "feature": "release",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "gt(\"Copy update command\")" },
+          "anchor": {
+            "node": {
+              "symbol": "ServerUpdateAction",
+              "kind": "ConditionalExpression",
+              "text": "updatesInstall ? gt(\"Copy update command\")"
+            }
+          },
+          "reason": "The manual action label is always the update command.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:040d5f3e406d2cb5"
+        },
+        {
+          "id": "release.server-update-action-legacy-guidance",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "if (selfUpdate === null && manualCommand === null) {\n    return <LegacyInstallGuidance />;\n  }",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ServerUpdateAction",
+              "kind": "VariableStatement",
+              "text": "const manualCommand ="
+            }
+          },
+          "reason": "Registry installs that cannot self-update show fork reinstall guidance.",
+          "fingerprint": "sha256:c5c00f1b7b9b2503"
+        }
+      ]
     },
     "apps/web/src/components/chat/ChatOverlayHosts.tsx": {
       "delta": [10, 4],
@@ -4397,16 +5265,115 @@
       "legacy": true
     },
     "apps/web/src/components/desktopUpdate.logic.ts": {
-      "delta": [1, 1],
-      "legacy": true
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "release.desktop-update-repository-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus-extensions/forkIdentity",
+            "names": ["FORK_REPOSITORY"]
+          },
+          "anchor": { "import": { "from": "@t3tools/shared/cliRelease" } },
+          "reason": "The desktop release fallback reads the fork repository identity.",
+          "fingerprint": "sha256:8a9ffded3f75d934"
+        },
+        {
+          "id": "release.desktop-update-repository",
+          "feature": "release",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "FORK_REPOSITORY" },
+          "anchor": {
+            "node": {
+              "symbol": "DEFAULT_DESKTOP_RELEASE_REPOSITORY",
+              "kind": "StringLiteral",
+              "text": "pingdotgg/t3code"
+            }
+          },
+          "reason": "Desktop release links default to the fork repository.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:54140e3ca22ae6af"
+        }
+      ]
     },
     "apps/web/src/components/settings/AboutVersionTitle.tsx": {
       "delta": [2, 3],
-      "legacy": true
+      "seams": [
+        {
+          "id": "release.about-version-title-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/updateOverrides",
+            "names": ["isForkDesktopBuild"]
+          },
+          "anchor": { "import": { "from": "../../hooks/useCopyToClipboard" } },
+          "reason": "The fork desktop variant flag lives in the ++ update module.",
+          "fingerprint": "sha256:b9a87881fa8ef35d"
+        },
+        {
+          "id": "release.about-version-title-label",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<span>{isForkDesktopBuild ? <T>Fork version</T> : <T>Version</T>}</span>"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AboutVersionTitle",
+              "kind": "JsxElement",
+              "text": "<span> <T>Version</T> </span>"
+            }
+          },
+          "reason": "Fork desktop builds label the version as their fork version.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:2e00fbf26696e986"
+        }
+      ]
     },
     "apps/web/src/components/settings/MultipleAccountsNote.tsx": {
-      "delta": [1, 1],
-      "legacy": true
+      "delta": [2, 2],
+      "seams": [
+        {
+          "id": "branding.multiple-accounts-note-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus-extensions/forkIdentity",
+            "names": ["FORK_MULTIPLE_ACCOUNTS_FAQ_URL"]
+          },
+          "anchor": { "import": { "from": "gt-react" } },
+          "reason": "The multiple-accounts FAQ link reads the fork identity.",
+          "fingerprint": "sha256:ac39b1ca1347c800"
+        },
+        {
+          "id": "branding.multiple-accounts-note-faq",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const MULTIPLE_ACCOUNTS_FAQ_URL = FORK_MULTIPLE_ACCOUNTS_FAQ_URL;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "MULTIPLE_ACCOUNTS_FAQ_URL",
+              "kind": "VariableStatement",
+              "text": "const MULTIPLE_ACCOUNTS_FAQ_URL ="
+            }
+          },
+          "reason": "The multiple-accounts FAQ is maintained in the fork.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:a0aef9dc52c039cf"
+        }
+      ]
     },
     "apps/web/src/components/settings/ProjectSettingsPanel.tsx": {
       "delta": [2, 0],
@@ -4461,8 +5428,93 @@
       "legacy": true
     },
     "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx": {
-      "delta": [20, 14],
-      "legacy": true
+      "delta": [5, 13],
+      "seams": [
+        {
+          "id": "release.update-track-switch-dialog-source",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { releaseMetadataAtom } from \"~/plusplus/state/releaseMetadata\";"
+          },
+          "anchor": { "import": { "from": "~/state/npmRelease", "specifier": "npmReleaseAtom" } },
+          "reason": "Track switches read fork GitHub release metadata instead of npm dist-tags.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:d480e0dfad50dfa3"
+        },
+        {
+          "id": "release.update-track-switch-dialog-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/updateOverrides",
+            "names": ["channelSwitchRelease", "releaseMetadataStatusMessage"]
+          },
+          "anchor": { "import": { "from": "~/state/npmRelease" } },
+          "reason": "Release metadata projection and status copy live in the ++ update module.",
+          "fingerprint": "sha256:d480e0dfad50dfa3"
+        },
+        {
+          "id": "release.update-track-switch-dialog-atom",
+          "feature": "release",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "releaseMetadataAtom(channel)" },
+          "anchor": {
+            "node": {
+              "symbol": "UpdateTrackSwitchDialog",
+              "kind": "CallExpression",
+              "text": "npmReleaseAtom(channel)"
+            }
+          },
+          "reason": "The selected track resolves through fork release metadata.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:20e35e55f4415fe2"
+        },
+        {
+          "id": "release.update-track-switch-dialog-release",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "channelSwitchRelease(channel, release.value)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "UpdateTrackSwitchDialog",
+              "kind": "ObjectLiteralExpression",
+              "text": "{ channel, ...release.value }"
+            }
+          },
+          "reason": "Only the track-switch fields from fork release metadata enter the switch plan.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:7659ba4b013dffcd"
+        },
+        {
+          "id": "release.update-track-switch-dialog-status",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "releaseMetadataStatusMessage(release, label, gt)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "UpdateTrackSwitchDialog",
+              "kind": "ConditionalExpression",
+              "text": "AsyncResult.isFailure(release)"
+            }
+          },
+          "reason": "Fork release metadata failures use the GitHub Releases guidance.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:e16fd5cf247a7463"
+        }
+      ]
     },
     "apps/web/src/components/settings/scopedSettings.ts": {
       "delta": [1, 0],
@@ -4522,15 +5574,81 @@
     },
     "apps/web/src/components/sidebar/SidebarUpdatePill.tsx": {
       "delta": [2, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "release.sidebar-update-pill-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/state/upstreamRelease",
+            "names": ["runManualUpstreamCheck"]
+          },
+          "anchor": { "import": { "from": "../../state/managedPolicy" } },
+          "reason": "Manual update checks also check whether upstream has releases to merge.",
+          "fingerprint": "sha256:f494429e50de9c79"
+        },
+        {
+          "id": "release.sidebar-update-pill-upstream-check",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "void runManualUpstreamCheck();",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "SidebarUpdateControl",
+              "kind": "IfStatement",
+              "text": "if (!prefersReducedMotion)"
+            }
+          },
+          "reason": "The upstream check starts beside the manual desktop and provider checks.",
+          "fingerprint": "sha256:ea5a16e0fc8097f7"
+        }
+      ]
     },
     "apps/web/src/components/sidebar/updateEverything.logic.test.ts": {
       "delta": [52, 1],
       "legacy": true
     },
     "apps/web/src/components/sidebar/updateEverything.logic.ts": {
-      "delta": [14, 6],
-      "legacy": true
+      "delta": [9, 0],
+      "seams": [
+        {
+          "id": "release.update-everything-logic-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/updateOverrides",
+            "names": ["legacyInstallReinstallReason"]
+          },
+          "anchor": { "import": { "from": "../ServerUpdateAction" } },
+          "reason": "The ++ update module decides which registry installs need reinstalling.",
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "release.update-everything-logic-reinstall-skip",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const reinstallReason = legacyInstallReinstallReason(\n      selfUpdate,\n      config.environment.capabilities.serverInstallation,\n    );\n    if (reinstallReason !== null) {\n      skip(reinstallReason);\n      continue;\n    }",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "collectServerUpdateTargets",
+              "kind": "VariableStatement",
+              "text": "const target: ServerUpdateTarget ="
+            }
+          },
+          "reason": "Update Everything skips installs whose old package command cannot update them.",
+          "fingerprint": "sha256:978d224c4e035358"
+        }
+      ]
     },
     "apps/web/src/components/usage/UsageLimits.tsx": {
       "delta": [4, 0],
@@ -4750,8 +5868,39 @@
       "legacy": true
     },
     "apps/web/src/hooks/useStartTriage.ts": {
-      "delta": [1, 1],
-      "legacy": true
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "fork-cli.use-start-triage-import",
+          "feature": "fork-cli",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus-extensions/forkIdentity",
+            "names": ["FORK_TRIAGE_CLI_COMMAND"]
+          },
+          "anchor": { "import": { "from": "gt-react" } },
+          "reason": "The triage command reads the installed fork CLI identity.",
+          "fingerprint": "sha256:5ee8211a6cdb1b03"
+        },
+        {
+          "id": "fork-cli.use-start-triage-command",
+          "feature": "fork-cli",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "FORK_TRIAGE_CLI_COMMAND" },
+          "anchor": {
+            "node": {
+              "symbol": "TRIAGE_CLI_COMMAND",
+              "kind": "StringLiteral",
+              "text": "npx t3 triage"
+            }
+          },
+          "reason": "Triage uses the installed fork CLI instead of fetching upstream with npx.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:9c820741625ec1e8"
+        }
+      ]
     },
     "apps/web/src/i18n/translations/de.json": {
       "delta": [182, 7],
@@ -4908,12 +6057,107 @@
       "legacy": true
     },
     "apps/web/src/lib/bootError.ts": {
-      "delta": [2, 2],
-      "legacy": true
+      "delta": [6, 2],
+      "seams": [
+        {
+          "id": "fork-cli.boot-error-import",
+          "feature": "fork-cli",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus-extensions/forkIdentity",
+            "names": ["FORK_NEW_ISSUE_URL", "FORK_TRIAGE_CLI_COMMAND"],
+            "statement": "import {\n  FORK_NEW_ISSUE_URL,\n  FORK_TRIAGE_CLI_COMMAND,\n} from \"@t3tools/plusplus-extensions/forkIdentity\";"
+          },
+          "anchor": { "import": { "from": "@t3tools/contracts" } },
+          "reason": "Boot recovery reads the fork triage command and issue URL.",
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "fork-cli.boot-error-triage-command",
+          "feature": "fork-cli",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "FORK_TRIAGE_CLI_COMMAND" },
+          "anchor": {
+            "node": {
+              "symbol": "FALLBACK_TRIAGE_COMMAND",
+              "kind": "StringLiteral",
+              "text": "npx t3 triage"
+            }
+          },
+          "reason": "Boot recovery falls back to the installed fork triage command.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:9c820741625ec1e8"
+        },
+        {
+          "id": "branding.boot-error-issue-url",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "FORK_NEW_ISSUE_URL" },
+          "anchor": {
+            "node": {
+              "symbol": "ISSUE_URL",
+              "kind": "StringLiteral",
+              "text": "https://github.com/pingdotgg/t3code/issues/new"
+            }
+          },
+          "reason": "Boot recovery opens a new issue in the fork repository.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:39040d4b26674a06"
+        }
+      ]
     },
     "apps/web/src/state/desktopUpdate.ts": {
       "delta": [5, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "release.desktop-update-registry-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/rpc/atomRegistry",
+            "names": ["appAtomRegistry"]
+          },
+          "anchor": { "import": { "from": "../i18n/messages" } },
+          "reason": "The non-React desktop update read uses the app registry.",
+          "fingerprint": "sha256:d33734ec859a13f8"
+        },
+        {
+          "id": "release.desktop-update-reader-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/updateOverrides",
+            "names": ["readDesktopUpdateStateFromAtom"]
+          },
+          "anchor": { "import": { "from": "../i18n/messages" } },
+          "reason": "The ++ update module owns the outside-render desktop update read.",
+          "fingerprint": "sha256:d33734ec859a13f8"
+        },
+        {
+          "id": "release.desktop-update-reader",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export function readDesktopUpdateState(): DesktopUpdateState | null {\n  return readDesktopUpdateStateFromAtom(appAtomRegistry, desktopUpdateStateAtom);\n}",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "desktopUpdateStateAtom",
+              "kind": "VariableStatement",
+              "text": "export const desktopUpdateStateAtom ="
+            }
+          },
+          "reason": "Upstream merge notifications read desktop update state without mounting a hook.",
+          "fingerprint": "sha256:bceb9666d67fda81"
+        }
+      ]
     },
     "apps/web/src/state/use-orchestration-command.ts": {
       "delta": [1, 1],
@@ -4924,12 +6168,88 @@
       "legacy": true
     },
     "apps/web/src/versionSkew.ts": {
-      "delta": [15, 12],
-      "legacy": true
+      "delta": [10, 4],
+      "seams": [
+        {
+          "id": "release.version-skew-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/updateOverrides",
+            "names": ["overrideManualServerUpdateCommand", "shouldCompareFullVersions"],
+            "statement": "import {\n  overrideManualServerUpdateCommand,\n  shouldCompareFullVersions,\n} from \"~/plusplus/updateOverrides\";"
+          },
+          "anchor": { "import": { "from": "./i18n/messages" } },
+          "reason": "Fork version comparison and manual update commands live in the ++ update module.",
+          "fingerprint": "sha256:88b8976981916234"
+        },
+        {
+          "id": "release.version-skew-channel-comparison",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const clientChannel = parseSemver(normalizedClientVersion)?.prerelease[0];\n  const serverChannel = parseSemver(normalizedServerVersion)?.prerelease[0];\n  const compareNightlyBuilds = shouldCompareFullVersions(clientChannel, serverChannel);"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveVersionMismatch",
+              "kind": "VariableStatement",
+              "text": "const compareNightlyBuilds ="
+            }
+          },
+          "reason": "Fork stable builds compare their full plusplus prerelease revisions like nightlies.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:00b2f4ab2b51d40a"
+        },
+        {
+          "id": "release.version-skew-manual-command",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export function manualServerUpdateCommand(\n  targetVersion: string,\n  installation?: ServerInstallation,\n): string | null {\n  const forkCommand = overrideManualServerUpdateCommand(targetVersion, installation);\n  if (forkCommand !== undefined) return forkCommand;\n  const quote = (value: string) => `'${value.replaceAll(\"'\", \"'\\\\''\")}'`;\n  if (installation?.kind === \"npm-global\") {\n    return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;\n  }\n  if (installation?.kind === \"t3-launcher\") {\n    // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.\n    return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;\n  }\n  const runner =\n    installation?.kind === \"pnpm-dlx\" ? \"pnpm dlx\" : installation?.kind === \"bunx\" ? \"bunx\" : \"npx\";\n  return `${runner} t3@${targetVersion}`;\n}"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "manualServerUpdateCommand",
+              "kind": "FunctionDeclaration",
+              "text": "export function manualServerUpdateCommand"
+            }
+          },
+          "reason": "The fork intercepts legacy installs and its CLI update command while preserving the launcher path.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:e877108f3c5f01fe"
+        }
+      ]
     },
     "apps/web/src/vite-env.d.ts": {
       "delta": [1, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "branding.vite-env-desktop-variant",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly T3CODE_DESKTOP_UPDATE_REPOSITORY: string;\n  readonly T3CODE_DESKTOP_VARIANT: string;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ImportMetaEnv",
+              "kind": "PropertySignature",
+              "text": "T3CODE_DESKTOP_UPDATE_REPOSITORY"
+            }
+          },
+          "reason": "Desktop variant modules read the typed fork desktop variant environment setting.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:a96774b2a5d98573"
+        }
+      ]
     },
     "apps/web/vite.config.ts": {
       "delta": [10, 1],
@@ -6981,7 +8301,7 @@
       ]
     },
     "pnpm-lock.yaml": {
-      "delta": [65, 0],
+      "delta": [68, 0],
       "seams": [
         {
           "id": "generated.pnpm-lock",

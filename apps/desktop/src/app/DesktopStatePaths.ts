@@ -1,6 +1,6 @@
 import * as Option from "effect/Option";
 
-import { FORK_DESKTOP_APP, type DesktopVariant } from "./DesktopVariant.ts";
+import * as DesktopIdentity from "../plusplus/desktopIdentity.ts";
 
 export type JoinPath = (first: string, ...segments: string[]) => string;
 
@@ -16,12 +16,12 @@ export function resolveDesktopBaseDir(input: {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;
   readonly t3Home: Option.Option<string>;
-  readonly desktopVariant?: DesktopVariant;
+  readonly desktopVariant?: DesktopIdentity.DesktopVariant;
 }): string {
   return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
     input.joinPath(
       input.homeDirectory,
-      input.desktopVariant === "fork" ? FORK_DESKTOP_APP.t3HomeDirName : ".t3",
+      DesktopIdentity.resolveDesktopHomeDirName(input.desktopVariant),
     ),
   );
 }
