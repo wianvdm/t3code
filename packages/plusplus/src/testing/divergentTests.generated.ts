@@ -8,4 +8,12 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     file: "apps/server/src/cloud/servicePreflight.test.ts",
     title: "blocks legacy launcher protocol 1 with exact recovery steps",
   },
+  {
+    file: "packages/shared/src/promptLinks.test.ts",
+    title: "link round trips > opens a copied thread link in the app at that thread",
+  },
+  {
+    file: "packages/shared/src/remote.test.ts",
+    title: "remote > round-trips pairing urls through app links on every channel scheme",
+  },
 ];
