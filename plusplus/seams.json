@@ -1670,8 +1670,46 @@
       "legacy": true
     },
     "apps/server/src/provider/antigravityUsageLimits.ts": {
-      "delta": [15, 151],
-      "legacy": true
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "usage-limits.antigravity-user-agent-import",
+          "feature": "usage-limits",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/antigravityUsageLimits",
+            "names": ["antigravityHubUserAgent"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/usageLimits"
+            }
+          },
+          "reason": "The User-Agent override calls the ++ decorator directly.",
+          "fingerprint": "sha256:65afe3d7e31929c9"
+        },
+        {
+          "id": "usage-limits.antigravity-user-agent",
+          "feature": "usage-limits",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "antigravityHubUserAgent(platform, architecture)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "antigravityUserAgent",
+              "kind": "TemplateExpression",
+              "text": "antigravity/hub/"
+            }
+          },
+          "reason": "The quota endpoint gates groups by client version; drop once upstream ships 2.25 or later.",
+          "issue": 175,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:a219f53368f49740"
+        }
+      ]
     },
     "apps/server/src/server.ts": {
       "delta": [19, 0],
@@ -1717,8 +1755,46 @@
       ]
     },
     "apps/server/src/usage/usagePricing.ts": {
-      "delta": [19, 415],
-      "legacy": true
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "usage-limits.usage-pricing-openrouter-import",
+          "feature": "usage-limits",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/usagePricing",
+            "names": ["rateWithOpenRouterFallback"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/usage"
+            }
+          },
+          "reason": "The rate lookup override calls the ++ decorator directly.",
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "usage-limits.usage-pricing-openrouter-tags",
+          "feature": "usage-limits",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "rateWithOpenRouterFallback(table, key)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveRate",
+              "kind": "CallExpression",
+              "text": "table.get(key)"
+            }
+          },
+          "reason": "OpenRouter records run tags like :free that rate tables do not list; retry the base model.",
+          "issue": 175,
+          "permanent": true,
+          "fingerprint": "sha256:8467dba30ecd0d35"
+        }
+      ]
     },
     "apps/server/src/ws.test.ts": {
       "delta": [6, 0],
