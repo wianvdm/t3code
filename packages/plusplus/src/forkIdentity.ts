@@ -13,7 +13,6 @@ export const FORK_RELEASE_DOWNLOAD_BASE_URL = `${FORK_RELEASES_URL}/download`;
 export const FORK_ISSUES_URL = `${FORK_REPOSITORY_URL}/issues`;
 export const FORK_NEW_ISSUE_URL = `${FORK_ISSUES_URL}/new`;
 export const FORK_TRIAGE_ISSUE_URL = `${FORK_NEW_ISSUE_URL}?template=via-triage.yml`;
-export const FORK_TRIAGE_PLAYBOOK_URL = `https://raw.githubusercontent.com/${FORK_REPOSITORY}/main/.github/triage/PLAYBOOK.md`;
 export const FORK_MULTIPLE_ACCOUNTS_FAQ_URL = `${FORK_REPOSITORY_URL}/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider`;
 export const FORK_COMPARE_HEAD = `${FORK_REPOSITORY_OWNER}:main`;
 export const FORK_REPOSITORY_CANONICAL_KEY = `github.com/${FORK_REPOSITORY.toLowerCase()}`;

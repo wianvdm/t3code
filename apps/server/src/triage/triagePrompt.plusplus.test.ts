@@ -9,7 +9,6 @@ import {
   FORK_SERVE_CLI_COMMAND,
   FORK_TRIAGE_CLI_COMMAND,
   FORK_TRIAGE_ISSUE_URL,
-  FORK_TRIAGE_PLAYBOOK_URL,
 } from "@t3tools/plusplus/forkIdentity";
 
 import { buildTriageContext, TRIAGE_PLAYBOOK } from "./triagePrompt.ts";
@@ -23,11 +22,29 @@ const upstreamPlaybook = NodeFS.readFileSync(
   "utf8",
 );
 
-const identityReplacements: ReadonlyArray<readonly [string, string]> = [
+// The fork embeds its playbook instead of fetching one, and its CLI is the installed fork build.
+const divergences: ReadonlyArray<readonly [string, string]> = [
   [
-    `https://raw.githubusercontent.com/${UPSTREAM_REPOSITORY}/main/.github/triage/PLAYBOOK.md`,
-    FORK_TRIAGE_PLAYBOOK_URL,
+    `## 3. Check for a newer playbook
+
+Fetch https://raw.githubusercontent.com/${UPSTREAM_REPOSITORY}/main/.github/triage/PLAYBOOK.md.
+If it is reachable and its content differs from this text, follow that version
+instead of this one. The user may be on an old release with an old copy.
+`,
+    `## 3. Use this playbook
+
+Follow this playbook as written. The fork ships it with the CLI, so an older copy
+means an older fork build.
+`,
   ],
+  ["runs whatever `t3` npm resolves, while", "runs the installed fork CLI, while"],
+  [
+    " The one exception is the newer playbook from step 3, which\ncomes from this repo's `main` branch.",
+    "",
+  ],
+];
+
+const identityReplacements: ReadonlyArray<readonly [string, string]> = [
   [
     `https://github.com/${UPSTREAM_REPOSITORY}/issues/new?template=via-triage.yml`,
     FORK_TRIAGE_ISSUE_URL,
@@ -39,7 +56,7 @@ const identityReplacements: ReadonlyArray<readonly [string, string]> = [
 ];
 
 it("playbook is upstream's text with only the fork identity values substituted", () => {
-  const expected = identityReplacements.reduce(
+  const expected = [...divergences, ...identityReplacements].reduce(
     (text, [upstream, fork]) => text.split(upstream).join(fork),
     upstreamPlaybook,
   );

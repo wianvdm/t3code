@@ -37,7 +37,6 @@ import {
   FORK_SERVE_CLI_COMMAND,
   FORK_TRIAGE_CLI_COMMAND,
   FORK_TRIAGE_ISSUE_URL,
-  FORK_TRIAGE_PLAYBOOK_URL,
   FORK_VERSION_PRERELEASE_CHANNEL,
   LEGACY_DESKTOP_LOCAL_STORAGE_ORIGIN,
   LEGACY_DESKTOP_USER_DATA_DIR_NAME,
@@ -79,7 +78,6 @@ describe("fork identity", () => {
       issuesUrl: FORK_ISSUES_URL,
       newIssueUrl: FORK_NEW_ISSUE_URL,
       triageIssueUrl: FORK_TRIAGE_ISSUE_URL,
-      triagePlaybookUrl: FORK_TRIAGE_PLAYBOOK_URL,
       multipleAccountsFaqUrl: FORK_MULTIPLE_ACCOUNTS_FAQ_URL,
       compareHead: FORK_COMPARE_HEAD,
       canonicalKey: FORK_REPOSITORY_CANONICAL_KEY,
@@ -90,8 +88,6 @@ describe("fork identity", () => {
       issuesUrl: "https://github.com/WianVDM/t3code/issues",
       newIssueUrl: "https://github.com/WianVDM/t3code/issues/new",
       triageIssueUrl: "https://github.com/WianVDM/t3code/issues/new?template=via-triage.yml",
-      triagePlaybookUrl:
-        "https://raw.githubusercontent.com/WianVDM/t3code/main/.github/triage/PLAYBOOK.md",
       multipleAccountsFaqUrl:
         "https://github.com/WianVDM/t3code/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider",
       compareHead: "WianVDM:main",
