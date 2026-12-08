@@ -359,12 +359,12 @@
     "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts": {
       "delta": [67, 63],
       "legacy": true,
-      "reason": "This file mixes platform skips no seam explains with scheme changes and appended ++ assertions, so the whole file stays legacy."
+      "reason": "This file mixes platform skips with scheme assertion changes, so the whole file stays legacy."
     },
     "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts": {
       "delta": [16, 9],
       "legacy": true,
-      "reason": "This file mixes Linux desktop-entry platform changes no seam explains with product-name changes and appended ++ assertions, so the whole file stays legacy."
+      "reason": "This file mixes desktop-entry id, scheme and product-name changes with an appended ++ assertion, so the whole file stays legacy."
     },
     "apps/desktop/src/app/DesktopStartupRecovery.ts": {
       "delta": [1, 1],
@@ -421,12 +421,12 @@
     "apps/desktop/src/settings/DesktopAppSettings.test.ts": {
       "delta": [29, 24],
       "legacy": true,
-      "reason": "The platform skip for the symlinked settings test is a named residual."
+      "reason": "The platform skip and native-path join in the symlinked settings test are a named residual."
     },
     "apps/desktop/src/settings/DesktopClientSettings.test.ts": {
       "delta": [29, 24],
       "legacy": true,
-      "reason": "The platform skip for the symlinked client settings test is a named residual."
+      "reason": "The platform skip and native-path join in the symlinked client settings test are a named residual."
     },
     "apps/desktop/src/shell/DesktopShellEnvironment.test.ts": {
       "delta": [48, 45],
