@@ -10,6 +10,7 @@ import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readDesktopUpdateStateFromAtom } from "~/plusplus/updateOverrides";
 
 type DesktopUpdateBridge = Pick<DesktopBridge, "getUpdateState" | "onUpdateState">;
 
@@ -88,9 +89,8 @@ export function createDesktopUpdateStateAtom(getBridge: () => DesktopUpdateBridg
 }
 
 export const desktopUpdateStateAtom = createDesktopUpdateStateAtom(getDesktopUpdateBridge);
-
 export function readDesktopUpdateState(): DesktopUpdateState | null {
-  return AsyncResult.getOrElse(appAtomRegistry.get(desktopUpdateStateAtom), () => null);
+  return readDesktopUpdateStateFromAtom(appAtomRegistry, desktopUpdateStateAtom);
 }
 
 export function useDesktopUpdateState(): DesktopUpdateState | null {

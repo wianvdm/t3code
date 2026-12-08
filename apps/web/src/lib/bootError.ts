@@ -1,8 +1,12 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import {
+  FORK_NEW_ISSUE_URL,
+  FORK_TRIAGE_CLI_COMMAND,
+} from "@t3tools/plusplus-extensions/forkIdentity";
 
-const FALLBACK_TRIAGE_COMMAND = "t3 triage";
+const FALLBACK_TRIAGE_COMMAND = FORK_TRIAGE_CLI_COMMAND;
 const DOWNLOAD_URL = "https://t3.codes/download";
-const ISSUE_URL = "https://github.com/WianVDM/t3code/issues/new";
+const ISSUE_URL = FORK_NEW_ISSUE_URL;
 const LAST_FAILURE_KEY = "t3code:boot-failed-at";
 const REPEAT_FAILURE_MS = 5 * 60_000;
 const MAX_CAUSES = 3;

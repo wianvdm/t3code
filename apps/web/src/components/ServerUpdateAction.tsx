@@ -39,6 +39,10 @@ import { useManagedPolicy } from "~/state/managedPolicy";
 import { environmentPresentations } from "~/state/presentation";
 import { ManagedControl } from "./ManagedPolicy";
 import { manualServerUpdateCommand } from "~/versionSkew";
+import {
+  LegacyInstallGuidance,
+  shouldUseUpdateCommandForServerInstall,
+} from "~/plusplus/updateOverrides";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
@@ -66,9 +70,6 @@ function readUpdatesDenial(environmentId: EnvironmentId): string | undefined {
     m,
   );
 }
-
-const LEGACY_INSTALL_GUIDANCE =
-  "npm/dlx installs are no longer supported. Reinstall from GitHub Releases, then use t3 update.";
 
 /** Hosts refuse a Stable/Nightly crossing outside a track switch, which checks the database first. */
 function refusedCrossing(
@@ -309,20 +310,32 @@ export function ServerUpdateAction({
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
   const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
   const update = useServerUpdate();
+  const updatesInstall = shouldUseUpdateCommandForServerInstall();
   const { copyToClipboard } = useCopyToClipboard<{ command: string }>({
-    target: {
-      target: "update command",
-      unavailableMessage: msg("Clipboard API is unavailable while copying update command."),
-      failureMessage: msg("Failed to copy update command to the clipboard."),
-    },
+    target: updatesInstall
+      ? {
+          target: "update command",
+          unavailableMessage: msg("Clipboard API is unavailable while copying update command."),
+          failureMessage: msg("Failed to copy update command to the clipboard."),
+        }
+      : {
+          target: "relaunch command",
+          unavailableMessage: msg("Clipboard API is unavailable while copying relaunch command."),
+          failureMessage: msg("Failed to copy relaunch command to the clipboard."),
+        },
     onCopy: ({ command }) => {
       toastManager.add({
         type: "success",
-        title: gt("Update command copied"),
-        description: gt(
-          "Run `{command}` on {serverLabel}, then restart t3 with your usual options.",
-          { command, serverLabel },
-        ),
+        title: updatesInstall ? gt("Update command copied") : gt("Relaunch command copied"),
+        description: updatesInstall
+          ? gt("Run `{command}` on {serverLabel}, then restart t3 with your usual options.", {
+              command,
+              serverLabel,
+            })
+          : gt(
+              "Stop t3 on {serverLabel}, then relaunch with `{command}` using the same subcommand and options. This does not update an installed t3 command.",
+              { command, serverLabel },
+            ),
       });
     },
     onError: (error) => {
@@ -390,13 +403,14 @@ export function ServerUpdateAction({
 
   const manualCommand =
     selfUpdate === null ? manualServerUpdateCommand(targetVersion, installation) : null;
-  // A registry descriptor marks an install the CLI can no longer update in place.
   if (selfUpdate === null && manualCommand === null) {
-    return <span className="text-muted-foreground text-xs">{LEGACY_INSTALL_GUIDANCE}</span>;
+    return <LegacyInstallGuidance />;
   }
   const actionLabel =
     manualCommand !== null
-      ? gt("Copy update command")
+      ? updatesInstall
+        ? gt("Copy update command")
+        : gt("Copy relaunch command")
       : (label ?? gt("Update", { $context: "verb, updates the server" }));
   const onClick =
     manualCommand !== null
