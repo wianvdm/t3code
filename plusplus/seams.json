@@ -75,11 +75,6 @@
     }
   },
   "files": {
-    ".agents/skills/contribution-triage/SKILL.md": {
-      "delta": [0, 205],
-      "legacy": true,
-      "reason": "Upstream maintainer vouch and triage infrastructure (VOUCHED.td, TRIAGE_EXEMPTIONS.td, pr-vouch workflow, contribution-triage skill) is out of scope for a solo-maintained fork per AGENTS.md. Deletions are intentional."
-    },
     ".github/ISSUE_TEMPLATE/config.yml": {
       "delta": [6, 3],
       "seams": [
@@ -1792,42 +1787,33 @@
         }
       ]
     },
-    ".macroscope/approvability.md": {
-      "delta": [0, 7],
-      "legacy": true,
-      "reason": "Upstream-internal macroscope review agent configuration was dropped from the fork; fork CI does not run macroscope. Deletions are intentional."
-    },
-    ".macroscope/check-run-agents/effect-service-conventions.md": {
-      "delta": [0, 89],
-      "legacy": true,
-      "reason": "Upstream-internal macroscope review agent configuration was dropped from the fork; fork CI does not run macroscope. Deletions are intentional."
-    },
-    ".macroscope/check-run-agents/test-signal.md": {
-      "delta": [0, 27],
-      "legacy": true,
-      "reason": "Upstream-internal macroscope review agent configuration was dropped from the fork; fork CI does not run macroscope. Deletions are intentional."
-    },
-    ".macroscope/check-run-agents/ui-consistency.md": {
-      "delta": [0, 59],
-      "legacy": true,
-      "reason": "Upstream-internal macroscope review agent configuration was dropped from the fork; fork CI does not run macroscope. Deletions are intentional."
-    },
-    ".macroscope/ignore.md": {
-      "delta": [0, 285],
-      "legacy": true,
-      "reason": "Upstream-internal macroscope review agent configuration was dropped from the fork; fork CI does not run macroscope. Deletions are intentional."
-    },
     "AGENTS.md": {
-      "delta": [9, 4],
-      "legacy": true
-    },
-    "CONTRIBUTING.md": {
-      "delta": [57, 122],
-      "legacy": true
-    },
-    "README.md": {
-      "delta": [64, 80],
-      "legacy": true
+      "delta": [1, 0],
+      "seams": [
+        {
+          "id": "fork-docs.agents-guide-pointer",
+          "feature": "fork-docs",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "# T3 Code",
+              "",
+              "T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.",
+              "Read [plusplus/GUIDE.md](plusplus/GUIDE.md) first; it takes precedence over the inherited upstream guidance below where they conflict.",
+              "",
+              "You can think of T3 Code as an open source \"bring-your-own-subscription\" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor."
+            ]
+          },
+          "anchor": {
+            "text": "T3 Code is a minimal GUI for coding agents."
+          },
+          "reason": "The fork guide must take precedence over inherited upstream agent instructions.",
+          "issue": 172,
+          "permanent": true,
+          "fingerprint": "sha256:d787e5cc4d510a63"
+        }
+      ]
     },
     "apps/desktop/package.json": {
       "delta": [1, 1],
@@ -4338,25 +4324,81 @@
         }
       ]
     },
-    "docs/README.md": {
-      "delta": [6, 0],
-      "legacy": true
-    },
-    "docs/internals/02_effect-services.md": {
-      "delta": [1, 3],
-      "legacy": true
-    },
-    "docs/operations/00_development.md": {
-      "delta": [59, 0],
-      "legacy": true
-    },
     "docs/operations/02_connect-setup.md": {
       "delta": [2, 2],
-      "legacy": true
+      "seams": [
+        {
+          "id": "branding.connect-desktop-oauth-schemes",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "### Desktop OAuth redirects",
+              "",
+              "Enable Clerk's Native API, add `t3codeplusplus-dev://app/` and `t3codeplusplus://app/` to the SSO redirect allowlist, and add `t3codeplusplus-dev://app` and `t3codeplusplus://app` to `allowed_origins` via `PATCH https://api.clerk.com/v1/instance` (preserving existing entries).",
+              "",
+              "### Android native sign-in redirects"
+            ]
+          },
+          "anchor": {
+            "text": "Enable Clerk's Native API, add `t3code-dev://app/`"
+          },
+          "reason": "The desktop app Clerk redirects use the ++ URL scheme.",
+          "issue": 172,
+          "permanent": true,
+          "fingerprint": "sha256:512e102cdcdbdd82"
+        },
+        {
+          "id": "release.connect-unsigned-macos",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "1. Create an explicit macOS App ID with **Associated Domains** and a matching distribution provisioning profile.",
+              "2. In Clerk Native API settings, add an iOS app with the same Apple Team ID and bundle ID, and verify `https://<frontend-api>/.well-known/apple-app-site-association` includes `<TEAM_ID>.com.t3tools.t3code`.",
+              "3. Nothing else is needed for releases. The desktop builds publish unsigned, so repository and workflow configuration carry no Apple signing or notarization step, and no paid account is required. The App ID, provisioning profile, and Associated Domains entitlement above apply only to a locally built app that must exercise these passkeys. Local signed builds use `T3CODE_APPLE_TEAM_ID`, `T3CODE_MACOS_PROVISIONING_PROFILE`, and optionally `T3CODE_CLERK_PASSKEY_RP_DOMAINS`. Bump the build version after changing Associated Domains so macOS refreshes cached Shared Web Credentials.",
+              "",
+              "Unsigned `dev:desktop` cannot exercise passkeys. For renderer HMR with passkeys, launch an installed signed build against `vp run dev:web`:"
+            ]
+          },
+          "anchor": {
+            "text": "3. Configure signing per [Apple signing and notarization]"
+          },
+          "reason": "Fork releases are unsigned and have no Apple signing or notarization step.",
+          "issue": 172,
+          "permanent": true,
+          "fingerprint": "sha256:ae1bc2883ab18429"
+        }
+      ]
     },
     "docs/operations/05_relay-observability.md": {
       "delta": [1, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "release.relay-manual-tunnel-cleanup",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "- **Push delivery failing:** Inspect `relay.apns_deliveries.process_signed_job` or `relay.fcm.process` errors—an expired APNs key or FCM service account fails every job.",
+              "- **Traffic dropped:** Check `https://relay.t3.codes/health` first.",
+              "- **Tunnel cleanup stopped / deletions failing:** Check `relay.managed_endpoint_reaper.sweep` spans and Cloudflare API errors. To pause cleanup, set `RELAY_TUNNEL_CLEANUP_MODE` to `off` or `dry-run` for the stage and deploy the relay from `infra/relay` yourself; the mode is read at deploy time, and nothing in CI changes it for you.",
+              "- **Account deletions failing:** A Clerk account deletion keeps failing. `select * from relay_account_deletions where completed_at is null order by attempts desc` shows which, and the failed `relay.account_deletion.delete_account` span under each `relay.account_deletion.process_pending` sweep names the stage (usually Cloudflare tunnel teardown). The row stays and retries every 5 minutes until it succeeds.",
+              ""
+            ]
+          },
+          "anchor": {
+            "text": "**Tunnel cleanup stopped / deletions failing:**"
+          },
+          "reason": "Fork relay cleanup is changed by manual stage deploys, not CI.",
+          "issue": 172,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:9eee4f3c9badc7c8"
+        }
+      ]
     },
     "docs/user/faq.md": {
       "delta": [2, 0],
@@ -4457,19 +4499,95 @@
     },
     "docs/user/remote-access.md": {
       "delta": [1, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "branding.remote-access-desktop-pair-scheme",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "such as `127.0.0.1` reaches only the device opening the link.",
+              "",
+              "On a computer with the desktop app, you can open the printed `t3codeplusplus://pair`",
+              "app link instead. The desktop app asks you to confirm the server address, then",
+              "adds it."
+            ]
+          },
+          "anchor": {
+            "text": "On a computer with the desktop app, you can open the printed `t3code://pair`"
+          },
+          "reason": "The desktop pairing link uses the ++ URL scheme.",
+          "issue": 172,
+          "permanent": true,
+          "fingerprint": "sha256:cf1d518b8c492bfb"
+        }
+      ]
     },
     "docs/user/triage.md": {
       "delta": [1, 1],
-      "legacy": true
-    },
-    "docs/user/updating.md": {
-      "delta": [29, 14],
-      "legacy": true
-    },
-    "docs/user/usage.md": {
-      "delta": [6, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "fork-cli.triage-installed-command",
+          "feature": "fork-cli",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "# Triage an issue",
+              "",
+              "Triage lets your own coding agent investigate a T3 Code problem. The agent",
+              "reads the logs and state of the machine, checks the T3 Code source for that",
+              "version, finds known issues, and can help you write a good GitHub issue. It asks",
+              "before it applies a fix or posts anything.",
+              "",
+              "## In the app",
+              "",
+              "Open the command palette and choose **Triage an issue**. A new thread with no",
+              "project opens, with the triage playbook linked in the message. Choose any",
+              "provider, describe what went wrong after the link, and send. T3 Code gets the",
+              "source for the server's version while you write.",
+              "",
+              "Triage runs on the machine of the thread or draft that you have open. With",
+              "nothing open, it uses your primary machine if that supports triage, or else the",
+              "first connected machine that does. The new thread shows the machine name, and on",
+              "mobile the palette row shows it before you start. If you change the machine",
+              "before you send, triage moves to that machine. The agent runs inside that T3",
+              "Code server, so it gives you any restart steps and does not do them itself.",
+              "",
+              "## In a terminal",
+              "",
+              "If the app does not start, or triage does not work in the app, run:",
+              "",
+              "```sh",
+              "t3 triage",
+              "```",
+              "",
+              "It starts Claude Code, Codex, or Antigravity in your terminal with the same",
+              "instructions. If more than one is installed, it asks which to use. You can also",
+              "choose explicitly:",
+              "",
+              "```sh",
+              "npx t3 triage --agent antigravity",
+              "npx t3 triage --agent codex",
+              "```",
+              "",
+              "Antigravity needs Google's standalone `agy` CLI on your `PATH` and its own sign-in.",
+              "The ACP runtime installed through T3 Code does not include this terminal CLI.",
+              "Install it using [Google's CLI setup guide](https://antigravity.google/docs/cli-getting-started).",
+              "Pass `--model <model-id>` to choose a model, or leave it out to use the CLI's default.",
+              ""
+            ]
+          },
+          "anchor": {
+            "file": true
+          },
+          "reason": "The installed fork command differs; a file anchor avoids ambiguity with agent-specific npx commands.",
+          "issue": 172,
+          "permanent": true,
+          "fingerprint": "sha256:7c2885c934d7141d"
+        }
+      ]
     },
     "evals/README.md": {
       "delta": [2, 0],
@@ -4557,10 +4675,6 @@
           "fingerprint": "sha256:0b3fb971e8729b5d"
         }
       ]
-    },
-    "infra/relay/README.md": {
-      "delta": [13, 17],
-      "legacy": true
     },
     "infra/task-cache/src/runHook.test.ts": {
       "delta": [9, 3],
@@ -5822,7 +5936,7 @@
       "legacy": true
     },
     "vite.config.ts": {
-      "delta": [3, 2],
+      "delta": [3, 0],
       "seams": [
         {
           "id": "divergent-tests.root-setup",
@@ -5841,24 +5955,6 @@
           },
           "reason": "The root test project loads the setup file that skips tests listed in divergentTests.",
           "fingerprint": "sha256:1ba9b0ead6805670"
-        },
-        {
-          "id": "plusplus-workspace.root-fmt-ignore",
-          "feature": "plusplus-workspace",
-          "mechanism": "config",
-          "op": {
-            "kind": "replaceNode",
-            "with": "[\n      \".repos/**\",\n      \"infra/task-cache/vendor/**\",\n      \".alchemy\",\n      \"dist\",\n      \"dist-electron\",\n      \"node_modules\",\n      \"pnpm-lock.yaml\",\n      \"*.tsbuildinfo\",\n      \"**/routeTree.gen.ts\",\n      \"**/*.graphql.ts\",\n      \"packages/source-control-github/schema/**\",\n      \"apps/server/schema/**\",\n      \"apps/mobile/android/**\",\n      \"apps/mobile/ios/**\",\n      \"apps/mobile/uniwind-types.d.ts\",\n      // Vendored and generated C.\n      \"apps/mobile/modules/t3-highlights/Vendor/**\",\n      \"apps/mobile/modules/t3-highlights/cpp/generated/**\",\n      \"apps/mobile/modules/t3-highlights/nitrogen/generated/**\",\n      \"*.icon/**\",\n    ]"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "$file",
-              "kind": "ArrayLiteralExpression",
-              "text": ".macroscope/ignore.md"
-            }
-          },
-          "reason": "The fork drops `.macroscope/`, so its ignore entry goes too; it returns when M2 restores the file.",
-          "fingerprint": "sha256:5d11d9f01788228a"
         }
       ]
     }
@@ -5899,6 +5995,48 @@
       "upstream": "docs/operations/03_release.md",
       "plusplus": "plusplus/docs/release.md",
       "fingerprint": "sha256:e42de4c8dda8eefd"
+    },
+    {
+      "feature": "fork-docs",
+      "upstream": "README.md",
+      "plusplus": ".github/README.md",
+      "fingerprint": "sha256:77066ad72006879c"
+    },
+    {
+      "feature": "fork-docs",
+      "upstream": "CONTRIBUTING.md",
+      "plusplus": ".github/CONTRIBUTING.md",
+      "fingerprint": "sha256:b852458496880150"
+    },
+    {
+      "feature": "fork-docs",
+      "upstream": "docs/README.md",
+      "plusplus": ".github/README.md",
+      "fingerprint": "sha256:eabde8eabb14e0f3"
+    },
+    {
+      "feature": "fork-docs",
+      "upstream": "docs/operations/00_development.md",
+      "plusplus": "plusplus/docs/development.md",
+      "fingerprint": "sha256:36144695ba13f2ac"
+    },
+    {
+      "feature": "fork-docs",
+      "upstream": "docs/user/updating.md",
+      "plusplus": "plusplus/docs/updating.md",
+      "fingerprint": "sha256:a3c1a3d7e13df7f1"
+    },
+    {
+      "feature": "usage-limits",
+      "upstream": "docs/user/usage.md",
+      "plusplus": "plusplus/docs/usage.md",
+      "fingerprint": "sha256:bd8644af436b17b7"
+    },
+    {
+      "feature": "release",
+      "upstream": "infra/relay/README.md",
+      "plusplus": "plusplus/docs/relay.md",
+      "fingerprint": "sha256:0f278f9ed1ec9944"
     }
   ],
   "workflows": {
@@ -5957,8 +6095,11 @@
     }
   ],
   "identityAllowList": [
+    ".agents/skills/contribution-triage/SKILL.md",
+    ".github/CONTRIBUTING.md",
     ".github/ISSUE_TEMPLATE/bug_report.yml",
     ".github/ISSUE_TEMPLATE/config.yml",
+    ".github/README.md",
     ".github/SECURITY.md",
     ".github/actions/setup-ci-deps/action.yml",
     ".github/scripts/check-issue-traceability.test.cjs",
