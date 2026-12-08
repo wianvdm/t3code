@@ -1,11 +1,5 @@
 # T3 Code docs
 
-## T3 Code ++
-
-- [Install T3 Code ++](../plusplus/docs/install.md)
-- [What ++ adds](../plusplus/docs/features.md)
-- [Releases, support, and reporting](../plusplus/docs/support.md)
-
 ## Using T3 Code
 
 - [Install T3 Code](./user/install.md)
