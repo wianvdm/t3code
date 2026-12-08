@@ -3663,13 +3663,67 @@
       "delta": [13, 8],
       "legacy": true
     },
-    "packages/provider-core/src/server/runtimeInstructions.test.ts": {
-      "delta": [0, 157],
-      "legacy": true
-    },
     "packages/provider-core/src/server/runtimeInstructions.ts": {
-      "delta": [11, 107],
-      "legacy": true
+      "delta": [7, 1],
+      "seams": [
+        {
+          "id": "context-bridge.runtime-instructions-import",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/runtimeInstructions",
+            "names": ["appendRuntimeContext"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./ProviderAdapter.ts"
+            }
+          },
+          "reason": "The ++ context blocks are appended by a decorator in packages/plusplus, not by a copy of this body.",
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "context-bridge.runtime-instructions-inputs",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, \"cwd\" | \"workspace\"> | undefined;\n  readonly bridgedContext?: string | undefined;\n  readonly projectInstructions?: string | undefined;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "buildRuntimeInstructions",
+              "kind": "PropertySignature",
+              "text": "runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy"
+            }
+          },
+          "reason": "Adapters pass the bridged context and project instructions in this object literal, so the parameter type must accept both.",
+          "issue": 175,
+          "permanent": true,
+          "fingerprint": "sha256:773748e1ac7f8d59"
+        },
+        {
+          "id": "context-bridge.runtime-instructions-append",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "appendRuntimeContext(\n    runtime,\n    [linked + feedback, ...(workspace === \"\" ? [] : [workspace])].join(\"\\n\\n\"),\n  )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "buildRuntimeInstructions",
+              "kind": "CallExpression",
+              "text": ".join(\"\\n\\n\")"
+            }
+          },
+          "reason": "Appends the bridged context and project instructions after the workspace block; both are empty for upstream callers.",
+          "issue": 175,
+          "permanent": true,
+          "fingerprint": "sha256:990d2507cb55a6e9"
+        }
+      ]
     },
     "packages/provider-core/src/server/snapshotProbe.test.ts": {
       "delta": [42, 1],
@@ -4019,12 +4073,96 @@
       "legacy": true
     },
     "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts": {
-      "delta": [435, 0],
+      "delta": [63, 0],
       "legacy": true
     },
     "packages/shared/src/orchestrationV2PendingBackgroundWork.ts": {
-      "delta": [152, 31],
-      "legacy": true
+      "delta": [11, 1],
+      "seams": [
+        {
+          "id": "contract-sidecar.pending-work-started-at-import",
+          "feature": "contract-sidecar",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/contracts",
+            "names": [
+              "pendingBackgroundItemStartedAtFields",
+              "pendingBackgroundTaskStartedAtFields"
+            ],
+            "statement": "import {\n  pendingBackgroundItemStartedAtFields,\n  pendingBackgroundTaskStartedAtFields,\n} from \"@t3tools/plusplus/contracts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/Predicate"
+            }
+          },
+          "reason": "The startedAt sidecar helpers live in packages/plusplus, which every consumer of this module already depends on.",
+          "fingerprint": "sha256:a0f2f45e80c32567"
+        },
+        {
+          "id": "contract-sidecar.pending-work-item-started-at",
+          "feature": "contract-sidecar",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "{\n    taskId,\n    ...(description === undefined ? {} : { description }),\n    ...pendingBackgroundItemStartedAtFields(item),\n  }"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "pendingTaskFromTurnItem",
+              "kind": "ObjectLiteralExpression",
+              "text": "taskId, ...(description === undefined"
+            }
+          },
+          "reason": "Tasks inferred from a turn item carry the item's own start, so server, web, mobile and client-runtime all read it.",
+          "issue": 175,
+          "permanent": true,
+          "fingerprint": "sha256:31154b4ee6e6c648"
+        },
+        {
+          "id": "contract-sidecar.pending-work-pr-watch-started-at",
+          "feature": "contract-sidecar",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...pendingBackgroundTaskStartedAtFields(link.watch.startedAt)",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "pullRequestWatchTasks",
+              "kind": "ObjectLiteralExpression",
+              "text": "kind: \"monitor\" as const"
+            }
+          },
+          "reason": "Pull request watch monitors carry the watch's start; the keys never overlap the monitor's own.",
+          "issue": 175,
+          "permanent": true,
+          "fingerprint": "sha256:67fcf95ed17abd8d"
+        },
+        {
+          "id": "contract-sidecar.pending-work-export-helpers",
+          "feature": "contract-sidecar",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export { nativeTaskIdFromTurnItem, pendingTaskFromTurnItem, pullRequestWatchTasks };",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "pullRequestWatchTasks",
+              "kind": "FunctionDeclaration",
+              "text": "function pullRequestWatchTasks"
+            }
+          },
+          "reason": "The ++ Processes-panel derivation reuses upstream's task shaping; copying it is forbidden.",
+          "issue": 175,
+          "permanent": true,
+          "fingerprint": "sha256:5826bc7636e41bd1"
+        }
+      ]
     },
     "packages/shared/src/promptLinks.test.ts": {
       "delta": [15, 1],
