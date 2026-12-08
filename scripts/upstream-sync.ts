@@ -2,6 +2,7 @@
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -4720,8 +4721,15 @@ export const upstreamSyncCommand = upstreamSyncRootCommand.pipe(
 );
 
 if (import.meta.main) {
-  Command.run(upstreamSyncCommand, { version: "0.0.0" }).pipe(
+  // The server decodes every stdout line as an UpstreamSyncEvent, so jsonl mode must keep the failure report off stdout.
+  const eventsAsJsonl = process.argv.join(" ").includes("--events jsonl");
+  const program = Command.run(upstreamSyncCommand, { version: "0.0.0" }).pipe(
     Effect.provide(NodeServices.layer),
-    NodeRuntime.runMain,
+  );
+  NodeRuntime.runMain(
+    eventsAsJsonl
+      ? program.pipe(Effect.tapCause((cause) => Console.error(Cause.pretty(cause))))
+      : program,
+    { disableErrorReporting: eventsAsJsonl },
   );
 }

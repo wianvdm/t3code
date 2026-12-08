@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 
 import { UpstreamSyncEvent } from "@t3tools/contracts/plusplus/upstreamSync";
@@ -4134,4 +4135,30 @@ describe("upstream-sync already integrated events", () => {
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
+});
+
+describe("upstream-sync jsonl failure reporting", () => {
+  it("keeps stdout decodable and reports the failure on stderr", () => {
+    const repoRoot = NodeURL.fileURLToPath(new URL("..", import.meta.url));
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [
+        "scripts/upstream-sync.ts",
+        "verify",
+        "--tag",
+        "bogus",
+        "--cwd",
+        repoRoot,
+        "--events",
+        "jsonl",
+      ],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+
+    assert.notStrictEqual(result.status, 0);
+    assert.notStrictEqual(result.stderr.trim(), "");
+    for (const line of result.stdout.split(/\r?\n/).filter((entry) => entry.trim() !== "")) {
+      decodeSyncEvent(line);
+    }
+  });
 });
