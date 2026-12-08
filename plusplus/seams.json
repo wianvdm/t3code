@@ -5421,7 +5421,7 @@
       ]
     },
     "packages/provider-opencode/src/server/adapter.test.ts": {
-      "delta": [379, 1],
+      "delta": [3, 0],
       "legacy": true,
       "reason": "Upstream ProviderHost fixtures require the ++ context-bridge settings.get stub; restoring them causes upstream adapter tests to fail, and no existing seam covers these fixture changes."
     },
@@ -5464,11 +5464,6 @@
     "packages/provider-pi/src/server/adapter.ts": {
       "delta": [75, 3],
       "legacy": true
-    },
-    "packages/provider-pi/src/server/driver.test.ts": {
-      "delta": [270, 8],
-      "legacy": true,
-      "reason": "Platform residual: on Windows the upstream status-probe fixture uses endsWith(\"/pi-status-probe\") against a native backslash path, so two upstream assertions fail; no existing seam covers them."
     },
     "packages/provider-pi/src/server/driver.ts": {
       "delta": [108, 16],
