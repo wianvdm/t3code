@@ -4213,7 +4213,9 @@ describe("upstream-sync i18n overlay gate", () => {
   it.live("passes when the ++ overlay check exits 0", () =>
     Effect.gen(function* () {
       const spawner = yield* overlayCheckSpawner({ stderr: "", exitCode: 0 });
-      yield* withSpawner(spawner)(requireI18nOverlay(process.cwd(), "v9.9.9"));
+      yield* withSpawner(spawner)(
+        requireI18nOverlay(NodeURL.fileURLToPath(new URL("..", import.meta.url)), "v9.9.9"),
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -4223,9 +4225,9 @@ describe("upstream-sync i18n overlay gate", () => {
         stderr: "apps/web: abc is missing from the overlay en.json",
         exitCode: 1,
       });
-      const error = yield* withSpawner(spawner)(requireI18nOverlay(process.cwd(), "v9.9.9")).pipe(
-        Effect.flip,
-      );
+      const error = yield* withSpawner(spawner)(
+        requireI18nOverlay(NodeURL.fileURLToPath(new URL("..", import.meta.url)), "v9.9.9"),
+      ).pipe(Effect.flip);
       assert.match(error.message, /i18n overlay gate \(halt ④\).*v9\.9\.9/);
       assert.include(error.message, "abc is missing from the overlay en.json");
     }).pipe(Effect.provide(NodeServices.layer)),
