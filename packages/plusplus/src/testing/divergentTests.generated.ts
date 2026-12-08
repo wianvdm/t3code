@@ -9,6 +9,14 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     title: "blocks legacy launcher protocol 1 with exact recovery steps",
   },
   {
+    file: "packages/shared/src/promptLinks.test.ts",
+    title: "link round trips > opens a copied thread link in the app at that thread",
+  },
+  {
+    file: "packages/shared/src/remote.test.ts",
+    title: "remote > round-trips pairing urls through app links on every channel scheme",
+  },
+  {
     file: "apps/desktop/src/app/DesktopAppIdentity.test.ts",
     title: "DesktopAppIdentity > uses a valid native User-Agent product name for Beta",
   },
