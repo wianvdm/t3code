@@ -10,19 +10,11 @@ import {
 } from "@t3tools/plusplus-extensions/forkIdentity";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { T, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import { createElement } from "react";
 
 import type { ReleaseMetadata } from "./state/releaseMetadata";
-import { isForkDesktopBuild } from "./upstreamRelease.logic";
-
-export function AboutVersionLabel() {
-  return createElement(T, null, isForkDesktopBuild ? "Fork version" : "Version");
-}
-
-export function shouldUseUpdateCommandForServerInstall(): boolean {
-  return true;
-}
+export { isForkDesktopBuild } from "./upstreamRelease.logic";
 
 const LEGACY_INSTALL_GUIDANCE =
   "npm/dlx installs are no longer supported. Reinstall from GitHub Releases, then use t3 update.";

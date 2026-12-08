@@ -2,7 +2,7 @@ import { msg, T, useGT } from "gt-react";
 
 import { APP_VERSION } from "../../branding";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { AboutVersionLabel } from "~/plusplus/updateOverrides";
+import { isForkDesktopBuild } from "~/plusplus/updateOverrides";
 import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -28,9 +28,7 @@ export function AboutVersionTitle() {
 
   return (
     <span className="inline-flex items-baseline gap-2">
-      <span>
-        <AboutVersionLabel />
-      </span>
+      <span>{isForkDesktopBuild ? <T>Fork version</T> : <T>Version</T>}</span>
       <code className="text-2xs font-medium">
         <Tooltip>
           <TooltipTrigger

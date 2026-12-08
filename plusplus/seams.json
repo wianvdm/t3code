@@ -2025,7 +2025,7 @@
         {
           "id": "branding.desktop-environment-input-variant",
           "feature": "branding",
-          "mechanism": "override",
+          "mechanism": "hook",
           "op": {
             "kind": "replaceNode",
             "with": "readonly runningUnderArm64Translation: boolean;\n  /** Defaults to \"official\"; packaged fork builds carry the stamped value. */\n  readonly desktopVariant?: DesktopIdentity.DesktopVariant;"
@@ -2038,14 +2038,12 @@
             }
           },
           "reason": "Desktop construction accepts the stamped fork variant.",
-          "issue": 176,
-          "permanent": true,
           "fingerprint": "sha256:9844c0867cdd41dc"
         },
         {
           "id": "branding.desktop-environment-service-variant",
           "feature": "branding",
-          "mechanism": "override",
+          "mechanism": "hook",
           "op": {
             "kind": "replaceNode",
             "with": "readonly appUserModelId: string;\n    readonly desktopVariant: DesktopIdentity.DesktopVariant;"
@@ -2058,8 +2056,6 @@
             }
           },
           "reason": "Consumers such as asset resolution read the resolved desktop variant.",
-          "issue": 176,
-          "permanent": true,
           "fingerprint": "sha256:586374d39826d08c"
         },
         {
@@ -2085,7 +2081,7 @@
         {
           "id": "branding.desktop-environment-branding-variant",
           "feature": "branding",
-          "mechanism": "override",
+          "mechanism": "hook",
           "op": {
             "kind": "replaceNode",
             "with": "readonly appVersion: string;\n  readonly desktopVariant?: DesktopIdentity.DesktopVariant;"
@@ -2098,8 +2094,6 @@
             }
           },
           "reason": "Brand resolution accepts the fork variant.",
-          "issue": 176,
-          "permanent": true,
           "fingerprint": "sha256:c5101c5cb241828b"
         },
         {
@@ -2225,7 +2219,7 @@
         {
           "id": "branding.desktop-legacy-local-storage-import",
           "feature": "branding",
-          "mechanism": "hook",
+          "mechanism": "override",
           "op": {
             "kind": "replaceNode",
             "with": "import * as DesktopIdentity from \"../plusplus/desktopIdentity.ts\";"
@@ -2236,7 +2230,9 @@
               "specifier": "ElectronProtocol"
             }
           },
-          "reason": "The stock V1 origin is a constant, so the current protocol helper import is replaced.",
+          "reason": "The ElectronProtocol import went with the origin override: the stock V1 origin is a constant, so the protocol helper import is replaced.",
+          "issue": 176,
+          "permanent": true,
           "fingerprint": "sha256:1c1c45fdce98e900"
         },
         {
@@ -2381,7 +2377,7 @@
         {
           "id": "branding.desktop-state-paths-variant",
           "feature": "branding",
-          "mechanism": "override",
+          "mechanism": "hook",
           "op": {
             "kind": "replaceNode",
             "with": "readonly t3Home: Option.Option<string>;\n  readonly desktopVariant?: DesktopIdentity.DesktopVariant;"
@@ -2394,8 +2390,6 @@
             }
           },
           "reason": "Base-dir resolution accepts the optional fork variant.",
-          "issue": 176,
-          "permanent": true,
           "fingerprint": "sha256:751753a4ea084d53"
         },
         {
@@ -2444,7 +2438,7 @@
         {
           "id": "branding.desktop-user-data-variant",
           "feature": "branding",
-          "mechanism": "override",
+          "mechanism": "hook",
           "op": {
             "kind": "replaceNode",
             "with": "readonly platform: NodeJS.Platform;\n    readonly desktopVariant?: DesktopIdentity.DesktopVariant;"
@@ -2457,8 +2451,6 @@
             }
           },
           "reason": "User-data resolution accepts the optional fork variant.",
-          "issue": 176,
-          "permanent": true,
           "fingerprint": "sha256:917db7bce40dda6d"
         },
         {
@@ -4373,7 +4365,7 @@
       "legacy": true
     },
     "apps/web/src/components/ServerUpdateAction.tsx": {
-      "delta": [9, 2],
+      "delta": [19, 26],
       "seams": [
         {
           "id": "release.server-update-action-import",
@@ -4382,29 +4374,102 @@
           "op": {
             "kind": "insertImport",
             "from": "~/plusplus/updateOverrides",
-            "names": ["LegacyInstallGuidance", "shouldUseUpdateCommandForServerInstall"],
-            "statement": "import {\n  LegacyInstallGuidance,\n  shouldUseUpdateCommandForServerInstall,\n} from \"~/plusplus/updateOverrides\";"
+            "names": ["LegacyInstallGuidance"]
           },
           "anchor": { "import": { "from": "~/versionSkew" } },
           "reason": "Fork server-update copy and reinstall guidance live in the ++ update module.",
           "fingerprint": "sha256:7cd7841c91b1d089"
         },
         {
-          "id": "release.server-update-action-copy-command",
+          "id": "release.server-update-action-install-flag",
           "feature": "release",
           "mechanism": "override",
-          "op": { "kind": "replaceNode", "with": "shouldUseUpdateCommandForServerInstall()" },
+          "op": {
+            "kind": "replaceNode",
+            "with": "const copyTarget = {\n    target: \"update command\",\n    unavailableMessage: msg(\"Clipboard API is unavailable while copying update command.\"),\n    failureMessage: msg(\"Failed to copy update command to the clipboard.\"),\n  };"
+          },
           "anchor": {
             "node": {
               "symbol": "ServerUpdateAction",
-              "kind": "BinaryExpression",
-              "text": "installation?.kind === \"npm-global\" || installation?.kind === \"t3-launcher\""
+              "kind": "VariableStatement",
+              "text": "const updatesInstall ="
             }
           },
-          "reason": "Every remaining manual command uses the fork's update-command copy flow.",
+          "reason": "Every manual command uses the fork's update-command copy flow, so the copy target is a constant.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:6b18d5022929185d"
+          "fingerprint": "sha256:3a3a199f0c178489"
+        },
+        {
+          "id": "release.server-update-action-copy-target",
+          "feature": "release",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "copyTarget" },
+          "anchor": {
+            "node": {
+              "symbol": "ServerUpdateAction",
+              "kind": "ConditionalExpression",
+              "text": "updatesInstall ? { target: \"update command\""
+            }
+          },
+          "reason": "The clipboard target is always the update command.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:2849f730e21dc167"
+        },
+        {
+          "id": "release.server-update-action-copy-title",
+          "feature": "release",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "gt(\"Update command copied\")" },
+          "anchor": {
+            "node": {
+              "symbol": "ServerUpdateAction",
+              "kind": "ConditionalExpression",
+              "text": "updatesInstall ? gt(\"Update command copied\")"
+            }
+          },
+          "reason": "The copy toast title is always the update command.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:ce2f18e2f69e7e71"
+        },
+        {
+          "id": "release.server-update-action-copy-description",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "gt(\n          \"Run `{command}` on {serverLabel}, then restart t3 with your usual options.\",\n          {\n            command,\n            serverLabel,\n          },\n        )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ServerUpdateAction",
+              "kind": "ConditionalExpression",
+              "text": "updatesInstall ? gt(\"Run `{command}`"
+            }
+          },
+          "reason": "The copy toast description is always the update-command guidance.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:b2b4f7f9ac11190d"
+        },
+        {
+          "id": "release.server-update-action-copy-label",
+          "feature": "release",
+          "mechanism": "override",
+          "op": { "kind": "replaceNode", "with": "gt(\"Copy update command\")" },
+          "anchor": {
+            "node": {
+              "symbol": "ServerUpdateAction",
+              "kind": "ConditionalExpression",
+              "text": "updatesInstall ? gt(\"Copy update command\")"
+            }
+          },
+          "reason": "The manual action label is always the update command.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:040d5f3e406d2cb5"
         },
         {
           "id": "release.server-update-action-legacy-guidance",
@@ -4609,7 +4674,7 @@
       ]
     },
     "apps/web/src/components/settings/AboutVersionTitle.tsx": {
-      "delta": [2, 1],
+      "delta": [2, 3],
       "seams": [
         {
           "id": "release.about-version-title-import",
@@ -4618,33 +4683,36 @@
           "op": {
             "kind": "insertImport",
             "from": "~/plusplus/updateOverrides",
-            "names": ["AboutVersionLabel"]
+            "names": ["isForkDesktopBuild"]
           },
           "anchor": { "import": { "from": "../../hooks/useCopyToClipboard" } },
-          "reason": "The fork desktop variant's version label lives in the ++ update module.",
+          "reason": "The fork desktop variant flag lives in the ++ update module.",
           "fingerprint": "sha256:b9a87881fa8ef35d"
         },
         {
           "id": "release.about-version-title-label",
           "feature": "release",
           "mechanism": "override",
-          "op": { "kind": "replaceNode", "with": "<AboutVersionLabel />" },
+          "op": {
+            "kind": "replaceNode",
+            "with": "<span>{isForkDesktopBuild ? <T>Fork version</T> : <T>Version</T>}</span>"
+          },
           "anchor": {
             "node": {
               "symbol": "AboutVersionTitle",
               "kind": "JsxElement",
-              "text": "<T>Version</T>"
+              "text": "<span> <T>Version</T> </span>"
             }
           },
           "reason": "Fork desktop builds label the version as their fork version.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:f8e3ed031831d55a"
+          "fingerprint": "sha256:2e00fbf26696e986"
         }
       ]
     },
     "apps/web/src/components/settings/MultipleAccountsNote.tsx": {
-      "delta": [2, 1],
+      "delta": [2, 2],
       "seams": [
         {
           "id": "branding.multiple-accounts-note-import",
@@ -4663,18 +4731,21 @@
           "id": "branding.multiple-accounts-note-faq",
           "feature": "branding",
           "mechanism": "override",
-          "op": { "kind": "replaceNode", "with": "FORK_MULTIPLE_ACCOUNTS_FAQ_URL" },
+          "op": {
+            "kind": "replaceNode",
+            "with": "const MULTIPLE_ACCOUNTS_FAQ_URL = FORK_MULTIPLE_ACCOUNTS_FAQ_URL;"
+          },
           "anchor": {
             "node": {
               "symbol": "MULTIPLE_ACCOUNTS_FAQ_URL",
-              "kind": "StringLiteral",
-              "text": "https://github.com/pingdotgg/t3code/blob/main/docs/user/faq.md"
+              "kind": "VariableStatement",
+              "text": "const MULTIPLE_ACCOUNTS_FAQ_URL ="
             }
           },
           "reason": "The multiple-accounts FAQ is maintained in the fork.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:e765b28789e1c940"
+          "fingerprint": "sha256:a0aef9dc52c039cf"
         }
       ]
     },
@@ -4731,7 +4802,7 @@
       "legacy": true
     },
     "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx": {
-      "delta": [8, 13],
+      "delta": [5, 13],
       "seams": [
         {
           "id": "release.update-track-switch-dialog-source",
@@ -4754,8 +4825,7 @@
           "op": {
             "kind": "insertImport",
             "from": "~/plusplus/updateOverrides",
-            "names": ["channelSwitchRelease", "releaseMetadataStatusMessage"],
-            "statement": "import {\n  channelSwitchRelease,\n  releaseMetadataStatusMessage,\n} from \"~/plusplus/updateOverrides\";"
+            "names": ["channelSwitchRelease", "releaseMetadataStatusMessage"]
           },
           "anchor": { "import": { "from": "~/state/npmRelease" } },
           "reason": "Release metadata projection and status copy live in the ++ update module.",
@@ -5438,9 +5508,9 @@
             "from": "~/plusplus/updateOverrides",
             "names": ["readDesktopUpdateStateFromAtom"]
           },
-          "anchor": { "import": { "from": "~/rpc/atomRegistry" } },
+          "anchor": { "import": { "from": "../i18n/messages" } },
           "reason": "The ++ update module owns the outside-render desktop update read.",
-          "fingerprint": "sha256:e3b0c44298fc1c14"
+          "fingerprint": "sha256:d33734ec859a13f8"
         },
         {
           "id": "release.desktop-update-reader",
@@ -5472,7 +5542,7 @@
       "legacy": true
     },
     "apps/web/src/versionSkew.ts": {
-      "delta": [12, 6],
+      "delta": [10, 4],
       "seams": [
         {
           "id": "release.version-skew-import",
@@ -7155,7 +7225,7 @@
       ]
     },
     "pnpm-lock.yaml": {
-      "delta": [65, 0],
+      "delta": [68, 0],
       "seams": [
         {
           "id": "generated.pnpm-lock",
