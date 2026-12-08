@@ -5306,7 +5306,11 @@
             "from": "~/plusplus/updateOverrides",
             "names": ["LegacyInstallGuidance"]
           },
-          "anchor": { "import": { "from": "~/versionSkew" } },
+          "anchor": {
+            "import": {
+              "from": "~/versionSkew"
+            }
+          },
           "reason": "Fork server-update copy and reinstall guidance live in the ++ update module.",
           "fingerprint": "sha256:7cd7841c91b1d089"
         },
@@ -5334,7 +5338,10 @@
           "id": "release.server-update-action-copy-target",
           "feature": "release",
           "mechanism": "override",
-          "op": { "kind": "replaceNode", "with": "copyTarget" },
+          "op": {
+            "kind": "replaceNode",
+            "with": "copyTarget"
+          },
           "anchor": {
             "node": {
               "symbol": "ServerUpdateAction",
@@ -5351,7 +5358,10 @@
           "id": "release.server-update-action-copy-title",
           "feature": "release",
           "mechanism": "override",
-          "op": { "kind": "replaceNode", "with": "gt(\"Update command copied\")" },
+          "op": {
+            "kind": "replaceNode",
+            "with": "gt(\"Update command copied\")"
+          },
           "anchor": {
             "node": {
               "symbol": "ServerUpdateAction",
@@ -5388,7 +5398,10 @@
           "id": "release.server-update-action-copy-label",
           "feature": "release",
           "mechanism": "override",
-          "op": { "kind": "replaceNode", "with": "gt(\"Copy update command\")" },
+          "op": {
+            "kind": "replaceNode",
+            "with": "gt(\"Copy update command\")"
+          },
           "anchor": {
             "node": {
               "symbol": "ServerUpdateAction",
@@ -5580,7 +5593,11 @@
             "from": "@t3tools/plusplus-extensions/forkIdentity",
             "names": ["FORK_REPOSITORY"]
           },
-          "anchor": { "import": { "from": "@t3tools/shared/cliRelease" } },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/cliRelease"
+            }
+          },
           "reason": "The desktop release fallback reads the fork repository identity.",
           "fingerprint": "sha256:8a9ffded3f75d934"
         },
@@ -5588,7 +5605,10 @@
           "id": "release.desktop-update-repository",
           "feature": "release",
           "mechanism": "override",
-          "op": { "kind": "replaceNode", "with": "FORK_REPOSITORY" },
+          "op": {
+            "kind": "replaceNode",
+            "with": "FORK_REPOSITORY"
+          },
           "anchor": {
             "node": {
               "symbol": "DEFAULT_DESKTOP_RELEASE_REPOSITORY",
@@ -5615,7 +5635,11 @@
             "from": "~/plusplus/updateOverrides",
             "names": ["isForkDesktopBuild"]
           },
-          "anchor": { "import": { "from": "../../hooks/useCopyToClipboard" } },
+          "anchor": {
+            "import": {
+              "from": "../../hooks/useCopyToClipboard"
+            }
+          },
           "reason": "The fork desktop variant flag lives in the ++ update module.",
           "fingerprint": "sha256:b9a87881fa8ef35d"
         },
@@ -5653,7 +5677,11 @@
             "from": "@t3tools/plusplus-extensions/forkIdentity",
             "names": ["FORK_MULTIPLE_ACCOUNTS_FAQ_URL"]
           },
-          "anchor": { "import": { "from": "gt-react" } },
+          "anchor": {
+            "import": {
+              "from": "gt-react"
+            }
+          },
           "reason": "The multiple-accounts FAQ link reads the fork identity.",
           "fingerprint": "sha256:ac39b1ca1347c800"
         },
@@ -5742,7 +5770,12 @@
             "kind": "replaceNode",
             "with": "import { releaseMetadataAtom } from \"~/plusplus/state/releaseMetadata\";"
           },
-          "anchor": { "import": { "from": "~/state/npmRelease", "specifier": "npmReleaseAtom" } },
+          "anchor": {
+            "import": {
+              "from": "~/state/npmRelease",
+              "specifier": "npmReleaseAtom"
+            }
+          },
           "reason": "Track switches read fork GitHub release metadata instead of npm dist-tags.",
           "issue": 176,
           "permanent": true,
@@ -5757,7 +5790,11 @@
             "from": "~/plusplus/updateOverrides",
             "names": ["channelSwitchRelease", "releaseMetadataStatusMessage"]
           },
-          "anchor": { "import": { "from": "~/state/npmRelease" } },
+          "anchor": {
+            "import": {
+              "from": "~/state/npmRelease"
+            }
+          },
           "reason": "Release metadata projection and status copy live in the ++ update module.",
           "fingerprint": "sha256:d480e0dfad50dfa3"
         },
@@ -5765,7 +5802,10 @@
           "id": "release.update-track-switch-dialog-atom",
           "feature": "release",
           "mechanism": "override",
-          "op": { "kind": "replaceNode", "with": "releaseMetadataAtom(channel)" },
+          "op": {
+            "kind": "replaceNode",
+            "with": "releaseMetadataAtom(channel)"
+          },
           "anchor": {
             "node": {
               "symbol": "UpdateTrackSwitchDialog",
@@ -5888,7 +5928,11 @@
             "from": "~/plusplus/state/upstreamRelease",
             "names": ["runManualUpstreamCheck"]
           },
-          "anchor": { "import": { "from": "../../state/managedPolicy" } },
+          "anchor": {
+            "import": {
+              "from": "../../state/managedPolicy"
+            }
+          },
           "reason": "Manual update checks also check whether upstream has releases to merge.",
           "fingerprint": "sha256:f494429e50de9c79"
         },
@@ -5929,7 +5973,11 @@
             "from": "~/plusplus/updateOverrides",
             "names": ["legacyInstallReinstallReason"]
           },
-          "anchor": { "import": { "from": "../ServerUpdateAction" } },
+          "anchor": {
+            "import": {
+              "from": "../ServerUpdateAction"
+            }
+          },
           "reason": "The ++ update module decides which registry installs need reinstalling.",
           "fingerprint": "sha256:e3b0c44298fc1c14"
         },
@@ -6183,7 +6231,11 @@
             "from": "@t3tools/plusplus-extensions/forkIdentity",
             "names": ["FORK_TRIAGE_CLI_COMMAND"]
           },
-          "anchor": { "import": { "from": "gt-react" } },
+          "anchor": {
+            "import": {
+              "from": "gt-react"
+            }
+          },
           "reason": "The triage command reads the installed fork CLI identity.",
           "fingerprint": "sha256:5ee8211a6cdb1b03"
         },
@@ -6191,7 +6243,10 @@
           "id": "fork-cli.use-start-triage-command",
           "feature": "fork-cli",
           "mechanism": "override",
-          "op": { "kind": "replaceNode", "with": "FORK_TRIAGE_CLI_COMMAND" },
+          "op": {
+            "kind": "replaceNode",
+            "with": "FORK_TRIAGE_CLI_COMMAND"
+          },
           "anchor": {
             "node": {
               "symbol": "TRIAGE_CLI_COMMAND",
@@ -6367,7 +6422,10 @@
           "id": "fork-cli.boot-error-triage-command",
           "feature": "fork-cli",
           "mechanism": "override",
-          "op": { "kind": "replaceNode", "with": "\"t3 triage\"" },
+          "op": {
+            "kind": "replaceNode",
+            "with": "\"t3 triage\""
+          },
           "anchor": {
             "node": {
               "symbol": "FALLBACK_TRIAGE_COMMAND",
@@ -6414,7 +6472,11 @@
             "from": "~/rpc/atomRegistry",
             "names": ["appAtomRegistry"]
           },
-          "anchor": { "import": { "from": "../i18n/messages" } },
+          "anchor": {
+            "import": {
+              "from": "../i18n/messages"
+            }
+          },
           "reason": "The non-React desktop update read uses the app registry.",
           "fingerprint": "sha256:d33734ec859a13f8"
         },
@@ -6427,7 +6489,11 @@
             "from": "~/plusplus/updateOverrides",
             "names": ["readDesktopUpdateStateFromAtom"]
           },
-          "anchor": { "import": { "from": "../i18n/messages" } },
+          "anchor": {
+            "import": {
+              "from": "../i18n/messages"
+            }
+          },
           "reason": "The ++ update module owns the outside-render desktop update read.",
           "fingerprint": "sha256:d33734ec859a13f8"
         },
@@ -6473,7 +6539,11 @@
             "names": ["overrideManualServerUpdateCommand", "shouldCompareFullVersions"],
             "statement": "import {\n  overrideManualServerUpdateCommand,\n  shouldCompareFullVersions,\n} from \"~/plusplus/updateOverrides\";"
           },
-          "anchor": { "import": { "from": "./i18n/messages" } },
+          "anchor": {
+            "import": {
+              "from": "./i18n/messages"
+            }
+          },
           "reason": "Fork version comparison and manual update commands live in the ++ update module.",
           "fingerprint": "sha256:88b8976981916234"
         },
