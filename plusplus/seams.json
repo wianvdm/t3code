@@ -1673,18 +1673,6 @@
       "delta": [15, 151],
       "legacy": true
     },
-    "apps/server/src/provider/claudeUsageLimits.test.ts": {
-      "delta": [0, 287],
-      "legacy": true
-    },
-    "apps/server/src/provider/claudeUsageLimits.ts": {
-      "delta": [11, 238],
-      "legacy": true
-    },
-    "apps/server/src/provider/codexUsageLimits.ts": {
-      "delta": [15, 249],
-      "legacy": true
-    },
     "apps/server/src/server.ts": {
       "delta": [19, 0],
       "legacy": true
@@ -3631,13 +3619,29 @@
       "delta": [4, 0],
       "legacy": true
     },
-    "packages/provider-core/src/server/usageLimits.test.ts": {
-      "delta": [0, 146],
-      "legacy": true
-    },
     "packages/provider-core/src/server/usageLimits.ts": {
-      "delta": [14, 131],
-      "legacy": true
+      "delta": [1, 0],
+      "seams": [
+        {
+          "id": "usage-limits.provider-core-retain-accounts-export",
+          "feature": "usage-limits",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export { retainPublishedUsageAccounts } from \"@t3tools/plusplus/usageLimits\";",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveUsageLimitsAfterProbe",
+              "kind": "FunctionDeclaration",
+              "text": "function resolveUsageLimitsAfterProbe"
+            }
+          },
+          "reason": "managedProvider.ts imports retainPublishedUsageAccounts from ./usageLimits.ts; the ++ implementation lives in packages/plusplus.",
+          "fingerprint": "sha256:ef8b7d946b126b03"
+        }
+      ]
     },
     "packages/provider-cursor/src/server/adapter.ts": {
       "delta": [53, 8],
@@ -3655,56 +3659,8 @@
       "delta": [32, 3],
       "legacy": true
     },
-    "packages/provider-grok/package.json": {
-      "delta": [1, 0],
-      "seams": [
-        {
-          "id": "plusplus-workspace.provider-grok-dependency",
-          "feature": "plusplus-workspace",
-          "mechanism": "config",
-          "op": {
-            "kind": "setKey",
-            "path": "dependencies.@t3tools/plusplus",
-            "value": "workspace:*"
-          },
-          "anchor": {
-            "key": "dependencies"
-          },
-          "reason": "The Grok provider imports ++ usage-limit helpers.",
-          "fingerprint": "sha256:d7418d57b6fc4945"
-        }
-      ]
-    },
-    "packages/provider-grok/src/server/usageLimits.ts": {
-      "delta": [19, 75],
-      "legacy": true
-    },
-    "packages/provider-muse/package.json": {
-      "delta": [1, 0],
-      "seams": [
-        {
-          "id": "plusplus-workspace.provider-muse-dependency",
-          "feature": "plusplus-workspace",
-          "mechanism": "config",
-          "op": {
-            "kind": "setKey",
-            "path": "dependencies.@t3tools/plusplus",
-            "value": "workspace:*"
-          },
-          "anchor": {
-            "key": "dependencies"
-          },
-          "reason": "The Muse provider imports ++ usage-limit helpers.",
-          "fingerprint": "sha256:5c4a28fc93d32db2"
-        }
-      ]
-    },
     "packages/provider-muse/src/server/adapter.ts": {
       "delta": [24, 0],
-      "legacy": true
-    },
-    "packages/provider-muse/src/server/usageLimits.ts": {
-      "delta": [9, 20],
       "legacy": true
     },
     "packages/provider-opencode/package.json": {
@@ -3741,10 +3697,6 @@
     },
     "packages/provider-opencode/src/server/driver.ts": {
       "delta": [97, 14],
-      "legacy": true
-    },
-    "packages/provider-opencode/src/server/usageLimits.ts": {
-      "delta": [8, 40],
       "legacy": true
     },
     "packages/provider-opencode/src/server/v2/adapter.ts": {
@@ -4154,7 +4106,7 @@
       "reason": "AUR packaging publishes pingdotgg's t3code-bin packages under credentials the fork does not hold. Deletions are intentional."
     },
     "pnpm-lock.yaml": {
-      "delta": [71, 0],
+      "delta": [65, 0],
       "seams": [
         {
           "id": "generated.pnpm-lock",
