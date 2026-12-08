@@ -9,12 +9,12 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t3tools/contracts";
-import type { PendingBackgroundWorkTurnItem } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
-  PULL_REQUEST_WATCH_TASK_ID_PREFIX,
+  type PendingBackgroundWorkTurnItem,
   pendingBackgroundTurnItemsByTaskId,
   readPendingBackgroundTaskStartedAt,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@t3tools/plusplus-extensions/pendingBackgroundWork";
+import { isPullRequestWatchTask as isUpstreamPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 
@@ -98,7 +98,7 @@ export function threadProcessTaskLabel(
 export function isPullRequestWatchTask(
   task: Pick<OrchestrationV2PendingBackgroundTask, "taskId" | "kind">,
 ): boolean {
-  return task.kind === "monitor" && task.taskId.startsWith(PULL_REQUEST_WATCH_TASK_ID_PREFIX);
+  return task.kind === "monitor" && isUpstreamPullRequestWatchTask(task);
 }
 
 /** Kind label for the hover detail; forward-compatible unknown kinds read as background tasks. */

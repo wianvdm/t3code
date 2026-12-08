@@ -25,7 +25,6 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock(import("../lib/revealThreadTerminal"), () => ({
-  revealThreadTerminal: ((...args: ReadonlyArray<unknown>) => state.reveal(...args)) as never,
   revealThreadTerminalInRightPanel: ((...args: ReadonlyArray<unknown>) =>
     state.reveal(...args)) as never,
 }));

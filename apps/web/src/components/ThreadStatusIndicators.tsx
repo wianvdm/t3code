@@ -41,7 +41,7 @@ import {
   type ReactElement,
 } from "react";
 import { cn } from "../lib/utils";
-import { revealThreadTerminal } from "~/plusplus/lib/revealThreadTerminal";
+import { revealThreadTerminal } from "../lib/revealThreadTerminal";
 
 import { useEnvironmentQuery } from "../state/query";
 import { linkedPullRequestDetailAtom, useSharedPullRequestSummary } from "../state/pullRequests";
