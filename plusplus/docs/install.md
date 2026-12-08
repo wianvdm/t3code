@@ -154,7 +154,7 @@ may warn that it cannot verify the developer on first open; right-click the app 
 **Open** to run it anyway, and expect the same after each update. To update,
 download the newer `.dmg` and replace the app yourself. On Windows and Linux
 the app installs its own updates from the same releases; see
-[Updating T3 Code](../../docs/user/updating.md).
+[Updating T3 Code](updating.md).
 
 ### The `t3` command
 
