@@ -3956,7 +3956,7 @@
       "reason": "Changed Windows symlink path assertion has no existing seam id that explains it."
     },
     "packages/shared/src/cliRelease.test.ts": {
-      "delta": [180, 2],
+      "delta": [2, 1],
       "legacy": true,
       "reason": "Changed stable-release assertion for ++ versions has no existing seam id that explains it."
     },
@@ -3990,9 +3990,9 @@
       "legacy": true
     },
     "packages/shared/src/relayClient.test.ts": {
-      "delta": [168, 12],
+      "delta": [36, 12],
       "legacy": true,
-      "reason": "Windows platform changes remove upstream skips and change lock assertions; no existing seam id explains them."
+      "reason": "Windows platform changes remove upstream skips and change lock assertions, and the retitled \"replaces a stale legacy install lock\" test; no existing seam id explains them."
     },
     "packages/shared/src/relayClient.ts": {
       "delta": [15, 4],
