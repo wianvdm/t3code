@@ -278,7 +278,8 @@
     },
     "apps/desktop/scripts/electron-launcher.test.mjs": {
       "delta": [17, 12],
-      "legacy": true
+      "legacy": true,
+      "reason": "Non-vitest launcher test; the divergent-tests skip hook cannot isolate its ++ assertions."
     },
     "apps/desktop/src/app/DesktopApp.ts": {
       "delta": [2, 1],
@@ -320,32 +321,27 @@
         }
       ]
     },
-    "apps/desktop/src/app/DesktopAppIdentity.test.ts": {
-      "delta": [2, 2],
-      "legacy": true
-    },
     "apps/desktop/src/app/DesktopAssets.ts": {
       "delta": [13, 0],
       "legacy": true
     },
     "apps/desktop/src/app/DesktopClerk.test.ts": {
       "delta": [17, 14],
-      "legacy": true
+      "legacy": true,
+      "reason": "Changed POSIX path assertions have no existing seam; the scheme assertion changes remain in this legacy row too."
     },
     "apps/desktop/src/app/DesktopCliCommand.test.ts": {
       "delta": [9, 5],
-      "legacy": true
+      "legacy": true,
+      "reason": "Platform skips for POSIX install flows are named residuals and cannot move to divergentTests."
     },
     "apps/desktop/src/app/DesktopCliShim.test.ts": {
       "delta": [9, 4],
-      "legacy": true
+      "legacy": true,
+      "reason": "Platform skips for POSIX launcher tests are named residuals and cannot move to divergentTests."
     },
     "apps/desktop/src/app/DesktopEarlyElectronStartup.ts": {
       "delta": [1, 1],
-      "legacy": true
-    },
-    "apps/desktop/src/app/DesktopEnvironment.test.ts": {
-      "delta": [51, 0],
       "legacy": true
     },
     "apps/desktop/src/app/DesktopEnvironment.ts": {
@@ -356,21 +352,19 @@
       "delta": [2, 2],
       "legacy": true
     },
-    "apps/desktop/src/app/DesktopLifecycle.test.ts": {
-      "delta": [1, 0],
-      "legacy": true
-    },
     "apps/desktop/src/app/DesktopLifecycle.ts": {
       "delta": [9, 3],
       "legacy": true
     },
     "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts": {
       "delta": [67, 63],
-      "legacy": true
+      "legacy": true,
+      "reason": "Platform skips for real-filesystem icon tests are named residuals; scheme assertion changes remain in this legacy row too."
     },
     "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts": {
       "delta": [16, 9],
-      "legacy": true
+      "legacy": true,
+      "reason": "Changed Linux desktop-entry identity assertions have no existing seam."
     },
     "apps/desktop/src/app/DesktopStartupRecovery.ts": {
       "delta": [1, 1],
@@ -378,10 +372,6 @@
     },
     "apps/desktop/src/app/DesktopStatePaths.ts": {
       "delta": [7, 1],
-      "legacy": true
-    },
-    "apps/desktop/src/app/DesktopUserData.test.ts": {
-      "delta": [58, 0],
       "legacy": true
     },
     "apps/desktop/src/app/DesktopUserData.ts": {
@@ -425,35 +415,43 @@
     },
     "apps/desktop/src/preview/DesktopBrowserHost.test.ts": {
       "delta": [2, 1],
-      "legacy": true
+      "legacy": true,
+      "reason": "The changed native download-path assertion has no existing seam."
     },
     "apps/desktop/src/settings/DesktopAppSettings.test.ts": {
       "delta": [29, 24],
-      "legacy": true
+      "legacy": true,
+      "reason": "The platform skip for the symlinked settings test is a named residual."
     },
     "apps/desktop/src/settings/DesktopClientSettings.test.ts": {
       "delta": [29, 24],
-      "legacy": true
+      "legacy": true,
+      "reason": "The platform skip for the symlinked client settings test is a named residual."
     },
     "apps/desktop/src/shell/DesktopShellEnvironment.test.ts": {
       "delta": [48, 45],
-      "legacy": true
+      "legacy": true,
+      "reason": "The changed Windows temporary-directory fixture setup has no existing seam."
     },
     "apps/desktop/src/snapShot/GnomeCaptureSetup.test.ts": {
       "delta": [4, 1],
-      "legacy": true
+      "legacy": true,
+      "reason": "The platform skip for Linux-only GNOME capture tests is a named residual."
     },
     "apps/desktop/src/snapShot/HyprlandSnapShot.test.ts": {
       "delta": [4, 1],
-      "legacy": true
+      "legacy": true,
+      "reason": "The platform skip for Linux-only Hyprland capture tests is a named residual."
     },
     "apps/desktop/src/snapShot/KdeSnapShot.test.ts": {
       "delta": [4, 1],
-      "legacy": true
+      "legacy": true,
+      "reason": "The platform skip for Linux-only KDE capture tests is a named residual."
     },
     "apps/desktop/src/snapShot/NiriSnapShot.test.ts": {
       "delta": [4, 1],
-      "legacy": true
+      "legacy": true,
+      "reason": "The platform skip for Linux-only Niri capture tests is a named residual."
     },
     "apps/desktop/src/updates/releaseNotes.ts": {
       "delta": [4, 1],
@@ -461,11 +459,8 @@
     },
     "apps/desktop/src/updates/updatesTestHarness.ts": {
       "delta": [3, 1],
-      "legacy": true
-    },
-    "apps/desktop/src/window/DesktopWindow.test.ts": {
-      "delta": [4, 3],
-      "legacy": true
+      "legacy": true,
+      "reason": "The changed Windows resource-path handling in shared update test support has no existing seam."
     },
     "apps/desktop/src/wsl/DesktopWslBackend.ts": {
       "delta": [2, 1],
@@ -4413,6 +4408,36 @@
       "title": "blocks legacy launcher protocol 1 with exact recovery steps",
       "fingerprint": "sha256:992e4c5c1805132b",
       "seam": "fork-installer.service-preflight-command"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopAppIdentity.test.ts",
+      "title": "DesktopAppIdentity > uses a valid native User-Agent product name for Beta",
+      "fingerprint": "sha256:e6dee23a0b4eb94e",
+      "seam": "branding.desktop-product-name"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopAppIdentity.test.ts",
+      "title": "DesktopAppIdentity > uses a valid native User-Agent product name for Nightly",
+      "fingerprint": "sha256:e6dee23a0b4eb94e",
+      "seam": "branding.desktop-product-name"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopAppIdentity.test.ts",
+      "title": "DesktopAppIdentity > uses a valid native User-Agent product name for Dev",
+      "fingerprint": "sha256:e6dee23a0b4eb94e",
+      "seam": "branding.desktop-product-name"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopLifecycle.test.ts",
+      "title": "DesktopLifecycle > relaunches without the app link that launched it",
+      "fingerprint": "sha256:b86bbd3679423805",
+      "seam": "branding.shared-app-link-schemes-export"
+    },
+    {
+      "file": "apps/desktop/src/window/DesktopWindow.test.ts",
+      "title": "DesktopWindow > opens safe off-origin renderer navigations in the system browser",
+      "fingerprint": "sha256:636ed0a024e3f2ab",
+      "seam": "branding.shared-app-link-schemes-export"
     }
   ],
   "identityAllowList": [
