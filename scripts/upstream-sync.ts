@@ -521,7 +521,7 @@ const renderWorkflowGateSection = (issues: ReadonlyArray<string>): Array<string>
       ];
 
 const RATES_LEGEND =
-  "Rate per unit: conflicted or stopped upstream-touched files over upstream-touched files the fork also changed (registry files). Rate per upstream event: events with a conflict or stop over events; an event is one seam group (or a seam with no group) or one upstream commit touching no grouped seam, counted once. Rate per sync: 1 if the sync had any conflict or stop, else 0. A ++-owned file is a registry file or a sibling ++ file. Signals are flags, never stops.";
+  "Rate per unit: conflicted or stopped upstream-touched files over upstream-touched files the fork also changed (registry files). Rate per upstream event: events with a conflict or stop over events; an event is one seam group (or a seam with no group) upstream touched, deduplicated by its set of paths, or one upstream commit touching no seam path, counted once. Rate per sync: 1 if the sync had any conflict or stop, else 0. A ++-owned file is a registry file or a sibling ++ file. An export-name signal compares upstream's new exports with the exports of files the fork added (absent at the registry's upstream ref). Signals are flags, never stops.";
 
 const percentOf = (hit: number, total: number): string =>
   total === 0 ? "n/a" : `${Math.round((hit / total) * 100)}%`;
@@ -2031,6 +2031,10 @@ const ResolverRecord = Schema.Struct({
       worktree: Schema.optionalKey(Schema.String),
     }),
   ),
+  // Prepare's full stop list and conflicted paths, kept for the sync-stats sidecar. Absent in
+  // records written by older versions.
+  stops: Schema.optionalKey(Schema.Array(UpstreamSyncStop)),
+  conflicts: Schema.optionalKey(Schema.Array(DryRunConflictEntry)),
 });
 type ResolverRecord = typeof ResolverRecord.Type;
 
@@ -2096,12 +2100,15 @@ const worktreeHash = Effect.fn("upstream-sync.worktreeHash")(function* (cwd: str
   return (yield* git(cwd, ["hash-object", "--", path])).trim();
 });
 
+const prepareFactsOf = ({ paths: _paths, ...facts }: ResolverRecord) => facts;
+
 // Records the index and working tree of each decided path; `kept` carries over earlier entries.
 const recordResolution = Effect.fn("upstream-sync.recordResolution")(function* (
   cwd: string,
   input: {
     readonly entries: ReadonlyArray<{ readonly path: string; readonly halted: boolean }>;
     readonly kept: ResolverRecord["paths"];
+    readonly carried?: Omit<ResolverRecord, "paths">;
   },
 ) {
   const states = yield* indexStates(cwd);
@@ -2112,7 +2119,7 @@ const recordResolution = Effect.fn("upstream-sync.recordResolution")(function* (
       ? { index, halted, worktree: yield* worktreeHash(cwd, path) }
       : { index, halted };
   }
-  yield* writeResolverRecord(cwd, { paths });
+  yield* writeResolverRecord(cwd, { paths, ...input.carried });
 });
 
 const recordedEntries = (decisions: ReadonlyArray<PathDecision>) =>
@@ -2231,12 +2238,18 @@ export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* 
   yield* emitEvents(options, [
     syncStartedEvent({ tag, upstreamRef: registry.upstreamRef, pathCount: decisions.length }),
   ]);
+  const conflicts = parseConflictStages(
+    yield* unmergedPathsOf(cwd),
+    yield* git(cwd, ["ls-files", "-u", "-s", "-z", "--"]),
+  );
   const regenerationStops = yield* applyResolution(cwd, { decisions, targetRef: releaseRef });
-  yield* recordResolution(cwd, { entries: recordedEntries(decisions), kept: {} });
-  const stops = [
-    ...(yield* resolutionStops(cwd, { decisions, regenerationStops })),
-    ...workflowStops(workflowIssues),
-  ];
+  const resolverStops = yield* resolutionStops(cwd, { decisions, regenerationStops });
+  yield* recordResolution(cwd, {
+    entries: recordedEntries(decisions),
+    kept: {},
+    carried: { stops: resolverStops, conflicts },
+  });
+  const stops = [...resolverStops, ...workflowStops(workflowIssues)];
   yield* emitEvents(options, resolutionEvents(decisions, stops));
   if (stops.length > 0) {
     const gateText = workflowIssues.length > 0 ? [renderWorkflowGateHalt(tag, workflowIssues)] : [];
@@ -2343,6 +2356,7 @@ export const resolveUpstreamSync = Effect.fn("upstream-sync.resolve")(function* 
       ...waiting.stagedByHand.map((entry) => ({ path: entry.path, halted: false })),
     ],
     kept: record.paths,
+    carried: prepareFactsOf(record),
   });
   yield* emitEvents(options, [
     ...waiting.stagedByHand.map((entry): UpstreamSyncEvent => ({
@@ -3034,15 +3048,18 @@ function plusplusOwnedPaths(registry: SeamRegistry): Set<string> {
 const stopPaths = (stop: ResolverReport["stops"][number]): ReadonlyArray<string> =>
   stop.paths ?? (stop.path === undefined ? [] : [stop.path]);
 
+const featureConflictPathsOf = (feature: ImpactReport["features"][number]): Array<string> => [
+  ...feature.seams.filter((seam) => seam.conflict).map((seam) => seam.path),
+  ...feature.siblings.filter((sibling) => sibling.conflict).map((sibling) => sibling.upstream),
+];
+
 function conflictedPathsOf(facts: SyncStatsFacts): Set<string> {
-  const paths = new Set(facts.conflicts.map((conflict) => conflict.path));
-  for (const feature of facts.impact?.features ?? []) {
-    for (const seam of feature.seams) if (seam.conflict) paths.add(seam.path);
-    for (const sibling of feature.siblings) if (sibling.conflict) paths.add(sibling.upstream);
-  }
-  for (const entry of facts.impact?.legacyTouched ?? []) if (entry.conflict) paths.add(entry.path);
-  for (const entry of facts.impact?.unregisteredConflicts ?? []) paths.add(entry.path);
-  return paths;
+  return new Set([
+    ...facts.conflicts.map((conflict) => conflict.path),
+    ...(facts.impact?.features ?? []).flatMap(featureConflictPathsOf),
+    ...(facts.impact?.legacyTouched ?? []).filter((entry) => entry.conflict).map((e) => e.path),
+    ...(facts.impact?.unregisteredConflicts ?? []).map((entry) => entry.path),
+  ]);
 }
 
 function stoppedPathsOf(facts: SyncStatsFacts): Set<string> {
@@ -3054,24 +3071,30 @@ function stoppedPathsOf(facts: SyncStatsFacts): Set<string> {
 
 const ratePair = (hit: number, total: number) => ({ hit, total });
 
-// An event is one seam group (or a seam without a group alone) upstream touched, or one upstream
-// commit touching no grouped seam; each counts once, as a hit when any of its paths conflicted or
-// stopped.
+const seamEntriesOf = (registry: SeamRegistry) =>
+  Object.entries(registry.files).flatMap(([path, entry]) =>
+    "legacy" in entry ? [] : entry.seams.map((seam) => ({ path, seam })),
+  );
+
+// An event is one seam group (or a seam without a group alone) upstream touched, deduplicated by
+// its path set, or one upstream commit touching no seam path; each counts once, as a hit when any
+// of its paths conflicted or stopped.
 function eventPaths(facts: SyncStatsFacts): Array<ReadonlyArray<string>> {
   const incoming = new Set(facts.incomingPaths);
-  const seamEvents = new Map<string, Array<string>>();
-  const groupedSeamPaths = new Set<string>();
-  for (const [path, entry] of Object.entries(facts.registry.files)) {
-    if ("legacy" in entry) continue;
-    for (const seam of entry.seams) {
-      if (seam.group !== undefined) groupedSeamPaths.add(path);
-      if (!incoming.has(path)) continue;
-      const key = seam.group === undefined ? `seam:${path}#${seam.id}` : `group:${seam.group}`;
-      seamEvents.set(key, [...(seamEvents.get(key) ?? []), path]);
-    }
+  const seamEntries = seamEntriesOf(facts.registry);
+  const seamPaths = new Set(seamEntries.map((entry) => entry.path));
+  const pathsByEvent = new Map<string, Set<string>>();
+  for (const { path, seam } of seamEntries.filter((entry) => incoming.has(entry.path))) {
+    const key = seam.group === undefined ? `seam:${path}#${seam.id}` : `group:${seam.group}`;
+    pathsByEvent.set(key, (pathsByEvent.get(key) ?? new Set<string>()).add(path));
+  }
+  const seamEvents = new Map<string, ReadonlyArray<string>>();
+  for (const paths of pathsByEvent.values()) {
+    const sorted = [...paths].sort(compareText);
+    seamEvents.set(sorted.join("\0"), sorted);
   }
   const commitEvents = facts.commits
-    .filter((commit) => !commit.paths.some((path) => groupedSeamPaths.has(path)))
+    .filter((commit) => !commit.paths.some((path) => seamPaths.has(path)))
     .map((commit) => commit.paths);
   return [...seamEvents.values(), ...commitEvents];
 }
@@ -3197,32 +3220,37 @@ const convergenceOrder = (signal: ConvergenceSignal): string =>
     signal.detail,
   ].join("\0");
 
-function driftOf(facts: SyncStatsFacts): SyncSignals["drift"] {
-  const drift = new Map<string, SyncSignals["drift"][number]>();
-  const record = (entry: SyncSignals["drift"][number]) =>
-    drift.set(`${entry.upstream}\0${entry.plusplus}`, entry);
-  for (const feature of facts.impact?.features ?? []) {
-    for (const sibling of feature.siblings) {
-      if (sibling.state !== "same") {
-        record({ upstream: sibling.upstream, plusplus: sibling.plusplus, state: sibling.state });
-      }
-    }
-  }
+type DriftEntry = SyncSignals["drift"][number];
+
+const siblingDriftOf = (facts: SyncStatsFacts): Array<DriftEntry> =>
+  (facts.impact?.features ?? [])
+    .flatMap((feature) => feature.siblings)
+    .filter((sibling) => sibling.state !== "same")
+    .map((sibling) => ({
+      upstream: sibling.upstream,
+      plusplus: sibling.plusplus,
+      state: sibling.state,
+    }));
+
+const flaggedDriftOf = (facts: SyncStatsFacts): Array<DriftEntry> => {
   const flagged = new Set(
     (facts.resolver?.paths ?? [])
       .filter((entry) => entry.flags?.includes(SIBLING_CHANGED_FLAG) === true)
       .map((entry) => entry.path),
   );
-  for (const sibling of facts.registry.siblings) {
-    if (!flagged.has(sibling.upstream)) continue;
-    const key = `${sibling.upstream}\0${sibling.plusplus}`;
-    record(
-      drift.get(key) ?? {
-        upstream: sibling.upstream,
-        plusplus: sibling.plusplus,
-        state: "changed",
-      },
-    );
+  return facts.registry.siblings
+    .filter((sibling) => flagged.has(sibling.upstream))
+    .map((sibling) => ({
+      upstream: sibling.upstream,
+      plusplus: sibling.plusplus,
+      state: "changed" as const,
+    }));
+};
+
+function driftOf(facts: SyncStatsFacts): SyncSignals["drift"] {
+  const drift = new Map<string, DriftEntry>();
+  for (const entry of [...flaggedDriftOf(facts), ...siblingDriftOf(facts)]) {
+    drift.set(`${entry.upstream}\0${entry.plusplus}`, entry);
   }
   return [...drift.values()].sort((a, b) =>
     compareText(`${a.upstream}\0${a.plusplus}`, `${b.upstream}\0${b.plusplus}`),
@@ -3283,6 +3311,7 @@ const upstreamCommitsOf = Effect.fn("upstream-sync.upstreamCommitsOf")(function*
   return parseCommitPaths(
     yield* git(cwd, [
       "log",
+      "--no-merges",
       "--no-renames",
       "--name-only",
       "-z",
@@ -3319,9 +3348,19 @@ const plusplusExportsAt = Effect.fn("upstream-sync.plusplusExportsAt")(function*
   input: { readonly registry: SeamRegistry; readonly baseSha: string },
 ) {
   const blobs = yield* treeBlobs(cwd, input.baseSha);
-  const owned = [...plusplusOwnedPaths(input.registry)].filter(
-    (path) => EXPORT_SOURCE_PATH.test(path) && blobs.has(path),
+  const forkAdded = parseNullSeparated(
+    yield* git(cwd, [
+      "diff",
+      "--name-only",
+      "--no-renames",
+      "--diff-filter=A",
+      "-z",
+      input.registry.upstreamRef,
+      input.baseSha,
+      "--",
+    ]),
   );
+  const owned = forkAdded.filter((path) => EXPORT_SOURCE_PATH.test(path) && blobs.has(path));
   const texts = yield* readBlobTexts(cwd, [
     ...new Set(owned.map((path) => blobs.get(path)).filter((sha) => sha !== undefined)),
   ]);
@@ -3362,8 +3401,8 @@ const syncStatsOf = Effect.fn("upstream-sync.syncStatsOf")(function* (
   });
 });
 
-// Verify and finish run after a person resolved the stops, so the sidecar records the stops the
-// resolver raises when it classifies the paths, not the ones still waiting.
+// The sidecar records the stops and conflicts prepare raised, read back from the resolver record;
+// a record without them (older prepare) falls back to the stops a fresh classification raises.
 const syncStatsEntryOf = Effect.fn("upstream-sync.syncStatsEntryOf")(function* (
   cwd: string,
   input: { readonly registry: SeamRegistry; readonly tag: string; readonly upstreamSha: string },
@@ -3372,7 +3411,9 @@ const syncStatsEntryOf = Effect.fn("upstream-sync.syncStatsEntryOf")(function* (
   const baseSha = (yield* git(cwd, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
   const mergeBaseSha = (yield* git(cwd, ["merge-base", baseSha, upstreamSha])).trim();
   const decisions = yield* classifyUpstreamPaths(cwd, { registry, targetRef: upstreamSha });
-  const stops = mergeStops(decisions.flatMap((entry) => entry.stops));
+  const record = yield* readResolverRecord(cwd, tag).pipe(Effect.option);
+  const recorded = Option.getOrUndefined(record);
+  const stops = recorded?.stops ?? mergeStops(decisions.flatMap((entry) => entry.stops));
   const workflowIssues = yield* workflowGateIssues(
     cwd,
     { upstreamRef: registry.upstreamRef, targetRef: upstreamSha },
@@ -3394,7 +3435,7 @@ const syncStatsEntryOf = Effect.fn("upstream-sync.syncStatsEntryOf")(function* (
       ]),
     ),
     impact: yield* buildImpactReport({ cwd, registry, forkSha: baseSha, targetSha: upstreamSha }),
-    conflicts: [],
+    conflicts: recorded?.conflicts ?? [],
     resolver: resolverReportOf(decisions, stops),
     workflowIssues,
   });

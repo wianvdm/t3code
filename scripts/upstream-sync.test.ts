@@ -3953,4 +3953,126 @@ describe("report rates and signals", () => {
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it("report events count a conflicted file with two ungrouped seams once, with no commit event", () => {
+    const seam = (id: string) => ({
+      id,
+      feature: "alpha",
+      mechanism: "hook" as const,
+      anchor: { symbol: id },
+      fingerprint: PLACEHOLDER_FINGERPRINT,
+    });
+    const { rates } = computeSyncStats({
+      ...facts,
+      registry: {
+        ...facts.registry,
+        files: { "src/two.ts": { delta: [1, 1], seams: [seam("one"), seam("two")] } },
+        siblings: [],
+      },
+      incomingPaths: ["src/two.ts"],
+      impact: null,
+      conflicts: [{ path: "src/two.ts", stages: [1, 2, 3] }],
+      resolver: undefined,
+      workflowHalts: [],
+      commits: [{ sha: "4".repeat(40), paths: ["src/two.ts"] }],
+    });
+    assert.deepEqual(rates.event, { hit: 1, total: 1 });
+    assert.deepEqual(rates.unit, { hit: 1, total: 1 });
+  });
+
+  it.live("report export names compare against fork-added files, not modified upstream files", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({
+          variant: "clean",
+          baseFiles: { "seam.ts": "export const seamName = 1;\n" },
+          forkFiles: {
+            "seam.ts": "export const seamName = 1;\nexport const forkOnlyInSeam = 1;\n",
+            "pp.ts": "export const ppName = 1;\n",
+          },
+          registryFiles: {
+            "seam.ts": {
+              delta: [1, 1],
+              seams: [
+                {
+                  id: "demo.seam",
+                  feature: "demo",
+                  mechanism: "hook",
+                  anchor: { symbol: "seamName" },
+                  fingerprint: PLACEHOLDER_FINGERPRINT,
+                },
+              ],
+            },
+          },
+          extraUpstreamFiles: {
+            "added.ts":
+              "export const seamName = 2;\nexport const forkOnlyInSeam = 2;\nexport const ppName = 3;\n",
+          },
+        });
+        const spawner = yield* localFetchSpawner(fixture);
+        const path = yield* Path.Path;
+        const report = yield* withSpawner(spawner)(
+          dryRunUpstreamSync({
+            tag: TAG,
+            cwd: fixture.cwd,
+            ...dryRunPaths(fixture, path),
+            githubOutput: false,
+            windowsPackages: [],
+          }),
+        );
+        const details = (report.signals?.convergence ?? [])
+          .filter((signal) => signal.kind === "export-name")
+          .map((signal) => signal.detail);
+        assert.equal(details.length, 1);
+        assert.include(details[0], "ppName");
+        assert.include(details[0], "pp.ts");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("report sync-stats keeps prepare's stops and conflicts", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({ variant: "clean" });
+        const spawner = yield* localFetchSpawner(fixture);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fixture.git(["switch", "--detach", fixture.forkHead]);
+        const options = { tag: TAG, cwd: fixture.cwd };
+        yield* Effect.gen(function* () {
+          yield* prepareUpstreamSync(options);
+          const recordPath = path.join(fixture.cwd, ".git", "upstream-sync.resolver.json");
+          const record = JSON.parse(yield* fs.readFileString(recordPath));
+          assert.deepEqual(record.stops, []);
+          assert.deepEqual(record.conflicts, []);
+          yield* fs.writeFileString(
+            recordPath,
+            JSON.stringify({
+              ...record,
+              stops: [
+                { stop: 4, path: "app.ts", reason: "lockfile regeneration failed" },
+                { stop: 3, path: "stray.txt", reason: "stray conflict" },
+              ],
+              conflicts: [{ path: "app.ts", stages: [2, 3] }],
+            }),
+          );
+          yield* verifyUpstreamSync(options);
+          const stats = yield* parseSyncStats(yield* fixture.git(["show", `:${SYNC_STATS_PATH}`]));
+          const entry = stats.syncs[0];
+          assert.deepEqual(
+            entry?.stops.map((stop) => [stop.stop, stop.path]),
+            [
+              [4, "app.ts"],
+              [3, "stray.txt"],
+            ],
+          );
+          assert.deepEqual(
+            entry?.gateHalts.map((halt) => [halt.stop, halt.path]),
+            [[4, "app.ts"]],
+          );
+          assert.deepEqual(entry?.rates.sync, { hit: 1, total: 1 });
+        }).pipe(withSpawner(spawner));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
