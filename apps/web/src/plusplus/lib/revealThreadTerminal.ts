@@ -9,24 +9,6 @@ import {
   focusTerminalOnNavigation,
 } from "../facade";
 
-export function revealThreadTerminal(threadRef: ScopedThreadRef, terminalId: string) {
-  const panels = useRightPanelStore.getState();
-  const surface = selectThreadRightPanelState(panels.byThreadKey, threadRef).surfaces.find(
-    (surface) => surface.kind === "terminal" && surface.terminalIds.includes(terminalId),
-  );
-  if (surface) {
-    panels.activateTerminal(threadRef, surface.id, terminalId);
-    panels.activateSurface(threadRef, surface.id);
-    focusTerminalOnNavigation(threadRef, terminalId);
-    return;
-  }
-  useTerminalUiStateStore.getState().ensureTerminal(threadRef, terminalId, {
-    open: true,
-    active: true,
-  });
-  focusTerminalOnNavigation(threadRef, terminalId);
-}
-
 /**
  * Reveal always targets the right side panel. A drawer terminal's UI ownership is released
  * with a reconcile against the drawer's last server observation minus the id, never
