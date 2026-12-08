@@ -39,4 +39,13 @@ describe("usage pricing OpenRouter tags", () => {
     expect(lookupRate(table, "openrouter/other-model:free")).toBeNull();
     expect(priceUsage(table, record("openrouter/other-model")).costSource).toBe("unpriced");
   });
+
+  it("leaves subscription models unpriced when the key is absent from the rate table", () => {
+    const table = parseRateTable({
+      "moonshot/k3-256k": rate(2e-6),
+    });
+
+    expect(lookupRate(table, "kimi-coding/k3-256k")).toBeNull();
+    expect(priceUsage(table, record("kimi-coding/k3-256k")).costSource).toBe("unpriced");
+  });
 });
