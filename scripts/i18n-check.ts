@@ -6,6 +6,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { plusplusReconciled } from "./plusplus-i18n.ts";
 
 // Desktop only depends on gt-i18n, so the gt CLI hides `generate` there; its script adds it back.
 // The gt CLI runs through Node because the `.bin/gt` shim is a shell script Windows cannot spawn.
@@ -47,7 +48,11 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
       problems.push(`${app}: gt generate failed\n${gt.stdout}${gt.stderr}`);
       continue;
     }
-    const generated: Catalog = readJson(NodePath.join(tmp, `${config.defaultLocale}.json`));
+    const generated: Catalog = plusplusReconciled(
+      readJson(NodePath.join(tmp, `${config.defaultLocale}.json`)),
+      app,
+      source,
+    );
     for (const [key, text] of Object.entries(generated)) {
       if (!Object.hasOwn(source, key)) {
         problems.push(`${app}: ${key} ${JSON.stringify(text)} is missing from en.json`);
