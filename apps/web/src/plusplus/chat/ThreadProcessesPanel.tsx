@@ -9,7 +9,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import { deriveProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
-import { deriveOngoingThreadBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { deriveOngoingThreadBackgroundWork } from "@t3tools/plusplus-extensions/pendingBackgroundWork";
 import {
   ActivityIcon,
   EyeIcon,

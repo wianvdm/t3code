@@ -16,6 +16,7 @@ import {
   TrimmedNonEmptyString,
   UsageLimitSourceAccount,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -131,6 +132,18 @@ export function pendingBackgroundTaskStartedAtFields(startedAt: string | undefin
 } {
   if (startedAt === undefined) return {};
   return { startedAt, plusplus: { startedAt } };
+}
+
+/** Only the item's own start is truthful timing; nothing is backfilled when it is unknown. */
+export function pendingBackgroundItemStartedAtFields(item: {
+  readonly id: unknown;
+  readonly startedAt?: DateTime.Utc | null | undefined;
+}) {
+  return pendingBackgroundTaskStartedAtFields(
+    item.startedAt === undefined || item.startedAt === null
+      ? undefined
+      : DateTime.formatIso(item.startedAt),
+  );
 }
 
 /** Dual-write fields for freshly built provider snapshots; an empty array is authoritative. */

@@ -7,6 +7,10 @@
       "types": "./src/forkInstallCommands.ts",
       "import": "./src/forkInstallCommands.ts"
     },
+    "./pendingBackgroundWork": {
+      "types": "./src/pendingBackgroundWork.ts",
+      "import": "./src/pendingBackgroundWork.ts"
+    },
     "./tokenEfficiency": {
       "types": "./src/tokenEfficiency.ts",
       "import": "./src/tokenEfficiency.ts"
