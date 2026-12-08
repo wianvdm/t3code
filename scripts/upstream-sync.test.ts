@@ -46,6 +46,7 @@ import {
   renderImpactReport,
   replayDryRun,
   requireForgeWorkflowsDisabled,
+  requireI18nOverlay,
   resolveDryRunOutcome,
   resolveUpstreamSync,
   selectLatestUpstreamTag,
@@ -4192,6 +4193,43 @@ describe("upstream-sync jsonl workflow note", () => {
       );
       assert.deepStrictEqual(stdout, []);
       assert.match(stderr.join(" "), /Workflow gate: GitHub does not list/);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("upstream-sync i18n overlay gate", () => {
+  const overlayCheckSpawner = (check: { readonly stderr: string; readonly exitCode: number }) =>
+    Effect.gen(function* () {
+      const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+      return ChildProcessSpawner.make((command) => {
+        const [script, subcommand] = ChildProcess.isStandardCommand(command) ? command.args : [];
+        if (script !== "scripts/plusplus-i18n.ts" || subcommand !== "check") {
+          return native.spawn(command);
+        }
+        return native.spawn(fakeGhCommand({ stdout: "", ...check }));
+      });
+    });
+
+  it.live("passes when the ++ overlay check exits 0", () =>
+    Effect.gen(function* () {
+      const spawner = yield* overlayCheckSpawner({ stderr: "", exitCode: 0 });
+      yield* withSpawner(spawner)(
+        requireI18nOverlay(NodeURL.fileURLToPath(new URL("..", import.meta.url)), "v9.9.9"),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("halts with the check output when the ++ overlay check fails", () =>
+    Effect.gen(function* () {
+      const spawner = yield* overlayCheckSpawner({
+        stderr: "apps/web: abc is missing from the overlay en.json",
+        exitCode: 1,
+      });
+      const error = yield* withSpawner(spawner)(
+        requireI18nOverlay(NodeURL.fileURLToPath(new URL("..", import.meta.url)), "v9.9.9"),
+      ).pipe(Effect.flip);
+      assert.match(error.message, /i18n overlay gate \(halt ④\).*v9\.9\.9/);
+      assert.include(error.message, "abc is missing from the overlay en.json");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -1,0 +1,16 @@
+{
+  "defaultLocale": "en",
+  "locales": ["de", "es", "fr", "ja", "ko", "pt-BR", "ru", "sv", "zh"],
+  "src": [
+    "src/plusplus/**/*.{ts,tsx}",
+    "src/components/settings/AboutVersionTitle.tsx",
+    "src/components/settings/settingsSearch.ts",
+    "src/components/settings/UpdateTrackSwitchDialog.tsx",
+    "!**/*.test.{ts,tsx}"
+  ],
+  "files": {
+    "gt": {
+      "output": "src/plusplus/i18n/translations/[locale].json"
+    }
+  }
+}
