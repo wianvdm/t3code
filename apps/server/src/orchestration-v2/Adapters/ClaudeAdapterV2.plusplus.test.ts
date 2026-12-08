@@ -74,4 +74,29 @@ describe("Claude project instruction delivery", () => {
         );
       }),
   );
+
+  it.effect("reuses the live key only when project instructions are the sole difference", () =>
+    Effect.gen(function* () {
+      const enabled = withProjectInstructionsKey(base, first);
+      const otherPolicy = withProjectInstructionsKey("other-query-policy", second);
+
+      assert.equal(
+        yield* effectiveKey(
+          { nativeThreadId, stopping: false, queryPolicyKey: enabled },
+          second,
+          true,
+          "other-query-policy",
+        ),
+        otherPolicy,
+      );
+      assert.equal(
+        yield* effectiveKey(
+          { nativeThreadId, stopping: true, queryPolicyKey: enabled },
+          second,
+          true,
+        ),
+        withProjectInstructionsKey(base, second),
+      );
+    }),
+  );
 });

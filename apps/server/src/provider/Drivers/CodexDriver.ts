@@ -19,7 +19,7 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { mergeBridgedSkillsForSnapshot } from "@t3tools/provider-core/server/contextBridgeRuntime";
+import { withCodexBridgedSkillsProbe } from "../../plusplus/adapters/codexSkillHooks.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
   createCodexAdapterV2,
@@ -179,7 +179,6 @@ export const CodexDriver: ProviderDriver<
         config,
       });
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const host = yield* ProviderHost.ProviderHost;
     const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
@@ -327,6 +326,7 @@ export const CodexDriver: ProviderDriver<
     );
     const probeSkills = yield* makeCodexSkillsProbe().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.flatMap(withCodexBridgedSkillsProbe),
     );
     const snapshotForCwd = (cwd: string) =>
       !effectiveConfig.enabled
@@ -339,19 +339,7 @@ export const CodexDriver: ProviderDriver<
               launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
               cwd,
               environment: processEnv,
-            }).pipe(
-              // Snapshots merge bridged skills read-side; only turns sync roots via skills/extraRoots/set.
-              Effect.flatMap((nativeSkills) =>
-                mergeBridgedSkillsForSnapshot({
-                  host,
-                  targetDriver: "codex",
-                  cwd,
-                  environment: processEnv,
-                  nativeSkills,
-                }),
-              ),
-              Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
-            ),
+            }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv))),
           ]).pipe(
             Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills })),
             Effect.mapError(

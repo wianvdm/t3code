@@ -50,8 +50,10 @@ import {
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { mergeBridgedSkillsForSnapshot } from "@t3tools/provider-core/server/contextBridgeRuntime";
-import type { ProviderHost } from "@t3tools/provider-core/server/ProviderHost";
+import {
+  type CodexSkillsHost,
+  withCodexBridgedSkills,
+} from "../plusplus/adapters/codexSkillHooks.ts";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
   codexRateLimitsFailureMessage,
@@ -872,22 +874,15 @@ export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(functi
   readonly launchArgs?: string;
   readonly cwd: string;
   readonly environment?: NodeJS.ProcessEnv;
-  readonly host: ProviderHost["Service"];
+  readonly host: CodexSkillsHost;
 }) {
   const { client } = yield* withCodexAppServerClient({
     ...input,
     environment: providerProbeEnvironment(input.environment ?? process.env),
   });
   const skillsResponse = yield* client.request("skills/list", { cwds: [input.cwd] });
-  // Snapshots merge bridged skills read-side; only turns sync roots via skills/extraRoots/set.
-  return yield* mergeBridgedSkillsForSnapshot({
-    host: input.host,
-    targetDriver: "codex",
-    cwd: input.cwd,
-    ...(input.environment === undefined ? {} : { environment: input.environment }),
-    nativeSkills: parseCodexSkillsListResponse(skillsResponse, input.cwd),
-  });
-});
+  return parseCodexSkillsListResponse(skillsResponse, input.cwd);
+}, withCodexBridgedSkills);
 
 // Long enough for a burst of workspace switches; short because the helper holds the user's
 // binary open, and Windows refuses to overwrite or delete a running executable.
