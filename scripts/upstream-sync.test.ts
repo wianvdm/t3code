@@ -3098,6 +3098,32 @@ describe("hotspot report rendering", () => {
     artifactName: "upstream-sync-dry-run-report",
   };
 
+  it("hotspot report shows rates, gate halts and signals when the report carries them", () => {
+    const markdown = renderHotspotReport({
+      ...view,
+      report: {
+        ...view.report,
+        rates: {
+          unit: { hit: 1, total: 2 },
+          event: { hit: 1, total: 4 },
+          sync: { hit: 1, total: 1 },
+        },
+        gateHalts: [{ stop: 4, path: "plusplus/seams.json", reason: "gate failed" }],
+        signals: {
+          convergence: [{ kind: "add-add", path: "plusplus/x.ts", detail: "both added" }],
+          drift: [{ upstream: "a.ts", plusplus: "b.ts", state: "changed" }],
+        },
+      },
+    });
+    assert.include(markdown, "Rate per unit: 1/2 (50%)");
+    assert.include(markdown, "Rate per sync: 1/1 (100%)");
+    assert.include(markdown, "## Gate halts in ++ files (1)");
+    assert.include(markdown, "plusplus/seams.json");
+    assert.include(markdown, "### Convergence (5) (1)");
+    assert.include(markdown, "### Sibling drift (6) (1)");
+    assert.isFalse(renderHotspotReport(view).includes("Rate per unit"));
+  });
+
   it("renders every required section from the recomputed impact", () => {
     const markdown = renderHotspotReport(view);
     assert.isTrue(markdown.startsWith("<!-- upstream-sync-hotspot-report -->"));

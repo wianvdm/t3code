@@ -273,7 +273,7 @@ export class SeamRegistryError extends Schema.TaggedError<SeamRegistryError>()(
 const decodeRegistryJson = Schema.decodeUnknownEffect(Schema.fromJsonString(SeamRegistry), {
   onExcessProperty: "error",
 });
-// Excess keys are ignored so a later additive field never breaks an older reader.
+// Excess keys decode but are dropped on re-serialize, so an older writer erases a newer field.
 const decodeSyncHistoryJson = Schema.decodeUnknownEffect(Schema.fromJsonString(SyncHistory));
 const decodeSyncStatsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(SyncStats));
 

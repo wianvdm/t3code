@@ -2082,6 +2082,15 @@ const readResolverRecord = Effect.fn("upstream-sync.readResolverRecord")(functio
   return yield* decodeResolverRecord(text).pipe(Effect.mapError(asSyncError));
 });
 
+const readResolverRecordIfPresent = Effect.fn("upstream-sync.readResolverRecordIfPresent")(
+  function* (cwd: string, tag: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const recordPath = yield* resolverRecordPath(cwd);
+    const exists = yield* fs.exists(recordPath).pipe(Effect.mapError(asSyncError));
+    return exists ? yield* readResolverRecord(cwd, tag) : undefined;
+  },
+);
+
 const indexStates = Effect.fn("upstream-sync.indexStates")(function* (cwd: string) {
   const states = new Map<string, string>();
   for (const entry of parseNullSeparated(yield* git(cwd, ["ls-files", "-s", "-z"]))) {
@@ -3411,8 +3420,7 @@ const syncStatsEntryOf = Effect.fn("upstream-sync.syncStatsEntryOf")(function* (
   const baseSha = (yield* git(cwd, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
   const mergeBaseSha = (yield* git(cwd, ["merge-base", baseSha, upstreamSha])).trim();
   const decisions = yield* classifyUpstreamPaths(cwd, { registry, targetRef: upstreamSha });
-  const record = yield* readResolverRecord(cwd, tag).pipe(Effect.option);
-  const recorded = Option.getOrUndefined(record);
+  const recorded = yield* readResolverRecordIfPresent(cwd, tag);
   const stops = recorded?.stops ?? mergeStops(decisions.flatMap((entry) => entry.stops));
   const workflowIssues = yield* workflowGateIssues(
     cwd,
@@ -3793,6 +3801,11 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
 
   // Report-only: the resolver rewrites this disposable detached worktree, never the fork's branch.
   const decisions = yield* classifyUpstreamPaths(cwd, { registry, targetRef: upstreamSha });
+  // Captured before resolution, as prepare does, so the sidecar stats match the real sync.
+  const preResolutionConflicts = parseConflictStages(
+    yield* unmergedPathsOf(cwd),
+    yield* git(cwd, ["ls-files", "-u", "-s", "-z", "--"]),
+  );
   const regenerationStops = yield* applyResolution(cwd, { decisions, targetRef: upstreamSha });
   const stops = yield* resolutionStops(cwd, { decisions, regenerationStops });
   draft.resolver = resolverReportOf(decisions, stops);
@@ -3803,7 +3816,7 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
     upstreamSha,
     incomingPaths: draft.incomingPaths,
     impact: draft.impact,
-    conflicts: draft.conflicts,
+    conflicts: preResolutionConflicts,
     resolver: draft.resolver,
     workflowIssues,
   };
@@ -4254,6 +4267,9 @@ export function renderHotspotReport(view: HotspotReportView): string {
       ),
     );
   }
+  if (report.rates !== undefined) lines.push("", ...renderRates(report.rates));
+  if (report.gateHalts !== undefined) lines.push(...renderGateHaltsSection(report.gateHalts));
+  if (report.signals !== undefined) lines.push(...renderSignalsSection(report.signals));
   lines.push("", ...renderImpactReport(real.impact));
   lines.push(...renderSeamRefreshSection(report.seamRefreshProblems));
   return `${lines.join("\n")}\n`;
