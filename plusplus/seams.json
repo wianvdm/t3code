@@ -2,6 +2,10 @@
   "version": 2,
   "upstreamRef": "ca81b7b97a1c4b91e5ac25768d0f6629f37732fd",
   "features": {
+    "branding": {
+      "title": "Fork branding",
+      "issue": 28
+    },
     "context-bridge": {
       "title": "Context bridge",
       "issue": 35
@@ -243,7 +247,25 @@
     },
     "apps/desktop/package.json": {
       "delta": [1, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "branding.desktop-product-name",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "setKey",
+            "path": "productName",
+            "value": "T3 Code ++"
+          },
+          "anchor": {
+            "key": "productName"
+          },
+          "reason": "The desktop product uses the fork's own name.",
+          "issue": 28,
+          "permanent": true,
+          "fingerprint": "sha256:79b321349de77199"
+        }
+      ]
     },
     "apps/desktop/resources/installer.nsh": {
       "delta": [4, 6],
@@ -1046,7 +1068,38 @@
     },
     "apps/server/package.json": {
       "delta": [2, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "plusplus-workspace.server-dependency",
+          "feature": "plusplus-workspace",
+          "mechanism": "config",
+          "op": {
+            "kind": "setKey",
+            "path": "dependencies.@t3tools/plusplus",
+            "value": "workspace:*"
+          },
+          "anchor": {
+            "key": "dependencies"
+          },
+          "reason": "Server modules import the ++ base package.",
+          "fingerprint": "sha256:d44ef9a7c5efebf1"
+        },
+        {
+          "id": "usage-limits.server-extensions-dependency",
+          "feature": "usage-limits",
+          "mechanism": "config",
+          "op": {
+            "kind": "setKey",
+            "path": "devDependencies.@t3tools/plusplus-extensions",
+            "value": "workspace:*"
+          },
+          "anchor": {
+            "key": "devDependencies"
+          },
+          "reason": "Server usage reporting imports the ++ extensions package.",
+          "fingerprint": "sha256:6a576e5c7a66b969"
+        }
+      ]
     },
     "apps/server/src/auth/EnvironmentAuth.test.ts": {
       "delta": [2, 0],
@@ -2649,7 +2702,62 @@
     },
     "apps/web/vite.config.ts": {
       "delta": [10, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "divergent-tests.web-unit-setup",
+          "feature": "divergent-tests",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceNode",
+            "with": "[\n      \"../../packages/shared/src/testing/longTempDir.ts\",\n      \"../../packages/shared/src/testing/providerEnv.ts\",\n      \"../../packages/shared/src/testing/gitEnv.ts\",\n      \"../../packages/plusplus/src/testing/divergentTestsSetup.ts\",\n    ]"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ArrayLiteralExpression",
+              "text": "testing/longTempDir.ts"
+            }
+          },
+          "reason": "The web unit project loads the setup file that skips tests listed in divergentTests.",
+          "fingerprint": "sha256:a787f0c40095f199"
+        },
+        {
+          "id": "divergent-tests.web-browser-setup",
+          "feature": "divergent-tests",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceNode",
+            "with": "{\n    name: \"browser\",\n    include: [\"src/**/*.browser.test.{ts,tsx}\"],\n    hookTimeout: 15_000,\n    testTimeout: 15_000,\n    setupFiles: [\n      \"./test/browserSetup.ts\",\n      \"../../packages/plusplus/src/testing/divergentTestsBrowserSetup.ts\",\n    ],\n    // Browser pages see only configured env; the divergent-test setup reads its run switch here.\n    env: { T3_RUN_DIVERGENT_TESTS: process.env.T3_RUN_DIVERGENT_TESTS ?? \"\" },\n    api: { port: browserTestApiPort, strictPort: false },\n    browser: {\n      enabled: true,\n      headless: true,\n      provider: playwright(),\n      instances: [{ browser: \"chromium\" }],\n      screenshotFailures: false,\n      commands: {\n        // Playwright's mouse outlives each test, so whatever mounts under its last\n        // position starts hovered. test/browserSetup.ts parks it off the page before each test.\n        resetPointer: async ({ page }) => {\n          await page.mouse.move(-1, -1);\n        },\n        // A press held across a render: userEvent only offers whole clicks.\n        pointerDown: async ({ page }) => {\n          await page.mouse.down();\n        },\n        pointerUp: async ({ page }) => {\n          await page.mouse.up();\n        },\n      },\n    },\n  }"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "browserTestProject",
+              "kind": "ObjectLiteralExpression",
+              "text": "setupFiles: [\"./test/browserSetup.ts\"]"
+            }
+          },
+          "reason": "The web browser project loads divergent-test setup and exposes its run switch to browser pages.",
+          "fingerprint": "sha256:6d54a51d7a8d601f"
+        },
+        {
+          "id": "release.web-desktop-variant",
+          "feature": "release",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceNode",
+            "with": "{\n      \"import.meta.env.VITE_WS_URL\": JSON.stringify(configuredWsUrl ?? \"\"),\n      // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.\n      \"import.meta.env.VITE_HTTP_URL\": JSON.stringify(configuredHttpUrl ?? \"\"),\n      \"import.meta.env.VITE_T3CODE_RELAY_URL\": JSON.stringify(configuredRelayUrl),\n      \"import.meta.env.VITE_CLERK_PUBLISHABLE_KEY\": JSON.stringify(configuredClerkPublishableKey),\n      \"import.meta.env.VITE_CLERK_JWT_TEMPLATE\": JSON.stringify(configuredClerkJwtTemplate),\n      \"import.meta.env.VITE_CLERK_CLI_OAUTH_CLIENT_ID\": JSON.stringify(\n        configuredClerkCliOAuthClientId,\n      ),\n      \"import.meta.env.VITE_RELAY_OTLP_TRACES_URL\": JSON.stringify(configuredRelayTracingUrl),\n      \"import.meta.env.VITE_RELAY_OTLP_TRACES_DATASET\": JSON.stringify(\n        configuredRelayTracingDataset,\n      ),\n      \"import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN\": JSON.stringify(configuredRelayTracingToken),\n      \"import.meta.env.VITE_HOSTED_APP_URL\": JSON.stringify(configuredHostedAppUrl ?? \"\"),\n      \"import.meta.env.VITE_HOSTED_APP_CHANNEL\": JSON.stringify(configuredHostedAppChannel),\n      \"import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY\": JSON.stringify(\n        configuredDesktopUpdateRepository,\n      ),\n      \"import.meta.env.T3CODE_DESKTOP_VARIANT\": JSON.stringify(\n        process.env.T3CODE_DESKTOP_VARIANT?.trim() ?? \"\",\n      ),\n      \"import.meta.env.VITE_RELEASE_CHANNEL\": JSON.stringify(configuredReleaseChannel),\n      \"import.meta.env.APP_VERSION\": JSON.stringify(configuredAppVersion),\n    }"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ObjectLiteralExpression",
+              "text": "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY"
+            }
+          },
+          "reason": "Desktop release builds expose their variant to the web client.",
+          "fingerprint": "sha256:8783834e8324f250"
+        }
+      ]
     },
     "docs/README.md": {
       "delta": [6, 0],
@@ -2881,7 +2989,68 @@
     },
     "knip.jsonc": {
       "delta": [21, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "usage-limits.knip-usage-pricing-exports",
+          "feature": "usage-limits",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "      // The generated operations export every selection's class.",
+              "      \"ignoreIssues\": {",
+              "        \"**/*.graphql.ts\": [\"exports\", \"types\", \"namespaceMembers\"],",
+              "        // lookupRate stays exported as an intentional compatibility facade; in-repo",
+              "        // consumers read it from @t3tools/plusplus, so knip sees it as unused.",
+              "        \"src/usage/usagePricing.ts\": [\"exports\"],",
+              "      },",
+              "      // Keep the transitive Effect runtime pinned for standalone npm installs.",
+              "      // The Vite+ web build prerequisite.",
+              "      // Native and disk-loaded provider packages stay external to the bundle; the"
+            ]
+          },
+          "anchor": {
+            "text": "// Keep the transitive Effect runtime pinned for standalone npm installs."
+          },
+          "reason": "Knip keeps the intentional usage-pricing compatibility export.",
+          "fingerprint": "sha256:2e5ef0001143bbcb"
+        },
+        {
+          "id": "plusplus-workspace.knip-package-entries",
+          "feature": "plusplus-workspace",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "      \"ignoreIssues\": { \"**/*.graphql.ts\": [\"exports\", \"types\", \"namespaceMembers\"] },",
+              "    },",
+              "    \"packages/plusplus\": {",
+              "      \"includeEntryExports\": true,",
+              "      // vitest loads the reporter by path from its config.",
+              "      \"entry\": [\"src/testing/divergentTestsReporter.ts\"],",
+              "    },",
+              "    \"packages/provider-core\": {",
+              "      \"includeEntryExports\": true,",
+              "      // CONTEXT_BRIDGE_CATALOG and clampPercent stay re-exported as intentional",
+              "      // compatibility facades; in-repo consumers read them from @t3tools/plusplus,",
+              "      // so knip sees them as unused.",
+              "      \"ignoreIssues\": {",
+              "        \"src/server/contextBridge.ts\": [\"exports\"],",
+              "        \"src/server/usageLimits.ts\": [\"exports\"],",
+              "      },",
+              "    },",
+              "    \"packages/source-control-github\": {",
+              "      // graphqlgen reads its config; the generated operations export every selection's class.",
+              "      \"entry\": [\"graphql.config.ts\", \"scripts/measure-pr-preview.ts\"],"
+            ]
+          },
+          "anchor": {
+            "text": "\"packages/source-control-github\": {"
+          },
+          "reason": "Knip recognizes the ++ package entry point and intentional provider-core compatibility exports.",
+          "fingerprint": "sha256:1993ecdb691eb89c"
+        }
+      ]
     },
     "package.json": {
       "delta": [3, 2],
@@ -3247,7 +3416,147 @@
     },
     "packages/provider-core/package.json": {
       "delta": [25, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "context-bridge.provider-core-context-exports",
+          "feature": "context-bridge",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "      \"import\": \"./src/server/collectStreamText.ts\"",
+              "    },",
+              "    \"./server/contextBridge\": {",
+              "      \"types\": \"./src/server/contextBridge.ts\",",
+              "      \"import\": \"./src/server/contextBridge.ts\"",
+              "    },",
+              "    \"./server/contextBridgeRuntime\": {",
+              "      \"types\": \"./src/server/contextBridgeRuntime.ts\",",
+              "      \"import\": \"./src/server/contextBridgeRuntime.ts\"",
+              "    },",
+              "    \"./server/driver\": {",
+              "      \"types\": \"./src/server/driver.ts\",",
+              "      \"import\": \"./src/server/driver.ts\""
+            ]
+          },
+          "anchor": {
+            "text": "\"./server/driver\": {"
+          },
+          "reason": "Provider-neutral context-bridge facades are public provider-core subpaths.",
+          "fingerprint": "sha256:7bac1ae69972431d"
+        },
+        {
+          "id": "usage-limits.provider-core-kimi-export",
+          "feature": "usage-limits",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "      \"import\": \"./src/server/instanceIdentity.ts\"",
+              "    },",
+              "    \"./server/kimiUsage\": {",
+              "      \"types\": \"./src/server/kimiUsage.ts\",",
+              "      \"import\": \"./src/server/kimiUsage.ts\"",
+              "    },",
+              "    \"./server/maintenance\": {",
+              "      \"types\": \"./src/server/maintenance.ts\",",
+              "      \"import\": \"./src/server/maintenance.ts\""
+            ]
+          },
+          "anchor": {
+            "text": "\"./server/maintenance\": {"
+          },
+          "reason": "Providers read Kimi usage through the provider-core facade.",
+          "fingerprint": "sha256:9ecdf76a8c7b81c0"
+        },
+        {
+          "id": "usage-limits.provider-core-open-router-export",
+          "feature": "usage-limits",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "      \"import\": \"./src/server/notification.ts\"",
+              "    },",
+              "    \"./server/openRouterUsage\": {",
+              "      \"types\": \"./src/server/openRouterUsage.ts\",",
+              "      \"import\": \"./src/server/openRouterUsage.ts\"",
+              "    },",
+              "    \"./server/orchestrationInstructions\": {",
+              "      \"types\": \"./src/server/orchestrationInstructions.ts\",",
+              "      \"import\": \"./src/server/orchestrationInstructions.ts\""
+            ]
+          },
+          "anchor": {
+            "text": "\"./server/orchestrationInstructions\": {"
+          },
+          "reason": "Providers read OpenRouter usage through the provider-core facade.",
+          "fingerprint": "sha256:0de85ddf6c3324f4"
+        },
+        {
+          "id": "token-efficiency.provider-core-project-instructions-export",
+          "feature": "token-efficiency",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "      \"import\": \"./src/server/processGroup.ts\"",
+              "    },",
+              "    \"./server/projectInstructions\": {",
+              "      \"types\": \"./src/server/projectInstructions.ts\",",
+              "      \"import\": \"./src/server/projectInstructions.ts\"",
+              "    },",
+              "    \"./server/ProviderAdapter\": {",
+              "      \"types\": \"./src/server/ProviderAdapter.ts\",",
+              "      \"import\": \"./src/server/ProviderAdapter.ts\""
+            ]
+          },
+          "anchor": {
+            "text": "\"./server/ProviderAdapter\": {"
+          },
+          "reason": "Providers share project-instruction delivery through the provider-core facade.",
+          "fingerprint": "sha256:4413bc852b11e808"
+        },
+        {
+          "id": "usage-limits.provider-core-upstream-usage-export",
+          "feature": "usage-limits",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "      \"import\": \"./src/server/threadTitleContext.ts\"",
+              "    },",
+              "    \"./server/upstreamUsage\": {",
+              "      \"types\": \"./src/server/upstreamUsage.ts\",",
+              "      \"import\": \"./src/server/upstreamUsage.ts\"",
+              "    },",
+              "    \"./server/usage\": {",
+              "      \"types\": \"./src/server/usage.ts\",",
+              "      \"import\": \"./src/server/usage.ts\""
+            ]
+          },
+          "anchor": {
+            "text": "\"./server/usage\": {"
+          },
+          "reason": "Providers discover upstream usage credentials through the provider-core facade.",
+          "fingerprint": "sha256:eeb5e4a37968cf53"
+        },
+        {
+          "id": "plusplus-workspace.provider-core-dependency",
+          "feature": "plusplus-workspace",
+          "mechanism": "config",
+          "op": {
+            "kind": "setKey",
+            "path": "dependencies.@t3tools/plusplus",
+            "value": "workspace:*"
+          },
+          "anchor": {
+            "key": "dependencies"
+          },
+          "reason": "Provider-core facades import the ++ base package.",
+          "fingerprint": "sha256:ea17b665a844affb"
+        }
+      ]
     },
     "packages/provider-core/src/server/ProviderAdapter.ts": {
       "delta": [2, 0],
@@ -3348,7 +3657,23 @@
     },
     "packages/provider-grok/package.json": {
       "delta": [1, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "plusplus-workspace.provider-grok-dependency",
+          "feature": "plusplus-workspace",
+          "mechanism": "config",
+          "op": {
+            "kind": "setKey",
+            "path": "dependencies.@t3tools/plusplus",
+            "value": "workspace:*"
+          },
+          "anchor": {
+            "key": "dependencies"
+          },
+          "reason": "The Grok provider imports ++ usage-limit helpers.",
+          "fingerprint": "sha256:d7418d57b6fc4945"
+        }
+      ]
     },
     "packages/provider-grok/src/server/usageLimits.ts": {
       "delta": [19, 75],
@@ -3356,7 +3681,23 @@
     },
     "packages/provider-muse/package.json": {
       "delta": [1, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "plusplus-workspace.provider-muse-dependency",
+          "feature": "plusplus-workspace",
+          "mechanism": "config",
+          "op": {
+            "kind": "setKey",
+            "path": "dependencies.@t3tools/plusplus",
+            "value": "workspace:*"
+          },
+          "anchor": {
+            "key": "dependencies"
+          },
+          "reason": "The Muse provider imports ++ usage-limit helpers.",
+          "fingerprint": "sha256:5c4a28fc93d32db2"
+        }
+      ]
     },
     "packages/provider-muse/src/server/adapter.ts": {
       "delta": [24, 0],
@@ -3368,7 +3709,23 @@
     },
     "packages/provider-opencode/package.json": {
       "delta": [1, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "plusplus-workspace.provider-opencode-dependency",
+          "feature": "plusplus-workspace",
+          "mechanism": "config",
+          "op": {
+            "kind": "setKey",
+            "path": "dependencies.@t3tools/plusplus",
+            "value": "workspace:*"
+          },
+          "anchor": {
+            "key": "dependencies"
+          },
+          "reason": "The OpenCode provider imports ++ usage and context-bridge helpers.",
+          "fingerprint": "sha256:52949a742c41f70b"
+        }
+      ]
     },
     "packages/provider-opencode/src/server/adapter.test.ts": {
       "delta": [379, 1],
@@ -3396,7 +3753,23 @@
     },
     "packages/provider-pi/package.json": {
       "delta": [1, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "plusplus-workspace.provider-pi-dependency",
+          "feature": "plusplus-workspace",
+          "mechanism": "config",
+          "op": {
+            "kind": "setKey",
+            "path": "dependencies.@t3tools/plusplus",
+            "value": "workspace:*"
+          },
+          "anchor": {
+            "key": "dependencies"
+          },
+          "reason": "The pi provider imports ++ usage and project-instruction helpers.",
+          "fingerprint": "sha256:62265b0f5b70aac5"
+        }
+      ]
     },
     "packages/provider-pi/src/server/adapter.ts": {
       "delta": [75, 3],
@@ -3567,7 +3940,47 @@
     },
     "packages/shared/package.json": {
       "delta": [5, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "branding.shared-app-link-schemes-export",
+          "feature": "branding",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "      \"import\": \"./src/assistantCitations.ts\"",
+              "    },",
+              "    \"./appLinkSchemes\": {",
+              "      \"types\": \"./src/appLinkSchemes.ts\",",
+              "      \"import\": \"./src/appLinkSchemes.ts\"",
+              "    },",
+              "    \"./promptLinks\": {",
+              "      \"types\": \"./src/promptLinks.ts\",",
+              "      \"import\": \"./src/promptLinks.ts\""
+            ]
+          },
+          "anchor": {
+            "text": "\"./promptLinks\": {"
+          },
+          "reason": "Desktop and shared modules import the fork's app-link scheme helper.",
+          "fingerprint": "sha256:e339f8b4e999d49c"
+        },
+        {
+          "id": "plusplus-workspace.shared-dependency",
+          "feature": "plusplus-workspace",
+          "mechanism": "config",
+          "op": {
+            "kind": "setKey",
+            "path": "dependencies.@t3tools/plusplus",
+            "value": "workspace:*"
+          },
+          "anchor": {
+            "key": "dependencies"
+          },
+          "reason": "Shared facades import the ++ base package.",
+          "fingerprint": "sha256:2362bafdc52a0b33"
+        }
+      ]
     },
     "packages/shared/src/atomicWrite.test.ts": {
       "delta": [1, 1],
@@ -3742,11 +4155,45 @@
     },
     "pnpm-lock.yaml": {
       "delta": [71, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "generated.pnpm-lock",
+          "feature": "generated",
+          "mechanism": "generated",
+          "anchor": {
+            "file": true
+          },
+          "reason": "Regenerated by upstream-sync's offline lockfile install (`pnpm install --offline --lockfile-only`) after the ++ workspace manifest changes. Take upstream, then regenerate.",
+          "fingerprint": "sha256:9864e6de682b06c9"
+        }
+      ]
     },
     "pnpm-workspace.yaml": {
       "delta": [2, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "release.node-pty-pin-comment",
+          "feature": "release",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "  \"@react-navigation/native-stack\": 7.21.0",
+              "  dbus-next: 0.10.2",
+              "  # Keep on the patched version. A fresh resolution would take a newer release and",
+              "  # fail on the unused patch. Move this with patches/node-pty@*.patch.",
+              "  node-pty: 1.2.0-beta.15",
+              "  react-native-gesture-handler: 3.5.0",
+              "  react-native-reanimated: 4.8.0"
+            ]
+          },
+          "anchor": {
+            "text": "node-pty: 1.2.0-beta.15"
+          },
+          "reason": "The override explains why node-pty must stay on the patched release.",
+          "fingerprint": "sha256:8f9e792c62cd46da"
+        }
+      ]
     },
     "scripts/aur-release.test.ts": {
       "delta": [0, 127],
@@ -3837,7 +4284,44 @@
     },
     "vite.config.ts": {
       "delta": [3, 2],
-      "legacy": true
+      "seams": [
+        {
+          "id": "divergent-tests.root-setup",
+          "feature": "divergent-tests",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceNode",
+            "with": "[\n      NodeURL.fileURLToPath(\n        new URL(\"./packages/shared/src/testing/longTempDir.ts\", import.meta.url),\n      ),\n      NodeURL.fileURLToPath(\n        new URL(\"./packages/shared/src/testing/providerEnv.ts\", import.meta.url),\n      ),\n      NodeURL.fileURLToPath(new URL(\"./packages/shared/src/testing/gitEnv.ts\", import.meta.url)),\n      NodeURL.fileURLToPath(\n        new URL(\"./packages/plusplus/src/testing/divergentTestsSetup.ts\", import.meta.url),\n      ),\n    ]"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ArrayLiteralExpression",
+              "text": "testing/longTempDir.ts"
+            }
+          },
+          "reason": "The root test project loads the setup file that skips tests listed in divergentTests.",
+          "fingerprint": "sha256:1ba9b0ead6805670"
+        },
+        {
+          "id": "plusplus-workspace.root-fmt-ignore",
+          "feature": "plusplus-workspace",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceNode",
+            "with": "[\n      \".repos/**\",\n      \"infra/task-cache/vendor/**\",\n      \".alchemy\",\n      \"dist\",\n      \"dist-electron\",\n      \"node_modules\",\n      \"pnpm-lock.yaml\",\n      \"*.tsbuildinfo\",\n      \"**/routeTree.gen.ts\",\n      \"**/*.graphql.ts\",\n      \"packages/source-control-github/schema/**\",\n      \"apps/server/schema/**\",\n      \"apps/mobile/android/**\",\n      \"apps/mobile/ios/**\",\n      \"apps/mobile/uniwind-types.d.ts\",\n      // Vendored and generated C.\n      \"apps/mobile/modules/t3-highlights/Vendor/**\",\n      \"apps/mobile/modules/t3-highlights/cpp/generated/**\",\n      \"apps/mobile/modules/t3-highlights/nitrogen/generated/**\",\n      \"*.icon/**\",\n    ]"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ArrayLiteralExpression",
+              "text": ".macroscope/ignore.md"
+            }
+          },
+          "reason": "The fork drops `.macroscope/`, so its ignore entry goes too; it returns when M2 restores the file.",
+          "fingerprint": "sha256:5d11d9f01788228a"
+        }
+      ]
     }
   },
   "siblings": [
