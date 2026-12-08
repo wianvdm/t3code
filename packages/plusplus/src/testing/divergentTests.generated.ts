@@ -16,4 +16,20 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     file: "packages/shared/src/remote.test.ts",
     title: "remote > round-trips pairing urls through app links on every channel scheme",
   },
+  {
+    file: "apps/desktop/src/app/DesktopAppIdentity.test.ts",
+    title: "DesktopAppIdentity > uses a valid native User-Agent product name for Beta",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopAppIdentity.test.ts",
+    title: "DesktopAppIdentity > uses a valid native User-Agent product name for Nightly",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopAppIdentity.test.ts",
+    title: "DesktopAppIdentity > uses a valid native User-Agent product name for Dev",
+  },
+  {
+    file: "apps/desktop/src/window/DesktopWindow.test.ts",
+    title: "DesktopWindow > opens safe off-origin renderer navigations in the system browser",
+  },
 ];
