@@ -1017,6 +1017,15 @@ it.effect("reruns resolve then verify without preparing again", () =>
             call.args.includes("--events"),
         );
         expect(rerunCommands.map(keyOf).slice(-2)).toEqual([syncKey("resolve"), syncKey("verify")]);
+        expect(ready.events.filter((event) => event._tag === "syncReady")).toHaveLength(1);
+        expect(
+          ready.events.filter(
+            (event) =>
+              event._tag === "phaseChanged" &&
+              event.phase === "verify" &&
+              event.status === "completed",
+          ),
+        ).toHaveLength(1);
       }),
   ),
 );

@@ -49,6 +49,7 @@ it("carries the fixed instructions", () => {
     "Work only in the worktree above.",
     "Resolve only the paths listed.",
     "Record seam changes in plusplus/seams.json.",
+    "`node scripts/upstream-sync.ts --tag v1.2.3 resolve`",
     "`node scripts/upstream-sync.ts --tag v1.2.3 verify`",
     "Never run finish, push, tag or open a PR.",
     "Report how you resolved each path.",

@@ -118,7 +118,7 @@ interface PhaseOutcome {
   /** Emitted before the phase's own completed or failed event. */
   readonly events: ReadonlyArray<UpstreamSyncEvent>;
   readonly completed: boolean;
-  /** False for the resolve step of a rerun: verify still has to run, so a restart must not skip it. */
+  /** False for the resolve step of a rerun: verify still has to run, so a restart must not skip it and no phase-completed or ready event is emitted. */
   readonly recordsCompletion?: false;
   readonly end?: {
     readonly status: UpstreamSyncRunStatus;
@@ -495,11 +495,9 @@ export const make = Effect.gen(function* () {
     }
     if (terminal._tag === "syncReady" && result.exitCode === 0) {
       if (subcommand !== "verify") {
-        return {
-          events,
-          completed: true,
-          ...(phase === "verify" ? { recordsCompletion: false } : {}),
-        };
+        return phase === "verify"
+          ? { events: preceding, completed: true, recordsCompletion: false }
+          : { events, completed: true };
       }
       return {
         events: preceding,
@@ -602,7 +600,7 @@ export const make = Effect.gen(function* () {
     };
     const events = [
       ...outcome.events,
-      phaseEvent,
+      ...(outcome.recordsCompletion === false ? [] : [phaseEvent]),
       ...(outcome.end?.closing === undefined ? [] : [outcome.end.closing]),
     ];
     const lastIndex = events.length - 1;
@@ -611,9 +609,7 @@ export const make = Effect.gen(function* () {
       const change: RunChange = {
         requireStatus: ["running"],
         event,
-        ...(event === phaseEvent && outcome.completed && outcome.recordsCompletion !== false
-          ? { lastCompletedPhase: phase }
-          : {}),
+        ...(event === phaseEvent && outcome.completed ? { lastCompletedPhase: phase } : {}),
         ...(isFinal && outcome.end !== undefined
           ? {
               status: outcome.end.status,

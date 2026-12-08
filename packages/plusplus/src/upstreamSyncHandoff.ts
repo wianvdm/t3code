@@ -65,7 +65,7 @@ export const buildUpstreamSyncHandoffPrompt = (input: UpstreamSyncHandoffInput):
     "- Work only in the worktree above.",
     "- Resolve only the paths listed.",
     "- Record seam changes in plusplus/seams.json.",
-    `- When done, ask the app to re-run, or run \`node scripts/upstream-sync.ts --tag ${input.tag} verify\`.`,
+    `- When done, ask the app to re-run, or run \`node scripts/upstream-sync.ts --tag ${input.tag} resolve\` then \`node scripts/upstream-sync.ts --tag ${input.tag} verify\`.`,
     "- Never run finish, push, tag or open a PR.",
     "- Report how you resolved each path.",
   ].join("\n");

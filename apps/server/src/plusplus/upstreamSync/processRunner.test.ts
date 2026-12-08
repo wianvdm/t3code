@@ -37,6 +37,18 @@ it.live("captures the exit code and both output streams", () =>
   ),
 );
 
+it.live("keeps a multibyte character split across chunks intact", () =>
+  provideRunner(
+    Effect.gen(function* () {
+      const result = yield* run(
+        "-e",
+        'const bytes = Buffer.from("é"); process.stdout.write(bytes.subarray(0, 1)); setTimeout(() => process.stdout.write(bytes.subarray(1)), 50)',
+      );
+      expect(result.stdout).toBe("é");
+    }),
+  ),
+);
+
 it.live("passes arguments verbatim, never through a shell", () =>
   provideRunner(
     Effect.gen(function* () {

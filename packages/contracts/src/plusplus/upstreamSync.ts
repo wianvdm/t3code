@@ -42,7 +42,7 @@ export const UpstreamSyncRunStatus = Schema.Literals([
 ]);
 export type UpstreamSyncRunStatus = typeof UpstreamSyncRunStatus.Type;
 
-/** Numbered like the runbook: 3 is a conflicted path, 4 is a failed finish gate. */
+/** Stop numbers: 1 anchor lost, 2 genuine overlap, 3 no ops to replay, 4 gate failed, 5 convergence, 6 sibling drift. */
 export const UpstreamSyncStop = Schema.Struct({
   stop: Schema.Int,
   path: Schema.optionalKey(Schema.String),

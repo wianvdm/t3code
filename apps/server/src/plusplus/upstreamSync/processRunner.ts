@@ -83,20 +83,24 @@ const collectResult = (
     let stderr = "";
     let stdoutBytes = 0;
     let stdoutTruncated = false;
-    child.stdout?.on("data", (chunk: Buffer) => {
+    // Decoding on the stream keeps a multibyte character split across chunks intact.
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
       if (stdoutRetention !== "full") {
-        stdout = appendTail(stdout, chunk.toString());
+        stdout = appendTail(stdout, chunk);
         return;
       }
       if (stdoutTruncated) return;
-      if (stdoutBytes + chunk.length > FULL_STDOUT_LIMIT_BYTES) {
+      const chunkBytes = Buffer.byteLength(chunk);
+      if (stdoutBytes + chunkBytes > FULL_STDOUT_LIMIT_BYTES) {
         stdoutTruncated = true;
         return;
       }
-      stdoutBytes += chunk.length;
-      stdout += chunk.toString();
+      stdoutBytes += chunkBytes;
+      stdout += chunk;
     });
-    child.stderr?.on("data", (chunk: Buffer) => (stderr = appendTail(stderr, chunk.toString())));
+    child.stderr?.on("data", (chunk: string) => (stderr = appendTail(stderr, chunk)));
     child.once("error", (error) => resolve({ exitCode: -1, stdout, stderr: error.message }));
     child.once("close", (code) =>
       resolve({
