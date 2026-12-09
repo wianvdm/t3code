@@ -58,4 +58,8 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     title:
       "build-desktop-artifact > normalizes explicit macOS passkey RP domains and renders required entitlements",
   },
+  {
+    file: "apps/server/src/triage/triagePrompt.test.ts",
+    title: "stays byte-identical to .github/triage/PLAYBOOK.md",
+  },
 ];
