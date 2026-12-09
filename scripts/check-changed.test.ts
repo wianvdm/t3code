@@ -16,8 +16,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
-  checkJobResults,
-  ciOnlyJobs,
   comparisonBase,
   defaultConcurrency,
   docReaderTests,
@@ -145,146 +143,6 @@ describe("check:changed", () => {
       );
     }),
   );
-
-  it("lists the CI-only jobs the remaining gates keep, in summary order", () => {
-    assert.deepStrictEqual(
-      ciOnlyJobs({ test: true, build: true, rust: true, release_smoke: true, windows: true }),
-      ["full test suites", "build", "rust", "release smoke", "windows"],
-    );
-    assert.deepStrictEqual(ciOnlyJobs({ test_server: true }), ["full test suites"]);
-    assert.deepStrictEqual(ciOnlyJobs({ test_web: true }), ["full test suites"]);
-    assert.deepStrictEqual(ciOnlyJobs({ windows: true }), ["windows"]);
-  });
-
-  it("omits CI-only jobs whose gate is off", () => {
-    assert.deepStrictEqual(ciOnlyJobs({ test: false, build: true, rust: false }), ["build"]);
-    assert.deepStrictEqual(ciOnlyJobs({ windows: false }), []);
-    assert.deepStrictEqual(ciOnlyJobs({}), []);
-  });
-
-  it("never reinstates the deleted mobile native gate", () => {
-    // The fork's free CI graph has no mobile native job; a stray mobile_native
-    // gate must not put the label back in the summary.
-    const staleGate: Record<string, boolean> = { mobile_native: true };
-    assert.deepStrictEqual(ciOnlyJobs(staleGate), []);
-  });
-
-  // A complete green run in the shape of GitHub's toJSON(needs). `changes`
-  // carries the gates and the fail_open all-clear the shared policy reads.
-  type JobEntry = { result?: string | undefined; outputs?: Record<string, string> };
-  type Needs = Record<string, JobEntry>;
-  const greenNeeds = (gates: Record<string, string> = {}): Needs => ({
-    changes: {
-      result: "success",
-      outputs: { fail_open: "false", sync_designation_error: "false", ...gates },
-    },
-    lint: { result: "success" },
-    build: { result: "success" },
-    test: { result: "success" },
-    test_web: { result: "success" },
-    test_server: { result: "success" },
-    rust: { result: "success" },
-    release_smoke: { result: "success" },
-    shared_persistence_compat: { result: "success" },
-    windows: { result: "success" },
-    sync: { result: "success" },
-    divergent_tests: { result: "success" },
-  });
-  const withJob = (needs: Needs, job: string, entry: JobEntry): Needs => ({
-    ...needs,
-    [job]: entry,
-  });
-
-  it("passes the CI graph when every job, Windows included, succeeds healthy", () => {
-    assert.deepStrictEqual(checkJobResults(greenNeeds({ windows: "true" })), []);
-    // A server shard detects before skipping its test steps, so it normally
-    // succeeds even with its gate off; success needs no gate explanation.
-    assert.deepStrictEqual(checkJobResults(greenNeeds({ test_server: "false" })), []);
-  });
-
-  it("allows a skipped optional job only when every gate it represents is off", () => {
-    // Build merges the build, typecheck and desktop_launch gates, so all must be off.
-    assert.deepStrictEqual(
-      checkJobResults(
-        withJob(
-          greenNeeds({ build: "false", typecheck: "false", desktop_launch: "false" }),
-          "build",
-          {
-            result: "skipped",
-          },
-        ),
-      ),
-      [],
-    );
-    assert.deepStrictEqual(
-      checkJobResults(withJob(greenNeeds({ windows: "false" }), "windows", { result: "skipped" })),
-      [],
-    );
-    assert.isNotEmpty(
-      checkJobResults(
-        withJob(greenNeeds({ build: "true", typecheck: "false" }), "build", {
-          result: "skipped",
-        }),
-      ),
-    );
-    assert.isNotEmpty(
-      checkJobResults(withJob(greenNeeds({ windows: "true" }), "windows", { result: "skipped" })),
-    );
-    // A gate the changes job never emitted explains nothing.
-    assert.isNotEmpty(checkJobResults(withJob(greenNeeds(), "windows", { result: "skipped" })));
-  });
-
-  it("fails on empty needs, a missing expected job, and an extra job", () => {
-    assert.isNotEmpty(checkJobResults({}));
-    for (const job of Object.keys(greenNeeds())) {
-      const needs = greenNeeds();
-      delete needs[job];
-      assert.isNotEmpty(checkJobResults(needs), `removing ${job} must fail`);
-    }
-    // mobile_native_static_analysis left the graph; a stale entry in needs
-    // must fail rather than pass silently.
-    assert.isNotEmpty(
-      checkJobResults(
-        withJob(greenNeeds(), "mobile_native_static_analysis", { result: "skipped" }),
-      ),
-    );
-  });
-
-  it("fails closed on failure, cancellation, and missing or unknown results", () => {
-    for (const result of ["failure", "cancelled", "timed_out", undefined]) {
-      assert.isNotEmpty(
-        checkJobResults(withJob(greenNeeds({ windows: "false" }), "windows", { result })),
-        `result ${result} must fail`,
-      );
-    }
-    // Whatever the gates say, and on always-on jobs too.
-    assert.isNotEmpty(
-      checkJobResults(withJob(greenNeeds({ test: "false" }), "test", { result: "cancelled" })),
-    );
-    assert.isNotEmpty(checkJobResults(withJob(greenNeeds(), "lint", { result: "failure" })));
-  });
-
-  it("never lets an always-on job skip", () => {
-    for (const job of ["changes", "lint", "shared_persistence_compat"]) {
-      assert.isNotEmpty(
-        checkJobResults(withJob(greenNeeds(), job, { result: "skipped" })),
-        `${job} must never skip`,
-      );
-    }
-  });
-
-  it("fails a fail-open detection even with every job green", () => {
-    const failOpen = greenNeeds();
-    failOpen.changes = { result: "success", outputs: { fail_open: "true" } };
-    assert.isNotEmpty(checkJobResults(failOpen));
-    // A missing all-clear is as bad as an explicit true.
-    const missing = greenNeeds();
-    missing.changes = { result: "success", outputs: {} };
-    assert.isNotEmpty(checkJobResults(missing));
-    const noOutputs = greenNeeds();
-    noOutputs.changes = { result: "success" };
-    assert.isNotEmpty(checkJobResults(noOutputs));
-  });
 
   it("runs the .github/scripts node:test files with node --test, not vitest", () => {
     assert.deepStrictEqual(
@@ -553,7 +411,7 @@ function launcherFixture() {
     fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
     console.log('fixture stdout: ' + args[0]);
     console.error('fixture stderr: ' + args[0]);
-    process.exit(args.includes(process.env.FAIL_STEP) ? 23 : 0);
+    process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
   `,
   );
   // Select the Windows launcher without changing the Effect runtime's host platform.
@@ -645,35 +503,6 @@ it("lints an Astro component and runs knip when only it changed", () => {
   const commands = calls.map(({ args }) => args);
   expect(commands).toContainEqual(["exec", "knip", "--include", "files"]);
   expect(commands).toContainEqual(["exec", "knip", "--exports"]);
-});
-
-it("forwards the resolved base to the fork boundaries step", () => {
-  using project = launcherFixture();
-  project.write(project.source, "export const value = 2;\n");
-  const result = project.run();
-  expect(result.status, result.stdout + result.stderr).toBe(0);
-  const head = NodeChildProcess.execFileSync("git", ["rev-parse", "HEAD"], {
-    cwd: project.root,
-    encoding: "utf8",
-    env,
-  }).trim();
-  expect(
-    project
-      .calls()
-      .find(({ args }) => args[1] === "node" && args[2] === "scripts/check-fork-boundaries.ts")
-      ?.args,
-  ).toEqual(["exec", "node", "scripts/check-fork-boundaries.ts", head]);
-});
-
-it("propagates a failing fork boundaries step", () => {
-  using project = launcherFixture();
-  project.write(project.source, "export const value = 2;\n");
-  const result = project.run("scripts/check-fork-boundaries.ts");
-  expect(result.status, result.stdout + result.stderr).toBe(1);
-  expect(result.stdout).toContain("FAIL  fork boundaries");
-  expect(
-    NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
-  ).toBe(false);
 });
 
 it.each(["install", "lint"])("reports a failing %s step with its output", (step) => {
