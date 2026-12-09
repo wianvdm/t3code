@@ -44,6 +44,10 @@ const OVERLAY_APPS: Readonly<Record<string, OverlayApp>> = {
       "e19d3907a159a675",
     ],
   },
+  "apps/mobile": {
+    staleUpstreamKeys: [],
+    untranslatedKeys: ["8f9a366d9f44a14d"],
+  },
 };
 
 const GT_COMMAND = [process.execPath, "node_modules/gt/bin/main.js", "generate"] as const;

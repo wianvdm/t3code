@@ -6,6 +6,8 @@ Follow the [upstream development runbook](../../docs/operations/00_development.m
 
 Fork strings live in `src/plusplus/` (plus the three upstream files that already carry fork copy, listed in `apps/web/gt.plusplus.config.json`). Their catalogs are the overlay in `apps/web/src/plusplus/i18n/translations/`; the upstream catalogs stay byte-identical to upstream. `vp run i18n:plusplus:generate` rewrites the overlay and keeps existing translations by key; new keys arrive in English, so translate them in every locale. `vp run i18n:plusplus:check` (which `vp run i18n:check` also runs) fails on stale or missing keys and on untranslated ones (an exception goes in `untranslatedKeys` in `scripts/plusplus-i18n.ts`). Upstream wins: a key the upstream catalog holds is deleted from the overlay. `upstream-sync verify` runs the check.
 
+Mobile follows the same model: `apps/mobile/gt.plusplus.config.json` scans only `src/plusplus/`, and its loader lazily merges `apps/mobile/src/plusplus/i18n/translations/` over the upstream catalog. The ++ check covers both apps.
+
 ## Windows verification
 
 Windows verification is scoped and aggregates through CI's `Check`: a change that can affect the
