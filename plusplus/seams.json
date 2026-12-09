@@ -10051,44 +10051,44 @@
     {
       "file": "scripts/install.test.ts",
       "title": "installer home > installs a relative home from a directory ending in a newline",
-      "seam": "fork-installer.shell-script",
-      "fingerprint": "sha256:ca6228fd651c035e"
+      "fingerprint": "sha256:ca6228fd651c035e",
+      "seam": "fork-installer.shell-script"
     },
     {
       "file": "scripts/install.test.ts",
       "title": "installer channel lookup > finds stable 1.2.3 behind nightlies and 1 HTTP 504s",
-      "seam": "fork-installer.shell-script",
-      "fingerprint": "sha256:e4f7335a959a5f2c"
+      "fingerprint": "sha256:e4f7335a959a5f2c",
+      "seam": "fork-installer.shell-script"
     },
     {
       "file": "scripts/install.test.ts",
       "title": "installer channel lookup > finds preview 1.2.4-preview.20261019.50 behind nightlies and 0 HTTP 504s",
-      "seam": "fork-installer.shell-script",
-      "fingerprint": "sha256:e4f7335a959a5f2c"
+      "fingerprint": "sha256:e4f7335a959a5f2c",
+      "seam": "fork-installer.shell-script"
     },
     {
       "file": "scripts/build-desktop-artifact.test.ts",
       "title": "build-desktop-artifact > omits update feeds for pull request preview builds",
-      "seam": "release.desktop-build-unsigned-macos",
-      "fingerprint": "sha256:bd2bb569d7e2a688"
+      "fingerprint": "sha256:bd2bb569d7e2a688",
+      "seam": "release.desktop-build-unsigned-macos"
     },
     {
       "file": "scripts/build-desktop-artifact.test.ts",
       "title": "build-desktop-artifact > names the Electron window class in the Linux desktop entry",
-      "seam": "branding.desktop-build-linux-config",
-      "fingerprint": "sha256:3abf6d78a883197f"
+      "fingerprint": "sha256:3abf6d78a883197f",
+      "seam": "branding.desktop-build-linux-config"
     },
     {
       "file": "scripts/build-desktop-artifact.test.ts",
       "title": "build-desktop-artifact > derives macOS passkey signing configuration from the Clerk publishable key",
-      "seam": "branding.desktop-build-app-id",
-      "fingerprint": "sha256:19311b17a2294e03"
+      "fingerprint": "sha256:19311b17a2294e03",
+      "seam": "branding.desktop-build-app-id"
     },
     {
       "file": "scripts/build-desktop-artifact.test.ts",
       "title": "build-desktop-artifact > normalizes explicit macOS passkey RP domains and renders required entitlements",
-      "seam": "branding.desktop-build-app-id",
-      "fingerprint": "sha256:7b912b587715a321"
+      "fingerprint": "sha256:7b912b587715a321",
+      "seam": "branding.desktop-build-app-id"
     },
     {
       "file": "apps/server/src/triage/triagePrompt.test.ts",
