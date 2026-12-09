@@ -98,4 +98,8 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     title:
       "environment release checks > finds a published preview beyond the ten-entry feed and first API page",
   },
+  {
+    file: "apps/server/src/triage/triagePrompt.test.ts",
+    title: "stays byte-identical to .github/triage/PLAYBOOK.md",
+  },
 ];

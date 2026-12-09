@@ -20,6 +20,7 @@ import {
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
+import { legacyInstallReinstallReason } from "~/plusplus/updateOverrides";
 
 export interface UpdateEverythingMachine {
   readonly environmentId: EnvironmentId;
@@ -79,8 +80,8 @@ export interface SkippedMachine {
 const UPDATE_ON_THAT_MACHINE = msg("update T3 Code on that machine");
 
 /** Skip current and app-hosted servers; the latter update with the app and would relaunch mid-run.
- * Desktop-managed servers use their own feed. Every remaining target moves at once: its GitHub
- * Release carries the archives boot services download. */
+ * Desktop-managed servers use their own feed. Each server's updater checks that it can install the
+ * release before it restarts, so no registry precheck runs here. */
 export function collectServerUpdateTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   targetVersion: string,
@@ -136,23 +137,23 @@ export function collectServerUpdateTargets(
       skip(resolve(msg("on the {channel} channel", { channel: serverChannel })));
       continue;
     }
-    // A registry descriptor marks an install whose update would rerun a command we no longer publish.
-    if (
-      selfUpdate !== "desktop-managed" &&
-      config.environment.capabilities.serverInstallation !== undefined &&
-      config.environment.capabilities.serverInstallation.kind !== "t3-launcher"
-    ) {
-      skip("needs a reinstall from GitHub Releases");
+    const reinstallReason = legacyInstallReinstallReason(
+      selfUpdate,
+      config.environment.capabilities.serverInstallation,
+    );
+    if (reinstallReason !== null) {
+      skip(reinstallReason);
       continue;
     }
-    targets.push({
+    const target: ServerUpdateTarget = {
       environmentId: machine.environmentId,
       serverLabel: machine.label,
       selfUpdate,
       installation: config.environment.capabilities.serverInstallation,
       desktopAppUpdate,
       targetVersion,
-    });
+    };
+    targets.push(target);
   }
   return { targets, skipped };
 }
@@ -180,7 +181,7 @@ function unavailableReason(
   return null;
 }
 
-/** The latest release on the track a fleet switches to, from its GitHub Release metadata. */
+/** The latest release on the track a fleet switches to, as npm reports it. */
 export interface ChannelSwitchRelease {
   readonly channel: DesktopUpdateChannel;
   readonly version: string;
