@@ -12,6 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { afterAll, beforeEach, vi } from "vite-plus/test";
 
+const itOffWindows = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
+
 const clerkStateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-clerk-"));
 afterAll(() => {
   NodeFS.rmSync(clerkStateDir, { recursive: true, force: true });
@@ -118,7 +120,7 @@ describe("DesktopClerk", () => {
     storageMock.mockReset();
   });
 
-  it.each([
+  it.skipIf(HostProcess.Platform.defaultValue() === "win32").each([
     {
       name: "packaged macOS",
       isDevelopment: false,
@@ -175,7 +177,7 @@ describe("DesktopClerk", () => {
     },
   );
 
-  it.effect("keeps Clerk tokens under a relative state directory instead of userData", () => {
+  itOffWindows("keeps Clerk tokens under a relative state directory instead of userData", () => {
     storageMock.mockReturnValue(storageAdapter);
     createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
 

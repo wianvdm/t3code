@@ -38,10 +38,6 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
       "provider auth deep links navigate and reveal the running desktop without handling Clerk URLs",
   },
   {
-    file: "apps/desktop/src/app/DesktopClerk.test.ts",
-    title: "hands web and app links to the renderer and leaves other links alone",
-  },
-  {
     file: "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
     title:
       "DesktopLinuxUrlHandler > writes the handler entry, refreshes the MIME cache, and claims the scheme default",

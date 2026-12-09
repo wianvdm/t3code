@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
@@ -122,11 +123,12 @@ describe("DesktopClientSettings", () => {
         Effect.gen(function* () {
           const environment = yield* DesktopEnvironment.DesktopEnvironment;
           const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
           const settings = yield* DesktopClientSettings.DesktopClientSettings;
           const dotfiles = yield* fileSystem.makeTempDirectoryScoped({
             prefix: "t3-desktop-client-settings-dotfiles-",
           });
-          const linkedSettingsPath = `${dotfiles}/client-settings.json`;
+          const linkedSettingsPath = path.join(dotfiles, "client-settings.json");
           yield* fileSystem.writeFileString(linkedSettingsPath, "{}\n");
           yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
           yield* fileSystem.symlink(linkedSettingsPath, environment.clientSettingsPath);

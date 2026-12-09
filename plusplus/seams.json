@@ -1947,6 +1947,11 @@
         }
       ]
     },
+    "apps/desktop/src/app/DesktopClerk.test.ts": {
+      "delta": [4, 2],
+      "legacy": true,
+      "reason": "The remaining delta only skips the native Clerk path cases on Windows."
+    },
     "apps/desktop/src/app/DesktopCliCommand.test.ts": {
       "delta": [9, 5],
       "legacy": true,
@@ -2688,15 +2693,25 @@
         }
       ]
     },
-    "apps/desktop/src/settings/DesktopAppSettings.test.ts": {
-      "delta": [27, 24],
+    "apps/desktop/src/preview/DesktopBrowserHost.test.ts": {
+      "delta": [4, 1],
       "legacy": true,
-      "reason": "The remaining delta only skips the symlinked settings test where symlinks are unsupported."
+      "reason": "The remaining delta only skips the native download-path assertion on Windows."
+    },
+    "apps/desktop/src/settings/DesktopAppSettings.test.ts": {
+      "delta": [29, 24],
+      "legacy": true,
+      "reason": "The platform skip and native-path join in the symlinked settings test are a named residual."
     },
     "apps/desktop/src/settings/DesktopClientSettings.test.ts": {
-      "delta": [27, 24],
+      "delta": [29, 24],
       "legacy": true,
-      "reason": "The remaining delta only skips the symlinked client settings test where symlinks are unsupported."
+      "reason": "The platform skip and native-path join in the symlinked client settings test are a named residual."
+    },
+    "apps/desktop/src/shell/DesktopShellEnvironment.test.ts": {
+      "delta": [48, 45],
+      "legacy": true,
+      "reason": "The changed Windows temporary-directory fixture setup has no existing seam."
     },
     "apps/desktop/src/snapShot/GnomeCaptureSetup.test.ts": {
       "delta": [4, 1],
@@ -2721,6 +2736,11 @@
     "apps/desktop/src/updates/releaseNotes.ts": {
       "delta": [4, 1],
       "legacy": true
+    },
+    "apps/desktop/src/updates/updatesTestHarness.ts": {
+      "delta": [3, 1],
+      "legacy": true,
+      "reason": "The changed Windows resource-path handling in shared update test support has no existing seam."
     },
     "apps/desktop/src/wsl/DesktopWslBackend.ts": {
       "delta": [2, 1],
@@ -9136,37 +9156,31 @@
       "file": "apps/desktop/src/app/DesktopClerk.test.ts",
       "title": "provider auth deep links navigate and reveal the running desktop without handling Clerk URLs",
       "fingerprint": "sha256:b3d937ee867bf6d1",
-      "seam": "branding.shared-app-link-schemes-export"
-    },
-    {
-      "file": "apps/desktop/src/app/DesktopClerk.test.ts",
-      "title": "hands web and app links to the renderer and leaves other links alone",
-      "fingerprint": "sha256:8e5e88d7720ccf49",
-      "seam": "branding.shared-app-link-schemes-export"
+      "seam": "branding.electron-protocol-development-scheme"
     },
     {
       "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
       "title": "DesktopLinuxUrlHandler > writes the handler entry, refreshes the MIME cache, and claims the scheme default",
       "fingerprint": "sha256:d3848a53a3ac5a53",
-      "seam": "branding.shared-app-link-schemes-export"
+      "seam": "branding.electron-protocol-production-scheme"
     },
     {
       "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
       "title": "DesktopLinuxUrlHandler > falls back to the process executable outside an AppImage",
       "fingerprint": "sha256:63b811f6c5815010",
-      "seam": "branding.shared-app-link-schemes-export"
+      "seam": "branding.electron-protocol-production-scheme"
     },
     {
       "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
       "title": "DesktopLinuxUrlHandler > does not rewrite the pre-ready entry while the portal can be reading it",
       "fingerprint": "sha256:e12f7c1047bf92e6",
-      "seam": "branding.shared-app-link-schemes-export"
+      "seam": "branding.electron-protocol-production-scheme"
     },
     {
       "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
       "title": "DesktopLinuxUrlHandler > installs a persistent icon even when the desktop entry is already current",
       "fingerprint": "sha256:8a192380a0ae73e5",
-      "seam": "branding.shared-app-link-schemes-export"
+      "seam": "branding.electron-protocol-production-scheme"
     },
     {
       "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
@@ -9208,13 +9222,13 @@
       "file": "apps/mobile/src/features/settings/environment-maintenance.test.ts",
       "title": "environment release checks > keeps nightly and preview hosts on their channel without using the anonymous API quota",
       "fingerprint": "sha256:d2f6fe99edc8e1ce",
-      "seam": "plusplus-workspace.shared-dependency"
+      "seam": "release.cli-release-fork-exports"
     },
     {
       "file": "apps/mobile/src/features/settings/environment-maintenance.test.ts",
       "title": "environment release checks > finds a published preview beyond the ten-entry feed and first API page",
       "fingerprint": "sha256:3a6a77534e34f21d",
-      "seam": "plusplus-workspace.shared-dependency"
+      "seam": "release.cli-release-fork-exports"
     },
     {
       "file": "apps/server/src/triage/triagePrompt.test.ts",
