@@ -7676,8 +7676,209 @@
       ]
     },
     "packages/provider-cursor/src/server/adapter.ts": {
-      "delta": [53, 8],
-      "legacy": true
+      "delta": [17, 6],
+      "seams": [
+        {
+          "id": "context-bridge.cursor-adapter-hooks-import",
+          "feature": "context-bridge",
+          "group": "cursor-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/adapterHooks.ts",
+            "names": ["makeCursorAdapterHooks"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./workspaceMcpServers.ts"
+            }
+          },
+          "reason": "Cursor's ++ lifecycle hooks live in packages/provider-cursor/src/plusplus/adapterHooks.ts.",
+          "fingerprint": "sha256:409ebe2dfa572fe9"
+        },
+        {
+          "id": "context-bridge.cursor-adapter-hooks-capture",
+          "feature": "context-bridge",
+          "group": "cursor-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const cursorHooks = yield* makeCursorAdapterHooks(host);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const host = yield* ProviderHost.ProviderHost"
+            }
+          },
+          "reason": "The adapter captures the ProviderHost and creates the project-instruction delivery tracker once, shared by every session.",
+          "fingerprint": "sha256:4b2b6d29b9ce4675"
+        },
+        {
+          "id": "token-efficiency.cursor-adapter-hooks-summary",
+          "feature": "token-efficiency",
+          "group": "cursor-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* cursorHooks.forget(context.run.agentId);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAdapterV2",
+              "kind": "ExpressionStatement",
+              "text": "yield* Ref.update(interruptedPrompt, (current) => current?.agent === context.run.agentId"
+            }
+          },
+          "reason": "A completed summary leaves the native conversation without the project instructions, so the next turn resends them.",
+          "fingerprint": "sha256:970879976a18d9b9"
+        },
+        {
+          "id": "token-efficiency.cursor-adapter-hooks-turn-end",
+          "feature": "token-efficiency",
+          "group": "cursor-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* cursorHooks.endTurn(input.context.input, input.status);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAdapterV2",
+              "kind": "ExpressionStatement",
+              "text": "input.context.finalized = true"
+            }
+          },
+          "reason": "A finished turn commits its project-instruction delivery unless the run was interrupted or cancelled.",
+          "fingerprint": "sha256:e44ccc89075ed673"
+        },
+        {
+          "id": "context-bridge.cursor-adapter-hooks-skills",
+          "feature": "context-bridge",
+          "group": "cursor-adapter-hooks",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "discoverCursorSkills(\n                cwd,\n                adapterOptions.environment,\n                yield* cursorHooks.contextBridgeSettings,\n              )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAdapterV2",
+              "kind": "CallExpression",
+              "text": "discoverCursorSkills(cwd, adapterOptions.environment)"
+            }
+          },
+          "reason": "Skill discovery reads the current bridge settings as a third argument; the line then exceeds the print width, so the formatter reflows upstream's call and an addArgument cannot replay byte-identical.",
+          "issue": 179,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:ede8a34c738e3083"
+        },
+        {
+          "id": "context-bridge.cursor-adapter-hooks-runtime",
+          "feature": "context-bridge",
+          "group": "cursor-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "bridgedContext: yield* cursorHooks.bridgedContext(turnInput.runtimePolicy.cwd)",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAdapterV2",
+              "kind": "ObjectLiteralExpression",
+              "text": "harness: \"Cursor\", model: turnInput.modelSelection.model, runtimePolicy: turnInput.runtimePolicy"
+            }
+          },
+          "reason": "Runtime instructions carry the bridged project context for the turn's cwd.",
+          "fingerprint": "sha256:1dd4f5fa5deab055"
+        },
+        {
+          "id": "token-efficiency.cursor-adapter-hooks-turn-text",
+          "feature": "token-efficiency",
+          "group": "cursor-adapter-hooks",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "yield* cursorHooks.composeTurnText(turnInput, {\n            userText,\n            runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,\n          })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAdapterV2",
+              "kind": "ConditionalExpression",
+              "text": "sendRuntimeInstructions ? userText.length === 0"
+            }
+          },
+          "reason": "Project instructions join after the runtime text with their own dedupe; the text is a const conditional with no call to wrap.",
+          "issue": 179,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:fbeef1898498485f"
+        },
+        {
+          "id": "token-efficiency.cursor-adapter-hooks-turn-begin",
+          "feature": "token-efficiency",
+          "group": "cursor-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* cursorHooks.beginTurn(turnInput, agent.nativeThreadId);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const agent = yield* openAgent({ operation: \"resume\", agentId, storeCwd: turnInput.providerThread"
+            }
+          },
+          "reason": "The turn records which native agent it targets before the user message is built.",
+          "fingerprint": "sha256:a660394c4eacf9b4"
+        },
+        {
+          "id": "token-efficiency.cursor-adapter-hooks-compact-sent",
+          "feature": "token-efficiency",
+          "group": "cursor-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "if (compacted) yield* cursorHooks.forget(agent.nativeThreadId);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const sdkRun = yield* agent.session .send({ message,"
+            }
+          },
+          "reason": "A /compress turn drops earlier delivery once Cursor accepts the send.",
+          "fingerprint": "sha256:51528755bfb18cad"
+        },
+        {
+          "id": "token-efficiency.cursor-adapter-hooks-rollback",
+          "feature": "token-efficiency",
+          "group": "cursor-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* cursorHooks.forget(agent.nativeThreadId);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAdapterV2",
+              "kind": "ExpressionStatement",
+              "text": "yield* forgetConversation(agent.nativeThreadId)"
+            }
+          },
+          "reason": "A rewind may discard the turn that delivered the current project instructions.",
+          "fingerprint": "sha256:77b61298fe9ce4cc"
+        }
+      ]
     },
     "packages/provider-cursor/src/server/driver.ts": {
       "delta": [21, 15],

@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
+  DEFAULT_SERVER_SETTINGS,
   MessageId,
   NodeId,
   ProjectId,
@@ -16,8 +17,10 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
@@ -52,6 +55,7 @@ const makeTurnInput = Effect.fnUntraced(function* (input: {
   readonly runOrdinal: number;
   readonly text: string;
   readonly projectInstructions: ProjectInstructions | undefined;
+  readonly runtimePolicy?: typeof runtimePolicy;
 }) {
   const now = yield* DateTime.now;
   const { providerThread, runOrdinal } = input;
@@ -59,7 +63,7 @@ const makeTurnInput = Effect.fnUntraced(function* (input: {
     threadId,
     providerThread,
     modelSelection,
-    runtimePolicy,
+    runtimePolicy: input.runtimePolicy ?? runtimePolicy,
     runId: RunId.make(`cursor-project-run-${runOrdinal}`),
     runOrdinal,
     providerTurnOrdinal: runOrdinal,
@@ -572,5 +576,109 @@ describe("CursorAdapterV2 project instructions ++", () => {
           "the rewound agent never saw the second block",
         );
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  const BRIDGED_INSTRUCTIONS = "Bridge the house style.";
+
+  it.effect(
+    "places the bridged block in the runtime instructions before project instructions",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-cursor-bridged-context-",
+        });
+        yield* fileSystem.writeFileString(path.join(cwd, "CLAUDE.md"), BRIDGED_INSTRUCTIONS);
+        const bridgedRuntimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd,
+        });
+        const sent: string[] = [];
+        const adapter = yield* makeCursorAdapterV2({ instanceId, environment: {} }).pipe(
+          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+            assertComplete: Effect.void,
+            open: () =>
+              Effect.succeed({
+                agentId: "native-cursor-bridged-context",
+                listMessages: Effect.succeed([]),
+                close: Effect.void,
+                send: (input) =>
+                  Effect.sync(() => {
+                    sent.push(
+                      typeof input.message === "string" ? input.message : input.message.text,
+                    );
+                    const runId = `native-cursor-bridged-run-${sent.length}`;
+                    return {
+                      agentId: "native-cursor-bridged-context",
+                      runId,
+                      wait: Effect.succeed({
+                        id: runId,
+                        requestId: `native-cursor-bridged-request-${sent.length}`,
+                        status: "finished" as const,
+                        model: { id: "composer-2.5" },
+                        durationMs: 1,
+                      }),
+                      cancel: Effect.void,
+                    };
+                  }),
+              }),
+          }),
+        );
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("cursor-bridged-context-session"),
+          modelSelection,
+          runtimePolicy: bridgedRuntimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: bridgedRuntimePolicy,
+        });
+        yield* runtime.startTurn(
+          yield* makeTurnInput({
+            providerThread,
+            runOrdinal: 1,
+            text: "Continue.",
+            projectInstructions: FIRST,
+            runtimePolicy: bridgedRuntimePolicy,
+          }),
+        );
+        yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        );
+
+        const message = sent[0]!;
+        const runtimeStart = message.indexOf("<runtime_info>");
+        const bridgeAt = message.indexOf(BRIDGED_INSTRUCTIONS);
+        assert.isTrue(message.startsWith("Continue."));
+        assert.isTrue(
+          runtimeStart >= 0 && bridgeAt > runtimeStart,
+          "bridge sits inside runtime info",
+        );
+        assert.isTrue(message.endsWith(FIRST.text), "project instructions still come last");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            TestProviderHost.layer({
+              settings: {
+                ...DEFAULT_SERVER_SETTINGS,
+                contextBridge: {
+                  enabled: true,
+                  defaultSource: "claudeAgent",
+                  routes: { cursor: { instructions: "default" } },
+                },
+              },
+            }).pipe(Layer.provide(NodeServices.layer)),
+          ),
+        ),
+      ),
   );
 });
