@@ -9817,7 +9817,7 @@
           "anchor": {
             "file": true
           },
-          "reason": "The shell installer coordinates fork repository, ++ release-tag, branding and recovery-message behavior until its focused script seams land.",
+          "reason": "The shell installer coordinates fork repository, ++ release-tag, branding and recovery-message behavior.",
           "issue": 180,
           "permanent": true,
           "fingerprint": "sha256:5e176ed1acf9ef0d"
@@ -10057,6 +10057,12 @@
     {
       "file": "scripts/install.test.ts",
       "title": "installer channel lookup > finds stable 1.2.3 behind nightlies and 1 HTTP 504s",
+      "seam": "fork-installer.shell-script",
+      "fingerprint": "sha256:e4f7335a959a5f2c"
+    },
+    {
+      "file": "scripts/install.test.ts",
+      "title": "installer channel lookup > finds preview 1.2.4-preview.20261019.50 behind nightlies and 0 HTTP 504s",
       "seam": "fork-installer.shell-script",
       "fingerprint": "sha256:e4f7335a959a5f2c"
     },

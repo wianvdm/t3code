@@ -41,6 +41,11 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     title: "installer channel lookup > finds stable 1.2.3 behind nightlies and 1 HTTP 504s",
   },
   {
+    file: "scripts/install.test.ts",
+    title:
+      "installer channel lookup > finds preview 1.2.4-preview.20261019.50 behind nightlies and 0 HTTP 504s",
+  },
+  {
     file: "scripts/build-desktop-artifact.test.ts",
     title: "build-desktop-artifact > omits update feeds for pull request preview builds",
   },
