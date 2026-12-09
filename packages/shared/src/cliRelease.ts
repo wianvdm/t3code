@@ -1,11 +1,8 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-
-// Fork identity, release discovery, and channel classification live in
-// @t3tools/plusplus/forkIdentity; this facade keeps the cliRelease import surface stable for
-// consumers that can only reach @t3tools/shared.
 import {
   FORK_BROWSER_SETUP_COMMAND,
+  FORK_CLI_ARCHIVE_PLATFORM_KEYS,
   FORK_CLI_RELEASE_CHANNELS as CLI_RELEASE_CHANNELS,
   FORK_RELEASE_DOWNLOAD_BASE_URL as CLI_RELEASE_DEFAULT_BASE_URL,
   FORK_RELEASES_URL as CLI_RELEASES_PAGE_URL,
@@ -15,27 +12,19 @@ import {
   resolveForkGitHubPublishConfig,
   type ForkCliReleaseChannel as CliReleaseChannel,
 } from "@t3tools/plusplus/forkIdentity";
+
 import { compareSemverVersions } from "./semver.ts";
 
-export {
-  CLI_RELEASE_CHANNELS,
-  CLI_RELEASES_PAGE_URL,
-  FORK_BROWSER_SETUP_COMMAND,
-  cliReleaseChannelOf,
-  cliReleaseIndexPageUrl,
-  newestCliReleaseVersion,
-  resolveForkGitHubPublishConfig,
-};
-export type { CliReleaseChannel };
+export { CLI_RELEASES_PAGE_URL, FORK_BROWSER_SETUP_COMMAND, resolveForkGitHubPublishConfig };
 
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_METADATA_FILE = "release-metadata.json";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
 
-// Keep archive keys aligned with the cli_archive rows in plusplus-release.yml, plus the darwin-arm64 archive
-// offered as a manual macOS download. Node single-executables do not support darwin-x64 and segfault
-// at startup, and the ARM64 Linux and Windows builds publish no CLI archive.
-const CLI_ARCHIVE_PLATFORM_KEYS = ["linux-x64", "win32-x64", "darwin-arm64"] as const;
+// Keep archive keys aligned with the Linux matrix, Windows ARM64 build, and cli_archive rows in release.yml,
+// and with the SSH runner's host check in packages/ssh/src/tunnel.ts.
+// Node single-executables do not support darwin-x64 and segfault at startup.
+const CLI_ARCHIVE_PLATFORM_KEYS = FORK_CLI_ARCHIVE_PLATFORM_KEYS;
 export type CliArchivePlatformKey = (typeof CLI_ARCHIVE_PLATFORM_KEYS)[number];
 
 export function cliArchivePlatformKey(
@@ -60,15 +49,15 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
   return `t3-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
+export function cliReleaseMetadataUrl(version: string): string {
+  return `${cliReleaseDownloadBaseUrl(version)}/${CLI_RELEASE_METADATA_FILE}`;
+}
+
 export function cliReleaseDownloadBaseUrl(
   version: string,
   baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
 ): string {
   return `${(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL).replace(/\/+$/, "")}/v${version}`;
-}
-
-export function cliReleaseMetadataUrl(version: string): string {
-  return `${cliReleaseDownloadBaseUrl(version)}/${CLI_RELEASE_METADATA_FILE}`;
 }
 
 /** `segments` added to `baseUrl`'s path, keeping its query, such as a signed mirror URL's token. */
@@ -97,6 +86,11 @@ export function parseChecksums(text: string): ReadonlyMap<string, string> {
   }
   return checksums;
 }
+
+export type { CliReleaseChannel };
+export { CLI_RELEASE_CHANNELS };
+
+export { cliReleaseChannelOf };
 
 /** Whether updating between these versions crosses Stable and Nightly. Preview builds cross nothing.
  * Hosts refuse a crossing outside a track switch, which checks the database first. */
@@ -138,6 +132,12 @@ export function acceptsTrackSwitchRelease(
     compareSemverVersions(found, checked) >= 0
   );
 }
+
+/** Page until the channel matches; nightlies can push preview/stable releases past the first page. */
+export { cliReleaseIndexPageUrl };
+
+/** Draft assets are not downloadable. */
+export { newestCliReleaseVersion };
 
 export const ReleaseMetadataSchema = Schema.Struct({
   version: Schema.NonEmptyString,

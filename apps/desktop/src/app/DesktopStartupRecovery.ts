@@ -19,8 +19,9 @@ import type { BackendStartupFailure } from "../backend/DesktopBackendManager.ts"
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopState from "./DesktopState.ts";
+import * as DesktopIdentity from "../plusplus/desktopIdentity.ts";
 
-const RELEASES_URL = "https://github.com/WianVDM/t3code/releases";
+const RELEASES_URL = DesktopIdentity.FORK_RELEASES_URL;
 const LAST_STARTED_VERSION_FILE = "desktop-last-started-version";
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";

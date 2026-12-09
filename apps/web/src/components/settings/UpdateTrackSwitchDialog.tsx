@@ -14,6 +14,7 @@ import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import { useEnvironments } from "~/state/environments";
 import { releaseMetadataAtom } from "~/plusplus/state/releaseMetadata";
+import { channelSwitchRelease, releaseMetadataStatusMessage } from "~/plusplus/updateOverrides";
 import { downloadLocalUpdate, installLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { UpdateEverythingDialog } from "../sidebar/UpdateEverythingDialog";
 import {
@@ -49,18 +50,10 @@ export function UpdateTrackSwitchDialog({
 }) {
   const gt = useGT();
   const m = useMessages();
+  // npm dist-tags match the desktop channel names.
   const release = useAtomValue(releaseMetadataAtom(channel));
   if (AsyncResult.isSuccess(release) && release.value !== null) {
-    return (
-      <SwitchPlan
-        release={{
-          channel,
-          version: release.value.version,
-          databaseMigration: release.value.databaseMigration,
-        }}
-        onClose={onClose}
-      />
-    );
+    return <SwitchPlan release={channelSwitchRelease(channel, release.value)} onClose={onClose} />;
   }
   const label = channelSwitchLabel(channel, m);
   return (
@@ -73,14 +66,7 @@ export function UpdateTrackSwitchDialog({
             </T>
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {AsyncResult.isFailure(release) || AsyncResult.isSuccess(release)
-              ? gt(
-                  "Could not find the latest {label} release on GitHub Releases. Try again later.",
-                  {
-                    label,
-                  },
-                )
-              : gt("Checking releases…")}
+            {releaseMetadataStatusMessage(release, label, gt)}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

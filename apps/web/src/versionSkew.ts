@@ -12,6 +12,10 @@ import { msg } from "gt-react";
 import { APP_VERSION } from "./branding";
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 import { m, type MessageResolver } from "./i18n/messages";
+import {
+  overrideManualServerUpdateCommand,
+  shouldCompareFullVersions,
+} from "~/plusplus/updateOverrides";
 
 export interface VersionMismatch {
   readonly clientVersion: string;
@@ -59,17 +63,14 @@ export function resolveVersionMismatch(
 
   const clientCore = versionCore(normalizedClientVersion);
   const serverCore = versionCore(normalizedServerVersion);
-  // Same-channel builds carry their revision in the prerelease, so the full version decides skew.
   const clientChannel = parseSemver(normalizedClientVersion)?.prerelease[0];
   const serverChannel = parseSemver(normalizedServerVersion)?.prerelease[0];
-  const compareFullVersions =
-    (clientChannel === "nightly" && serverChannel === "nightly") ||
-    (clientChannel === "plusplus" && serverChannel === "plusplus");
+  const compareNightlyBuilds = shouldCompareFullVersions(clientChannel, serverChannel);
   const serverIsBehind =
     parseSemver(clientCore) && parseSemver(serverCore)
       ? compareSemverVersions(
-          compareFullVersions ? normalizedServerVersion : serverCore,
-          compareFullVersions ? normalizedClientVersion : clientCore,
+          compareNightlyBuilds ? normalizedServerVersion : serverCore,
+          compareNightlyBuilds ? normalizedClientVersion : clientCore,
         ) < 0
       : normalizedServerVersion !== normalizedClientVersion;
   if (!serverIsBehind) {
@@ -108,17 +109,19 @@ export function manualServerUpdateCommand(
   targetVersion: string,
   installation?: ServerInstallation,
 ): string | null {
+  const forkCommand = overrideManualServerUpdateCommand(targetVersion, installation);
+  if (forkCommand !== undefined) return forkCommand;
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  if (installation?.kind === "npm-global") {
+    return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
+  }
   if (installation?.kind === "t3-launcher") {
     // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.
     return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
   }
-  // A registry descriptor names an npm/dlx install that self-update no longer reaches, so the
-  // caller shows reinstall guidance instead of a copyable command.
-  if (installation !== undefined) {
-    return null;
-  }
-  return `t3 update ${targetVersion}`;
+  const runner =
+    installation?.kind === "pnpm-dlx" ? "pnpm dlx" : installation?.kind === "bunx" ? "bunx" : "npx";
+  return `${runner} t3@${targetVersion}`;
 }
 
 export function buildVersionMismatchDismissalKey(

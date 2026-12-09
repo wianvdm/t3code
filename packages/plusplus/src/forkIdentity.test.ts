@@ -3,13 +3,47 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 
 import {
+  DEFAULT_DESKTOP_USER_DATA_DIR_NAME,
+  DEFAULT_T3_HOME_DIR_NAME,
+  FORK_APP_LINK_DEVELOPMENT_SCHEME,
+  FORK_APP_LINK_PROTOCOL,
+  FORK_APP_LINK_SCHEME,
   FORK_BROWSER_SETUP_COMMAND,
+  FORK_CLI_ARCHIVE_PLATFORM_KEYS,
+  FORK_CLI_COMMAND_NAME,
   FORK_CLI_RELEASE_CHANNELS,
+  FORK_CLI_UPDATE_COMMAND,
+  FORK_COMPARE_HEAD,
+  FORK_DESKTOP_APP_USER_MODEL_ID,
+  FORK_DESKTOP_DEVELOPMENT_APP_USER_MODEL_ID,
+  FORK_DESKTOP_DISPLAY_NAME,
+  FORK_DESKTOP_LINUX_DESKTOP_ENTRY_NAME,
+  FORK_DESKTOP_LINUX_DEVELOPMENT_DESKTOP_ENTRY_NAME,
+  FORK_DESKTOP_VARIANT_APP_USER_MODEL_ID,
+  FORK_DESKTOP_VARIANT_DISPLAY_NAME,
+  FORK_DESKTOP_VARIANT_T3_HOME_DIR_NAME,
+  FORK_DESKTOP_VARIANT_USER_DATA_DIR_NAME,
+  FORK_DESKTOP_VARIANT_WINDOWS_ICON_FILE_NAME,
+  FORK_ISSUES_URL,
+  FORK_MULTIPLE_ACCOUNTS_FAQ_URL,
+  FORK_NEW_ISSUE_URL,
   FORK_RELEASE_DOWNLOAD_BASE_URL,
   FORK_RELEASES_URL,
   FORK_REPOSITORY,
+  FORK_REPOSITORY_CANONICAL_KEY,
+  FORK_REPOSITORY_NAME,
+  FORK_REPOSITORY_OWNER,
+  FORK_REPOSITORY_URL,
+  FORK_SERVE_CLI_COMMAND,
+  FORK_TRIAGE_CLI_COMMAND,
+  FORK_TRIAGE_ISSUE_URL,
+  FORK_VERSION_PRERELEASE_CHANNEL,
+  LEGACY_DESKTOP_LOCAL_STORAGE_ORIGIN,
+  LEGACY_DESKTOP_USER_DATA_DIR_NAME,
+  UPSTREAM_APP_LINK_SCHEME,
   forkCliReleaseChannelOf,
   forkCliReleaseIndexPageUrl,
+  forkCliUpdateCommand,
   InvalidDesktopUpdateRepositoryError,
   isForkStableReleaseTag,
   newestForkCliReleaseVersion,
@@ -35,9 +69,114 @@ describe("fork identity", () => {
     expect(FORK_BROWSER_SETUP_COMMAND).toBe("sudo t3 browser setup");
     expect(FORK_BROWSER_SETUP_COMMAND).not.toContain("npx");
   });
+
+  it("defines repository, issue, and triage destinations", () => {
+    expect({
+      owner: FORK_REPOSITORY_OWNER,
+      name: FORK_REPOSITORY_NAME,
+      repositoryUrl: FORK_REPOSITORY_URL,
+      issuesUrl: FORK_ISSUES_URL,
+      newIssueUrl: FORK_NEW_ISSUE_URL,
+      triageIssueUrl: FORK_TRIAGE_ISSUE_URL,
+      multipleAccountsFaqUrl: FORK_MULTIPLE_ACCOUNTS_FAQ_URL,
+      compareHead: FORK_COMPARE_HEAD,
+      canonicalKey: FORK_REPOSITORY_CANONICAL_KEY,
+    }).toEqual({
+      owner: "WianVDM",
+      name: "t3code",
+      repositoryUrl: "https://github.com/WianVDM/t3code",
+      issuesUrl: "https://github.com/WianVDM/t3code/issues",
+      newIssueUrl: "https://github.com/WianVDM/t3code/issues/new",
+      triageIssueUrl: "https://github.com/WianVDM/t3code/issues/new?template=via-triage.yml",
+      multipleAccountsFaqUrl:
+        "https://github.com/WianVDM/t3code/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider",
+      compareHead: "WianVDM:main",
+      canonicalKey: "github.com/wianvdm/t3code",
+    });
+  });
+
+  it("defines fork app links while retaining stock-link compatibility", () => {
+    expect({
+      production: FORK_APP_LINK_SCHEME,
+      development: FORK_APP_LINK_DEVELOPMENT_SCHEME,
+      upstream: UPSTREAM_APP_LINK_SCHEME,
+      legacyOrigin: LEGACY_DESKTOP_LOCAL_STORAGE_ORIGIN,
+      acceptsFork: FORK_APP_LINK_PROTOCOL.test("t3codeplusplus-dev:"),
+      acceptsStock: FORK_APP_LINK_PROTOCOL.test("t3code-dev:"),
+      acceptsOther: FORK_APP_LINK_PROTOCOL.test("https:"),
+    }).toEqual({
+      production: "t3codeplusplus",
+      development: "t3codeplusplus-dev",
+      upstream: "t3code",
+      legacyOrigin: "t3code://app",
+      acceptsFork: true,
+      acceptsStock: true,
+      acceptsOther: false,
+    });
+  });
+
+  it("defines ++ desktop branding and platform identifiers", () => {
+    expect({
+      displayName: FORK_DESKTOP_DISPLAY_NAME,
+      appUserModelId: FORK_DESKTOP_APP_USER_MODEL_ID,
+      developmentAppUserModelId: FORK_DESKTOP_DEVELOPMENT_APP_USER_MODEL_ID,
+      desktopEntryName: FORK_DESKTOP_LINUX_DESKTOP_ENTRY_NAME,
+      developmentDesktopEntryName: FORK_DESKTOP_LINUX_DEVELOPMENT_DESKTOP_ENTRY_NAME,
+    }).toEqual({
+      displayName: "T3 Code ++",
+      appUserModelId: "com.t3tools.t3code.plusplus",
+      developmentAppUserModelId: "com.t3tools.t3code.plusplus.dev",
+      desktopEntryName: "com.t3tools.t3code.plusplus.desktop",
+      developmentDesktopEntryName: "com.t3tools.t3code.plusplus.dev.desktop",
+    });
+  });
+
+  it("defines optional-fork and default desktop storage identities", () => {
+    expect({
+      displayName: FORK_DESKTOP_VARIANT_DISPLAY_NAME,
+      appUserModelId: FORK_DESKTOP_VARIANT_APP_USER_MODEL_ID,
+      homeDirName: FORK_DESKTOP_VARIANT_T3_HOME_DIR_NAME,
+      userDataDirName: FORK_DESKTOP_VARIANT_USER_DATA_DIR_NAME,
+      windowsIconFileName: FORK_DESKTOP_VARIANT_WINDOWS_ICON_FILE_NAME,
+      defaultHomeDirName: DEFAULT_T3_HOME_DIR_NAME,
+      defaultUserDataDirName: DEFAULT_DESKTOP_USER_DATA_DIR_NAME,
+      legacyUserDataDirName: LEGACY_DESKTOP_USER_DATA_DIR_NAME,
+    }).toEqual({
+      displayName: "T3 Code (Fork)",
+      appUserModelId: "com.wianvdm.t3code.fork",
+      homeDirName: ".t3-fork",
+      userDataDirName: "t3code-fork",
+      windowsIconFileName: "t3-fork-windows.ico",
+      defaultHomeDirName: ".t3",
+      defaultUserDataDirName: "t3code-v2",
+      legacyUserDataDirName: "T3 Code (Alpha)",
+    });
+  });
+
+  it("defines installed CLI commands and the ++ version channel", () => {
+    expect({
+      cli: FORK_CLI_COMMAND_NAME,
+      triage: FORK_TRIAGE_CLI_COMMAND,
+      serve: FORK_SERVE_CLI_COMMAND,
+      update: FORK_CLI_UPDATE_COMMAND,
+      versionedUpdate: forkCliUpdateCommand("1.2.3-plusplus.4"),
+      prereleaseChannel: FORK_VERSION_PRERELEASE_CHANNEL,
+    }).toEqual({
+      cli: "t3",
+      triage: "t3 triage",
+      serve: "t3 serve",
+      update: "t3 update",
+      versionedUpdate: "t3 update 1.2.3-plusplus.4",
+      prereleaseChannel: "plusplus",
+    });
+  });
 });
 
 describe("fork release channels", () => {
+  it("lists the CLI archive platforms the release workflow publishes", () => {
+    expect(FORK_CLI_ARCHIVE_PLATFORM_KEYS).toEqual(["linux-x64", "win32-x64", "darwin-arm64"]);
+  });
+
   it("lists stable, nightly, and preview", () => {
     expect(FORK_CLI_RELEASE_CHANNELS).toEqual(["stable", "nightly", "preview"]);
   });
