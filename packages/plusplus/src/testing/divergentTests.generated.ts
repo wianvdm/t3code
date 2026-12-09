@@ -95,6 +95,37 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
       "environment release checks > finds a published preview beyond the ten-entry feed and first API page",
   },
   {
+    file: "scripts/install.test.ts",
+    title: "installer home > installs a relative home from a directory ending in a newline",
+  },
+  {
+    file: "scripts/install.test.ts",
+    title: "installer channel lookup > finds stable 1.2.3 behind nightlies and 1 HTTP 504s",
+  },
+  {
+    file: "scripts/install.test.ts",
+    title:
+      "installer channel lookup > finds preview 1.2.4-preview.20261019.50 behind nightlies and 0 HTTP 504s",
+  },
+  {
+    file: "scripts/build-desktop-artifact.test.ts",
+    title: "build-desktop-artifact > omits update feeds for pull request preview builds",
+  },
+  {
+    file: "scripts/build-desktop-artifact.test.ts",
+    title: "build-desktop-artifact > names the Electron window class in the Linux desktop entry",
+  },
+  {
+    file: "scripts/build-desktop-artifact.test.ts",
+    title:
+      "build-desktop-artifact > derives macOS passkey signing configuration from the Clerk publishable key",
+  },
+  {
+    file: "scripts/build-desktop-artifact.test.ts",
+    title:
+      "build-desktop-artifact > normalizes explicit macOS passkey RP domains and renders required entitlements",
+  },
+  {
     file: "apps/server/src/triage/triagePrompt.test.ts",
     title: "stays byte-identical to .github/triage/PLAYBOOK.md",
   },
