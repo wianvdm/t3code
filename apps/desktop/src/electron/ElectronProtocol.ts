@@ -12,12 +12,14 @@ import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
 
-import { APP_LINK_SCHEME, appLinkScheme } from "@t3tools/shared/appLinkSchemes";
+import * as DesktopIdentity from "../plusplus/desktopIdentity.ts";
 
 export const DESKTOP_HOST = "app";
+const DESKTOP_PRODUCTION_SCHEME = DesktopIdentity.APP_LINK_SCHEME;
+const DESKTOP_DEVELOPMENT_SCHEME = DesktopIdentity.APP_LINK_DEVELOPMENT_SCHEME;
 
 export function getDesktopScheme(isDevelopment: boolean): string {
-  return appLinkScheme(isDevelopment);
+  return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
 }
 
 export function getDesktopOrigin(isDevelopment: boolean): string {
@@ -111,7 +113,7 @@ function withContentSecurityPolicy(response: Response, policy: string): Response
 function registerDesktopSchemePrivilegesSync(): void {
   Electron.protocol.registerSchemesAsPrivileged([
     {
-      scheme: APP_LINK_SCHEME,
+      scheme: DESKTOP_PRODUCTION_SCHEME,
       privileges: {
         standard: true,
         secure: true,
@@ -123,7 +125,7 @@ function registerDesktopSchemePrivilegesSync(): void {
       },
     },
     {
-      scheme: appLinkScheme(true),
+      scheme: DESKTOP_DEVELOPMENT_SCHEME,
       privileges: {
         standard: true,
         secure: true,

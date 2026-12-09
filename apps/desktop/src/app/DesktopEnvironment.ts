@@ -15,7 +15,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
-import { FORK_DESKTOP_APP, type DesktopVariant } from "./DesktopVariant.ts";
+import * as DesktopIdentity from "../plusplus/desktopIdentity.ts";
 import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
 import type { OtlpProtocol } from "@t3tools/shared/observability";
 
@@ -30,7 +30,7 @@ export interface MakeDesktopEnvironmentInput {
   readonly resourcesPath: string;
   readonly runningUnderArm64Translation: boolean;
   /** Defaults to "official"; packaged fork builds carry the stamped value. */
-  readonly desktopVariant?: DesktopVariant;
+  readonly desktopVariant?: DesktopIdentity.DesktopVariant;
 }
 
 export class DesktopEnvironment extends Context.Service<
@@ -77,7 +77,7 @@ export class DesktopEnvironment extends Context.Service<
     readonly branding: DesktopAppBranding;
     readonly displayName: string;
     readonly appUserModelId: string;
-    readonly desktopVariant: DesktopVariant;
+    readonly desktopVariant: DesktopIdentity.DesktopVariant;
     readonly linuxDesktopEntryName: string;
     readonly linuxApplicationsDir: string;
     readonly desktopLauncherPath: Option.Option<string>;
@@ -89,7 +89,7 @@ export class DesktopEnvironment extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
-const APP_BASE_NAME = "T3 Code ++";
+const APP_BASE_NAME = DesktopIdentity.FORK_DESKTOP_DISPLAY_NAME;
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
@@ -105,16 +105,14 @@ function resolveDesktopAppStageLabel(input: {
 export function resolveDesktopAppBranding(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
-  readonly desktopVariant?: DesktopVariant;
+  readonly desktopVariant?: DesktopIdentity.DesktopVariant;
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
-  if (input.desktopVariant === "fork") {
-    return {
-      baseName: FORK_DESKTOP_APP.displayName,
-      stageLabel,
-      displayName: FORK_DESKTOP_APP.displayName,
-    };
-  }
+  const forkBranding = DesktopIdentity.resolveForkDesktopAppBranding(
+    input.desktopVariant,
+    stageLabel,
+  );
+  if (forkBranding !== undefined) return forkBranding;
   return {
     baseName: APP_BASE_NAME,
     stageLabel,
@@ -160,7 +158,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const homeDirectory = input.homeDirectory;
   const devServerUrl = config.devServerUrl;
   const isDevelopment = Option.isSome(devServerUrl);
-  const desktopVariant = input.desktopVariant ?? "official";
+  const desktopVariant = DesktopIdentity.normalizeDesktopVariant(input.desktopVariant);
   const appDataDirectory =
     input.platform === "win32"
       ? Option.getOrElse(config.appDataDirectory, () =>
@@ -242,13 +240,8 @@ const make = Effect.fn("desktop.environment.make")(function* (
     otlpProtocol: config.otlpProtocol,
     branding,
     displayName,
-    desktopVariant,
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
-      desktopVariant === "fork"
-        ? FORK_DESKTOP_APP.appUserModelId
-        : isDevelopment
-          ? "com.t3tools.t3code.plusplus.dev"
-          : "com.t3tools.t3code.plusplus",
+      DesktopIdentity.resolveDesktopAppUserModelId(desktopVariant, isDevelopment),
     ),
     linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
     linuxApplicationsDir,
@@ -291,6 +284,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
       path.join(resourcesPath, "resources", fileName),
       path.join(resourcesPath, fileName),
     ],
+    desktopVariant,
   });
 });
 

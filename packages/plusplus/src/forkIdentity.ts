@@ -3,15 +3,56 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-const FORK_REPOSITORY_OWNER = "WianVDM";
-const FORK_REPOSITORY_NAME = "t3code";
+export const FORK_REPOSITORY_OWNER = "WianVDM";
+export const FORK_REPOSITORY_NAME = "t3code";
 
 export const FORK_REPOSITORY = `${FORK_REPOSITORY_OWNER}/${FORK_REPOSITORY_NAME}`;
-export const FORK_RELEASES_URL = `https://github.com/${FORK_REPOSITORY}/releases`;
+export const FORK_REPOSITORY_URL = `https://github.com/${FORK_REPOSITORY}`;
+export const FORK_RELEASES_URL = `${FORK_REPOSITORY_URL}/releases`;
 export const FORK_RELEASE_DOWNLOAD_BASE_URL = `${FORK_RELEASES_URL}/download`;
+export const FORK_ISSUES_URL = `${FORK_REPOSITORY_URL}/issues`;
+export const FORK_NEW_ISSUE_URL = `${FORK_ISSUES_URL}/new`;
+export const FORK_TRIAGE_ISSUE_URL = `${FORK_NEW_ISSUE_URL}?template=via-triage.yml`;
+export const FORK_MULTIPLE_ACCOUNTS_FAQ_URL = `${FORK_REPOSITORY_URL}/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider`;
+export const FORK_COMPARE_HEAD = `${FORK_REPOSITORY_OWNER}:main`;
+export const FORK_REPOSITORY_CANONICAL_KEY = `github.com/${FORK_REPOSITORY.toLowerCase()}`;
+
+export const FORK_APP_LINK_SCHEME = "t3codeplusplus";
+export const FORK_APP_LINK_DEVELOPMENT_SCHEME = "t3codeplusplus-dev";
+export const UPSTREAM_APP_LINK_SCHEME = "t3code";
+export const FORK_APP_LINK_PROTOCOL = /^(?:t3codeplusplus|t3code)(?:-[a-z]+)?:$/;
+export const LEGACY_DESKTOP_LOCAL_STORAGE_ORIGIN = `${UPSTREAM_APP_LINK_SCHEME}://app`;
+
+export const FORK_DESKTOP_DISPLAY_NAME = "T3 Code ++";
+export const FORK_DESKTOP_APP_USER_MODEL_ID = "com.t3tools.t3code.plusplus";
+export const FORK_DESKTOP_DEVELOPMENT_APP_USER_MODEL_ID = "com.t3tools.t3code.plusplus.dev";
+export const FORK_DESKTOP_LINUX_DESKTOP_ENTRY_NAME = `${FORK_DESKTOP_APP_USER_MODEL_ID}.desktop`;
+export const FORK_DESKTOP_LINUX_DEVELOPMENT_DESKTOP_ENTRY_NAME = `${FORK_DESKTOP_DEVELOPMENT_APP_USER_MODEL_ID}.desktop`;
+
+export const FORK_DESKTOP_VARIANT_DISPLAY_NAME = "T3 Code (Fork)";
+export const FORK_DESKTOP_VARIANT_APP_USER_MODEL_ID = "com.wianvdm.t3code.fork";
+export const FORK_DESKTOP_VARIANT_T3_HOME_DIR_NAME = ".t3-fork";
+export const FORK_DESKTOP_VARIANT_USER_DATA_DIR_NAME = "t3code-fork";
+export const FORK_DESKTOP_VARIANT_WINDOWS_ICON_FILE_NAME = "t3-fork-windows.ico";
+export const DEFAULT_T3_HOME_DIR_NAME = ".t3";
+export const DEFAULT_DESKTOP_USER_DATA_DIR_NAME = "t3code-v2";
+export const LEGACY_DESKTOP_USER_DATA_DIR_NAME = "T3 Code (Alpha)";
+
+export const FORK_CLI_COMMAND_NAME = "t3";
+export const FORK_TRIAGE_CLI_COMMAND = `${FORK_CLI_COMMAND_NAME} triage`;
+export const FORK_SERVE_CLI_COMMAND = `${FORK_CLI_COMMAND_NAME} serve`;
+export const FORK_CLI_UPDATE_COMMAND = `${FORK_CLI_COMMAND_NAME} update`;
+export const FORK_VERSION_PRERELEASE_CHANNEL = "plusplus";
+
+export function forkCliUpdateCommand(targetVersion: string): string {
+  return `${FORK_CLI_UPDATE_COMMAND} ${targetVersion}`;
+}
 
 // The browser sandbox setup needs the installed fork CLI; npx would fetch upstream's `t3`.
 export const FORK_BROWSER_SETUP_COMMAND = "sudo t3 browser setup";
+
+// plusplus-release.yml publishes these CLI archives and none for ARM64 Windows or Linux.
+export const FORK_CLI_ARCHIVE_PLATFORM_KEYS = ["linux-x64", "win32-x64", "darwin-arm64"] as const;
 
 export type ForkCliReleaseChannel = "stable" | "nightly" | "preview";
 export const FORK_CLI_RELEASE_CHANNELS: ReadonlyArray<ForkCliReleaseChannel> = [

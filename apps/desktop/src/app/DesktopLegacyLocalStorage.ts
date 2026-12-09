@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 
+import * as DesktopIdentity from "../plusplus/desktopIdentity.ts";
 import { readChromiumLocalStorage } from "./chromiumLocalStorage.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
@@ -78,7 +79,7 @@ const make = Effect.gen(function* () {
     const directory = yield* findV1LocalStorage;
     if (directory === null) return yield* writeMarker;
     // V1 profiles stored Local Storage under the stock renderer origin; keep reading that key.
-    const origin = "t3code://app";
+    const origin = DesktopIdentity.LEGACY_DESKTOP_LOCAL_STORAGE_ORIGIN;
     const read = yield* readChromiumLocalStorage(directory, origin).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),

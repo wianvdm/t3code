@@ -2,7 +2,7 @@ import { msg, T, useGT } from "gt-react";
 
 import { APP_VERSION } from "../../branding";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { isForkDesktopBuild } from "~/plusplus/upstreamRelease.logic";
+import { isForkDesktopBuild } from "~/plusplus/updateOverrides";
 import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";

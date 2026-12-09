@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./forkIdentity": {
+      "types": "./src/forkIdentity.ts",
+      "import": "./src/forkIdentity.ts"
+    },
     "./forkInstallCommands": {
       "types": "./src/forkInstallCommands.ts",
       "import": "./src/forkInstallCommands.ts"
