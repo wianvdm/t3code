@@ -1,5 +1,5 @@
+// Required on demand: Metro runs every statically imported module at startup. English is the source text.
 const CATALOGS: Readonly<Record<string, () => object>> = {
-  en: () => require("./translations/en.json"),
   es: () => require("./translations/es.json"),
   zh: () => require("./translations/zh.json"),
   "pt-BR": () => require("./translations/pt-BR.json"),
