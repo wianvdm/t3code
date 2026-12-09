@@ -32,4 +32,30 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     file: "apps/desktop/src/window/DesktopWindow.test.ts",
     title: "DesktopWindow > opens safe off-origin renderer navigations in the system browser",
   },
+  {
+    file: "scripts/install.test.ts",
+    title: "installer home > installs a relative home from a directory ending in a newline",
+  },
+  {
+    file: "scripts/install.test.ts",
+    title: "installer channel lookup > finds stable 1.2.3 behind nightlies and 1 HTTP 504s",
+  },
+  {
+    file: "scripts/build-desktop-artifact.test.ts",
+    title: "build-desktop-artifact > omits update feeds for pull request preview builds",
+  },
+  {
+    file: "scripts/build-desktop-artifact.test.ts",
+    title: "build-desktop-artifact > names the Electron window class in the Linux desktop entry",
+  },
+  {
+    file: "scripts/build-desktop-artifact.test.ts",
+    title:
+      "build-desktop-artifact > derives macOS passkey signing configuration from the Clerk publishable key",
+  },
+  {
+    file: "scripts/build-desktop-artifact.test.ts",
+    title:
+      "build-desktop-artifact > normalizes explicit macOS passkey RP domains and renders required entitlements",
+  },
 ];
