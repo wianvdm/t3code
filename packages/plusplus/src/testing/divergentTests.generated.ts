@@ -80,11 +80,6 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
       "DesktopPreReadyPlatform > points the early portal entry at a configured distribution launcher",
   },
   {
-    file: "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
-    title:
-      "DesktopPreReadyPlatform > acquires a synchronous pre-ready layer before an asynchronous Clerk-shaped layer",
-  },
-  {
     file: "apps/mobile/src/features/settings/environment-maintenance.test.ts",
     title:
       "environment release checks > keeps nightly and preview hosts on their channel without using the anonymous API quota",

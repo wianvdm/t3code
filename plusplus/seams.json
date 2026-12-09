@@ -10016,12 +10016,6 @@
       "seam": "branding.desktop-early-startup-linux-entry"
     },
     {
-      "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
-      "title": "DesktopPreReadyPlatform > acquires a synchronous pre-ready layer before an asynchronous Clerk-shaped layer",
-      "fingerprint": "sha256:598012cf543ea5d9",
-      "seam": "branding.shared-app-link-schemes-export"
-    },
-    {
       "file": "apps/mobile/src/features/settings/environment-maintenance.test.ts",
       "title": "environment release checks > keeps nightly and preview hosts on their channel without using the anonymous API quota",
       "fingerprint": "sha256:d2f6fe99edc8e1ce",
