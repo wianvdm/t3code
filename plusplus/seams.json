@@ -7950,16 +7950,295 @@
       ]
     },
     "packages/provider-pi/src/server/adapter.ts": {
-      "delta": [75, 3],
-      "legacy": true
+      "delta": [10, 1],
+      "seams": [
+        {
+          "id": "context-bridge.pi-adapter-hooks-import",
+          "feature": "context-bridge",
+          "group": "pi-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/adapterHooks.ts",
+            "names": ["makePiAdapterHooks"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./mcpExtensionSource.ts"
+            }
+          },
+          "reason": "Pi's ++ lifecycle hooks live in packages/provider-pi/src/plusplus/adapterHooks.ts.",
+          "fingerprint": "sha256:6dc5f3ac2641e7df"
+        },
+        {
+          "id": "context-bridge.pi-adapter-hooks-capture",
+          "feature": "context-bridge",
+          "group": "pi-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const piHooks = yield* makePiAdapterHooks(options.environment);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePiAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const mcpSessions = yield* McpProviderSessions.McpProviderSessions"
+            }
+          },
+          "reason": "The adapter captures ProviderHost, FileSystem and the project-instruction tracker once.",
+          "fingerprint": "sha256:1eff3b599f4e55e9"
+        },
+        {
+          "id": "context-bridge.pi-adapter-hooks-session",
+          "feature": "context-bridge",
+          "group": "pi-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const plusPlus = yield* piHooks.openSession(input, cwd);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePiAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const mcpSession = yield* mcpSessions.read(input.threadId)"
+            }
+          },
+          "reason": "Each session resolves its context bridge payload and forgets delivered instructions.",
+          "fingerprint": "sha256:8ca6f533b1ae98f9"
+        },
+        {
+          "id": "context-bridge.pi-adapter-hooks-extension",
+          "feature": "context-bridge",
+          "group": "pi-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "plusPlus.extension",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePiAdapterV2",
+              "kind": "CallExpression",
+              "text": "materializePiT3McpExtension(host.paths.providerStatusCacheDir)"
+            }
+          },
+          "reason": "A bridged session gets its own extension file.",
+          "fingerprint": "sha256:2655ecb9757b3931"
+        },
+        {
+          "id": "context-bridge.pi-adapter-hooks-launch",
+          "feature": "context-bridge",
+          "group": "pi-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "contextBridgeReportPath: plusPlus.contextBridgeReportPath",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePiAdapterV2",
+              "kind": "ObjectLiteralExpression",
+              "text": "runtimeMode: input.runtimePolicy.runtimeMode"
+            }
+          },
+          "reason": "The extension writes the bridge report where the server expects it.",
+          "fingerprint": "sha256:19518a22205f83cb"
+        },
+        {
+          "id": "context-bridge.pi-adapter-hooks-close",
+          "feature": "context-bridge",
+          "group": "pi-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* plusPlus.close;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePiAdapterV2",
+              "kind": "IfStatement",
+              "text": "Pi session closed during rollback"
+            }
+          },
+          "reason": "A bridged session removes its own extension and report files.",
+          "fingerprint": "sha256:2c17d3c6f763a2c8"
+        },
+        {
+          "id": "token-efficiency.pi-adapter-hooks-resume",
+          "feature": "token-efficiency",
+          "group": "pi-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* plusPlus.resetSession;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePiAdapterV2",
+              "kind": "ExpressionStatement",
+              "text": "contextWindow = null"
+            }
+          },
+          "reason": "A replaced native session needs project instructions again.",
+          "fingerprint": "sha256:f5e34b40be4acc05"
+        },
+        {
+          "id": "token-efficiency.pi-adapter-hooks-turn",
+          "feature": "token-efficiency",
+          "group": "pi-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* plusPlus.beforeTurn({ turnInput, continuation, request });",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePiAdapterV2",
+              "kind": "IfStatement",
+              "text": "if (!continuation) yield* applySelection(turnInput.modelSelection)"
+            }
+          },
+          "reason": "Project instructions reach Pi through the extension command before the prompt.",
+          "fingerprint": "sha256:265a89f39d5cf47f"
+        },
+        {
+          "id": "token-efficiency.pi-adapter-hooks-rollback-switch",
+          "feature": "token-efficiency",
+          "group": "pi-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* plusPlus.resetSession;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePiAdapterV2",
+              "kind": "ExpressionStatement",
+              "text": "switchedTo = yield* sessionFileInCwd("
+            }
+          },
+          "reason": "A replaced native session needs project instructions again.",
+          "fingerprint": "sha256:a75dfd45c455a0a8"
+        },
+        {
+          "id": "token-efficiency.pi-adapter-hooks-rollback-fork",
+          "feature": "token-efficiency",
+          "group": "pi-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* plusPlus.resetSession;",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePiAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const forkData = yield* lifecycleRequest("
+            }
+          },
+          "reason": "A replaced native session needs project instructions again.",
+          "fingerprint": "sha256:32ff49c75c264f73"
+        }
+      ]
     },
     "packages/provider-pi/src/server/driver.ts": {
       "delta": [108, 16],
       "legacy": true
     },
     "packages/provider-pi/src/server/mcpExtensionSource.ts": {
-      "delta": [225, 8],
-      "legacy": true
+      "delta": [7, 1],
+      "seams": [
+        {
+          "id": "context-bridge.pi-extension-import",
+          "feature": "context-bridge",
+          "group": "pi-extension-source",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/mcpExtension.ts",
+            "names": ["makePiExtensionBuilder", "plusPlusPiExtension"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/runtimeInstructions"
+            }
+          },
+          "reason": "Pi's ++ extension additions live in packages/provider-pi/src/plusplus/mcpExtension.ts.",
+          "fingerprint": "sha256:1d3d5be91b6292e1"
+        },
+        {
+          "id": "context-bridge.pi-extension-decorate",
+          "feature": "context-bridge",
+          "group": "pi-extension-source",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "plusPlusPiExtension`\\\nimport { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from \"@earendil-works/pi-coding-agent\";\nimport * as NodeCrypto from \"node:crypto\";\nimport * as NodeFSP from \"node:fs/promises\";\nimport * as NodePath from \"node:path\";\nimport { Type } from \"typebox\";\n\nconst URL_ENV = ${"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "PI_T3_MCP_EXTENSION_SOURCE",
+              "kind": "TemplateHead",
+              "text": "import { stripFrontmatter"
+            }
+          },
+          "reason": "Pi's extension is one upstream template literal; tagging its head is the smallest edit that decorates the exported source, which upstream tests and the materializer both read.",
+          "issue": 179,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:32e81834c12aa5bf"
+        },
+        {
+          "id": "context-bridge.pi-extension-exports",
+          "feature": "context-bridge",
+          "group": "pi-extension-source",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export {\n  T3_PI_CONTEXT_BRIDGE_REPORT_PATH_ENV,\n  type PiContextBridgeExtensionPayload,\n} from \"../plusplus/mcpExtension.ts\";",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "export const T3_PI_MCP_EXTENSION_PATH_ENV"
+            }
+          },
+          "reason": "The context bridge env name and payload type keep their upstream import path.",
+          "fingerprint": "sha256:57bd96832edc0fd5"
+        },
+        {
+          "id": "context-bridge.pi-extension-builder",
+          "feature": "context-bridge",
+          "group": "pi-extension-source",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export const buildPiT3McpExtensionSource = makePiExtensionBuilder(PI_T3_MCP_EXTENSION_SOURCE);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "export const PI_T3_MCP_EXTENSION_SOURCE"
+            }
+          },
+          "reason": "A bridged session embeds its payload into the shared extension source.",
+          "fingerprint": "sha256:e5197bc94519efb9"
+        }
+      ]
     },
     "packages/provider-pi/src/server/mcpInjection.ts": {
       "delta": [73, 4],
