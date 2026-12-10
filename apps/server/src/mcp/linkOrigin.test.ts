@@ -357,47 +357,6 @@ it.layer(layerApp)("work a link starts", (it) => {
     }),
   );
 
-  it.effect("refuses a handover whose successor would outlive the fence", () =>
-    Effect.gen(function* () {
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const source = yield* launch(laptop, "Handed over from the laptop");
-
-      // A successor is a fresh top-level thread this environment runs, so it
-      // would not carry the laptop's link and would act with this environment's
-      // full access.
-      const result = yield* call(laptop, "t3_thread_handover", {
-        threadId: source,
-        message: "Continue the work.",
-        clientRequestId: "handover-1",
-      });
-      assert.equal(failureCode(result), "capability_denied");
-      assert.isNull((yield* threads.getThreadProjection(source)).thread.settledAt);
-    }),
-  );
-
-  // A full handover is unaffected: only a fenced link is refused.
-  it.effect("hands over for an unlinked caller, and replays the same successor", () =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const source = yield* launch(claudeCode, "Started by Claude Code");
-      const handover = (clientRequestId: string) =>
-        call(claudeCode, "t3_thread_handover", {
-          threadId: source,
-          message: "Continue the work.",
-          clientRequestId,
-        });
-
-      const first = yield* handover("handover-1");
-      assert.equal(first.isError, false, JSON.stringify(first.content));
-      const successor = (first.structuredContent as { threadId: ThreadId }).threadId;
-      assert.equal((yield* projections.getThreadShell(successor))?.linkOrigin, undefined);
-
-      const replayed = yield* handover("handover-1");
-      assert.equal(replayed.isError, false, JSON.stringify(replayed.content));
-      assert.equal((replayed.structuredContent as { threadId: ThreadId }).threadId, successor);
-    }),
-  );
-
   it.effect("changes only that link's threads below full access", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

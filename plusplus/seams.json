@@ -2662,20 +2662,12 @@
         }
       ]
     },
-    "apps/server/src/auth/EnvironmentAuth.test.ts": {
-      "delta": [2, 0],
-      "legacy": true
-    },
     "apps/server/src/auth/RpcAuthorization.ts": {
       "delta": [5, 0],
       "legacy": true
     },
     "apps/server/src/binCli.ts": {
       "delta": [3, 0],
-      "legacy": true
-    },
-    "apps/server/src/cli/config.test.ts": {
-      "delta": [329, 0],
       "legacy": true
     },
     "apps/server/src/cli/config.ts": {
@@ -3389,14 +3381,6 @@
       "delta": [6, 0],
       "legacy": true
     },
-    "apps/server/src/persistence/initializeV2Database.test.ts": {
-      "delta": [2329, 0],
-      "legacy": true
-    },
-    "apps/server/src/project/ProjectService.test.ts": {
-      "delta": [90, 2],
-      "legacy": true
-    },
     "apps/server/src/project/ProjectService.ts": {
       "delta": [27, 0],
       "legacy": true
@@ -4011,16 +3995,8 @@
       "delta": [2, 1],
       "legacy": true
     },
-    "apps/server/src/serverSettings.test.ts": {
-      "delta": [39, 0],
-      "legacy": true
-    },
     "apps/server/src/terminal/Manager.ts": {
       "delta": [15, 0],
-      "legacy": true
-    },
-    "apps/server/src/usage/UsageService.test.ts": {
-      "delta": [1, 1],
       "legacy": true
     },
     "apps/server/src/usage/cliproxyApi.test.ts": {
