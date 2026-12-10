@@ -3558,7 +3558,7 @@
     "apps/server/src/mcp/linkOrigin.test.ts": {
       "delta": [25, 20],
       "legacy": true,
-      "reason": "Shared MCP fixtures provide the ++ thread-handover service and launch behavior required by the ++ thread toolkit."
+      "reason": "Shared MCP fixtures provide the ++ thread-handover service; the launch-id and handover layer wiring is left over from the handover cases now in the sibling."
     },
     "apps/server/src/mcp/toolkits/core.test.ts": {
       "delta": [5, 0],
@@ -10958,7 +10958,7 @@
     {
       "file": "apps/server/src/cli/update.test.ts",
       "title": "authenticates each release page until the requested channel is found",
-      "fingerprint": "sha256:1afe98ecc23309db",
+      "fingerprint": "sha256:dbc03d5314247758",
       "seam": "release.cli-release-newest-version"
     },
     {
