@@ -4271,16 +4271,213 @@
       "legacy": true
     },
     "apps/server/src/provider/Drivers/AntigravityDriver.ts": {
-      "delta": [69, 3],
-      "legacy": true
+      "delta": [6, 0],
+      "seams": [
+        {
+          "id": "context-bridge.antigravity-driver-hooks-import",
+          "feature": "context-bridge",
+          "group": "antigravity-session",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/adapters/antigravityDriverHooks.ts",
+            "names": ["makeAntigravityDriverHooks"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./AntigravitySkills.ts"
+            }
+          },
+          "reason": "Antigravity's ++ lifecycle hooks live in apps/server/src/plusplus/adapters/antigravityDriverHooks.ts.",
+          "fingerprint": "sha256:7516c199161fd531"
+        },
+        {
+          "id": "context-bridge.antigravity-driver-hooks-make",
+          "feature": "context-bridge",
+          "group": "antigravity-session",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const antigravityHooks = yield* makeAntigravityDriverHooks({ userHome, processEnvironment });",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AntigravityDriver",
+              "kind": "VariableStatement",
+              "text": "const userHome = resolveAntigravityUserHome("
+            }
+          },
+          "reason": "The driver captures ProviderHost, FileSystem and Path once at construction, so runtime sessions need no ProviderHost in context.",
+          "fingerprint": "sha256:3c7c7dc73750f77d"
+        },
+        {
+          "id": "context-bridge.antigravity-driver-hooks-session",
+          "feature": "context-bridge",
+          "group": "antigravity-session",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const plusPlus = yield* antigravityHooks.openSession(cwd);",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AntigravityDriver",
+              "kind": "VariableStatement",
+              "text": "const profile = yield* prepareAntigravityProfile("
+            }
+          },
+          "reason": "Each session reads the context bridge settings once.",
+          "fingerprint": "sha256:bbf89296bf2042e4"
+        },
+        {
+          "id": "context-bridge.antigravity-driver-hooks-link-skills",
+          "feature": "context-bridge",
+          "group": "antigravity-session",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "linkUserSkills: plusPlus.linkUserSkills",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AntigravityDriver",
+              "kind": "PropertyAssignment",
+              "text": "tempDirectory: directories.runtimeTemp"
+            }
+          },
+          "reason": "The bridge owns the profile skill directories when it routes skills.",
+          "fingerprint": "sha256:905837f46729b136"
+        },
+        {
+          "id": "context-bridge.antigravity-driver-hooks-sync",
+          "feature": "context-bridge",
+          "group": "antigravity-session",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* plusPlus.syncProfile(profile);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AntigravityDriver",
+              "kind": "VariableStatement",
+              "text": "const profile = yield* prepareAntigravityProfile("
+            }
+          },
+          "reason": "Bridged routes sync into the private GEMINI_HOME profile.",
+          "fingerprint": "sha256:bbf89296bf2042e4"
+        },
+        {
+          "id": "context-bridge.antigravity-driver-hooks-skills",
+          "feature": "context-bridge",
+          "group": "antigravity-skill-discovery",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "antigravityHooks.withBridgeSettings",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AntigravityDriver",
+              "kind": "CallExpression",
+              "text": "discoverAntigravitySkills({ cwd, userHome, profileDirectory }).pipe("
+            }
+          },
+          "reason": "Workspace skill discovery sees the bridge settings.",
+          "fingerprint": "sha256:7670e445f6e21311"
+        }
+      ]
     },
     "apps/server/src/provider/Drivers/AntigravitySkills.ts": {
-      "delta": [47, 5],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "context-bridge.antigravity-skills-hooks-import",
+          "feature": "context-bridge",
+          "group": "antigravity-skill-discovery",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/adapters/antigravityDriverHooks.ts",
+            "names": ["antigravityBridgedSkillRoots"]
+          },
+          "anchor": {
+            "import": {
+              "from": "yaml"
+            }
+          },
+          "reason": "Antigravity's ++ lifecycle hooks live in apps/server/src/plusplus/adapters/antigravityDriverHooks.ts.",
+          "fingerprint": "sha256:d86dbb2d49e573ee"
+        },
+        {
+          "id": "context-bridge.antigravity-skills-hooks-roots",
+          "feature": "context-bridge",
+          "group": "antigravity-skill-discovery",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "roots.unshift(...(yield* antigravityBridgedSkillRoots(input)));",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "discoverAntigravitySkills",
+              "kind": "VariableStatement",
+              "text": "const roots = ["
+            }
+          },
+          "reason": "Bridged roots scan first (global, then project) and win name collisions, as before.",
+          "fingerprint": "sha256:355dca748b54c915"
+        }
+      ]
     },
     "apps/server/src/provider/Drivers/AntigravityUsage.ts": {
-      "delta": [26, 3],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "usage-limits.antigravity-usage-hooks-import",
+          "feature": "usage-limits",
+          "group": "antigravity-usage",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/adapters/antigravityDriverHooks.ts",
+            "names": ["antigravityProfileUsageRoots"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./antigravityUsageReader.ts"
+            }
+          },
+          "reason": "Antigravity's ++ lifecycle hooks live in apps/server/src/plusplus/adapters/antigravityDriverHooks.ts.",
+          "fingerprint": "sha256:d963173c3eec416c"
+        },
+        {
+          "id": "usage-limits.antigravity-usage-hooks-roots",
+          "feature": "usage-limits",
+          "group": "antigravity-usage",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "roots.push(...(yield* antigravityProfileUsageRoots({ fileSystem, path, host, roots })));",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "ForOfStatement",
+              "text": "for (const { instanceId } of instances)"
+            }
+          },
+          "reason": "Profile conversations persist under <stateDir>/providers/antigravity/<key>/antigravity-acp even for unconfigured instances or another state directory.",
+          "fingerprint": "sha256:1903856ce6ac5a64"
+        }
+      ]
     },
     "apps/server/src/provider/Drivers/ClaudeDriver.ts": {
       "delta": [27, 14],
@@ -4635,8 +4832,67 @@
       "legacy": true
     },
     "apps/server/src/provider/Drivers/antigravityUsageReader.ts": {
-      "delta": [22, 0],
-      "legacy": true
+      "delta": [5, 0],
+      "seams": [
+        {
+          "id": "usage-limits.antigravity-rate-model-import",
+          "feature": "usage-limits",
+          "group": "antigravity-rate-model",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/adapters/antigravityDriverHooks.ts",
+            "names": ["antigravityTierRateModel"]
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/sql/SqlClient"
+            }
+          },
+          "reason": "Antigravity's ++ lifecycle hooks live in apps/server/src/plusplus/adapters/antigravityDriverHooks.ts.",
+          "fingerprint": "sha256:b5a31ba2337c2ebf"
+        },
+        {
+          "id": "usage-limits.antigravity-rate-model-tier",
+          "feature": "usage-limits",
+          "group": "antigravity-rate-model",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const tierRateModel = antigravityTierRateModel(model);\n  if (tierRateModel !== undefined) return tierRateModel;",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "antigravityRateModel",
+              "kind": "VariableStatement",
+              "text": "const base = model.replace("
+            }
+          },
+          "reason": "Tiered Antigravity model names price at their base model's list price.",
+          "fingerprint": "sha256:2e9a605732a1e7da"
+        },
+        {
+          "id": "usage-limits.antigravity-rate-model-export",
+          "feature": "usage-limits",
+          "group": "antigravity-rate-model",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "\nexport { antigravityTierRateModel };",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "export const antigravityRateModel"
+            }
+          },
+          "reason": "antigravityTierRateModel stays importable from this module (antigravityUsageReader.test.ts imports it here).",
+          "fingerprint": "sha256:ca0ecefc19e15d1b"
+        }
+      ]
     },
     "apps/server/src/provider/agentContextBudget.json": {
       "delta": [1, 1],
