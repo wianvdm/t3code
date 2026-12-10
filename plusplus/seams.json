@@ -8077,16 +8077,234 @@
       "reason": "Upstream ProviderHost fixtures require the ++ context-bridge settings.get stub; restoring them causes upstream adapter tests to fail, and no existing seam covers these fixture changes."
     },
     "packages/provider-opencode/src/server/adapter.ts": {
-      "delta": [18, 3],
-      "legacy": true
+      "delta": [4, 0],
+      "seams": [
+        {
+          "id": "context-bridge.opencode-adapter-hooks-import",
+          "feature": "context-bridge",
+          "group": "opencode-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/adapterHooks.ts",
+            "names": ["makeOpenCodeAdapterHooks"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/runtimeInstructions"
+            }
+          },
+          "reason": "OpenCode 1.x's ++ lifecycle hooks live in packages/provider-opencode/src/plusplus/adapterHooks.ts.",
+          "fingerprint": "sha256:a927bf33964139b4"
+        },
+        {
+          "id": "context-bridge.opencode-adapter-hooks-capture",
+          "feature": "context-bridge",
+          "group": "opencode-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const openCodeHooks = makeOpenCodeAdapterHooks(host);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeOpenCodeAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const host = yield* ProviderHost.ProviderHost"
+            }
+          },
+          "reason": "The adapter captures ProviderHost once for bridge settings reads.",
+          "fingerprint": "sha256:4b2b6d29b9ce4675"
+        },
+        {
+          "id": "token-efficiency.opencode-adapter-hooks-turn",
+          "feature": "token-efficiency",
+          "group": "opencode-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "openCodeHooks.openTurn(turn, turnInput);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeOpenCodeAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const turn: ActiveOpenCodeTurn = { isRoot: true,"
+            }
+          },
+          "reason": "A root turn remembers its project instructions for every prompt and steer it sends.",
+          "fingerprint": "sha256:9b05479526182043"
+        },
+        {
+          "id": "context-bridge.opencode-adapter-hooks-prompt",
+          "feature": "context-bridge",
+          "group": "opencode-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* openCodeHooks.decoratePrompt(turn, inputPayload);",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeOpenCodeAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const { variant, ...payloadWithoutVariant } = inputPayload"
+            }
+          },
+          "reason": "Each prompt appends the bridged block and the turn's project instructions to the system prompt.",
+          "fingerprint": "sha256:245f0f99b9256651"
+        }
+      ]
     },
     "packages/provider-opencode/src/server/driver.ts": {
       "delta": [97, 14],
       "legacy": true
     },
     "packages/provider-opencode/src/server/v2/adapter.ts": {
-      "delta": [80, 1],
-      "legacy": true
+      "delta": [14, 0],
+      "seams": [
+        {
+          "id": "context-bridge.opencode2-adapter-hooks-import",
+          "feature": "context-bridge",
+          "group": "opencode2-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/adapterHooks.ts",
+            "names": ["makeOpenCodeAdapterHooks"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/runtimeInstructions"
+            }
+          },
+          "reason": "OpenCode 2.x's ++ lifecycle hooks live in packages/provider-opencode/src/plusplus/adapterHooks.ts.",
+          "fingerprint": "sha256:a927bf33964139b4"
+        },
+        {
+          "id": "context-bridge.opencode2-adapter-hooks-capture",
+          "feature": "context-bridge",
+          "group": "opencode2-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const openCodeHooks = makeOpenCodeAdapterHooks(host);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "VariableStatement",
+              "text": "const host = yield* ProviderHost.ProviderHost"
+            }
+          },
+          "reason": "The adapter captures ProviderHost once for bridge settings reads.",
+          "fingerprint": "sha256:4b2b6d29b9ce4675"
+        },
+        {
+          "id": "context-bridge.opencode2-adapter-hooks-exports",
+          "feature": "context-bridge",
+          "group": "opencode2-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export {\n  skillsNamed,\n  scanBridgedSkillRoots,\n  bridgedSkillNames,\n  syncBridgedOpenCodeSkills,\n  type SyncBridgedOpenCodeSkillsInput,\n  type SyncBridgedOpenCodeSkillsResult,\n} from \"../openCodeContextBridge.ts\";",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const skillMentions = (text: string) =>"
+            }
+          },
+          "reason": "Keeps the bridged skill helpers importable from the v2 adapter path, where ++ tests import them.",
+          "fingerprint": "sha256:503aba95d5ac8ff5"
+        },
+        {
+          "id": "context-bridge.opencode2-adapter-hooks-prepare",
+          "feature": "context-bridge",
+          "group": "opencode2-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const runtimeContext = yield* openCodeHooks.prepareTurn({ directory, turnInput });",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "VariableStatement",
+              "text": "const instructions = [ buildRuntimeInstructions("
+            }
+          },
+          "reason": "Each turn resolves the bridged block, syncs bridged skills and reads project instructions before instructions are built.",
+          "fingerprint": "sha256:ffe813fba124b6d0"
+        },
+        {
+          "id": "context-bridge.opencode2-adapter-hooks-runtime-context",
+          "feature": "context-bridge",
+          "group": "opencode2-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...runtimeContext",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "ObjectLiteralExpression",
+              "text": "agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? \"off\") : \"off\""
+            }
+          },
+          "reason": "The shared runtime instruction builder places bridged and project instructions after the runtime block.",
+          "fingerprint": "sha256:28eeb21acf2059f4"
+        },
+        {
+          "id": "context-bridge.opencode2-adapter-hooks-skills-sync",
+          "feature": "context-bridge",
+          "group": "opencode2-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const bridgedSkills = yield* openCodeHooks.syncSkills(location);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "IfStatement",
+              "text": "if (mentions.length === 0) return []"
+            }
+          },
+          "reason": "Bridged skills are copied where OpenCode scans before it lists skills.",
+          "fingerprint": "sha256:81e5da360fdf5e36"
+        },
+        {
+          "id": "context-bridge.opencode2-adapter-hooks-skills-merge",
+          "feature": "context-bridge",
+          "group": "opencode2-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "for (const name of bridgedSkills) known.add(name);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "VariableStatement",
+              "text": "const known = yield* listSkills(location)"
+            }
+          },
+          "reason": "Bridged skill names count as known even before OpenCode lists them.",
+          "fingerprint": "sha256:f186560d4cdb96d4"
+        }
+      ]
     },
     "packages/provider-pi/package.json": {
       "delta": [1, 0],
