@@ -12,12 +12,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Version output must flush before Electron exits, without acquiring the runtime.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-import * as Config from "effect/Config";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 
 import * as Electron from "electron";
 
@@ -51,7 +49,7 @@ import * as DesktopLocalEnvironmentAuth from "./backend/DesktopLocalEnvironmentA
 import * as DesktopNetworkInterfaces from "./backend/DesktopNetworkInterfaces.ts";
 import * as DesktopEnvironment from "./app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "./app/DesktopManagedPolicy.ts";
-import * as DesktopVariant from "./app/DesktopVariant.ts";
+import * as DesktopIdentity from "./plusplus/desktopIdentity.ts";
 import * as DesktopLifecycle from "./app/DesktopLifecycle.ts";
 import * as DesktopLinuxUrlHandler from "./app/DesktopLinuxUrlHandler.ts";
 import * as DesktopShutdown from "./app/DesktopShutdown.ts";
@@ -101,13 +99,7 @@ const layerDesktopEnvironment = Layer.unwrap(
     );
     const platform = yield* HostProcess.Platform;
     const processArch = yield* HostProcess.Architecture;
-    const desktopVariant = yield* DesktopVariant.resolveDesktopVariant({
-      isPackaged: metadata.isPackaged,
-      appPath: metadata.appPath,
-      envVariant: Option.getOrUndefined(
-        yield* Config.String(DesktopVariant.DESKTOP_VARIANT_ENV_VAR).pipe(Config.option),
-      ),
-    });
+    const desktopVariant = yield* DesktopIdentity.resolveDesktopVariantFromMetadata(metadata);
     return DesktopEnvironment.layer({
       dirname: __dirname,
       homeDirectory: NodeOS.homedir(),

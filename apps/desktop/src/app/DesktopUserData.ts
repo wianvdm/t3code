@@ -4,7 +4,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
-import { FORK_DESKTOP_APP, type DesktopVariant } from "./DesktopVariant.ts";
+import * as DesktopIdentity from "../plusplus/desktopIdentity.ts";
 
 export class DesktopUserDataInitializationError extends Schema.TaggedError<DesktopUserDataInitializationError>()(
   "DesktopUserDataInitializationError",
@@ -38,15 +38,13 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     readonly appDataDirectory: string;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
-    readonly desktopVariant?: DesktopVariant;
+    readonly desktopVariant?: DesktopIdentity.DesktopVariant;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
-      : input.desktopVariant === "fork"
-        ? { current: FORK_DESKTOP_APP.userDataDirName, legacy: FORK_DESKTOP_APP.userDataDirName }
-        : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
+      : DesktopIdentity.resolveDesktopUserDataNames(input.desktopVariant);
     const destinationPath = path.join(input.appDataDirectory, names.current);
     const legacyPath = path.join(input.appDataDirectory, names.legacy);
     const inspect = (resourcePath: string) =>
@@ -61,7 +59,9 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
       return (yield* inspect(legacyPath)) ? legacyPath : destinationPath;
     }
     // The fork never migrates the official app's Chromium profile or safeStorage keys.
-    if (input.desktopVariant === "fork") return destinationPath;
+    if (DesktopIdentity.shouldSkipDesktopUserDataMigration(input.desktopVariant)) {
+      return destinationPath;
+    }
     // Chromium databases require their own profile for each running version.
     if (input.platform !== "win32") return destinationPath;
     const destinationState = path.join(destinationPath, "Local State");

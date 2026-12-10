@@ -126,9 +126,8 @@ import {
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { bridgedInstructionsForTurn } from "@t3tools/provider-core/server/contextBridgeRuntime";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { makeProjectInstructionsDeliveryTracker } from "@t3tools/provider-core/server/projectInstructions";
+import { makeAcpAdapterHooks } from "../plusplus/adapterHooks.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
@@ -2443,7 +2442,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"] | null
         >(null);
         const promptInstructionStates = yield* Ref.make(new Map<string, T3AcpInstructionState>());
-        const projectInstructionsDelivery = yield* makeProjectInstructionsDeliveryTracker;
+        const acpHooks = yield* makeAcpAdapterHooks(host, driver);
         const promptRuntimeInstructions = yield* Ref.make(new Map<string, string>());
         const deliveredAppContext = yield* Ref.make(new Map<string, ReadonlyMap<string, string>>());
         // Unique markers keep delayed prompt completions from clearing later compactions.
@@ -8246,10 +8245,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(runtimeRestartRequired, false);
             yield* Ref.set(activeSessionId, candidate.sessionId);
             yield* setActiveSessionSetup(candidate);
+            yield* acpHooks.forgetSession(candidate.sessionId);
             yield* Ref.set(activeSelection, null);
             yield* Ref.set(activeInteractionMode, null);
             yield* Ref.set(promptInstructionStates, new Map());
-            yield* projectInstructionsDelivery.forget(candidate.sessionId);
             yield* Ref.set(promptRuntimeInstructions, new Map());
             yield* Ref.set(deliveredAppContext, new Map());
             yield* Ref.set(compactionMarkers, new Map());
@@ -9374,11 +9373,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               : { previousState: previousInstructionState }),
           });
           const sessionSetup = yield* Ref.get(activeSessionSetup);
-          const bridgedContext = yield* bridgedInstructionsForTurn({
-            host,
-            targetDriver: driver,
-            cwd: turnInput.runtimePolicy?.cwd,
-          });
+          const bridgedContext = yield* acpHooks.bridgedContext(turnInput);
           const runtimeInstructions = buildRuntimeInstructions({
             agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
             harness: flavor.runtimeHarness ?? driver,
@@ -9404,16 +9399,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               detail: "ACP turn requires non-empty text or attachments",
             });
           }
-          if (compactionMarker !== undefined) {
-            yield* projectInstructionsDelivery.forget(sessionId);
-          }
-          const projectDelivery = isNativeSlashCommand
-            ? undefined
-            : yield* projectInstructionsDelivery.plan(sessionId, turnInput.projectInstructions);
-          const projectText = projectDelivery?.text || undefined;
-          const instructionsText = sendRuntimeInstructions
-            ? [runtimeInstructions, projectText].filter(Boolean).join("\n\n")
-            : projectText;
           if (appContextEntries.length > 0) {
             prompt.unshift(
               ...appContextEntries.map((entry) => ({
@@ -9422,9 +9407,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               })),
             );
           }
-          if (instructionsText !== undefined) {
-            prompt.push({ type: "text", text: instructionsText });
+          if (sendRuntimeInstructions) {
+            prompt.push({ type: "text", text: runtimeInstructions });
           }
+          const projectDelivery = yield* acpHooks.addProjectInstructions(prompt, {
+            sessionId,
+            projectInstructions: turnInput.projectInstructions,
+            nativeSlashCommand: isNativeSlashCommand,
+            compacted: compactionMarker !== undefined,
+            runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
+          });
           return {
             prompt,
             instructionState: text === messageText ? undefined : instructionState,
@@ -9442,10 +9434,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!restartRequired) return false;
           yield* restartAcpRuntime(threadId);
           yield* Ref.set(runtimeRestartRequired, false);
-          const teardownSessionId = yield* Ref.get(activeSessionId);
-          if (teardownSessionId !== null) {
-            yield* projectInstructionsDelivery.forget(teardownSessionId);
-          }
+          yield* acpHooks.forgetActiveSession(activeSessionId);
           yield* Ref.set(activeSessionId, null);
           yield* Ref.set(activeSessionSetup, null);
           yield* resetPublishedCatalogKey;

@@ -45,8 +45,6 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { PI_T3_PROJECT_INSTRUCTIONS_COMMAND } from "@t3tools/plusplus/projectInstructions";
-import { makeProjectInstructionsDeliveryTracker } from "@t3tools/provider-core/server/projectInstructions";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -65,7 +63,6 @@ import {
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import { bridgedContextForTurn } from "@t3tools/provider-core/server/contextBridgeRuntime";
 import {
   findReportedPiModel,
   makePiRpcConnection,
@@ -80,15 +77,10 @@ import {
 import {
   buildPiRpcLaunch,
   materializePiT3McpExtension,
-  piT3ContextBridgeReportPath,
-  removePiT3SessionScopedFiles,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
-import {
-  PI_FILE_CHANGE_TOOLS,
-  PI_T3_SERVICE_TIER_COMMAND,
-  type PiContextBridgeExtensionPayload,
-} from "./mcpExtensionSource.ts";
+import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import { makePiAdapterHooks } from "../plusplus/adapterHooks.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
@@ -483,7 +475,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  const projectInstructionsDelivery = yield* makeProjectInstructionsDeliveryTracker;
+  const piHooks = yield* makePiAdapterHooks(options.environment);
   const { continuationRequests } = options;
 
   const protocolError = (detail: string, payload?: unknown) =>
@@ -507,8 +499,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     ) {
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
-      yield* projectInstructionsDelivery.forget(input.providerSessionId);
       const mcpSession = yield* mcpSessions.read(input.threadId);
+      const plusPlus = yield* piHooks.openSession(input, cwd);
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         effect.pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -521,32 +513,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               }),
           ),
         );
-      // Materialize the extension even when this session has no MCP credential so Supervised
-      // never silently degrades to unrestricted tool execution. A bridged context route embeds
-      // into a session-specific extension file; resolution failures log a context-bridge warning
-      // and yield stock pi.
-      const bridgedContext = yield* bridgedContextForTurn({
-        host,
-        targetDriver: PI_PROVIDER,
-        cwd,
-        environment: options.environment,
-      });
-      const contextBridge: PiContextBridgeExtensionPayload | undefined =
-        bridgedContext.instructions === null && bridgedContext.skillRoots === null
-          ? undefined
-          : {
-              instructions: bridgedContext.instructions,
-              skillRoots: [
-                ...(bridgedContext.skillRoots?.global ?? []),
-                ...(bridgedContext.skillRoots?.project ?? []),
-              ],
-            };
-
+      // Always inject the permission hook even without MCP credentials; otherwise Supervised becomes unrestricted.
       const extensionPath = yield* provideCacheFs(
-        materializePiT3McpExtension(host.paths.providerStatusCacheDir, {
-          contextBridge,
-          sessionId: input.providerSessionId,
-        }),
+        materializePiT3McpExtension(host.paths.providerStatusCacheDir, plusPlus.extension),
       );
       const resolvedLaunchArgs = resolvePiLaunchArgs(options.settings.launchArgs);
       if (!resolvedLaunchArgs.ok) {
@@ -584,13 +553,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
-            contextBridgeReportPath:
-              contextBridge === undefined
-                ? undefined
-                : piT3ContextBridgeReportPath(
-                    host.paths.providerStatusCacheDir,
-                    input.providerSessionId,
-                  ),
+            contextBridgeReportPath: plusPlus.contextBridgeReportPath,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -728,13 +691,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               rollbackBarrier,
               protocolError("Pi session closed during rollback"),
             );
-          // Unbridged sessions share the static extension file; only a
-          // bridged session owns files to remove.
-          if (contextBridge !== undefined)
-            yield* removePiT3SessionScopedFiles(
-              host.paths.providerStatusCacheDir,
-              input.providerSessionId,
-            ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+          yield* plusPlus.close;
         }),
       );
       let appliedModel: string | null = null;
@@ -3200,7 +3157,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             baselineModel = null;
             baselineThinking = null;
             contextWindow = null;
-            yield* projectInstructionsDelivery.forget(input.providerSessionId);
+            yield* plusPlus.resetSession;
             const result =
               resumeId != null && existing !== undefined
                 ? yield* reportingResume(
@@ -3532,27 +3489,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
             if (!continuation) yield* applySelection(turnInput.modelSelection);
-            const projectDelivery = continuation
-              ? null
-              : yield* projectInstructionsDelivery.plan(
-                  input.providerSessionId,
-                  turnInput.projectInstructions,
-                );
-            if (projectDelivery !== null && projectDelivery.change._tag !== "Unchanged") {
-              const result = yield* request({
-                type: "prompt",
-                message:
-                  `/${PI_T3_PROJECT_INSTRUCTIONS_COMMAND} ${Buffer.from(projectDelivery.text ?? "", "utf8").toString("base64url")}`.trimEnd(),
-              });
-              const disposition = recordString(result, "disposition");
-              if (disposition !== undefined && disposition !== "handled") {
-                yield* request({ type: "abort" }).pipe(Effect.ignore);
-                return yield* protocolError(
-                  "T3 Code's Pi extension did not apply the project instructions",
-                );
-              }
-              yield* projectDelivery.commit;
-            }
+            yield* plusPlus.beforeTurn({ turnInput, continuation, request });
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({
                 type: "set_session_name",
@@ -4124,7 +4061,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       sourceFile,
                       rollbackInput.providerThread.createdAt,
                     );
-                    yield* projectInstructionsDelivery.forget(input.providerSessionId);
+                    yield* plusPlus.resetSession;
                     // Pi can change files before its switch response arrives.
                     switchedSession = true;
                     const switched = yield* lifecycleRequest({
@@ -4182,7 +4119,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     }
                   }
                   if (forkEntryId !== undefined) {
-                    yield* projectInstructionsDelivery.forget(input.providerSessionId);
+                    yield* plusPlus.resetSession;
                     const forkData = yield* lifecycleRequest({
                       type: "fork",
                       entryId: forkEntryId,

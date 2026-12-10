@@ -42,9 +42,8 @@ import * as Stream from "effect/Stream";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { bridgedInstructionsForTurn } from "@t3tools/provider-core/server/contextBridgeRuntime";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { makeProjectInstructionsDeliveryTracker } from "@t3tools/provider-core/server/projectInstructions";
+import { makeMuseAdapterHooks } from "../plusplus/adapterHooks.ts";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import {
   MuseApproval,
@@ -299,7 +298,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const agentScope = yield* AgentScope;
-  const projectInstructionsDelivery = yield* makeProjectInstructionsDeliveryTracker;
+  const museHooks = yield* makeMuseAdapterHooks(providerHost);
 
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
@@ -862,8 +861,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         } else if (item.kind === "reasoning") {
           turnItem = { ...base, type: "reasoning", text, streaming };
         } else if (item.kind === "compaction") {
-          const sessionId = turn.input.providerThread.nativeThreadRef?.nativeId;
-          if (typeof sessionId === "string") yield* projectInstructionsDelivery.forget(sessionId);
+          yield* museHooks.forgetSession(turn.input);
           turnItem = {
             ...base,
             type: "compaction",
@@ -2202,25 +2200,11 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               ),
               Effect.catch((error) => (broken ? Effect.fail(error) : Effect.succeed(error.detail))),
             );
-            const compactedSessionId = turn.input.providerThread.nativeThreadRef?.nativeId;
-            if (declined === undefined && typeof compactedSessionId === "string")
-              yield* projectInstructionsDelivery.forget(compactedSessionId);
+            yield* museHooks.afterCompact(turn.input, declined);
             if (declined !== undefined)
               yield* eventPermit.withPermits(1)(finish(turn, "failed", declined));
           } else {
-            const bridgedContext = yield* bridgedInstructionsForTurn({
-              host: providerHost,
-              targetDriver: MUSE_PROVIDER,
-              cwd: workspaceRoot,
-            });
-            const projectDeliverySessionId = turnInput.providerThread.nativeThreadRef?.nativeId;
-            const projectDelivery =
-              typeof projectDeliverySessionId === "string"
-                ? yield* projectInstructionsDelivery.plan(
-                    projectDeliverySessionId,
-                    turnInput.projectInstructions,
-                  )
-                : undefined;
+            const museTurn = yield* museHooks.prepareTurn(turnInput, workspaceRoot);
             const extraWorkspaceRoots = yield* Effect.forEach(
               turnInput.runtimePolicy.workspace?.extraRoots ?? [],
               (root) => museCanonicalPath(root).pipe(Effect.flatMap(museWorkspaceRoot)),
@@ -2237,8 +2221,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                       model: session.model ?? undefined,
                       reasoningEffort: effort,
                       runtimePolicy: turnInput.runtimePolicy,
-                      bridgedContext,
-                      projectInstructions: projectDelivery?.text,
+                      ...museTurn.instructions,
                     }),
                   },
                   ...parts,
@@ -2258,7 +2241,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               );
               return yield* protocolError("Muse admitted the turn under an unexpected identity");
             }
-            yield* projectDelivery?.commit ?? Effect.void;
+            yield* museTurn.commit;
           }
         }).pipe(
           Effect.onError((cause) => {
