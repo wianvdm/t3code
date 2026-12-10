@@ -33,6 +33,63 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     title: "DesktopWindow > opens safe off-origin renderer navigations in the system browser",
   },
   {
+    file: "apps/desktop/src/app/DesktopClerk.test.ts",
+    title:
+      "provider auth deep links navigate and reveal the running desktop without handling Clerk URLs",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+    title:
+      "DesktopLinuxUrlHandler > writes the handler entry, refreshes the MIME cache, and claims the scheme default",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+    title: "DesktopLinuxUrlHandler > falls back to the process executable outside an AppImage",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+    title:
+      "DesktopLinuxUrlHandler > does not rewrite the pre-ready entry while the portal can be reading it",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+    title:
+      "DesktopLinuxUrlHandler > installs a persistent icon even when the desktop entry is already current",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
+    title: "DesktopPreReadyPlatform > prepares a missing Linux desktop entry before startup yields",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
+    title: "DesktopPreReadyPlatform > prepares a stale Linux desktop entry before startup yields",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
+    title:
+      "DesktopPreReadyPlatform > restores the versioned AppImage path an update removed (updater relaunch: true)",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
+    title:
+      "DesktopPreReadyPlatform > restores the versioned AppImage path an update removed (updater relaunch: )",
+  },
+  {
+    file: "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
+    title:
+      "DesktopPreReadyPlatform > points the early portal entry at a configured distribution launcher",
+  },
+  {
+    file: "apps/mobile/src/features/settings/environment-maintenance.test.ts",
+    title:
+      "environment release checks > keeps nightly and preview hosts on their channel without using the anonymous API quota",
+  },
+  {
+    file: "apps/mobile/src/features/settings/environment-maintenance.test.ts",
+    title:
+      "environment release checks > finds a published preview beyond the ten-entry feed and first API page",
+  },
+  {
     file: "scripts/install.test.ts",
     title: "installer home > installs a relative home from a directory ending in a newline",
   },

@@ -1948,9 +1948,9 @@
       ]
     },
     "apps/desktop/src/app/DesktopClerk.test.ts": {
-      "delta": [17, 14],
+      "delta": [4, 2],
       "legacy": true,
-      "reason": "This file mixes POSIX path changes no seam explains with scheme changes and appended ++ assertions, so the whole file stays legacy."
+      "reason": "The remaining delta only skips the native Clerk path cases on Windows."
     },
     "apps/desktop/src/app/DesktopCliCommand.test.ts": {
       "delta": [9, 5],
@@ -2311,14 +2311,9 @@
       ]
     },
     "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts": {
-      "delta": [67, 63],
+      "delta": [61, 57],
       "legacy": true,
-      "reason": "This file mixes platform skips with scheme assertion changes, so the whole file stays legacy."
-    },
-    "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts": {
-      "delta": [16, 9],
-      "legacy": true,
-      "reason": "This file mixes desktop-entry id, scheme and product-name changes with an appended ++ assertion, so the whole file stays legacy."
+      "reason": "The remaining delta only skips two POSIX theme-icon tests on Windows."
     },
     "apps/desktop/src/app/DesktopStartupRecovery.ts": {
       "delta": [2, 1],
@@ -2699,9 +2694,9 @@
       ]
     },
     "apps/desktop/src/preview/DesktopBrowserHost.test.ts": {
-      "delta": [2, 1],
+      "delta": [4, 1],
       "legacy": true,
-      "reason": "The changed native download-path assertion has no existing seam."
+      "reason": "The remaining delta only skips the native download-path assertion on Windows."
     },
     "apps/desktop/src/settings/DesktopAppSettings.test.ts": {
       "delta": [29, 24],
@@ -2957,11 +2952,6 @@
           "fingerprint": "sha256:9fb8516d63ac0bf2"
         }
       ]
-    },
-    "apps/mobile/src/features/settings/environment-maintenance.test.ts": {
-      "delta": [7, 5],
-      "legacy": true,
-      "reason": "Changed release URL assertions depend on fork CLI release endpoints, but no existing seam id explains them."
     },
     "apps/mobile/src/features/threads/ThreadComposer.tsx": {
       "delta": [1, 1],
@@ -10245,6 +10235,78 @@
       "seam": "branding.shared-app-link-schemes-export"
     },
     {
+      "file": "apps/desktop/src/app/DesktopClerk.test.ts",
+      "title": "provider auth deep links navigate and reveal the running desktop without handling Clerk URLs",
+      "fingerprint": "sha256:b3d937ee867bf6d1",
+      "seam": "branding.electron-protocol-development-scheme"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+      "title": "DesktopLinuxUrlHandler > writes the handler entry, refreshes the MIME cache, and claims the scheme default",
+      "fingerprint": "sha256:d3848a53a3ac5a53",
+      "seam": "branding.electron-protocol-production-scheme"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+      "title": "DesktopLinuxUrlHandler > falls back to the process executable outside an AppImage",
+      "fingerprint": "sha256:63b811f6c5815010",
+      "seam": "branding.electron-protocol-production-scheme"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+      "title": "DesktopLinuxUrlHandler > does not rewrite the pre-ready entry while the portal can be reading it",
+      "fingerprint": "sha256:e12f7c1047bf92e6",
+      "seam": "branding.electron-protocol-production-scheme"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+      "title": "DesktopLinuxUrlHandler > installs a persistent icon even when the desktop entry is already current",
+      "fingerprint": "sha256:8a192380a0ae73e5",
+      "seam": "branding.electron-protocol-production-scheme"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
+      "title": "DesktopPreReadyPlatform > prepares a missing Linux desktop entry before startup yields",
+      "fingerprint": "sha256:0671b82db141b90c",
+      "seam": "branding.desktop-early-startup-linux-entry"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
+      "title": "DesktopPreReadyPlatform > prepares a stale Linux desktop entry before startup yields",
+      "fingerprint": "sha256:0671b82db141b90c",
+      "seam": "branding.desktop-early-startup-linux-entry"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
+      "title": "DesktopPreReadyPlatform > restores the versioned AppImage path an update removed (updater relaunch: true)",
+      "fingerprint": "sha256:934da2cba2aa0ab8",
+      "seam": "branding.desktop-early-startup-linux-entry"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
+      "title": "DesktopPreReadyPlatform > restores the versioned AppImage path an update removed (updater relaunch: )",
+      "fingerprint": "sha256:934da2cba2aa0ab8",
+      "seam": "branding.desktop-early-startup-linux-entry"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
+      "title": "DesktopPreReadyPlatform > points the early portal entry at a configured distribution launcher",
+      "fingerprint": "sha256:67d5ed9cb4b2d897",
+      "seam": "branding.desktop-early-startup-linux-entry"
+    },
+    {
+      "file": "apps/mobile/src/features/settings/environment-maintenance.test.ts",
+      "title": "environment release checks > keeps nightly and preview hosts on their channel without using the anonymous API quota",
+      "fingerprint": "sha256:d2f6fe99edc8e1ce",
+      "seam": "release.cli-release-fork-exports"
+    },
+    {
+      "file": "apps/mobile/src/features/settings/environment-maintenance.test.ts",
+      "title": "environment release checks > finds a published preview beyond the ten-entry feed and first API page",
+      "fingerprint": "sha256:3a6a77534e34f21d",
+      "seam": "release.cli-release-fork-exports"
+    },
+    {
       "file": "scripts/install.test.ts",
       "title": "installer home > installs a relative home from a directory ending in a newline",
       "fingerprint": "sha256:ca6228fd651c035e",
@@ -10337,6 +10399,7 @@
     "apps/mobile/src/features/prompt-links/prompt-link-model.test.ts",
     "apps/mobile/src/features/pull-requests/pullRequestEnvironmentFallback.test.ts",
     "apps/mobile/src/features/pull-requests/pullRequestList.test.ts",
+    "apps/mobile/src/features/settings/environment-maintenance.test.ts",
     "apps/mobile/src/features/threads/HtmlRenderWebView.test.tsx",
     "apps/server/package.json",
     "apps/server/scripts/acp-mock-agent.ts",
