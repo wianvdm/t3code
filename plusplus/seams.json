@@ -8227,8 +8227,147 @@
       "legacy": true
     },
     "packages/provider-muse/src/server/adapter.ts": {
-      "delta": [24, 0],
-      "legacy": true
+      "delta": [7, 0],
+      "seams": [
+        {
+          "id": "context-bridge.muse-adapter-hooks-import",
+          "feature": "context-bridge",
+          "group": "muse-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/adapterHooks.ts",
+            "names": ["makeMuseAdapterHooks"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/runtimeInstructions"
+            }
+          },
+          "reason": "Muse's ++ lifecycle hooks live in packages/provider-muse/src/plusplus/adapterHooks.ts.",
+          "fingerprint": "sha256:a927bf33964139b4"
+        },
+        {
+          "id": "context-bridge.muse-adapter-hooks-capture",
+          "feature": "context-bridge",
+          "group": "muse-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const museHooks = yield* makeMuseAdapterHooks(providerHost);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeMuseAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const agentScope = yield* AgentScope"
+            }
+          },
+          "reason": "The adapter captures ProviderHost and its project-instruction tracker once.",
+          "fingerprint": "sha256:27fe0a2489539e5a"
+        },
+        {
+          "id": "token-efficiency.muse-adapter-hooks-compaction-item",
+          "feature": "token-efficiency",
+          "group": "muse-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* museHooks.forgetSession(turn.input);",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeMuseAdapterV2",
+              "kind": "ExpressionStatement",
+              "text": "type: \"compaction\""
+            }
+          },
+          "reason": "A compaction item means Muse dropped the delivered project instructions.",
+          "fingerprint": "sha256:44c88bd5d0e7cbaa"
+        },
+        {
+          "id": "token-efficiency.muse-adapter-hooks-compact",
+          "feature": "token-efficiency",
+          "group": "muse-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* museHooks.afterCompact(turn.input, declined);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeMuseAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const declined = yield* request(\"session/compact\""
+            }
+          },
+          "reason": "An accepted session compaction drops the delivered project instructions too.",
+          "fingerprint": "sha256:6b3c2316527943b9"
+        },
+        {
+          "id": "context-bridge.muse-adapter-hooks-turn",
+          "feature": "context-bridge",
+          "group": "muse-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const museTurn = yield* museHooks.prepareTurn(turnInput, workspaceRoot);",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeMuseAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const extraWorkspaceRoots = yield* Effect.forEach"
+            }
+          },
+          "reason": "Each turn resolves the bridged block and plans project-instruction delivery before turn/start.",
+          "fingerprint": "sha256:1265fa78b00b7d12"
+        },
+        {
+          "id": "context-bridge.muse-adapter-hooks-instructions",
+          "feature": "context-bridge",
+          "group": "muse-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...museTurn.instructions",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeMuseAdapterV2",
+              "kind": "ObjectLiteralExpression",
+              "text": "harness: \"Muse Code\""
+            }
+          },
+          "reason": "The shared runtime instruction builder appends the bridged block and project instructions.",
+          "fingerprint": "sha256:7f6aad526715cb45"
+        },
+        {
+          "id": "token-efficiency.muse-adapter-hooks-commit",
+          "feature": "token-efficiency",
+          "group": "muse-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* museTurn.commit;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeMuseAdapterV2",
+              "kind": "IfStatement",
+              "text": "if (result.turnId !== nativeId)"
+            }
+          },
+          "reason": "Delivery commits only after Muse admits the turn under the expected identity.",
+          "fingerprint": "sha256:759baaee5ef653e0"
+        }
+      ]
     },
     "packages/provider-opencode/package.json": {
       "delta": [1, 0],
