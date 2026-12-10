@@ -4101,8 +4101,9 @@
       "legacy": true
     },
     "apps/server/src/provider/AgentContextBudget.test.ts": {
-      "delta": [6, 0],
-      "legacy": true
+      "delta": [4, 0],
+      "legacy": true,
+      "reason": "++ service fixture: UpstreamSyncService, ThreadHandoverService"
     },
     "apps/server/src/provider/ClaudeProvider.ts": {
       "delta": [10, 2],
@@ -4637,6 +4638,11 @@
           "fingerprint": "sha256:b02c9a049075effe"
         }
       ]
+    },
+    "apps/server/src/provider/Drivers/ClaudeSkills.test.ts": {
+      "delta": [2, 0],
+      "legacy": true,
+      "reason": "++ ClaudeSkillDispatch.skillName is required by assert.deepEqual's expected type; upstream literals without it fail typecheck."
     },
     "apps/server/src/provider/Drivers/ClaudeSkills.ts": {
       "delta": [6, 0],
@@ -11113,6 +11119,156 @@
       "title": "stays byte-identical to .github/triage/PLAYBOOK.md",
       "fingerprint": "sha256:9f965dad4ef541e7",
       "seam": "fork-cli.triage-prompt-playbook"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > omits rolling resets for untouched summary buckets and keeps used Gemini resets",
+      "fingerprint": "sha256:1872794c828c30a3",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > uses summary request time after authentication for the reset tolerance",
+      "fingerprint": "sha256:747cf64ca59085a7",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > keeps summary resets with a description, a distant reset, or no quota left",
+      "fingerprint": "sha256:129bdb2324e04b6a",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > omits summary resets 59 seconds away but keeps resets 61 seconds away",
+      "fingerprint": "sha256:1d407347fd512553",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > reports a business account's quota from the endpoint it is metered on",
+      "fingerprint": "sha256:b8e37ff2ec52e4ca",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > keeps full model fallback resets even at a full window from the request",
+      "fingerprint": "sha256:d71018941a339c42",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > reports separate Gemini and shared Claude/GPT five-hour and weekly limits",
+      "fingerprint": "sha256:63e193b302969cad",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > merges quota groups that only one endpoint reports",
+      "fingerprint": "sha256:40578fbba2ceb440",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > reports a personal account's quota from the daily endpoint it is metered on",
+      "fingerprint": "sha256:4d543f31e58759bc",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > labels Argon and Carbon quotas apart from the default Gemini quota",
+      "fingerprint": "sha256:3f095e11fd0cdf3f",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > keeps one endpoint's quotas when the other fails",
+      "fingerprint": "sha256:799a1c5d4dafe195",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > re-reads changed credentials and clears cached access after sign-out",
+      "fingerprint": "sha256:ff9557dfcc833bd4",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > names one Google account the same way from every sign-in",
+      "fingerprint": "sha256:18dc51697ca98398",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > falls back to model quotas without inventing a window duration",
+      "fingerprint": "sha256:07cb40ca77b6766a",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > skips disabled and missing fractions and clamps valid percentages",
+      "fingerprint": "sha256:7b5e7a9d69eee866",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > reads the native CLI's stored sign-in when acp_token.json is absent",
+      "fingerprint": "sha256:5899f11a04949276",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+      "title": "Antigravity subscription limits > reads a Gemini Enterprise keyring sign-in and reports when it has expired",
+      "fingerprint": "sha256:c09b26115c91b515",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+      "title": "planClaudeSkillDispatch > keeps the whole request ahead of a mid-prompt slash command",
+      "fingerprint": "sha256:e180450c03dca43d",
+      "seam": "context-bridge.claude-skill-dispatch-name"
+    },
+    {
+      "file": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+      "title": "planClaudeSkillDispatch > keeps a mention that opens the prompt as a single command block",
+      "fingerprint": "sha256:f5d755089b1156f1",
+      "seam": "context-bridge.claude-skill-dispatch-name"
+    },
+    {
+      "file": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+      "title": "planClaudeSkillDispatch > dispatches the last mention and rewrites earlier ones inline",
+      "fingerprint": "sha256:143606edcd848298",
+      "seam": "context-bridge.claude-skill-dispatch-name"
+    },
+    {
+      "file": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+      "title": "planClaudeSkillDispatch > dispatches currency-prefixed mentions and preserves their source boundaries",
+      "fingerprint": "sha256:e54ae11058961a85",
+      "seam": "context-bridge.claude-skill-dispatch-name"
+    },
+    {
+      "file": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+      "title": "planClaudeSkillDispatch > bounds notes for repeated user-only skills and leaves the native dispatch unannotated",
+      "fingerprint": "sha256:5dec73b9abc283a7",
+      "seam": "context-bridge.claude-skill-dispatch-name"
+    },
+    {
+      "file": "apps/server/src/provider/Drivers/antigravityUsageReader.test.ts",
+      "title": "readAntigravityUsage > prices ACP effort variants at the base model rate",
+      "fingerprint": "sha256:d1378eb6450008ac",
+      "seam": "usage-limits.antigravity-rate-model-tier"
+    },
+    {
+      "file": "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts",
+      "title": "derivePendingBackgroundWork kinds > pull request watches > keeps a settled run waiting on each visible watch, as an awaited monitor",
+      "fingerprint": "sha256:f5de5e2132263303",
+      "seam": "contract-sidecar.pending-work-pr-watch-started-at"
+    },
+    {
+      "file": "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts",
+      "title": "derivePendingBackgroundWork kinds > pull request watches > stops a watch whose checks all finished from holding the thread, while still listing it",
+      "fingerprint": "sha256:9643f06337672e1d",
+      "seam": "contract-sidecar.pending-work-pr-watch-started-at"
     }
   ],
   "identityAllowList": [
