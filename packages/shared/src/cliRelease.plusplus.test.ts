@@ -9,11 +9,30 @@ import {
   cliArchivePlatformKey,
   cliReleaseDownloadBaseUrl,
   cliReleaseMetadataUrl,
+  newestCliReleaseVersion,
   ReleaseMetadataSchema,
   decodeReleaseMetadata,
 } from "./cliRelease.ts";
 
 const decodeReleaseMetadataOption = Schema.decodeOption(ReleaseMetadataSchema);
+
+describe("cliRelease", () => {
+  it("picks the newest non-draft release on the requested channel", () => {
+    const releases = [
+      { tag_name: "v1.2.4-preview.20260912.9", draft: true },
+      { tag_name: "v1.2.4-preview.20260912.8" },
+      { tag_name: "v1.2.4-nightly.20260912.7" },
+      { tag_name: "desktop-preview" },
+      { tag_name: "v1.2.3-plusplus.4" },
+      { tag_name: "v1.2.3" },
+      { tag_name: "v1.2.3-nightly.20260911.2" },
+    ];
+    expect(newestCliReleaseVersion(releases, "preview")).toBe("1.2.4-preview.20260912.8");
+    expect(newestCliReleaseVersion(releases, "nightly")).toBe("1.2.4-nightly.20260912.7");
+    expect(newestCliReleaseVersion(releases, "stable")).toBe("1.2.3-plusplus.4");
+    expect(newestCliReleaseVersion([{ tag_name: "v1.2.3" }], "preview")).toBeUndefined();
+  });
+});
 
 describe("cli archive platforms", () => {
   it("supports darwin-arm64 alongside the published linux-x64 and win32-x64 archives", () => {
