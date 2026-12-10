@@ -60,16 +60,9 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
+import { makeCursorAdapterHooks } from "../plusplus/adapterHooks.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
-import {
-  bridgedInstructionsForTurn,
-  currentContextBridgeSettings,
-} from "@t3tools/provider-core/server/contextBridgeRuntime";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import {
-  makeProjectInstructionsDeliveryTracker,
-  type ProjectInstructionsDeliveryPlan,
-} from "@t3tools/provider-core/server/projectInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
@@ -1003,7 +996,6 @@ interface ActiveCursorTurn {
   readonly reasoning: ActiveCursorTextStream;
   /** The user text this run sent, before runtime instructions; absent for /compress and resume. */
   readonly prompt: string | undefined;
-  readonly projectDelivery: ProjectInstructionsDeliveryPlan | undefined;
   readonly message: string | SDKUserMessage;
   readonly runtimeInstructions: string | undefined;
   compacted: boolean;
@@ -1077,9 +1069,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
   const path = yield* Path.Path;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-  const projectInstructionsDelivery = yield* makeProjectInstructionsDeliveryTracker;
   const platform = yield* HostProcess.Platform;
   const host = yield* ProviderHost.ProviderHost;
+  const cursorHooks = yield* makeCursorAdapterHooks(host);
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const adapterOptions = options;
@@ -2502,7 +2494,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     ? { ...current, runtimeInstructions: undefined }
                     : current,
                 );
-                yield* projectInstructionsDelivery.forget(context.run.agentId);
+                yield* cursorHooks.forget(context.run.agentId);
               }
               return;
             case "shell-tool-call-delta":
@@ -2602,10 +2594,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             return;
           }
           input.context.finalized = true;
-          // Cursor replays interrupted runs only, so failure after prompt acceptance still counts as delivered.
-          if (input.status !== "interrupted" && input.status !== "cancelled") {
-            yield* input.context.projectDelivery?.commit ?? Effect.void;
-          }
+          yield* cursorHooks.endTurn(input.context.input, input.status);
           const completedAt = yield* DateTime.now;
           for (const tool of input.context.tools.values()) {
             yield* emitToolArtifacts({
@@ -2861,7 +2850,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               const skills = yield* discoverCursorSkills(
                 cwd,
                 adapterOptions.environment,
-                yield* currentContextBridgeSettings(host),
+                yield* cursorHooks.contextBridgeSettings,
               ).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
@@ -2889,7 +2878,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         );
         const resolveUserMessage = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-          nativeThreadId: string,
           mcpServers: Record<string, McpServerConfig> | undefined,
           hasDeviceTools: boolean,
           delivered: {
@@ -2902,17 +2890,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         ) {
           const rawText = turnInput.message.text;
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
-            return {
-              message: "/compress",
-              prompt: undefined,
-              runtimeInstructions: undefined,
-              projectDelivery: undefined,
-            };
+            return { message: "/compress", prompt: undefined, runtimeInstructions: undefined };
           }
-          const projectDelivery = yield* projectInstructionsDelivery.plan(
-            nativeThreadId,
-            turnInput.projectInstructions,
-          );
           const newText = t3OrchestrationPrompt({
             prompt: yield* providerMessageTextWithAttachmentPaths({
               text: yield* resolveCursorSkillText(
@@ -2969,33 +2948,23 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               detail: "Cursor turn requires non-empty text or attachments.",
             });
           }
-          const bridgedContext = yield* bridgedInstructionsForTurn({
-            host,
-            targetDriver: CursorAgentSdk.CURSOR_PROVIDER,
-            cwd: turnInput.runtimePolicy.cwd,
-          });
           const runtimeInstructions = buildRuntimeInstructions({
             agentFeedback: mcpServers === undefined ? "off" : (turnInput.agentFeedback ?? "off"),
             harness: "Cursor",
             model: turnInput.modelSelection.model,
             runtimePolicy: turnInput.runtimePolicy,
-            bridgedContext,
+            bridgedContext: yield* cursorHooks.bridgedContext(turnInput.runtimePolicy.cwd),
           });
           // Resend only on a new/compacted/rewound conversation or when the instructions change.
           const sendRuntimeInstructions = delivered.runtime !== runtimeInstructions;
-          // Project instructions dedupe through their own delivery plan, independent of the runtime text.
-          const text = [
+          const text = yield* cursorHooks.composeTurnText(turnInput, {
             userText,
-            sendRuntimeInstructions ? runtimeInstructions : undefined,
-            projectDelivery.text,
-          ]
-            .filter(Boolean)
-            .join("\n\n");
+            runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
+          });
           return {
             message: images.length === 0 ? text : ({ text, images } satisfies SDKUserMessage),
             prompt: userText,
             runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
-            projectDelivery,
           };
         });
 
@@ -3018,6 +2987,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               modelSelection: turnInput.modelSelection,
               runtimePolicy: turnInput.runtimePolicy,
             });
+            yield* cursorHooks.beginTurn(turnInput, agent.nativeThreadId);
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const mcpServers = cursorMcpServers(mcpSession);
             const hasDeviceTools =
@@ -3059,7 +3029,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 providerThreadId: turnInput.providerThread.id,
               });
             }
-            const { message, prompt, runtimeInstructions, projectDelivery } =
+            const { message, prompt, runtimeInstructions } =
               resume === "native"
                 ? {
                     message: "",
@@ -3068,18 +3038,15 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                       interrupted?.agent === agent.nativeThreadId
                         ? interrupted.runtimeInstructions
                         : undefined,
-                    projectDelivery: undefined,
                   }
                 : resume === "replay"
                   ? {
                       message: dropped!.message,
                       prompt: dropped!.text,
                       runtimeInstructions: dropped!.runtimeInstructions,
-                      projectDelivery: undefined,
                     }
                   : yield* resolveUserMessage(
                       turnInput,
-                      agent.nativeThreadId,
                       mcpServers,
                       hasDeviceTools,
                       delivered,
@@ -3131,7 +3098,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ),
                 Effect.mapError(classifyCursorModelRejection(turnInput.modelSelection)),
               );
-            if (compacted) yield* projectInstructionsDelivery.forget(agent.nativeThreadId);
+            if (compacted) yield* cursorHooks.forget(agent.nativeThreadId);
             // A resume sends no new instructions, and a native one still continues the stopped request.
             if (resume === undefined) {
               yield* Ref.set(told, {
@@ -3174,7 +3141,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 nextSegment: 0,
               },
               prompt,
-              projectDelivery,
               message,
               runtimeInstructions,
               compacted,
@@ -3654,7 +3620,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   }),
                   Ref.set(interruptedPrompt, null),
                   Ref.set(resumedAgent, null),
-                  projectInstructionsDelivery.forget(agent),
                   // A shell the discarded runs left running must not wake the rewound thread.
                   stopBackgroundShells(rollbackInput.providerThread.id),
                 ]);
@@ -3683,6 +3648,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 }
                 yield* agent.session.rewindAfterRun(keptRunId);
                 yield* forgetConversation(agent.nativeThreadId);
+                yield* cursorHooks.forget(agent.nativeThreadId);
                 yield* agent.session.close.pipe(Effect.ignore);
                 yield* Ref.set(liveAgent, null);
                 return {

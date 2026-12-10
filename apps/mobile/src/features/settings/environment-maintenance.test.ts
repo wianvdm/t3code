@@ -1,5 +1,4 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { CLI_RELEASES_PAGE_URL, cliReleaseIndexPageUrl } from "@t3tools/shared/cliRelease";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { canMaintainEnvironment, findEnvironmentUpdate } from "./environment-maintenance";
@@ -57,10 +56,9 @@ describe("environment maintenance access", () => {
 
 describe("environment release checks", () => {
   const signal = new AbortController().signal;
-  const atomUrl = `${CLI_RELEASES_PAGE_URL}.atom`;
   const feed = (...tags: ReadonlyArray<string>) =>
     new Response(
-      `<feed><id>tag:github.com,2008:${CLI_RELEASES_PAGE_URL}</id>${tags
+      `<feed><id>tag:github.com,2008:https://github.com/pingdotgg/t3code/releases</id>${tags
         .map((tag) => `<entry><id>tag:github.com,2008:Repository/1/${tag}</id></entry>`)
         .join("")}</feed>`,
     );
@@ -69,7 +67,7 @@ describe("environment release checks", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) =>
-        url === atomUrl
+        url === "https://github.com/pingdotgg/t3code/releases.atom"
           ? feed(
               "desktop-preview",
               "v1.0.0-preview.20260924.3",
@@ -95,11 +93,11 @@ describe("environment release checks", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
-        if (url === atomUrl) return feed(...nightlies);
-        if (url === cliReleaseIndexPageUrl(1)) {
+        if (url === "https://github.com/pingdotgg/t3code/releases.atom") return feed(...nightlies);
+        if (url === "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=100&page=1") {
           return Response.json(Array.from({ length: 100 }, () => ({ tag_name: "v2.0.0" })));
         }
-        if (url === cliReleaseIndexPageUrl(2)) {
+        if (url === "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=100&page=2") {
           return Response.json([
             { tag_name: "v1.0.0-preview.20260925.1", draft: true },
             { tag_name: "v1.0.0-preview.20260924.3" },

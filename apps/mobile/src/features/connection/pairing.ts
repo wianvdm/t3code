@@ -4,6 +4,8 @@ import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 
+const MOBILE_PAIRING_URL_PARAM = "pairingUrl";
+
 function isIpLiteral(host: string): boolean {
   try {
     const hostname = new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, "");
@@ -79,6 +81,15 @@ export function extractPairingUrlFromQrPayload(payload: string): string {
     throw new PairingQrPayloadEmptyError({});
   }
 
-  // Accepts both the t3codeplusplus and stock t3code pair-link families.
-  return readPairingAppLink(trimmed) ?? trimmed;
+  try {
+    const url = new URL(trimmed);
+    if (readPairingAppLink(trimmed) !== null) {
+      const pairingUrl = url.searchParams.get(MOBILE_PAIRING_URL_PARAM)?.trim() ?? "";
+      if (pairingUrl.length > 0) {
+        return pairingUrl;
+      }
+    }
+  } catch {}
+
+  return trimmed;
 }

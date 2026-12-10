@@ -1,5 +1,5 @@
-import { isAppLinkProtocol } from "./appLinkSchemes.ts";
 import { isLoopbackHost } from "./preview.ts";
+import { isAppLinkProtocol } from "./appLinkSchemes.ts";
 
 export function providerAuthReturnUrl(value: string | undefined): string | undefined {
   if (!value) return undefined;

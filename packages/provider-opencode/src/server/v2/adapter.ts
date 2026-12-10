@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
@@ -68,15 +67,10 @@ import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  bridgedInstructionsForTurn,
-  currentContextBridgeSettings,
-} from "@t3tools/provider-core/server/contextBridgeRuntime";
-import { bridgedSkillNames, syncBridgedOpenCodeSkills } from "../openCodeContextBridge.ts";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { makeOpenCodeAdapterHooks } from "../../plusplus/adapterHooks.ts";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
   htmlRenderFromToolItem,
@@ -813,7 +807,6 @@ const commandOf = (text: string) => {
 const skillMentions = (text: string) => [
   ...new Set([...text.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => match[2] ?? [])),
 ];
-
 export {
   skillsNamed,
   scanBridgedSkillRoots,
@@ -856,6 +849,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const server = yield* OpenCode2Server.OpenCode2Server;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
+  const openCodeHooks = makeOpenCodeAdapterHooks(host);
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const fileSystem = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
@@ -4509,40 +4503,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
         }
       }
-      // Skills sync runs only for skill mentions; this warning path is every turn.
-      const bridgedContext = yield* bridgedInstructionsForTurn({
-        host,
-        targetDriver: OPENCODE_PROVIDER,
-        cwd: directory,
-      });
-      const contextBridge = yield* currentContextBridgeSettings(host);
-      if (contextBridge !== undefined) {
-        const userHome = yield* HostProcess.HomeDirectory;
-        yield* Effect.sync(() =>
-          syncBridgedOpenCodeSkills({
-            settings: contextBridge,
-            cwd: directory,
-            userHome,
-          }),
-        ).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("context-bridge.skills-sync-failed", { cause }),
-          ),
-          Effect.tap((result) =>
-            Effect.forEach(result?.warnings ?? [], (warning) =>
-              Effect.logWarning("context-bridge.skills-sync", { warning }),
-            ),
-          ),
-        );
-      }
+      const runtimeContext = yield* openCodeHooks.prepareTurn({ directory, turnInput });
       const instructions = [
         buildRuntimeInstructions({
           agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
           harness: "OpenCode",
           model: turnInput.modelSelection.model,
           runtimePolicy: turnInput.runtimePolicy,
-          bridgedContext,
-          projectInstructions: turnInput.projectInstructions?.text,
+          ...runtimeContext,
         }),
         t3OrchestrationSystemPrompt(mcpAvailable, mcpSession?.capabilities?.has("device") === true),
         mcpAvailable
@@ -4781,40 +4749,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.orElseSucceed(() => new Set<string>()),
       );
 
-    // Copies bridged skills where OpenCode scans and returns their names, which it may not list yet.
-    const syncBridgedSkills = Effect.fnUntraced(function* (location: {
-      readonly directory: string;
-    }) {
-      const contextBridge = yield* currentContextBridgeSettings(host);
-      if (contextBridge === undefined) return new Set<string>();
-      const userHome = yield* HostProcess.HomeDirectory;
-      yield* Effect.sync(() =>
-        syncBridgedOpenCodeSkills({
-          settings: contextBridge,
-          cwd: location.directory,
-          userHome,
-        }),
-      ).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("context-bridge.skills-sync-failed", { cause }),
-        ),
-        Effect.tap((result) =>
-          Effect.forEach(result?.warnings ?? [], (warning) =>
-            Effect.logWarning("context-bridge.skills-sync", { warning }),
-          ),
-        ),
-      );
-      return yield* Effect.sync((): ReadonlySet<string> =>
-        bridgedSkillNames({ settings: contextBridge, cwd: location.directory, userHome }),
-      ).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("context-bridge.skills-resolve-failed", { cause }).pipe(
-            Effect.as(new Set<string>()),
-          ),
-        ),
-      );
-    });
-
     // A directory OpenCode is still scanning lists none or some of its skills.
     // OpenCode 2.2.5 answers its model list only once the scan has ended (observed, not documented).
     const skillsMentioned = Effect.fnUntraced(function* (
@@ -4823,8 +4757,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const mentions = skillMentions(text);
       if (mentions.length === 0) return [];
-      const known = new Set(yield* syncBridgedSkills(location));
-      for (const name of yield* listSkills(location)) known.add(name);
+      const bridgedSkills = yield* openCodeHooks.syncSkills(location);
+      const known = yield* listSkills(location);
+      for (const name of bridgedSkills) known.add(name);
       if (mentions.some((name) => !known.has(name))) {
         yield* readModels(location.directory);
         for (const name of yield* listSkills(location)) known.add(name);

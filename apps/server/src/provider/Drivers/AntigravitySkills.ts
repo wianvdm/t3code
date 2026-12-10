@@ -1,4 +1,4 @@
-import type { ContextBridgeSettings, ServerProviderSkill } from "@t3tools/contracts";
+import type { ServerProviderSkill } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -6,15 +6,9 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { parse as parseYamlDocument } from "yaml";
+import { antigravityBridgedSkillRoots } from "../../plusplus/adapters/antigravityDriverHooks.ts";
 
-import { resolveBridgedSkillRoots } from "@t3tools/provider-core/server/contextBridge";
-
-/**
- * The home directory the agent expands `~` against, matching Python's
- * `os.path.expanduser` in the launch environment T3 hands the process:
- * `USERPROFILE`, then `HOMEDRIVE` + `HOMEPATH`, on Windows and `HOME`
- * elsewhere.
- */
+/** Match Python os.path.expanduser: USERPROFILE, then HOMEDRIVE+HOMEPATH on Windows; HOME elsewhere. */
 export function resolveAntigravityUserHome(
   platform: NodeJS.Platform,
   environment: NodeJS.ProcessEnv,
@@ -30,12 +24,7 @@ export function resolveAntigravityUserHome(
   return environment.HOME || home;
 }
 
-/**
- * The agent resolves both under `GEMINI_HOME`, which T3 points at a private
- * profile, so the profile links these back to the user's `~/.gemini`.
- * `~/.agents/skills` is not read: the agent only treats `.agents/skills` as a
- * project directory.
- */
+/** Link private GEMINI_HOME skills to ~/.gemini; ~/.agents/skills is ignored because .agents/skills is project-only. */
 export function antigravityUserSkillDirectories(
   path: Path.Path,
   geminiHome: string,
@@ -238,20 +227,10 @@ function resolveSkillsConfigPath(path: Path.Path, rawPath: string, baseDir: stri
   return path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
 }
 
-/**
- * Read failures remain typed so workspace snapshots do not cache partial results.
- * When routed to another provider, the source's roots are scanned first (global, then
- * project) and win name collisions, followed by the native roots.
- */
+/** Keep read errors typed so workspace snapshots cannot cache partial results. */
 export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(function* (input: {
   readonly cwd: string;
   readonly userHome: string;
-  /**
-   * Resolved by the caller from the host captured at construction; undefined
-   * means no bridge applies. Read per call so a settings change applies to
-   * the next snapshot without a restart.
-   */
-  readonly contextBridge?: ContextBridgeSettings | undefined;
   /** The instance's GEMINI_HOME, where agy loads plugins from. */
   readonly profileDirectory: string;
 }): Effect.fn.Return<
@@ -265,29 +244,14 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     path,
     path.join(input.userHome, ".gemini"),
   );
-  const contextBridge = input.contextBridge;
-  const bridgedRoots =
-    contextBridge === undefined
-      ? null
-      : resolveBridgedSkillRoots({
-          settings: contextBridge,
-          targetDriver: "antigravity",
-          cwd: input.cwd,
-          userHome: input.userHome,
-        });
   const roots = [
-    ...(bridgedRoots === null
-      ? []
-      : [
-          ...bridgedRoots.global.map((directory) => ({ directory, scope: "user" })),
-          ...bridgedRoots.project.map((directory) => ({ directory, scope: "project" })),
-        ]),
     { directory: configSkills, scope: "user" },
     { directory: path.resolve(input.cwd, ".gemini", "skills"), scope: "project" },
     { directory: cliSkills, scope: "user" },
     { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
     { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
   ];
+  roots.unshift(...(yield* antigravityBridgedSkillRoots(input)));
   const budget: ScanBudget = {
     remainingBytes: MAX_SCAN_BYTES,
     remainingEntries: MAX_SCAN_ENTRIES,
@@ -425,11 +389,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   });
 
   for (const root of roots) {
-    yield* scanDirectory(
-      root.directory,
-      root.scope,
-      "agentRoot" in root && root.agentRoot ? "agent-root" : "directory",
-    );
+    yield* scanDirectory(root.directory, root.scope, root.agentRoot ? "agent-root" : "directory");
   }
 
   for (const config of [
