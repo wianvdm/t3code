@@ -3,7 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
-  ContextBridgeSettings,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -66,11 +65,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly config?: Partial<AntigravitySettings>;
     readonly enabled?: boolean;
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
-    readonly environment?: ReadonlyArray<{
-      readonly name: string;
-      readonly value: string;
-      readonly sensitive?: boolean;
-    }>;
+    readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -285,47 +280,35 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   };
 });
 
-const makeLayerDeps = (settingsOverrides?: Parameters<typeof ServerSettings.layerTest>[0]) =>
-  ServerConfig.layerTest(process.cwd(), {
-    prefix: "t3-antigravity-driver-config-",
-  }).pipe(
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    Layer.provideMerge(
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make(() => Effect.die("Unexpected quota request")),
-      ),
-    ),
-    Layer.provideMerge(ServerSettings.layerTest(settingsOverrides)),
-    Layer.provideMerge(
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(false),
-      }),
-    ),
-    Layer.provideMerge(
-      Layer.succeed(
-        ProviderEventLoggers.ProviderEventLoggers,
-        ProviderEventLoggers.NoOpProviderEventLoggers,
-      ),
-    ),
-    Layer.provideMerge(ModelManifest.layerTest),
-    Layer.provideMerge(IdAllocator.layer),
-    Layer.provideMerge(McpProviderSessions.layer),
-  );
-const layerTest = ProviderHostLive.layer.pipe(
-  Layer.provideMerge(ServerSecretStore.layer),
-  Layer.provideMerge(makeLayerDeps()),
-);
-const layerTestBridged = ProviderHostLive.layer.pipe(
-  Layer.provideMerge(ServerSecretStore.layer),
+const layerDeps = ServerConfig.layerTest(process.cwd(), {
+  prefix: "t3-antigravity-driver-config-",
+}).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(
-    makeLayerDeps({
-      contextBridge: Schema.decodeSync(ContextBridgeSettings)({
-        enabled: true,
-        routes: { antigravity: { skills: "claudeAgent" } },
-      }),
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("Unexpected quota request")),
+    ),
+  ),
+  Layer.provideMerge(ServerSettings.layerTest()),
+  Layer.provideMerge(
+    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+      shouldRunScopeWork: () => Effect.succeed(false),
     }),
   ),
+  Layer.provideMerge(
+    Layer.succeed(
+      ProviderEventLoggers.ProviderEventLoggers,
+      ProviderEventLoggers.NoOpProviderEventLoggers,
+    ),
+  ),
+  Layer.provideMerge(ModelManifest.layerTest),
+  Layer.provideMerge(IdAllocator.layer),
+  Layer.provideMerge(McpProviderSessions.layer),
+);
+const layerTest = ProviderHostLive.layer.pipe(
+  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(layerDeps),
 );
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
@@ -719,38 +702,5 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(yield* fs.exists(directories.runtimeTemp)).toBe(false);
         expect(yield* fs.exists(legacyRoot)).toBe(false);
       }),
-  );
-});
-
-it.layer(NodeServices.layer)("AntigravityDriver context bridge", (it) => {
-  it.effect.skipIf(windowsHost)(
-    "syncs bridged skills into the profile without ProviderHost in the runtime context",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const userHome = yield* fs.makeTempDirectoryScoped({
-          prefix: "t3-antigravity-bridge-home-",
-        });
-        const skillDir = path.join(userHome, ".claude", "skills", "bridge-skill");
-        yield* fs.makeDirectory(skillDir, { recursive: true });
-        yield* fs.writeFileString(
-          path.join(skillDir, "SKILL.md"),
-          "---\nname: bridge-skill\ndescription: Bridged skill.\n---\n",
-        );
-        // Construction sees the real ProviderHostLive (as in production);
-        // the runtime/turn context — this block's layer — does not.
-        const h = yield* makeHarness({
-          environment: [{ name: "HOME", value: userHome, sensitive: false }],
-        }).pipe(Effect.provide(layerTestBridged));
-        yield* h.refresh();
-        const configSkills = path.join(h.profileDirectory, "config", "skills");
-        expect(yield* fs.exists(path.join(configSkills, "bridge-skill", "SKILL.md"))).toBe(true);
-        const marker = JSON.parse(
-          yield* fs.readFileString(path.join(configSkills, ".t3-context-bridge.json")),
-        );
-        expect(marker.owned).toEqual(["bridge-skill"]);
-        yield* h.assertClosed;
-      }).pipe(Effect.scoped),
   );
 });

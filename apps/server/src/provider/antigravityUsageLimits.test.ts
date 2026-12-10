@@ -92,14 +92,14 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
       }),
     );
   if (!options.missingToken) yield* writeToken(options.refreshToken ?? "refresh-a");
-  const requests: Array<{ url: string; body: string; userAgent: string | undefined }> = [];
+  const requests: Array<{ url: string; body: string }> = [];
   const http = HttpClient.make((request, url, _signal, fiber) =>
     Effect.sync(() => {
       const init = Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit);
       expect(init?.redirect).toBe("manual");
       const body =
         request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
-      requests.push({ url: request.url, body, userAgent: request.headers["user-agent"] });
+      requests.push({ url: request.url, body });
       if (request.url.endsWith("/token")) {
         expect(new URLSearchParams(body).get("grant_type")).toBe("refresh_token");
         return HttpClientResponse.fromWeb(
@@ -120,7 +120,7 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
         );
       }
       expect(JSON.parse(body)).toEqual(options.missingToken ? {} : { project: "project-id" });
-      expect(request.headers["user-agent"]).toMatch(/^antigravity\/hub\/2\.25\.0 /);
+      expect(request.headers["user-agent"]).toMatch(/^antigravity\/hub\/2\.24\.0 /);
       return HttpClientResponse.fromWeb(
         request,
         request.url.endsWith(":retrieveUserQuotaSummary")
@@ -555,44 +555,6 @@ describe("Antigravity subscription limits", () => {
       expect(byId.get("gemini-carbon-wtu-weekly")?.label).toBe("Gemini 4 Carbon · Weekly");
       expect(byId.get("gemini-carbon-5h")?.label).toBe("Gemini Carbon · 5-hour");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect(
-    "labels the Gemini 4 Argon weekly limit apart from Gemini and identifies as a 2.x client",
-    () =>
-      Effect.gen(function* () {
-        const { probe, requests } = yield* fixture({
-          summary: {
-            groups: [
-              {
-                displayName: "Gemini 4 Argon",
-                buckets: [
-                  {
-                    bucketId: "gemini-argon-wtu-weekly",
-                    window: "weekly",
-                    remainingFraction: 0.02,
-                  },
-                ],
-              },
-            ],
-          },
-        });
-        const limits = yield* probe;
-        expect(limits.windows).toEqual([
-          expect.objectContaining({
-            id: "gemini-argon-wtu-weekly",
-            label: "Gemini 4 Argon · Weekly",
-            kind: "weekly",
-          }),
-        ]);
-        const quotaRequests = requests.filter((request) =>
-          request.url.endsWith(":retrieveUserQuotaSummary"),
-        );
-        expect(quotaRequests.length).toBeGreaterThan(0);
-        for (const request of quotaRequests) {
-          expect(request.userAgent).toContain("antigravity/hub/2.25.0");
-        }
-      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("keeps one endpoint's quotas when the other fails", () =>

@@ -3498,10 +3498,6 @@
         }
       ]
     },
-    "apps/server/src/provider/CodexProvider.test.ts": {
-      "delta": [165, 1],
-      "legacy": true
-    },
     "apps/server/src/provider/CodexProvider.ts": {
       "delta": [6, 1],
       "seams": [
@@ -3566,10 +3562,6 @@
           "fingerprint": "sha256:62f7061a5c646483"
         }
       ]
-    },
-    "apps/server/src/provider/Drivers/AntigravityDriver.test.ts": {
-      "delta": [76, 26],
-      "legacy": true
     },
     "apps/server/src/provider/Drivers/AntigravityDriver.ts": {
       "delta": [69, 3],
@@ -3664,10 +3656,6 @@
         }
       ]
     },
-    "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts": {
-      "delta": [102, 1],
-      "legacy": true
-    },
     "apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts": {
       "delta": [7, 1],
       "seams": [
@@ -3754,10 +3742,6 @@
         }
       ]
     },
-    "apps/server/src/provider/Drivers/ClaudeSkills.test.ts": {
-      "delta": [2, 0],
-      "legacy": true
-    },
     "apps/server/src/provider/Drivers/ClaudeSkills.ts": {
       "delta": [6, 0],
       "seams": [
@@ -3820,10 +3804,6 @@
           "fingerprint": "sha256:aede5e3141a57928"
         }
       ]
-    },
-    "apps/server/src/provider/Drivers/CodexDriver.test.ts": {
-      "delta": [103, 1],
-      "legacy": true
     },
     "apps/server/src/provider/Drivers/CodexDriver.ts": {
       "delta": [2, 0],
@@ -3931,10 +3911,6 @@
         }
       ]
     },
-    "apps/server/src/provider/Drivers/antigravityUsageReader.test.ts": {
-      "delta": [60, 2],
-      "legacy": true
-    },
     "apps/server/src/provider/Drivers/antigravityUsageReader.ts": {
       "delta": [22, 0],
       "legacy": true
@@ -3955,10 +3931,6 @@
     },
     "apps/server/src/provider/antigravityAuthSupport.ts": {
       "delta": [20, 3],
-      "legacy": true
-    },
-    "apps/server/src/provider/antigravityUsageLimits.test.ts": {
-      "delta": [41, 3],
       "legacy": true
     },
     "apps/server/src/provider/antigravityUsageLimits.ts": {
@@ -6391,10 +6363,6 @@
       "delta": [4, 8],
       "legacy": true,
       "reason": "Windows-specific fixture rewrite of an existing upstream test has no explaining seam or independent ++ case to move."
-    },
-    "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts": {
-      "delta": [63, 0],
-      "legacy": true
     },
     "packages/shared/src/orchestrationV2PendingBackgroundWork.ts": {
       "delta": [11, 1],
