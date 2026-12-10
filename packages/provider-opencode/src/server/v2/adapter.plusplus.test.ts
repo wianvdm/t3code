@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -11,6 +15,8 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import type { ProjectInstructions } from "@t3tools/plusplus/projectInstructions";
@@ -26,6 +32,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { OPENCODE_PROVIDER } from "../adapter.ts";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
@@ -65,6 +72,14 @@ const terminalOf = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
   );
+
+function makeTempRoot(): string {
+  const tempBase =
+    HostProcess.Platform.defaultValue() === "win32"
+      ? NodePath.join(process.env.SystemDrive ?? "C:", "\\", "Windows", "Temp")
+      : NodeFS.realpathSync(NodeOS.tmpdir());
+  return NodeFS.mkdtempSync(NodePath.join(tempBase, "opencode2-adapter-"));
+}
 
 const makeHarness = Effect.fn("OpenCode2ProjectInstructions.makeHarness")(function* () {
   const nativeEvents = yield* Queue.unbounded<OpenCode2Client.OpenCode2StreamEvent>();
@@ -115,6 +130,9 @@ const makeHarness = Effect.fn("OpenCode2ProjectInstructions.makeHarness")(functi
       form: { list: () => Effect.succeed([]) },
     },
     permission: { list: () => Effect.succeed([]) },
+    mcp: { add: () => Effect.void, remove: () => Effect.void },
+    rpc: { call: () => Effect.succeed({ output: null }) },
+    shell: { list: () => Effect.succeed({ data: [] }) },
   };
   const connection = {
     client: client as unknown as OpenCode2Client.OpenCode2Api["client"],
@@ -123,8 +141,8 @@ const makeHarness = Effect.fn("OpenCode2ProjectInstructions.makeHarness")(functi
     readImage: () => Effect.die("not used"),
     usageLimits: () => Effect.undefined,
     url: "http://test.invalid",
-    version: "2.0.18",
-    external: true,
+    version: "2.2.6",
+    external: false,
   } satisfies OpenCode2Server.OpenCode2Connection;
   const server = OpenCode2Server.OpenCode2Server.of({
     withConnection: (use) => use(connection),
@@ -258,5 +276,55 @@ describe("OpenCode 2.x project instructions", () => {
           "disabled",
         ]);
       }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("puts the bridged block between runtime and project instructions", () =>
+    Effect.gen(function* () {
+      const tempRoot = makeTempRoot();
+      try {
+        const userHome = NodePath.join(tempRoot, "home");
+        const claudeDirectory = NodePath.join(userHome, ".claude");
+        NodeFS.mkdirSync(claudeDirectory, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(claudeDirectory, "CLAUDE.md"), "BRIDGED MARKER", "utf8");
+        const settings = yield* TestProviderHost.TestProviderHostSettings;
+        yield* settings.set({
+          ...DEFAULT_SERVER_SETTINGS,
+          contextBridge: {
+            enabled: true,
+            defaultSource: "claudeAgent",
+            routes: { opencode: { instructions: "default" } },
+          },
+        });
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* mcpSessions.set({
+          environmentId: EnvironmentId.make("environment-opencode2"),
+          threadId: THREAD_ID,
+          providerSessionId: "session-opencode2-project-instructions",
+          providerInstanceId: INSTANCE_ID,
+          endpoint: "http://test.invalid/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+        });
+        const harness = yield* makeHarness();
+
+        yield* harness
+          .runTurn(1, "first", FIRST)
+          .pipe(Effect.provideService(HostProcess.HomeDirectory, userHome));
+
+        const value = harness.instructionWrites[0]?.value ?? "";
+        const runtimeIndex = value.indexOf("<runtime_info>");
+        const bridgeIndex = value.indexOf("<!-- t3-context-bridge -->");
+        const markerIndex = value.indexOf("BRIDGED MARKER");
+        const projectIndex = value.indexOf(FIRST.text);
+        const orchestrationIndex = value.indexOf("## T3 Code orchestration");
+        assert.isTrue(runtimeIndex >= 0);
+        assert.isTrue(bridgeIndex > runtimeIndex);
+        assert.isTrue(markerIndex > bridgeIndex);
+        assert.isTrue(projectIndex > markerIndex);
+        assert.isTrue(orchestrationIndex > projectIndex);
+      } finally {
+        NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+      }
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 });
