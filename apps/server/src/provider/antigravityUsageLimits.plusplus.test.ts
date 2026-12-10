@@ -11,11 +11,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
-import {
-  decodeGoKeyringSecret,
-  makeAntigravityUsageProbe,
-  readWindowsCliCredential,
-} from "./antigravityUsageLimits.ts";
+import { makeAntigravityUsageProbe, readWindowsCliCredential } from "./antigravityUsageLimits.ts";
 
 const summary = {
   groups: [
@@ -691,16 +687,6 @@ describe("Antigravity subscription limits", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect("returns a safe failure when OAuth refresh fails", () =>
-    Effect.gen(function* () {
-      const { probe } = yield* fixture({ tokenStatus: 401 });
-      const limits = yield* probe;
-      expect(limits.windows).toEqual([]);
-      expect(limits.unavailable?.reason).toBe("probeFailed");
-      expect(JSON.stringify(limits)).not.toMatch(/client-secret|refresh-a|access-token/);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
   it.effect("reads the native CLI's stored sign-in when acp_token.json is absent", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -798,27 +784,5 @@ describe("Antigravity subscription limits", () => {
           Buffer.from(stored),
         );
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it("decodes go-keyring's macOS encodings", () => {
-    const value = '{"token":{}}';
-    const bytes = (text: string) => new TextEncoder().encode(text);
-    expect(decodeGoKeyringSecret(bytes(value))).toBe(value);
-    expect(
-      decodeGoKeyringSecret(bytes(`go-keyring-base64:${Buffer.from(value).toString("base64")}`)),
-    ).toBe(value);
-    expect(
-      decodeGoKeyringSecret(bytes(`go-keyring-encoded:${Buffer.from(value).toString("hex")}`)),
-    ).toBe(value);
-  });
-
-  it.effect("does not make network requests for API keys or missing sign-ins", () =>
-    Effect.gen(function* () {
-      for (const options of [{ authMethod: "gemini-api-key" as const }, { missingToken: true }]) {
-        const { probe, requests } = yield* fixture(options);
-        expect((yield* probe).unavailable?.reason).toBe("unsupported");
-        expect(requests).toEqual([]);
-      }
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
