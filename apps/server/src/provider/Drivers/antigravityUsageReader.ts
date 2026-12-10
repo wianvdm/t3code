@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { antigravityTierRateModel } from "../../plusplus/adapters/antigravityDriverHooks.ts";
 
 type FieldValue = number | bigint | Uint8Array;
 type Fields = Map<number, FieldValue[]>;
@@ -150,6 +151,8 @@ export const antigravityRateModel = (model: string) => {
             : base;
 };
 
+export { antigravityTierRateModel };
+
 function withRateModel(record: UsageRecord): UsageRecord {
   const rateModel = antigravityRateModel(record.model);
   return rateModel === record.model ? record : { ...record, rateModel };
@@ -181,26 +184,6 @@ function isConcreteModel(model: string): boolean {
 function rememberModel(models: Map<number, string | null>, id: number, model: string | null) {
   const previous = models.get(id);
   models.set(id, previous === undefined || previous === model ? model : null);
-}
-
-const ANTIGRAVITY_TIER_SUFFIX = /-(high|medium|low|minimal|trial)$/;
-
-const STATIC_RATE_MODELS: Readonly<Record<string, string>> = {
-  "gemini-3.8-flash": "gemini-3.8-flash",
-  "gemini-4-argon": "gemini/gemini-4-argon",
-};
-
-/**
- * Maps Antigravity model names to a resolvable rate-table model key.
- *
- * rateModel is the list-price proxy; the subscription itself is flat-rate, so
- * this is an estimate and -n/unknown SKUs deliberately stay unpriced.
- */
-export function antigravityTierRateModel(model: string): string | undefined {
-  const match = model.match(ANTIGRAVITY_TIER_SUFFIX);
-  if (!match || match.index === 0) return undefined;
-  const base = model.slice(0, match.index);
-  return STATIC_RATE_MODELS[base] ?? base;
 }
 
 interface Metadata {
