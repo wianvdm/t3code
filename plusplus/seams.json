@@ -3469,10 +3469,6 @@
         }
       ]
     },
-    "apps/server/src/cli/update.test.ts": {
-      "delta": [9, 4],
-      "legacy": true
-    },
     "apps/server/src/cloud/servicePreflight.ts": {
       "delta": [2, 1],
       "seams": [
@@ -3560,12 +3556,14 @@
       "legacy": true
     },
     "apps/server/src/mcp/linkOrigin.test.ts": {
-      "delta": [66, 20],
-      "legacy": true
+      "delta": [25, 20],
+      "legacy": true,
+      "reason": "Shared MCP fixtures provide the ++ thread-handover service and launch behavior required by the ++ thread toolkit."
     },
     "apps/server/src/mcp/toolkits/core.test.ts": {
-      "delta": [72, 0],
-      "legacy": true
+      "delta": [5, 0],
+      "legacy": true,
+      "reason": "Shared MCP toolkit fixtures provide the ++ thread-handover service required by the ++ thread toolkit."
     },
     "apps/server/src/mcp/toolkits/thread/handlers.ts": {
       "delta": [67, 1],
@@ -4070,7 +4068,8 @@
     },
     "apps/server/src/peer/PeerForwarding.test.ts": {
       "delta": [5, 1],
-      "legacy": true
+      "legacy": true,
+      "reason": "Peer-forwarding fixtures provide the ++ thread-handover service required by the ++ thread toolkit."
     },
     "apps/server/src/persistence/DatabaseMaintenance.ts": {
       "delta": [3, 0],
@@ -4078,7 +4077,8 @@
     },
     "apps/server/src/persistence/DatabaseStorage.test.ts": {
       "delta": [6, 0],
-      "legacy": true
+      "legacy": true,
+      "reason": "Database fixtures provide the event/projection stores and maintenance methods required by ++ projection maintenance."
     },
     "apps/server/src/project/ProjectService.ts": {
       "delta": [27, 0],
@@ -5172,7 +5172,8 @@
     },
     "apps/server/src/ws.test.ts": {
       "delta": [6, 0],
-      "legacy": true
+      "legacy": true,
+      "reason": "WebSocket fixtures provide the ++ upstream-merge, token-efficiency, and upstream-sync services."
     },
     "apps/server/src/ws.ts": {
       "delta": [8, 1],
@@ -10955,6 +10956,12 @@
   },
   "divergentTests": [
     {
+      "file": "apps/server/src/cli/update.test.ts",
+      "title": "authenticates each release page until the requested channel is found",
+      "fingerprint": "sha256:1afe98ecc23309db",
+      "seam": "release.cli-release-newest-version"
+    },
+    {
       "file": "apps/server/src/cli/pair.test.ts",
       "title": "t3 pair > rejects a server on another protocol before opening its database",
       "fingerprint": "sha256:96c0f04cd24834a7",
@@ -11171,8 +11178,10 @@
     "apps/mobile/src/features/threads/HtmlRenderWebView.test.tsx",
     "apps/server/package.json",
     "apps/server/scripts/acp-mock-agent.ts",
+    "apps/server/src/cli/update.plusplus.test.ts",
     "apps/server/src/cli/update.test.ts",
     "apps/server/src/git/GitManager.test.ts",
+    "apps/server/src/mcp/linkOrigin.plusplus.test.ts",
     "apps/server/src/mcp/linkOrigin.test.ts",
     "apps/server/src/mcp/toolkits/pullRequests/handlers.test.ts",
     "apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts",
