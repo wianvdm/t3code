@@ -7542,8 +7542,187 @@
       "reason": "Platform skip: this Linux/POSIX suite is skipped on Windows."
     },
     "packages/provider-acp/src/server/adapter.ts": {
-      "delta": [28, 2],
-      "legacy": true
+      "delta": [15, 0],
+      "seams": [
+        {
+          "id": "context-bridge.acp-adapter-hooks-import",
+          "feature": "context-bridge",
+          "group": "acp-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/adapterHooks.ts",
+            "names": ["makeAcpAdapterHooks"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/runtimeInstructions"
+            }
+          },
+          "reason": "ACP's ++ lifecycle hooks live in packages/provider-acp/src/plusplus/adapterHooks.ts.",
+          "fingerprint": "sha256:a927bf33964139b4"
+        },
+        {
+          "id": "context-bridge.acp-adapter-hooks-capture",
+          "feature": "context-bridge",
+          "group": "acp-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const acpHooks = yield* makeAcpAdapterHooks(host, driver);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeAcpAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const promptInstructionStates = yield* Ref.make"
+            }
+          },
+          "reason": "Each ACP runtime captures ProviderHost and its own project-instruction tracker once.",
+          "fingerprint": "sha256:0fba5fe74c903a50"
+        },
+        {
+          "id": "token-efficiency.acp-adapter-hooks-replace-session",
+          "feature": "token-efficiency",
+          "group": "acp-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* acpHooks.forgetSession(candidate.sessionId);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeAcpAdapterV2",
+              "kind": "ExpressionStatement",
+              "text": "yield* setActiveSessionSetup(candidate)"
+            }
+          },
+          "reason": "A replacement session can reuse the native id, so it needs project instructions again.",
+          "fingerprint": "sha256:bd06889787fb9e5e"
+        },
+        {
+          "id": "context-bridge.acp-adapter-hooks-bridge",
+          "feature": "context-bridge",
+          "group": "acp-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const bridgedContext = yield* acpHooks.bridgedContext(turnInput);",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeAcpAdapterV2",
+              "kind": "VariableStatement",
+              "text": "const runtimeInstructions = buildRuntimeInstructions("
+            }
+          },
+          "reason": "Each prompt resolves the bridged block before the runtime instructions are built.",
+          "fingerprint": "sha256:f99a6f6d5c9ec593"
+        },
+        {
+          "id": "context-bridge.acp-adapter-hooks-bridge-property",
+          "feature": "context-bridge",
+          "group": "acp-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "bridgedContext",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeAcpAdapterV2",
+              "kind": "ObjectLiteralExpression",
+              "text": "pullRequestLinking:"
+            }
+          },
+          "reason": "The shared runtime instruction builder places the bridged block after the runtime block.",
+          "fingerprint": "sha256:00f143e461b307d1"
+        },
+        {
+          "id": "token-efficiency.acp-adapter-hooks-project",
+          "feature": "token-efficiency",
+          "group": "acp-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const projectDelivery = yield* acpHooks.addProjectInstructions(prompt, {\n            sessionId,\n            projectInstructions: turnInput.projectInstructions,\n            nativeSlashCommand: isNativeSlashCommand,\n            compacted: compactionMarker !== undefined,\n            runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,\n          });",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeAcpAdapterV2",
+              "kind": "IfStatement",
+              "text": "if (sendRuntimeInstructions)"
+            }
+          },
+          "reason": "Changed project instructions ride in the trailing instructions block, never in user text.",
+          "fingerprint": "sha256:3b5a7df2dc5501ee"
+        },
+        {
+          "id": "token-efficiency.acp-adapter-hooks-project-result",
+          "feature": "token-efficiency",
+          "group": "acp-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "projectDelivery",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeAcpAdapterV2",
+              "kind": "ObjectLiteralExpression",
+              "text": "runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined"
+            }
+          },
+          "reason": "The prompt result carries the delivery so it commits only after the agent accepts the prompt.",
+          "fingerprint": "sha256:b92947bf7f680723"
+        },
+        {
+          "id": "token-efficiency.acp-adapter-hooks-teardown",
+          "feature": "token-efficiency",
+          "group": "acp-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* acpHooks.forgetActiveSession(activeSessionId);",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeAcpAdapterV2",
+              "kind": "ExpressionStatement",
+              "text": "yield* Ref.set(activeSessionId, null)"
+            }
+          },
+          "reason": "A runtime restarted after teardown has not seen the project instructions.",
+          "fingerprint": "sha256:cd5e6bff69f1b8fd"
+        },
+        {
+          "id": "token-efficiency.acp-adapter-hooks-commit",
+          "feature": "token-efficiency",
+          "group": "acp-adapter-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* promptParts?.projectDelivery?.commit ?? Effect.void;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeAcpAdapterV2",
+              "kind": "ExpressionStatement",
+              "text": "Ref.update(promptRuntimeInstructions"
+            }
+          },
+          "reason": "Delivery is recorded only for prompts that completed.",
+          "fingerprint": "sha256:20577557a00caf75"
+        }
+      ]
     },
     "packages/provider-core/package.json": {
       "delta": [25, 0],
