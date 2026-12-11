@@ -252,4 +252,27 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     title:
       "derivePendingBackgroundWork kinds > pull request watches > stops a watch whose checks all finished from holding the thread, while still listing it",
   },
+  {
+    file: "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
+    title:
+      "ClaudeAdapterV2 background wake turns > keeps a running Claude monitor typed after many newer monitors end",
+  },
+  {
+    file: "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
+    title:
+      "ClaudeAdapterV2 background wake turns > clears the replaced sibling native thread roster when openQuery switches processes",
+  },
+  {
+    file: "apps/server/src/orchestration-v2/FoundationPersistence.test.ts",
+    title:
+      "orchestration V2 foundation persistence > guards post-terminal provider-thread writes by attempt and run ordinal",
+  },
+  {
+    file: "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
+    title: "SQL shells use the latest subagent owner for duplicate provider-thread ids",
+  },
+  {
+    file: "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
+    title: "ProjectionStoreV2 > a pull request watch keeps a finished thread working until it ends",
+  },
 ];
