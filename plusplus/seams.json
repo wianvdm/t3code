@@ -11290,13 +11290,13 @@
     {
       "file": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
       "title": "ClaudeAdapterV2 background wake turns > keeps a running Claude monitor typed after many newer monitors end",
-      "fingerprint": "sha256:37a351b771072db1",
+      "fingerprint": "sha256:3effcdfa32428c59",
       "seam": "contract-sidecar.claude-background-starts-started"
     },
     {
       "file": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
       "title": "ClaudeAdapterV2 background wake turns > clears the replaced sibling native thread roster when openQuery switches processes",
-      "fingerprint": "sha256:cda7bfc0625eac83",
+      "fingerprint": "sha256:2616b257c73761a1",
       "seam": "contract-sidecar.claude-background-starts-started"
     },
     {
