@@ -3583,12 +3583,12 @@
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts": {
       "delta": [237, 0],
       "legacy": true,
-      "reason": "Upstream Claude adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
+      "reason": "++ service fixture: Upstream Claude adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
     },
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts": {
       "delta": [2, 0],
       "legacy": true,
-      "reason": "Upstream Claude replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+      "reason": "++ service fixture: Upstream Claude replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts": {
       "delta": [41, 5],
@@ -3816,12 +3816,12 @@
     "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts": {
       "delta": [106, 0],
       "legacy": true,
-      "reason": "Upstream Codex adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
+      "reason": "++ service fixture: Upstream Codex adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
     },
     "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts": {
       "delta": [2, 0],
       "legacy": true,
-      "reason": "Upstream Codex replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+      "reason": "++ service fixture: Upstream Codex replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
     "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts": {
       "delta": [7, 0],
@@ -3969,12 +3969,12 @@
     "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts": {
       "delta": [9, 1],
       "legacy": true,
-      "reason": "Upstream Claude automatic-delivery fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+      "reason": "++ service fixture: Upstream Claude automatic-delivery fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
     "apps/server/src/orchestration-v2/FoundationPersistence.test.ts": {
       "delta": [6, 2],
       "legacy": true,
-      "reason": "Upstream ProjectionMaintenance fixtures provide the EventStore and ProjectionStore dependencies required by ++ projection maintenance."
+      "reason": "++ service fixture: Upstream ProjectionMaintenance fixtures provide the EventStore and ProjectionStore dependencies required by ++ projection maintenance."
     },
     "apps/server/src/orchestration-v2/ProjectionMaintenance.ts": {
       "delta": [162, 3],
