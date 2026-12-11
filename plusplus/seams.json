@@ -7867,12 +7867,12 @@
     "packages/provider-core/src/server/instanceEnvironment.test.ts": {
       "delta": [3, 1],
       "legacy": true,
-      "reason": "Changed Windows path assertion has no existing seam id that explains it."
+      "reason": "Windows Tests runs this file: Changed Windows path assertion has no existing seam id that explains it."
     },
     "packages/provider-core/src/server/maintenanceResolver.test.ts": {
       "delta": [13, 7],
       "legacy": true,
-      "reason": "Changed Windows command/path assertions and fixtures have no existing seam id that explains them."
+      "reason": "Windows Tests runs this file: Changed Windows command/path assertions and fixtures have no existing seam id that explains them."
     },
     "packages/provider-core/src/server/managedProvider.ts": {
       "delta": [13, 8],
@@ -8347,7 +8347,7 @@
     "packages/provider-opencode/src/server/adapter.test.ts": {
       "delta": [3, 0],
       "legacy": true,
-      "reason": "Upstream ProviderHost fixtures require the ++ context-bridge settings.get stub; restoring them causes upstream adapter tests to fail, and no existing seam covers these fixture changes."
+      "reason": "++ service fixture: upstream ProviderHost fixtures need the settings.get stub that seam context-bridge.opencode-adapter-hooks-capture requires; restoring fails every test."
     },
     "packages/provider-opencode/src/server/adapter.ts": {
       "delta": [4, 0],
@@ -9080,12 +9080,7 @@
     "packages/shared/src/atomicWrite.test.ts": {
       "delta": [1, 1],
       "legacy": true,
-      "reason": "Changed Windows symlink path assertion has no existing seam id that explains it."
-    },
-    "packages/shared/src/cliRelease.test.ts": {
-      "delta": [2, 1],
-      "legacy": true,
-      "reason": "Changed stable-release assertion for ++ versions has no existing seam id that explains it."
+      "reason": "Windows Tests runs this file: Changed Windows symlink path assertion has no existing seam id that explains it."
     },
     "packages/shared/src/cliRelease.ts": {
       "delta": [46, 37],
@@ -9393,7 +9388,7 @@
     "packages/shared/src/nodeSqliteClient.test.ts": {
       "delta": [4, 8],
       "legacy": true,
-      "reason": "Windows-specific fixture rewrite of an existing upstream test has no explaining seam or independent ++ case to move."
+      "reason": "Windows Tests runs this file: Windows-specific fixture rewrite of an existing upstream test has no explaining seam or independent ++ case to move."
     },
     "packages/shared/src/orchestrationV2PendingBackgroundWork.ts": {
       "delta": [11, 1],
@@ -9590,7 +9585,7 @@
     "packages/shared/src/relayClient.test.ts": {
       "delta": [36, 12],
       "legacy": true,
-      "reason": "Windows platform changes remove upstream skips and change lock assertions, and the retitled \"replaces a stale legacy install lock\" test; no existing seam id explains them."
+      "reason": "Windows Tests runs this file: Windows platform changes remove upstream skips and change lock assertions, and the retitled \"replaces a stale legacy install lock\" test; no existing seam id explains them."
     },
     "packages/shared/src/relayClient.ts": {
       "delta": [15, 4],
@@ -9666,11 +9661,6 @@
     "packages/source-control-core/src/server/driver.ts": {
       "delta": [2, 0],
       "legacy": true
-    },
-    "packages/source-control-forgejo/src/server/ForgejoCheckout.test.ts": {
-      "delta": [8, 0],
-      "legacy": true,
-      "reason": "Windows-specific core.autocrlf setup was added inside an existing upstream test; there is no independent ++ case to move."
     },
     "packages/source-control-github/src/server/driver.ts": {
       "delta": [31, 3],
@@ -10929,6 +10919,12 @@
     ]
   },
   "divergentTests": [
+    {
+      "file": "packages/shared/src/cliRelease.test.ts",
+      "title": "cliRelease > picks the newest non-draft release on the requested channel",
+      "fingerprint": "sha256:7d92c7da7c0294a0",
+      "seam": "release.cli-release-newest-version"
+    },
     {
       "file": "apps/server/src/cli/update.test.ts",
       "title": "authenticates each release page until the requested channel is found",
