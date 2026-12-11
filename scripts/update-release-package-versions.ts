@@ -13,6 +13,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 
 import { releasePackageFiles } from "./lib/tagged-source-version.ts";
+import { assertReleaseVersion } from "./plusplus-release-version.ts";
 
 export class ReleasePackageManifestError extends Schema.TaggedError<ReleasePackageManifestError>()(
   "ReleasePackageManifestError",
@@ -48,28 +49,8 @@ export class ReleaseGitHubOutputWriteError extends Schema.TaggedError<ReleaseGit
   }
 }
 
-export class InvalidReleaseVersionError extends Schema.TaggedError<InvalidReleaseVersionError>()(
-  "InvalidReleaseVersionError",
-  { version: Schema.String },
-) {
-  override get message(): string {
-    return `Invalid release version '${this.version}'; expected X.Y.Z with an optional channel suffix such as -plusplus.N.`;
-  }
-}
-
-// `X.Y.Z` plus one optional channel suffix (`-plusplus.N`, `-nightly.*`,
-// `-preview.*`, `-pr.*`). The suffix must start with `-`: `0.1.5.1`-style
-// versions are not semver, and npm and Electron tooling reject them.
-const RELEASE_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
-
-export const assertReleaseVersion = Effect.fn("assertReleaseVersion")(function* (version: string) {
-  if (!RELEASE_VERSION.test(version)) {
-    return yield* new InvalidReleaseVersionError({ version });
-  }
-  return version;
-});
-
 export { releasePackageFiles };
+export { assertReleaseVersion, InvalidReleaseVersionError } from "./plusplus-release-version.ts";
 
 interface UpdateReleasePackageVersionsOptions {
   readonly rootDir?: string | undefined;

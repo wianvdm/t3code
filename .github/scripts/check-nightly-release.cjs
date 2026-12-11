@@ -1,3 +1,7 @@
+const {
+  resolveStableCommit: resolveStableReleaseCommit,
+} = require("./plusplus-check-nightly-release.cjs");
+
 const MINIMUM_RELEASE_GAP_MS = 6 * 60 * 60 * 1000;
 
 function repositoryDefaultBranch(context) {
@@ -104,12 +108,7 @@ async function shouldReleaseNightly({ github, context, core, now = Date.now() })
   return true;
 }
 
-async function resolveStableCommit({ github, context, core, explicitVersion }) {
-  if (explicitVersion) {
-    core.info(`Explicit stable version ${explicitVersion} builds the dispatched commit.`);
-    return { sha: context.sha };
-  }
-
+async function resolveLatestNightlyCommit({ github, context, core }) {
   const lastNightly = await findLatestNightly({ github, context });
   if (!lastNightly) {
     throw new Error("No published nightly found. Stable releases build the latest nightly commit.");
@@ -125,6 +124,9 @@ async function resolveStableCommit({ github, context, core, explicitVersion }) {
   core.info(`Latest nightly ${tag} shipped ${commit.sha} as a preview of ${version}.`);
   return { tag, sha: commit.sha, version };
 }
+
+const resolveStableCommit = (options) =>
+  resolveStableReleaseCommit(options, resolveLatestNightlyCommit);
 
 // The two places a nightly install looks for an update: the `update-feed` pointer, and
 // releases.atom, which holds the 10 newest git tags of any kind. Older installs take the first
@@ -188,7 +190,7 @@ module.exports = {
   assertCommitOnDefaultBranch,
   assertReleaseSource,
   shouldReleaseNightly,
-  resolveStableCommit,
   resolveLatestNightlyCommit: resolveStableCommit,
   readNightlyUpdateFeed,
+  resolveStableCommit,
 };
