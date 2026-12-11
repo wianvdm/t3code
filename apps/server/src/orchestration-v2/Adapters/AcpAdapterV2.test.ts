@@ -24,8 +24,6 @@ import * as DocumentText from "../../provider/DocumentText.ts";
 import { assert, beforeAll, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
-  ContextBridgeSettings,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   MessageId,
   type ModelSelection,
@@ -70,11 +68,6 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
-import * as ServerConfig from "../../config.ts";
-import * as ServerSettings from "../../serverSettings.ts";
-import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
-import * as ProviderHostLive from "../../provider/ProviderHostLive.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -192,14 +185,6 @@ const bundleAgents = Effect.gen(function* () {
 }).pipe(Effect.provide(NodeServices.layer));
 
 const ACP_TEST_DRIVER = ProviderDriverKind.make("acp-test");
-const decodeContextBridgeSettings = Schema.decodeSync(ContextBridgeSettings);
-const ACP_BRIDGE_SETTINGS = {
-  ...DEFAULT_SERVER_SETTINGS,
-  contextBridge: decodeContextBridgeSettings({
-    enabled: true,
-    routes: { antigravity: { instructions: "claudeAgent" } },
-  }),
-};
 const decodeUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 describe("acpPerTurnPromptUsage", () => {
@@ -2980,215 +2965,6 @@ describe("AcpAdapterV2", () => {
           );
         }
       }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.live("bridges instructions into the ACP prompt only while the route is enabled", () =>
-    Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const path = yield* Path.Path;
-      const mockAgentPath = yield* path.fromFileUrl(
-        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
-      );
-      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
-      const fileSystem = yield* FileSystem.FileSystem;
-      const tempRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-context-bridge-" });
-      const cwd = NodePath.join(tempRoot, "project");
-      yield* fileSystem.makeDirectory(cwd, { recursive: true });
-      yield* fileSystem.writeFileString(NodePath.join(cwd, "CLAUDE.md"), "bridged acp rules");
-
-      const instanceId = ProviderInstanceId.make("acp-test-context-bridge");
-      const threadId = ThreadId.make("thread-acp-context-bridge");
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        flavor: {
-          driver: ProviderDriverKind.make("antigravity"),
-          capabilities: AcpProviderCapabilitiesV2,
-          makeRuntime: makeMockRuntime({ childProcessSpawner, mockAgentPath, protocolEvents }),
-        },
-        selfInvocation: yield* resolveSelfInvocation(),
-      });
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd,
-      });
-      const modelSelection = { instanceId, model: "default" } as const;
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-acp-context-bridge"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      const runTurn = Effect.fnUntraced(function* (ordinal: number, messageText: string) {
-        yield* runtime.startTurn(
-          makeTurnInput({
-            threadId,
-            providerThread,
-            instanceId,
-            runtimePolicy,
-            now,
-            ordinal,
-            messageText,
-          }),
-        );
-        yield* runtime.events.pipe(
-          Stream.takeUntil((event) => event.type === "turn.terminal"),
-          Stream.runDrain,
-        );
-        while (true) {
-          const event = yield* Queue.take(protocolEvents);
-          if (event.direction !== "outgoing") continue;
-          if (rawProtocolMethod(event) === "session/prompt") {
-            return rawProtocolPromptTextBlocks(event)
-              .map((block) => block.text)
-              .join("\n");
-          }
-        }
-      });
-
-      const hostSettings = yield* TestProviderHost.TestProviderHostSettings;
-      // Default settings leave the route off.
-      const nativePrompt = yield* runTurn(0, "Native request.");
-      assert.notInclude(nativePrompt, "<!-- t3-context-bridge -->");
-      assert.include(nativePrompt, "<runtime_info>");
-
-      // A settings change applies to the next turn without a restart.
-      yield* hostSettings.set(ACP_BRIDGE_SETTINGS);
-      const bridgedPrompt = yield* runTurn(1, "Bridged request.");
-      assert.include(bridgedPrompt, "<!-- t3-context-bridge -->");
-      assert.include(bridgedPrompt, 'source="claudeAgent" target="antigravity"');
-      assert.include(bridgedPrompt, "bridged acp rules");
-
-      yield* hostSettings.set(DEFAULT_SERVER_SETTINGS);
-      const restoredPrompt = yield* runTurn(2, "Restored request.");
-      assert.notInclude(restoredPrompt, "<!-- t3-context-bridge -->");
-    }).pipe(
-      Effect.provide(layerTest),
-      Effect.scoped,
-      Effect.provideService(HostProcess.HomeDirectory, NodePath.join("/nonexistent", "home")),
-    ),
-  );
-
-  it.live("bridges instructions when ProviderHost is only in the construction context", () =>
-    Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const path = yield* Path.Path;
-      const mockAgentPath = yield* path.fromFileUrl(
-        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
-      );
-      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
-      const fileSystem = yield* FileSystem.FileSystem;
-      const tempRoot = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "acp-context-bridge-host-",
-      });
-      const cwd = NodePath.join(tempRoot, "project");
-      yield* fileSystem.makeDirectory(cwd, { recursive: true });
-      yield* fileSystem.writeFileString(NodePath.join(cwd, "CLAUDE.md"), "bridged acp rules");
-
-      // Real ProviderHostLive at construction, no ambient ProviderHost during turns: the
-      // shape that made turn-time Effect.serviceOption reads a silent no-op.
-      const layerBridgeHost = ProviderHostLive.layer.pipe(
-        Layer.provideMerge(ServerSecretStore.layer),
-        Layer.provideMerge(
-          ServerSettings.layerTest({ contextBridge: ACP_BRIDGE_SETTINGS.contextBridge }),
-        ),
-        Layer.provideMerge(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-acp-bridge-config-" }),
-        ),
-        Layer.provideMerge(
-          Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-            shouldRunScopeWork: () => Effect.succeed(false),
-          }),
-        ),
-        Layer.provideMerge(NodeServices.layer),
-      );
-      const instanceId = ProviderInstanceId.make("acp-test-context-bridge-host");
-      const threadId = ThreadId.make("thread-acp-context-bridge-host");
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        flavor: {
-          driver: ProviderDriverKind.make("antigravity"),
-          capabilities: AcpProviderCapabilitiesV2,
-          makeRuntime: makeMockRuntime({ childProcessSpawner, mockAgentPath, protocolEvents }),
-        },
-        selfInvocation: yield* resolveSelfInvocation(),
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            layerBridgeHost,
-          ),
-        ),
-      );
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd,
-      });
-      const modelSelection = { instanceId, model: "default" } as const;
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-acp-context-bridge-host"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      yield* runtime.startTurn(
-        makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId,
-          runtimePolicy,
-          now,
-          ordinal: 0,
-          messageText: "Bridged request.",
-        }),
-      );
-      yield* runtime.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runDrain,
-      );
-      const promptEvent = yield* Effect.gen(function* () {
-        while (true) {
-          const event = yield* Queue.take(protocolEvents);
-          if (event.direction !== "outgoing") continue;
-          if (rawProtocolMethod(event) === "session/prompt") return event;
-        }
-      });
-      assert.isDefined(promptEvent);
-      const bridgedPrompt = rawProtocolPromptTextBlocks(promptEvent)
-        .map((block) => block.text)
-        .join("\n");
-      assert.include(bridgedPrompt, "<!-- t3-context-bridge -->");
-      assert.include(bridgedPrompt, 'source="claudeAgent" target="antigravity"');
-      assert.include(bridgedPrompt, "bridged acp rules");
-    }).pipe(
-      // No ProviderHost here on purpose: turn-time effects must use the
-      // construction-time host.
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-        ),
-      ),
-      Effect.scoped,
-      Effect.provideService(HostProcess.HomeDirectory, NodePath.join("/nonexistent", "home")),
-    ),
   );
 
   // A start that cannot reopen its session may be on a session the agent lost. It is not a refusal

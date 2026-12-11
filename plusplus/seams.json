@@ -3577,17 +3577,15 @@
       "delta": [5, 0],
       "legacy": true
     },
-    "apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts": {
-      "delta": [224, 0],
-      "legacy": true
-    },
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts": {
-      "delta": [974, 0],
-      "legacy": true
+      "delta": [237, 0],
+      "legacy": true,
+      "reason": "Upstream Claude adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
     },
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts": {
       "delta": [2, 0],
-      "legacy": true
+      "legacy": true,
+      "reason": "Upstream Claude replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts": {
       "delta": [41, 5],
@@ -3813,12 +3811,14 @@
       ]
     },
     "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts": {
-      "delta": [680, 2],
-      "legacy": true
+      "delta": [106, 0],
+      "legacy": true,
+      "reason": "Upstream Codex adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
     },
     "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts": {
       "delta": [2, 0],
-      "legacy": true
+      "legacy": true,
+      "reason": "Upstream Codex replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
     "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts": {
       "delta": [7, 0],
@@ -3965,18 +3965,16 @@
     },
     "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts": {
       "delta": [9, 1],
-      "legacy": true
+      "legacy": true,
+      "reason": "Upstream Claude automatic-delivery fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
     "apps/server/src/orchestration-v2/FoundationPersistence.test.ts": {
-      "delta": [29, 3],
-      "legacy": true
+      "delta": [6, 2],
+      "legacy": true,
+      "reason": "Upstream ProjectionMaintenance fixtures provide the EventStore and ProjectionStore dependencies required by ++ projection maintenance."
     },
     "apps/server/src/orchestration-v2/ProjectionMaintenance.ts": {
       "delta": [162, 3],
-      "legacy": true
-    },
-    "apps/server/src/orchestration-v2/ProjectionStore.test.ts": {
-      "delta": [10, 1],
       "legacy": true
     },
     "apps/server/src/orchestration-v2/RunExecutionService.ts": {
@@ -7376,8 +7374,48 @@
     },
     "packages/contracts/src/orchestrationV2.ts": {
       "delta": [10, 1],
-      "legacy": true,
-      "reason": "The only ++ contract data dual-written next to the typed plusplus sidecar carrier are the four released legacy seam groups: SEAM-185 contextBridge on ServerSettings and its patch, SEAM-181 startedAt on PendingBackgroundTask, SEAM-182 monetaryUsage on ServerProviderUsageLimits, and SEAM-183 usageAccounts on ServerProvider. Released clients and stored payloads read those fields directly, so writers keep emitting them while sidecar-first reads prefer the typed carrier. All future ++ data must be sidecar-only; no new direct ++ fields may be added to upstream structs."
+      "seams": [
+        {
+          "id": "contract-sidecar.pending-background-task-fields",
+          "feature": "contract-sidecar",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "{\n  command: Schema.optional(Schema.String),\n  itemId: Schema.optional(TurnItemId),\n  sourceThreadId: Schema.optional(ThreadId),\n  taskId: TrimmedNonEmptyString,\n  description: Schema.optional(TrimmedNonEmptyString),\n  /** The subagent task that started this work and waits on it. */\n  parentTaskId: Schema.optional(TrimmedNonEmptyString),\n  /** Native id of the turn item that started this work, when it is not `taskId`. */\n  nativeItemId: Schema.optional(TrimmedNonEmptyString),\n  /** The run that was executing when the work first appeared, stamped by the projection. */\n  runId: Schema.optional(RunId),\n  /**\n   * The genuine start of this work, when the provider reported one we could stamp. Absent means\n   * unknown — never a substitute timestamp like a roster snapshot or first render.\n   */\n  startedAt: Schema.optional(Schema.String),\n  /**\n   * The agent declared it resumes when this work ends, so the thread holds like it does for a\n   * subagent. Only the agent knows whether a command is a wait or a dev server it left running.\n   */\n  awaited: Schema.optional(Schema.Literal(true)),\n  /** Fork sidecar carrier; typed areas live in `@t3tools/plusplus/contracts`. Upstream never reads it. */\n  plusplus: Schema.optionalKey(Schema.Unknown),\n}"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "PendingBackgroundTaskFields",
+              "kind": "ObjectLiteralExpression",
+              "text": "runId: Schema.optional(RunId)"
+            }
+          },
+          "reason": "Pending background tasks carry their genuine start timestamp and the typed ++ sidecar carrier. No new direct ++ fields on upstream structs.",
+          "issue": 179,
+          "permanent": true,
+          "fingerprint": "sha256:b29f08e94af64cbe"
+        },
+        {
+          "id": "contract-sidecar.pending-background-task-fallback",
+          "feature": "contract-sidecar",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "({ taskId, description, parentTaskId, startedAt, plusplus }) => ({\n    taskId,\n    ...(description === undefined ? {} : { description }),\n    ...(parentTaskId === undefined ? {} : { parentTaskId }),\n    ...(startedAt === undefined ? {} : { startedAt }),\n    ...(plusplus === undefined ? {} : { plusplus }),\n    kind: \"background_task\",\n  })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "OrchestrationV2PendingBackgroundTask",
+              "kind": "ArrowFunction",
+              "text": "parentTaskId"
+            }
+          },
+          "reason": "The background-task fallback preserves the start timestamp and ++ sidecar.",
+          "issue": 179,
+          "permanent": true,
+          "fingerprint": "sha256:8baa761de7b9e49f"
+        }
+      ]
     },
     "packages/contracts/src/providerUsageLimits.ts": {
       "delta": [11, 0],
@@ -11248,6 +11286,30 @@
       "title": "derivePendingBackgroundWork kinds > pull request watches > stops a watch whose checks all finished from holding the thread, while still listing it",
       "fingerprint": "sha256:9643f06337672e1d",
       "seam": "contract-sidecar.pending-work-pr-watch-started-at"
+    },
+    {
+      "file": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
+      "title": "ClaudeAdapterV2 background wake turns > keeps a running Claude monitor typed after many newer monitors end",
+      "fingerprint": "sha256:3effcdfa32428c59",
+      "seam": "contract-sidecar.claude-background-starts-started"
+    },
+    {
+      "file": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
+      "title": "ClaudeAdapterV2 background wake turns > clears the replaced sibling native thread roster when openQuery switches processes",
+      "fingerprint": "sha256:2616b257c73761a1",
+      "seam": "contract-sidecar.claude-background-starts-started"
+    },
+    {
+      "file": "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
+      "title": "SQL shells use the latest subagent owner for duplicate provider-thread ids",
+      "fingerprint": "sha256:0eab47575e88a95c",
+      "seam": "contract-sidecar.pending-work-item-started-at"
+    },
+    {
+      "file": "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
+      "title": "ProjectionStoreV2 > a pull request watch keeps a finished thread working until it ends",
+      "fingerprint": "sha256:47ded31454cf98ae",
+      "seam": "contract-sidecar.pending-work-pr-watch-started-at"
     }
   ],
   "identityAllowList": [
@@ -11306,6 +11368,7 @@
     "apps/server/src/mcp/toolkits/pullRequests/handlers.test.ts",
     "apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts",
     "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts",
+    "apps/server/src/orchestration-v2/ProjectionStore.plusplus.test.ts",
     "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
     "apps/server/src/orchestration-v2/ThreadStop.test.ts",
     "apps/server/src/orchestration-v2/legacy/LegacyV1Cutover.integration.test.ts",
