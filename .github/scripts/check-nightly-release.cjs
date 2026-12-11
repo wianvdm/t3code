@@ -190,7 +190,7 @@ module.exports = {
   assertCommitOnDefaultBranch,
   assertReleaseSource,
   shouldReleaseNightly,
-  resolveLatestNightlyCommit: resolveStableCommit,
+  resolveLatestNightlyCommit,
   readNightlyUpdateFeed,
   resolveStableCommit,
 };

@@ -27,10 +27,6 @@ export const comparePlusPlusStableVersions = (
   if (leftRevision === undefined && rightRevision === undefined) {
     return undefined;
   }
-  if (left.major !== right.major) return left.major - right.major;
-  if (left.minor !== right.minor) return left.minor - right.minor;
-  if (left.patch !== right.patch) return left.patch - right.patch;
-
   const rankDifference =
     stableRevisionRank(left, leftRevision) - stableRevisionRank(right, rightRevision);
   if (rankDifference !== 0) return rankDifference;

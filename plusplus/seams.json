@@ -353,7 +353,7 @@
       ]
     },
     ".github/scripts/check-nightly-release.cjs": {
-      "delta": [9, 1],
+      "delta": [8, 0],
       "seams": [
         {
           "id": "release.nightly-stable-resolver-require",
@@ -390,26 +390,6 @@
             }
           },
           "fingerprint": "sha256:ea1422e7439391c2"
-        },
-        {
-          "id": "release.nightly-stable-resolver-legacy-alias",
-          "feature": "release",
-          "mechanism": "override",
-          "op": {
-            "kind": "replaceNode",
-            "with": "resolveLatestNightlyCommit: resolveStableCommit"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "$file",
-              "kind": "ShorthandPropertyAssignment",
-              "text": "resolveLatestNightlyCommit"
-            }
-          },
-          "reason": "The existing export name retains explicit stable-version dispatch behavior.",
-          "issue": 180,
-          "permanent": true,
-          "fingerprint": "sha256:cee1b2f5c9bc7bde"
         },
         {
           "id": "release.nightly-stable-resolver-export",
