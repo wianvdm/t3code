@@ -14,7 +14,7 @@ import {
   ReleaseMetadataError,
   verifyReleaseAssets,
   type ReleaseSmokeChannel,
-} from "./release-smoke.ts";
+} from "./plusplus-release-smoke.ts";
 
 const ScriptTestLayer = NodeServices.layer;
 
