@@ -21,13 +21,13 @@ import {
   EventStore,
   isProcessAlive,
   OrchestrationEventStore,
-  ProjectionMaintenance,
   ProjectionStore,
   ProjectStore,
   readPersistedServerRuntimeState,
   rebuildMessageSearch,
   runMigrations,
 } from "../plusplus/facade.ts";
+import * as ProjectionMaintenancePlusPlus from "../plusplus/projectionMaintenance/ProjectionMaintenancePlusPlus.ts";
 import { overlayOldForkFiles } from "./importOldForkSettings.ts";
 
 export class OldForkImportError extends Schema.TaggedError<OldForkImportError>()(
@@ -596,7 +596,7 @@ const rebuildAndValidateCandidate = Effect.fn("mergeOldForkDatabase.rebuildProje
     const sql = yield* SqlClient.SqlClient;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
     const projects = yield* ProjectStore.ProjectStoreV2;
-    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const maintenance = yield* ProjectionMaintenancePlusPlus.ProjectionMaintenancePlusPlus;
     const rows = yield* sql<{ readonly max_sequence: number }>`
         SELECT COALESCE(MAX(sequence), 0) AS max_sequence FROM orchestration_events
       `.pipe(NodeSqliteClient.readOnly);
@@ -638,9 +638,10 @@ const rebuildAndValidateCandidate = Effect.fn("mergeOldForkDatabase.rebuildProje
     }
   }).pipe(
     Effect.provide(
-      Layer.merge(layerStores, ProjectionMaintenance.layer.pipe(Layer.provide(layerStores))).pipe(
-        Layer.provideMerge(NodeSqliteClient.layer({ filename: candidatePath })),
-      ),
+      Layer.merge(
+        layerStores,
+        ProjectionMaintenancePlusPlus.layer.pipe(Layer.provide(layerStores)),
+      ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: candidatePath }))),
     ),
   );
 });

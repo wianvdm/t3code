@@ -3971,15 +3971,6 @@
       "legacy": true,
       "reason": "++ service fixture: Upstream Claude automatic-delivery fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
-    "apps/server/src/orchestration-v2/FoundationPersistence.test.ts": {
-      "delta": [6, 2],
-      "legacy": true,
-      "reason": "++ service fixture: Upstream ProjectionMaintenance fixtures provide the EventStore and ProjectionStore dependencies required by ++ projection maintenance."
-    },
-    "apps/server/src/orchestration-v2/ProjectionMaintenance.ts": {
-      "delta": [162, 3],
-      "legacy": true
-    },
     "apps/server/src/orchestration-v2/RunExecutionService.ts": {
       "delta": [3, 0],
       "seams": [
@@ -4073,15 +4064,6 @@
       "delta": [5, 1],
       "legacy": true,
       "reason": "++ service fixture: Peer-forwarding fixtures provide Layer.mock(ThreadHandoverService)({}) for the ++ thread toolkit."
-    },
-    "apps/server/src/persistence/DatabaseMaintenance.ts": {
-      "delta": [3, 0],
-      "legacy": true
-    },
-    "apps/server/src/persistence/DatabaseStorage.test.ts": {
-      "delta": [6, 0],
-      "legacy": true,
-      "reason": "++ service fixture: Database fixtures provide EventStore and ProjectionStore to ++ ProjectionMaintenance, and its mock adds the verify and rebuild methods required by the ++ service type."
     },
     "apps/server/src/project/ProjectService.ts": {
       "delta": [27, 0],
@@ -4924,7 +4906,7 @@
       ]
     },
     "apps/server/src/server.ts": {
-      "delta": [19, 0],
+      "delta": [15, 0],
       "legacy": true
     },
     "apps/server/src/serverOwnership.ts": {
