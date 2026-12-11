@@ -275,4 +275,13 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     file: "apps/web/src/versionSkew.test.ts",
     title: "versionSkew > updates only the proven install and safely quotes its paths",
   },
+  {
+    file: "apps/server/src/usage/cliproxyApi.test.ts",
+    title:
+      "CLIProxyAPI built-in management API > reads an Antigravity summary and keys the account by its Google ID",
+  },
+  {
+    file: "packages/ssh/src/tunnel.test.ts",
+    title: "ssh tunnel scripts > only downloads a release archive the host can run: Darwin arm64",
+  },
 ];
