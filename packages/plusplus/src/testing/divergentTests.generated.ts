@@ -252,4 +252,27 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     title:
       "derivePendingBackgroundWork kinds > pull request watches > stops a watch whose checks all finished from holding the thread, while still listing it",
   },
+  {
+    file: "apps/web/src/components/desktopUpdate.logic.test.ts",
+    title:
+      "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner/repo/extra",
+  },
+  {
+    file: "apps/web/src/components/desktopUpdate.logic.test.ts",
+    title:
+      "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner#notes/repo",
+  },
+  {
+    file: "apps/web/src/components/desktopUpdate.logic.test.ts",
+    title:
+      "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner/repo?tab=notes",
+  },
+  {
+    file: "apps/web/src/lib/bootError.test.ts",
+    title: "resolveTriageCommand > falls back to npx without a usable desktop launcher",
+  },
+  {
+    file: "apps/web/src/versionSkew.test.ts",
+    title: "versionSkew > updates only the proven install and safely quotes its paths",
+  },
 ];

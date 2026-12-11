@@ -1,10 +1,21 @@
+import type { DesktopBridge, DesktopCliCommandState } from "@t3tools/contracts";
 import {
   FORK_NEW_ISSUE_URL,
   FORK_TRIAGE_CLI_COMMAND,
 } from "@t3tools/plusplus-extensions/forkIdentity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { showBootError } from "./bootError";
+import { resolveTriageCommand, showBootError } from "./bootError";
+
+const desktopWith = (getState: () => Promise<DesktopCliCommandState>) =>
+  ({ cliCommand: { getState } }) as unknown as DesktopBridge;
+
+const notOnPath = (launcherPath: string | null): DesktopCliCommandState => ({
+  supported: launcherPath !== null,
+  installedPath: null,
+  onPath: false,
+  launcherPath,
+});
 
 interface FakeNode {
   textContent?: string;
@@ -34,6 +45,24 @@ const collect = (node: FakeNode | string, found: string[]) => {
   if (node.href) found.push(node.href);
   for (const child of node.children) collect(child, found);
 };
+
+describe("resolveTriageCommand", () => {
+  it("falls back to the bare t3 command without a usable desktop launcher", async () => {
+    using _warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(resolveTriageCommand(undefined)).resolves.toBe("t3 triage");
+    await expect(resolveTriageCommand({} as DesktopBridge)).resolves.toBe("t3 triage");
+    await expect(resolveTriageCommand(desktopWith(async () => notOnPath(null)))).resolves.toBe(
+      "t3 triage",
+    );
+    const staleWindowsPathEntry = { ...notOnPath(null), supported: true, onPath: true };
+    await expect(
+      resolveTriageCommand(desktopWith(async () => staleWindowsPathEntry)),
+    ).resolves.toBe("t3 triage");
+    await expect(
+      resolveTriageCommand(desktopWith(() => Promise.reject(new Error("ipc closed")))),
+    ).resolves.toBe("t3 triage");
+  });
+});
 
 describe("boot error fork identity", () => {
   afterEach(() => vi.unstubAllGlobals());

@@ -5438,10 +5438,6 @@
         }
       ]
     },
-    "apps/web/src/components/ServerUpdateAction.browser.test.tsx": {
-      "delta": [34, 0],
-      "legacy": true
-    },
     "apps/web/src/components/ServerUpdateAction.tsx": {
       "delta": [19, 26],
       "seams": [
@@ -5609,10 +5605,6 @@
         }
       ]
     },
-    "apps/web/src/components/chat/ThreadDetailsCard.browser.test.tsx": {
-      "delta": [18, 0],
-      "legacy": true
-    },
     "apps/web/src/components/chat/ThreadDetailsCard.tsx": {
       "delta": [12, 3],
       "legacy": true
@@ -5724,10 +5716,6 @@
           "fingerprint": "sha256:f8ad43cc2f80bd81"
         }
       ]
-    },
-    "apps/web/src/components/desktopUpdate.logic.test.ts": {
-      "delta": [3, 3],
-      "legacy": true
     },
     "apps/web/src/components/desktopUpdate.logic.ts": {
       "delta": [2, 1],
@@ -6105,10 +6093,6 @@
         }
       ]
     },
-    "apps/web/src/components/sidebar/updateEverything.logic.test.ts": {
-      "delta": [52, 1],
-      "legacy": true
-    },
     "apps/web/src/components/sidebar/updateEverything.logic.ts": {
       "delta": [9, 0],
       "seams": [
@@ -6152,10 +6136,6 @@
     },
     "apps/web/src/components/usage/UsageLimits.tsx": {
       "delta": [4, 0],
-      "legacy": true
-    },
-    "apps/web/src/components/usage/UsageLimitsPooled.browser.test.tsx": {
-      "delta": [65, 0],
       "legacy": true
     },
     "apps/web/src/components/usage/UsageLimitsPooled.tsx": {
@@ -6363,10 +6343,6 @@
         }
       ]
     },
-    "apps/web/src/hooks/useHandleNewThread.test.ts": {
-      "delta": [2, 1],
-      "legacy": true
-    },
     "apps/web/src/hooks/useStartTriage.ts": {
       "delta": [2, 1],
       "seams": [
@@ -6449,10 +6425,6 @@
           "fingerprint": "sha256:6b9b90e53be76792"
         }
       ]
-    },
-    "apps/web/src/lib/bootError.test.ts": {
-      "delta": [6, 6],
-      "legacy": true
     },
     "apps/web/src/lib/bootError.ts": {
       "delta": [2, 2],
@@ -6559,10 +6531,6 @@
     },
     "apps/web/src/state/use-orchestration-command.ts": {
       "delta": [1, 1],
-      "legacy": true
-    },
-    "apps/web/src/versionSkew.test.ts": {
-      "delta": [66, 7],
       "legacy": true
     },
     "apps/web/src/versionSkew.ts": {
@@ -11248,6 +11216,36 @@
       "title": "derivePendingBackgroundWork kinds > pull request watches > stops a watch whose checks all finished from holding the thread, while still listing it",
       "fingerprint": "sha256:9643f06337672e1d",
       "seam": "contract-sidecar.pending-work-pr-watch-started-at"
+    },
+    {
+      "file": "apps/web/src/components/desktopUpdate.logic.test.ts",
+      "title": "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner/repo/extra",
+      "fingerprint": "sha256:69d137a185932e01",
+      "seam": "release.desktop-update-repository"
+    },
+    {
+      "file": "apps/web/src/components/desktopUpdate.logic.test.ts",
+      "title": "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner#notes/repo",
+      "fingerprint": "sha256:69d137a185932e01",
+      "seam": "release.desktop-update-repository"
+    },
+    {
+      "file": "apps/web/src/components/desktopUpdate.logic.test.ts",
+      "title": "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner/repo?tab=notes",
+      "fingerprint": "sha256:69d137a185932e01",
+      "seam": "release.desktop-update-repository"
+    },
+    {
+      "file": "apps/web/src/lib/bootError.test.ts",
+      "title": "resolveTriageCommand > falls back to npx without a usable desktop launcher",
+      "fingerprint": "sha256:a16c10652899bd22",
+      "seam": "fork-cli.boot-error-triage-command"
+    },
+    {
+      "file": "apps/web/src/versionSkew.test.ts",
+      "title": "versionSkew > updates only the proven install and safely quotes its paths",
+      "fingerprint": "sha256:619b0026ebac1cea",
+      "seam": "release.version-skew-manual-command"
     }
   ],
   "identityAllowList": [
@@ -11333,6 +11331,7 @@
     "apps/web/src/components/Sidebar.logic.test.ts",
     "apps/web/src/components/ThreadStatusIndicators.test.ts",
     "apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx",
+    "apps/web/src/components/desktopUpdate.logic.test.ts",
     "apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx",
     "apps/web/src/components/issue/issuesSearch.logic.test.ts",
     "apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts",
