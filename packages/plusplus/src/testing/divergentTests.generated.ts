@@ -132,4 +132,124 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     file: "apps/server/src/triage/triagePrompt.test.ts",
     title: "stays byte-identical to .github/triage/PLAYBOOK.md",
   },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > omits rolling resets for untouched summary buckets and keeps used Gemini resets",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > uses summary request time after authentication for the reset tolerance",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > keeps summary resets with a description, a distant reset, or no quota left",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > omits summary resets 59 seconds away but keeps resets 61 seconds away",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > reports a business account's quota from the endpoint it is metered on",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > keeps full model fallback resets even at a full window from the request",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > reports separate Gemini and shared Claude/GPT five-hour and weekly limits",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title: "Antigravity subscription limits > merges quota groups that only one endpoint reports",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > reports a personal account's quota from the daily endpoint it is metered on",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > labels Argon and Carbon quotas apart from the default Gemini quota",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title: "Antigravity subscription limits > keeps one endpoint's quotas when the other fails",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > re-reads changed credentials and clears cached access after sign-out",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > names one Google account the same way from every sign-in",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > falls back to model quotas without inventing a window duration",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > skips disabled and missing fractions and clamps valid percentages",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > reads the native CLI's stored sign-in when acp_token.json is absent",
+  },
+  {
+    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    title:
+      "Antigravity subscription limits > reads a Gemini Enterprise keyring sign-in and reports when it has expired",
+  },
+  {
+    file: "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+    title: "planClaudeSkillDispatch > keeps the whole request ahead of a mid-prompt slash command",
+  },
+  {
+    file: "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+    title:
+      "planClaudeSkillDispatch > keeps a mention that opens the prompt as a single command block",
+  },
+  {
+    file: "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+    title: "planClaudeSkillDispatch > dispatches the last mention and rewrites earlier ones inline",
+  },
+  {
+    file: "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+    title:
+      "planClaudeSkillDispatch > dispatches currency-prefixed mentions and preserves their source boundaries",
+  },
+  {
+    file: "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+    title:
+      "planClaudeSkillDispatch > bounds notes for repeated user-only skills and leaves the native dispatch unannotated",
+  },
+  {
+    file: "apps/server/src/provider/Drivers/antigravityUsageReader.test.ts",
+    title: "readAntigravityUsage > prices ACP effort variants at the base model rate",
+  },
+  {
+    file: "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts",
+    title:
+      "derivePendingBackgroundWork kinds > pull request watches > keeps a settled run waiting on each visible watch, as an awaited monitor",
+  },
+  {
+    file: "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts",
+    title:
+      "derivePendingBackgroundWork kinds > pull request watches > stops a watch whose checks all finished from holding the thread, while still listing it",
+  },
 ];

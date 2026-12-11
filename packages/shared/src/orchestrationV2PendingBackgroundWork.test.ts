@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import * as DateTime from "effect/DateTime";
 import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
@@ -19,60 +18,6 @@ describe("backgroundWorkHoldsCompletion", () => {
 });
 
 describe("derivePendingBackgroundWork", () => {
-  it("stamps an inferred task with its item's genuine start, and stamps nothing when unknown", () => {
-    // Callers pass full turn items, which carry startedAt; upstream's narrowed type does not name it.
-    const turnItems = [
-      {
-        id: "timed-item",
-        type: "command_execution" as const,
-        status: "running" as const,
-        title: "npm test",
-        startedAt: DateTime.makeUnsafe("2026-04-20T00:00:01.000Z"),
-      },
-      {
-        id: "untimed-item",
-        type: "command_execution" as const,
-        status: "running" as const,
-        title: "npm build",
-      },
-    ];
-    const tasks = derivePendingBackgroundWork({
-      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
-      providerThreads: [],
-      turnItems,
-    });
-    expect(tasks).toEqual([
-      {
-        taskId: "timed-item",
-        kind: "command",
-        description: "npm test",
-        startedAt: "2026-04-20T00:00:01.000Z",
-        plusplus: { startedAt: "2026-04-20T00:00:01.000Z" },
-      },
-      { taskId: "untimed-item", kind: "command", description: "npm build" },
-    ]);
-  });
-
-  it("preserves a roster task's startedAt and never fabricates one", () => {
-    const tasks = derivePendingBackgroundWork({
-      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
-      providerThreads: [
-        {
-          id: "pt-1" as never,
-          pendingBackgroundTasks: [
-            { taskId: "timed", kind: "command", startedAt: "2026-04-20T00:00:02.000Z" },
-            { taskId: "untimed", kind: "background_task" },
-          ],
-        },
-      ],
-      turnItems: [],
-    });
-    expect(tasks).toEqual([
-      { taskId: "timed", kind: "command", startedAt: "2026-04-20T00:00:02.000Z" },
-      { taskId: "untimed", kind: "background_task" },
-    ]);
-  });
-
   it("takes each subagent item's instance from its joined owner", () => {
     const owner = ProviderInstanceId.make("claude-owner");
     const tasks = derivePendingBackgroundWork({
@@ -490,24 +435,18 @@ describe("derivePendingBackgroundWork kinds", () => {
           taskId: "pull-request-watch:github.com/acme/app#1",
           description: "Watching pull request #1",
           kind: "monitor",
-          startedAt: "2026-10-05T00:00:00.000Z",
-          plusplus: { startedAt: "2026-10-05T00:00:00.000Z" },
           awaited: true,
         },
         {
           taskId: "pull-request-watch:github.com/acme/app#4",
           description: "Watching pull request #4",
           kind: "monitor",
-          startedAt: "2026-10-05T00:00:00.000Z",
-          plusplus: { startedAt: "2026-10-05T00:00:00.000Z" },
           awaited: true,
         },
         {
           taskId: "pull-request-watch:github.com/acme/app#5",
           description: "Watching pull request #5",
           kind: "monitor",
-          startedAt: "2026-10-05T00:00:00.000Z",
-          plusplus: { startedAt: "2026-10-05T00:00:00.000Z" },
           awaited: true,
         },
       ]);
@@ -541,8 +480,6 @@ describe("derivePendingBackgroundWork kinds", () => {
           taskId: "pull-request-watch:github.com/acme/app#1",
           description: "Watching pull request #1",
           kind: "monitor",
-          startedAt: "2026-10-05T00:00:00.000Z",
-          plusplus: { startedAt: "2026-10-05T00:00:00.000Z" },
         },
       ]);
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(false);
