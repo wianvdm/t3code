@@ -137,7 +137,7 @@ const layerTest = Layer.mergeAll(
 );
 
 it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
-  it.effect("guards post-terminal provider-thread writes by attempt and run ordinal", () =>
+  it.effect("guards post-terminal provider-thread roster writes by attempt and run ordinal", () =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;

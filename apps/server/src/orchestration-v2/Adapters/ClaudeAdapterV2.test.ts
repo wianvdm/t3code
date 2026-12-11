@@ -5881,7 +5881,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           "true",
         );
       }).pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer,

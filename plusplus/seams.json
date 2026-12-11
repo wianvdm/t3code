@@ -3578,7 +3578,7 @@
       "legacy": true
     },
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts": {
-      "delta": [238, 0],
+      "delta": [237, 0],
       "legacy": true,
       "reason": "Upstream Claude adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
     },
@@ -7390,7 +7390,7 @@
               "text": "runId: Schema.optional(RunId)"
             }
           },
-          "reason": "Pending background tasks carry their genuine start timestamp and the typed ++ sidecar carrier.",
+          "reason": "Pending background tasks carry their genuine start timestamp and the typed ++ sidecar carrier. No new direct ++ fields on upstream structs.",
           "issue": 179,
           "permanent": true,
           "fingerprint": "sha256:b29f08e94af64cbe"
@@ -11300,12 +11300,6 @@
       "seam": "contract-sidecar.claude-background-starts-started"
     },
     {
-      "file": "apps/server/src/orchestration-v2/FoundationPersistence.test.ts",
-      "title": "orchestration V2 foundation persistence > guards post-terminal provider-thread writes by attempt and run ordinal",
-      "fingerprint": "sha256:6fa8018bcf0defc9",
-      "seam": "contract-sidecar.pending-background-task-fields"
-    },
-    {
       "file": "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
       "title": "SQL shells use the latest subagent owner for duplicate provider-thread ids",
       "fingerprint": "sha256:0eab47575e88a95c",
@@ -11374,6 +11368,7 @@
     "apps/server/src/mcp/toolkits/pullRequests/handlers.test.ts",
     "apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts",
     "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts",
+    "apps/server/src/orchestration-v2/ProjectionStore.plusplus.test.ts",
     "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
     "apps/server/src/orchestration-v2/ThreadStop.test.ts",
     "apps/server/src/orchestration-v2/legacy/LegacyV1Cutover.integration.test.ts",
@@ -11480,7 +11475,6 @@
     "scripts/npm-launcher/t3.mjs",
     "scripts/scenarios/add-project-tab-reaches-submit.e2e.ts",
     "scripts/upstream-sync.test.ts",
-    "scripts/upstream-sync.ts",
-    "apps/server/src/orchestration-v2/ProjectionStore.plusplus.test.ts"
+    "scripts/upstream-sync.ts"
   ]
 }

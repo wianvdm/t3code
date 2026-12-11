@@ -263,11 +263,6 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
       "ClaudeAdapterV2 background wake turns > clears the replaced sibling native thread roster when openQuery switches processes",
   },
   {
-    file: "apps/server/src/orchestration-v2/FoundationPersistence.test.ts",
-    title:
-      "orchestration V2 foundation persistence > guards post-terminal provider-thread writes by attempt and run ordinal",
-  },
-  {
     file: "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
     title: "SQL shells use the latest subagent owner for duplicate provider-thread ids",
   },
