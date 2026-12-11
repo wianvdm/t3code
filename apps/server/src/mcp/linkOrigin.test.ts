@@ -17,7 +17,6 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
@@ -84,17 +83,13 @@ const layerLaunches = Layer.effect(
   ThreadLaunch.ThreadLaunchService,
   Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
-    const launches = yield* Ref.make(0);
     return ThreadLaunch.ThreadLaunchService.of({
       launch: (input: ThreadLaunch.ThreadLaunchInput) =>
-        Effect.gen(function* () {
-          // The real service allocates a fresh id per launch; handovers never pass one.
-          const ordinal = yield* Ref.updateAndGet(launches, (count) => count + 1);
-          const threadId = input.threadId ?? ThreadId.make(`${input.commandId}:${ordinal}`);
-          yield* threads.dispatch({
+        threads
+          .dispatch({
             type: "thread.create",
             commandId: input.commandId,
-            threadId,
+            threadId: input.threadId!,
             projectId: input.projectId,
             title: input.title,
             modelSelection: input.modelSelection,
@@ -106,10 +101,16 @@ const layerLaunches = Layer.effect(
             ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
             createdBy: input.createdBy,
             creationSource: input.creationSource,
-          });
-          const projection = yield* threads.getThreadProjection(threadId);
-          return { threadId, projection, resumed: false };
-        }).pipe(Effect.orDie),
+          })
+          .pipe(
+            Effect.flatMap(() => threads.getThreadProjection(input.threadId!)),
+            Effect.map((projection) => ({
+              threadId: input.threadId!,
+              projection,
+              resumed: false,
+            })),
+            Effect.orDie,
+          ),
     } as unknown as ThreadLaunch.ThreadLaunchService["Service"]);
   }),
 );
@@ -121,6 +122,7 @@ const layerTools = Layer.mergeAll(
 ).pipe(
   Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(layerLaunches),
   Layer.provide(NodeCrypto.layer),
   Layer.provide(
     Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
@@ -193,18 +195,14 @@ const layerTools = Layer.mergeAll(
         }),
     }),
   ),
-  Layer.provide(NodeServices.layer),
-);
-
-const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
-  prefix: "t3-link-origin-",
-}).pipe(Layer.provide(NodeServices.layer));
-const layerApp = layerTools.pipe(
-  Layer.provideMerge(ThreadHandoverService.layer),
-  Layer.provideMerge(layerLaunches),
-  Layer.provideMerge(layerOrchestration),
-  Layer.provide(layerServerConfig),
-  Layer.provide(NodeServices.layer),
+  Layer.provide(
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-link-origin-" }).pipe(
+      Layer.provide(NodeServices.layer),
+    ),
+  ),
+  Layer.provide(
+    Layer.mergeAll(NodeServices.layer, Layer.mock(ThreadHandoverService.ThreadHandoverService)({})),
+  ),
 );
 
 const mcpClient = McpSchema.McpServerClient.of({
@@ -293,7 +291,7 @@ const usersOwnThread = Effect.gen(function* () {
   return threadId;
 });
 
-it.layer(layerApp)("work a link starts", (it) => {
+it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts", (it) => {
   it.effect("is stamped, and so is the work it derives", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

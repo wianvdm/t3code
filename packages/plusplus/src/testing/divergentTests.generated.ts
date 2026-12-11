@@ -253,6 +253,38 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
       "derivePendingBackgroundWork kinds > pull request watches > stops a watch whose checks all finished from holding the thread, while still listing it",
   },
   {
+    file: "apps/web/src/components/desktopUpdate.logic.test.ts",
+    title:
+      "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner/repo/extra",
+  },
+  {
+    file: "apps/web/src/components/desktopUpdate.logic.test.ts",
+    title:
+      "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner#notes/repo",
+  },
+  {
+    file: "apps/web/src/components/desktopUpdate.logic.test.ts",
+    title:
+      "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner/repo?tab=notes",
+  },
+  {
+    file: "apps/web/src/lib/bootError.test.ts",
+    title: "resolveTriageCommand > falls back to npx without a usable desktop launcher",
+  },
+  {
+    file: "apps/web/src/versionSkew.test.ts",
+    title: "versionSkew > updates only the proven install and safely quotes its paths",
+  },
+  {
+    file: "apps/server/src/usage/cliproxyApi.test.ts",
+    title:
+      "CLIProxyAPI built-in management API > reads an Antigravity summary and keys the account by its Google ID",
+  },
+  {
+    file: "packages/ssh/src/tunnel.test.ts",
+    title: "ssh tunnel scripts > only downloads a release archive the host can run: Darwin arm64",
+  },
+  {
     file: "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
     title:
       "ClaudeAdapterV2 background wake turns > keeps a running Claude monitor typed after many newer monitors end",

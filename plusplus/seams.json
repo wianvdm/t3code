@@ -358,7 +358,8 @@
     },
     ".github/scripts/check-nightly-release.test.cjs": {
       "delta": [848, 1],
-      "legacy": true
+      "legacy": true,
+      "reason": "Non-vitest test: node:test covers ++ stable-release resolution and release-workflow guards; the Vitest-only divergentTests gate cannot list these cases."
     },
     ".github/scripts/ci-changes.cjs": {
       "delta": [217, 19],
@@ -1863,7 +1864,7 @@
     "apps/desktop/scripts/electron-launcher.test.mjs": {
       "delta": [17, 12],
       "legacy": true,
-      "reason": "The platform skip for the POSIX mode-bit launcher test is a named residual."
+      "reason": "Platform skip: The POSIX mode-bit launcher test is skipped on Windows."
     },
     "apps/desktop/src/app/DesktopApp.ts": {
       "delta": [2, 1],
@@ -1950,17 +1951,17 @@
     "apps/desktop/src/app/DesktopClerk.test.ts": {
       "delta": [4, 2],
       "legacy": true,
-      "reason": "The remaining delta only skips the native Clerk path cases on Windows."
+      "reason": "Platform skip: The packaged-path cases and relative-state-directory Clerk test are skipped on Windows."
     },
     "apps/desktop/src/app/DesktopCliCommand.test.ts": {
       "delta": [9, 5],
       "legacy": true,
-      "reason": "Platform skips for POSIX install flows are named residuals and cannot move to divergentTests."
+      "reason": "Platform skip: POSIX symlink and colon-separated PATH install-flow tests are skipped on Windows; explicit win32 launcher tests remain active."
     },
     "apps/desktop/src/app/DesktopCliShim.test.ts": {
       "delta": [9, 4],
       "legacy": true,
-      "reason": "Platform skips for POSIX launcher tests are named residuals and cannot move to divergentTests."
+      "reason": "Platform skip: Tests that execute the POSIX launcher through /bin/sh are skipped on Windows; the Windows .cmd launcher test remains active."
     },
     "apps/desktop/src/app/DesktopEarlyElectronStartup.ts": {
       "delta": [2, 1],
@@ -2313,7 +2314,7 @@
     "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts": {
       "delta": [61, 57],
       "legacy": true,
-      "reason": "The remaining delta only skips two POSIX theme-icon tests on Windows."
+      "reason": "Platform skip: The remaining delta skips only two POSIX theme-icon tests on Windows."
     },
     "apps/desktop/src/app/DesktopStartupRecovery.ts": {
       "delta": [2, 1],
@@ -2521,7 +2522,9 @@
               "text": "\"resolvePrimaryLabel is runSync-safe against the real WSL availability probe\""
             }
           },
-          "reason": "Upstream runs this test on Linux only; on the fork's Windows lane the real probe finds wsl.exe and spawns. Skipped on win32 until #156 makes it host-independent.",
+          "reason": "Platform skip: release.windows-lane-wsl-probe-test-skip skips the real WSL availability probe on Windows hosts, where wsl.exe exists and spawns; upstream runs this test on Linux only. Tracked by #156.",
+          "issue": 156,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:7bc0bfbf0f9e89c0"
         }
       ]
@@ -2696,42 +2699,42 @@
     "apps/desktop/src/preview/DesktopBrowserHost.test.ts": {
       "delta": [4, 1],
       "legacy": true,
-      "reason": "The remaining delta only skips the native download-path assertion on Windows."
+      "reason": "Platform skip: The server-tab download-path test is skipped on Windows."
     },
     "apps/desktop/src/settings/DesktopAppSettings.test.ts": {
       "delta": [29, 24],
       "legacy": true,
-      "reason": "The platform skip and native-path join in the symlinked settings test are a named residual."
+      "reason": "Platform skip: The symlinked settings test is skipped where symlinks are unsupported and uses Path.join for its native symlink target."
     },
     "apps/desktop/src/settings/DesktopClientSettings.test.ts": {
       "delta": [29, 24],
       "legacy": true,
-      "reason": "The platform skip and native-path join in the symlinked client settings test are a named residual."
+      "reason": "Platform skip: The symlinked client-settings test is skipped where symlinks are unsupported and uses Path.join for its native symlink target."
     },
     "apps/desktop/src/shell/DesktopShellEnvironment.test.ts": {
       "delta": [48, 45],
       "legacy": true,
-      "reason": "The changed Windows temporary-directory fixture setup has no existing seam."
+      "reason": "Windows Tests runs this file: runShellEnvironment allocates the default temporary directory before withProcessEnv strips TEMP/TMPDIR because Windows os.tmpdir has no fallback; upstream allocates it lazily inside the stripped environment."
     },
     "apps/desktop/src/snapShot/GnomeCaptureSetup.test.ts": {
       "delta": [4, 1],
       "legacy": true,
-      "reason": "The platform skip for Linux-only GNOME capture tests is a named residual."
+      "reason": "Platform skip: Linux-only GNOME capture tests are skipped on Windows."
     },
     "apps/desktop/src/snapShot/HyprlandSnapShot.test.ts": {
       "delta": [4, 1],
       "legacy": true,
-      "reason": "The platform skip for Linux-only Hyprland capture tests is a named residual."
+      "reason": "Platform skip: Linux-only Hyprland capture tests are skipped on Windows."
     },
     "apps/desktop/src/snapShot/KdeSnapShot.test.ts": {
       "delta": [4, 1],
       "legacy": true,
-      "reason": "The platform skip for Linux-only KDE capture tests is a named residual."
+      "reason": "Platform skip: Linux-only KDE capture tests are skipped on Windows."
     },
     "apps/desktop/src/snapShot/NiriSnapShot.test.ts": {
       "delta": [4, 1],
       "legacy": true,
-      "reason": "The platform skip for Linux-only Niri capture tests is a named residual."
+      "reason": "Platform skip: Linux-only Niri capture tests are skipped on Windows."
     },
     "apps/desktop/src/updates/releaseNotes.ts": {
       "delta": [4, 1],
@@ -2740,7 +2743,7 @@
     "apps/desktop/src/updates/updatesTestHarness.ts": {
       "delta": [3, 1],
       "legacy": true,
-      "reason": "The changed Windows resource-path handling in shared update test support has no existing seam."
+      "reason": "Windows Tests runs this file: the shared update test harness normalises the native resources path separators the Windows lane produces before matching upstream's POSIX package-type path."
     },
     "apps/desktop/src/wsl/DesktopWslBackend.ts": {
       "delta": [2, 1],
@@ -3556,14 +3559,14 @@
       "legacy": true
     },
     "apps/server/src/mcp/linkOrigin.test.ts": {
-      "delta": [25, 20],
+      "delta": [4, 1],
       "legacy": true,
-      "reason": "Shared MCP fixtures provide the ++ thread-handover service; the launch-id and handover layer wiring is left over from the handover cases now in the sibling."
+      "reason": "++ service fixture: The shared MCP thread toolkit requires ThreadHandoverService; upstream link-origin tests provide Layer.mock(ThreadHandoverService)({}) because they never invoke handover."
     },
     "apps/server/src/mcp/toolkits/core.test.ts": {
       "delta": [5, 0],
       "legacy": true,
-      "reason": "Shared MCP toolkit fixtures provide the ++ thread-handover service required by the ++ thread toolkit."
+      "reason": "++ service fixture: Four shared MCP thread-toolkit layers provide Layer.mock(ThreadHandoverService)({}), required by the ++ thread toolkit even where handover is not invoked."
     },
     "apps/server/src/mcp/toolkits/thread/handlers.ts": {
       "delta": [67, 1],
@@ -3580,12 +3583,12 @@
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts": {
       "delta": [237, 0],
       "legacy": true,
-      "reason": "Upstream Claude adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
+      "reason": "++ service fixture: Upstream Claude adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
     },
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts": {
       "delta": [2, 0],
       "legacy": true,
-      "reason": "Upstream Claude replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+      "reason": "++ service fixture: Upstream Claude replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts": {
       "delta": [41, 5],
@@ -3813,12 +3816,12 @@
     "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts": {
       "delta": [106, 0],
       "legacy": true,
-      "reason": "Upstream Codex adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
+      "reason": "++ service fixture: Upstream Codex adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
     },
     "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts": {
       "delta": [2, 0],
       "legacy": true,
-      "reason": "Upstream Codex replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+      "reason": "++ service fixture: Upstream Codex replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
     "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts": {
       "delta": [7, 0],
@@ -3966,12 +3969,12 @@
     "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts": {
       "delta": [9, 1],
       "legacy": true,
-      "reason": "Upstream Claude automatic-delivery fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+      "reason": "++ service fixture: Upstream Claude automatic-delivery fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
     "apps/server/src/orchestration-v2/FoundationPersistence.test.ts": {
       "delta": [6, 2],
       "legacy": true,
-      "reason": "Upstream ProjectionMaintenance fixtures provide the EventStore and ProjectionStore dependencies required by ++ projection maintenance."
+      "reason": "++ service fixture: Upstream ProjectionMaintenance fixtures provide the EventStore and ProjectionStore dependencies required by ++ projection maintenance."
     },
     "apps/server/src/orchestration-v2/ProjectionMaintenance.ts": {
       "delta": [162, 3],
@@ -4059,7 +4062,9 @@
               "text": "ProjectionMaintenance.layer.pipe(Layer.provide("
             }
           },
-          "reason": "The ++ ProjectionMaintenance layer keeps verify and rebuild, which read the event and projection stores, so the harness provides those stores beside the database.",
+          "reason": "++ service fixture: shared-persistence.replay-harness-maintenance-stores provides event and projection stores to ProjectionMaintenance.layer because ++ verify and rebuild read them in addition to the database.",
+          "issue": 174,
+          "permanent": true,
           "fingerprint": "sha256:180ec1bd4fb9a0a7"
         }
       ]
@@ -4067,7 +4072,7 @@
     "apps/server/src/peer/PeerForwarding.test.ts": {
       "delta": [5, 1],
       "legacy": true,
-      "reason": "Peer-forwarding fixtures provide the ++ thread-handover service required by the ++ thread toolkit."
+      "reason": "++ service fixture: Peer-forwarding fixtures provide Layer.mock(ThreadHandoverService)({}) for the ++ thread toolkit."
     },
     "apps/server/src/persistence/DatabaseMaintenance.ts": {
       "delta": [3, 0],
@@ -4076,7 +4081,7 @@
     "apps/server/src/persistence/DatabaseStorage.test.ts": {
       "delta": [6, 0],
       "legacy": true,
-      "reason": "Database fixtures provide the event/projection stores and maintenance methods required by ++ projection maintenance."
+      "reason": "++ service fixture: Database fixtures provide EventStore and ProjectionStore to ++ ProjectionMaintenance, and its mock adds the verify and rebuild methods required by the ++ service type."
     },
     "apps/server/src/project/ProjectService.ts": {
       "delta": [27, 0],
@@ -4085,7 +4090,7 @@
     "apps/server/src/provider/AgentContextBudget.test.ts": {
       "delta": [4, 0],
       "legacy": true,
-      "reason": "++ service fixture: UpstreamSyncService, ThreadHandoverService"
+      "reason": "++ service fixture: The shared toolHandlerServices layer mocks UpstreamSyncService and ThreadHandoverService required by ++ MCP toolkit construction."
     },
     "apps/server/src/provider/ClaudeProvider.ts": {
       "delta": [10, 2],
@@ -4624,7 +4629,7 @@
     "apps/server/src/provider/Drivers/ClaudeSkills.test.ts": {
       "delta": [2, 0],
       "legacy": true,
-      "reason": "++ ClaudeSkillDispatch.skillName is required by assert.deepEqual's expected type; upstream literals without it fail typecheck."
+      "reason": "++ type changes: ClaudeSkillDispatch.skillName is required by assert.deepEqual's expected type; the two upstream expected literals add skillName or fail typecheck."
     },
     "apps/server/src/provider/Drivers/ClaudeSkills.ts": {
       "delta": [6, 0],
@@ -5079,31 +5084,6 @@
         }
       ]
     },
-    "apps/server/src/usage/cliproxyApi.test.ts": {
-      "delta": [1, 2],
-      "seams": [
-        {
-          "id": "usage-limits.antigravity-user-agent-test",
-          "feature": "usage-limits",
-          "mechanism": "override",
-          "op": {
-            "kind": "replaceNode",
-            "with": "\"User-Agent\": \"antigravity/hub/2.25.0 (aidev_client; os_type=linux; arch=x64)\""
-          },
-          "anchor": {
-            "node": {
-              "symbol": "$file",
-              "kind": "PropertyAssignment",
-              "text": "antigravity/hub/2.24.0"
-            }
-          },
-          "reason": "The fork's antigravityUserAgent sends 2.25.0 without cl=; the assertion follows it.",
-          "issue": 218,
-          "expires": "2027-06-30",
-          "fingerprint": "sha256:9c920120073b9ba3"
-        }
-      ]
-    },
     "apps/server/src/usage/usagePricing.ts": {
       "delta": [2, 1],
       "seams": [
@@ -5149,7 +5129,7 @@
     "apps/server/src/ws.test.ts": {
       "delta": [6, 0],
       "legacy": true,
-      "reason": "WebSocket fixtures provide the ++ upstream-merge, token-efficiency, and upstream-sync services."
+      "reason": "++ service fixture: layerUnusedConfigRpcServices mocks UpstreamMergeAccess, TokenEfficiencySnapshotService, and UpstreamSyncService required by ++ WebSocket RPC construction."
     },
     "apps/server/src/ws.ts": {
       "delta": [8, 1],
@@ -5436,10 +5416,6 @@
         }
       ]
     },
-    "apps/web/src/components/ServerUpdateAction.browser.test.tsx": {
-      "delta": [34, 0],
-      "legacy": true
-    },
     "apps/web/src/components/ServerUpdateAction.tsx": {
       "delta": [19, 26],
       "seams": [
@@ -5607,10 +5583,6 @@
         }
       ]
     },
-    "apps/web/src/components/chat/ThreadDetailsCard.browser.test.tsx": {
-      "delta": [18, 0],
-      "legacy": true
-    },
     "apps/web/src/components/chat/ThreadDetailsCard.tsx": {
       "delta": [12, 3],
       "legacy": true
@@ -5722,10 +5694,6 @@
           "fingerprint": "sha256:f8ad43cc2f80bd81"
         }
       ]
-    },
-    "apps/web/src/components/desktopUpdate.logic.test.ts": {
-      "delta": [3, 3],
-      "legacy": true
     },
     "apps/web/src/components/desktopUpdate.logic.ts": {
       "delta": [2, 1],
@@ -6103,10 +6071,6 @@
         }
       ]
     },
-    "apps/web/src/components/sidebar/updateEverything.logic.test.ts": {
-      "delta": [52, 1],
-      "legacy": true
-    },
     "apps/web/src/components/sidebar/updateEverything.logic.ts": {
       "delta": [9, 0],
       "seams": [
@@ -6150,10 +6114,6 @@
     },
     "apps/web/src/components/usage/UsageLimits.tsx": {
       "delta": [4, 0],
-      "legacy": true
-    },
-    "apps/web/src/components/usage/UsageLimitsPooled.browser.test.tsx": {
-      "delta": [65, 0],
       "legacy": true
     },
     "apps/web/src/components/usage/UsageLimitsPooled.tsx": {
@@ -6361,10 +6321,6 @@
         }
       ]
     },
-    "apps/web/src/hooks/useHandleNewThread.test.ts": {
-      "delta": [2, 1],
-      "legacy": true
-    },
     "apps/web/src/hooks/useStartTriage.ts": {
       "delta": [2, 1],
       "seams": [
@@ -6447,10 +6403,6 @@
           "fingerprint": "sha256:6b9b90e53be76792"
         }
       ]
-    },
-    "apps/web/src/lib/bootError.test.ts": {
-      "delta": [6, 6],
-      "legacy": true
     },
     "apps/web/src/lib/bootError.ts": {
       "delta": [2, 2],
@@ -6557,10 +6509,6 @@
     },
     "apps/web/src/state/use-orchestration-command.ts": {
       "delta": [1, 1],
-      "legacy": true
-    },
-    "apps/web/src/versionSkew.test.ts": {
-      "delta": [66, 7],
       "legacy": true
     },
     "apps/web/src/versionSkew.ts": {
@@ -7532,7 +7480,7 @@
     "packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts": {
       "delta": [4, 1],
       "legacy": true,
-      "reason": "Platform skip: this Linux/POSIX suite is skipped on Windows."
+      "reason": "Platform skip: This Linux/POSIX ACP registry suite is skipped on Windows."
     },
     "packages/provider-acp/src/server/adapter.ts": {
       "delta": [15, 0],
@@ -7905,12 +7853,12 @@
     "packages/provider-core/src/server/instanceEnvironment.test.ts": {
       "delta": [3, 1],
       "legacy": true,
-      "reason": "Windows Tests runs this file: Changed Windows path assertion has no existing seam id that explains it."
+      "reason": "Windows Tests runs this file: The instance-environment assertion expects the Windows-native path produced on the required Windows lane; upstream's POSIX path literal fails there."
     },
     "packages/provider-core/src/server/maintenanceResolver.test.ts": {
       "delta": [13, 7],
       "legacy": true,
-      "reason": "Windows Tests runs this file: Changed Windows command/path assertions and fixtures have no existing seam id that explains them."
+      "reason": "Windows Tests runs this file: Windows command/path assertions and fixtures match the required Windows lane; upstream's POSIX commands and paths fail there."
     },
     "packages/provider-core/src/server/managedProvider.ts": {
       "delta": [13, 8],
@@ -8385,7 +8333,7 @@
     "packages/provider-opencode/src/server/adapter.test.ts": {
       "delta": [3, 0],
       "legacy": true,
-      "reason": "++ service fixture: upstream ProviderHost fixtures need the settings.get stub that seam context-bridge.opencode-adapter-hooks-capture requires; restoring fails every test."
+      "reason": "++ service fixture: makeOpenCodeRuntimeHarness and the prompt-admission-race and initial-stop ProviderHost literals need the settings.get stub required by context-bridge.opencode-adapter-hooks-capture; only adapter construction through those three fixtures fails without it."
     },
     "packages/provider-opencode/src/server/adapter.ts": {
       "delta": [4, 0],
@@ -9118,7 +9066,7 @@
     "packages/shared/src/atomicWrite.test.ts": {
       "delta": [1, 1],
       "legacy": true,
-      "reason": "Windows Tests runs this file: Changed Windows symlink path assertion has no existing seam id that explains it."
+      "reason": "Windows Tests runs this file: The atomic-write assertion expects the Windows-native symlink path; upstream's POSIX path literal fails on the required Windows lane."
     },
     "packages/shared/src/cliRelease.ts": {
       "delta": [46, 37],
@@ -9426,7 +9374,7 @@
     "packages/shared/src/nodeSqliteClient.test.ts": {
       "delta": [4, 8],
       "legacy": true,
-      "reason": "Windows Tests runs this file: Windows-specific fixture rewrite of an existing upstream test has no explaining seam or independent ++ case to move."
+      "reason": "Windows Tests runs this file: Windows forbids deleting an open database file, so the reader-unavailable case drops upstream's PRAGMA journal_mode = WAL and the open-file delete (on all hosts) and relies on the default journal mode instead."
     },
     "packages/shared/src/orchestrationV2PendingBackgroundWork.ts": {
       "delta": [11, 1],
@@ -9623,7 +9571,7 @@
     "packages/shared/src/relayClient.test.ts": {
       "delta": [36, 12],
       "legacy": true,
-      "reason": "Windows Tests runs this file: Windows platform changes remove upstream skips and change lock assertions, and the retitled \"replaces a stale legacy install lock\" test; no existing seam id explains them."
+      "reason": "Windows Tests runs this file: Relay-client cases run rather than skip on Windows, use Windows lock assertions, and retitle the stale legacy install-lock case to match fork behavior on the required Windows lane."
     },
     "packages/shared/src/relayClient.ts": {
       "delta": [15, 4],
@@ -9703,45 +9651,6 @@
     "packages/source-control-github/src/server/driver.ts": {
       "delta": [31, 3],
       "legacy": true
-    },
-    "packages/ssh/src/tunnel.test.ts": {
-      "delta": [2, 1],
-      "seams": [
-        {
-          "id": "remote-ssh.download-url-test",
-          "feature": "remote-ssh",
-          "mechanism": "override",
-          "op": {
-            "kind": "replaceNode",
-            "with": "cliReleaseDownloadBaseUrl(\"\").replace(/\\/v$/u, \"\")"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "$file",
-              "kind": "StringLiteral",
-              "text": "https://github.com/pingdotgg/t3code/releases/download"
-            }
-          },
-          "reason": "The assertion follows the fork's release download base from cliRelease instead of upstream's hard-coded URL.",
-          "fingerprint": "sha256:690895a1932c51b0"
-        },
-        {
-          "id": "remote-ssh.download-url-test-import",
-          "feature": "remote-ssh",
-          "mechanism": "hook",
-          "op": {
-            "kind": "insertImport",
-            "from": "@t3tools/shared/cliRelease",
-            "names": ["cliReleaseDownloadBaseUrl"]
-          },
-          "anchor": {
-            "import": {
-              "from": "@effect/platform-node/NodeServices"
-            }
-          },
-          "fingerprint": "sha256:6a7c4b9594d9f6f3"
-        }
-      ]
     },
     "packages/ssh/src/tunnel.ts": {
       "delta": [1, 1],
@@ -10788,12 +10697,12 @@
     "scripts/lib/cached-tests.test.ts": {
       "delta": [89, 83],
       "legacy": true,
-      "reason": "Platform skips for POSIX shell-command and task-cache integration tests are named residuals."
+      "reason": "Platform skip: POSIX shell-command and task-cache integration tests are skipped on Windows."
     },
     "scripts/lib/server-compile-cache.test.ts": {
       "delta": [5, 2],
       "legacy": true,
-      "reason": "The whole delta skips the macOS/Linux packaging-hook tests on Windows."
+      "reason": "Platform skip: The whole delta skips the macOS/Linux packaging-hook tests on Windows."
     },
     "scripts/lib/third-party-licenses.ts": {
       "delta": [2, 1],
@@ -11288,6 +11197,48 @@
       "seam": "contract-sidecar.pending-work-pr-watch-started-at"
     },
     {
+      "file": "apps/web/src/components/desktopUpdate.logic.test.ts",
+      "title": "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner/repo/extra",
+      "fingerprint": "sha256:69d137a185932e01",
+      "seam": "release.desktop-update-repository"
+    },
+    {
+      "file": "apps/web/src/components/desktopUpdate.logic.test.ts",
+      "title": "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner#notes/repo",
+      "fingerprint": "sha256:69d137a185932e01",
+      "seam": "release.desktop-update-repository"
+    },
+    {
+      "file": "apps/web/src/components/desktopUpdate.logic.test.ts",
+      "title": "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner/repo?tab=notes",
+      "fingerprint": "sha256:69d137a185932e01",
+      "seam": "release.desktop-update-repository"
+    },
+    {
+      "file": "apps/web/src/lib/bootError.test.ts",
+      "title": "resolveTriageCommand > falls back to npx without a usable desktop launcher",
+      "fingerprint": "sha256:a16c10652899bd22",
+      "seam": "fork-cli.boot-error-triage-command"
+    },
+    {
+      "file": "apps/web/src/versionSkew.test.ts",
+      "title": "versionSkew > updates only the proven install and safely quotes its paths",
+      "fingerprint": "sha256:619b0026ebac1cea",
+      "seam": "release.version-skew-manual-command"
+    },
+    {
+      "file": "apps/server/src/usage/cliproxyApi.test.ts",
+      "title": "CLIProxyAPI built-in management API > reads an Antigravity summary and keys the account by its Google ID",
+      "fingerprint": "sha256:bac290f0c71be37c",
+      "seam": "usage-limits.antigravity-user-agent"
+    },
+    {
+      "file": "packages/ssh/src/tunnel.test.ts",
+      "title": "ssh tunnel scripts > only downloads a release archive the host can run: Darwin arm64",
+      "fingerprint": "sha256:bdd22d3a5e5fd937",
+      "seam": "release.cli-release-fork-identity-import"
+    },
+    {
       "file": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
       "title": "ClaudeAdapterV2 background wake turns > keeps a running Claude monitor typed after many newer monitors end",
       "fingerprint": "sha256:3effcdfa32428c59",
@@ -11396,6 +11347,7 @@
     "apps/web/src/components/Sidebar.logic.test.ts",
     "apps/web/src/components/ThreadStatusIndicators.test.ts",
     "apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx",
+    "apps/web/src/components/desktopUpdate.logic.test.ts",
     "apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx",
     "apps/web/src/components/issue/issuesSearch.logic.test.ts",
     "apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts",
@@ -11457,6 +11409,7 @@
     "packages/source-control-github/src/server/gitHubRepositoryResolution.test.ts",
     "packages/source-control-github/src/shared/definition.test.ts",
     "packages/source-control-gitlab/src/server/GitLabCli.test.ts",
+    "packages/ssh/src/tunnel.test.ts",
     "packaging/aur/scripts/release.sh",
     "plusplus/GUIDE.md",
     "plusplus/docs/release.md",
