@@ -2743,7 +2743,7 @@
     "apps/desktop/src/updates/updatesTestHarness.ts": {
       "delta": [3, 1],
       "legacy": true,
-      "reason": "The changed Windows resource-path handling in shared update test support has no existing seam."
+      "reason": "Windows Tests runs this file: the shared update test harness normalises the native resources path separators the Windows lane produces before matching upstream's POSIX package-type path."
     },
     "apps/desktop/src/wsl/DesktopWslBackend.ts": {
       "delta": [2, 1],
@@ -9374,7 +9374,7 @@
     "packages/shared/src/nodeSqliteClient.test.ts": {
       "delta": [4, 8],
       "legacy": true,
-      "reason": "Windows Tests runs this file: The SQLite fixture and assertions use Windows-native paths and file semantics required by the Windows lane, so the changed upstream cases cannot be restored or moved as independent ++ cases."
+      "reason": "Windows Tests runs this file: Windows forbids deleting an open database file, so the reader-unavailable case drops upstream's PRAGMA journal_mode = WAL and the open-file delete (on all hosts) and relies on the default journal mode instead."
     },
     "packages/shared/src/orchestrationV2PendingBackgroundWork.ts": {
       "delta": [11, 1],
