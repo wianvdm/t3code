@@ -1,0 +1,27 @@
+{
+  "deleted": [
+    "orchestration_v2_projection_context_transfers",
+    "orchestration_v2_projection_context_handoffs",
+    "orchestration_v2_projection_checkpoints",
+    "orchestration_v2_projection_checkpoint_scopes",
+    "orchestration_v2_projection_turn_items",
+    "orchestration_v2_projection_plans",
+    "orchestration_v2_projection_messages",
+    "orchestration_v2_projection_runtime_requests",
+    "orchestration_v2_projection_provider_turns",
+    "orchestration_v2_projection_provider_threads",
+    "orchestration_v2_projection_provider_session_bindings",
+    "orchestration_v2_projection_provider_sessions",
+    "orchestration_v2_projection_subagents",
+    "orchestration_v2_projection_nodes",
+    "orchestration_v2_projection_run_attempts",
+    "orchestration_v2_projection_runs",
+    "orchestration_v2_projection_threads",
+    "orchestration_v2_turn_item_positions"
+  ],
+  "kept": [
+    "orchestration_v2_projection_metadata",
+    "orchestration_v2_projection_turn_item_counts",
+    "orchestration_v2_projection_thread_item_counts"
+  ]
+}

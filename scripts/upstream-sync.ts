@@ -34,6 +34,7 @@ import {
   SyncSignals,
   collectStreamAsString,
   compareText,
+  fingerprintOf,
   locateRegion,
   normalizeRegion,
   parseSeamRegistry,
@@ -55,6 +56,7 @@ import {
   type SyncHistoryEntry,
   type SyncStatsEntry,
 } from "./seamRegistry.ts";
+import projectionTables from "../plusplus/projection-tables.json" with { type: "json" };
 import { replayIdentity } from "./seamReplay.ts";
 import {
   haltOrReadyEvent,
@@ -1257,6 +1259,63 @@ const requireIdentityGate = Effect.fn("upstream-sync.requireIdentityGate")(funct
     ].join("\n"),
   });
 });
+
+const PROJECTION_MIGRATIONS_DIRECTORY = "apps/server/src/persistence/Migrations";
+const PROJECTION_TABLE_SET_PATH = "plusplus/projection-tables.json";
+const EXPECTED_PROJECTION_TABLES = [...projectionTables.deleted, ...projectionTables.kept];
+const CREATE_PROJECTION_TABLE_PATTERN =
+  /\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(orchestration_v2_projection_[a-z0-9_]+|orchestration_v2_turn_item_positions)\b/gi;
+
+function compareProjectionTableSet(migrationSources: ReadonlyArray<string>) {
+  const upstreamTables = new Set<string>();
+  for (const source of migrationSources) {
+    for (const match of source.matchAll(CREATE_PROJECTION_TABLE_PATTERN)) {
+      if (match[1] !== undefined) upstreamTables.add(match[1]);
+    }
+  }
+
+  const expectedTables = new Set<string>(EXPECTED_PROJECTION_TABLES);
+  const sortedTables = Array.from(upstreamTables).sort();
+  return {
+    added: sortedTables.filter((table) => !expectedTables.has(table)),
+    removed: EXPECTED_PROJECTION_TABLES.filter((table) => !upstreamTables.has(table)),
+    fingerprint: fingerprintOf(sortedTables.join("\n")),
+  };
+}
+
+export const requireProjectionTableSet = Effect.fn("upstream-sync.requireProjectionTableSet")(
+  function* (input: { readonly cwd: string; readonly tag: string }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = path.join(input.cwd, PROJECTION_MIGRATIONS_DIRECTORY);
+    const hasMigrations = yield* fs.exists(directory).pipe(Effect.mapError(asSyncError));
+    if (!hasMigrations) return;
+    const entries = yield* fs
+      .readDirectory(directory, { recursive: true })
+      .pipe(Effect.mapError(asSyncError));
+    const migrationPaths = entries
+      .filter((entry) => entry.endsWith(".ts") && !entry.endsWith(".test.ts"))
+      .map((entry) => path.join(directory, entry));
+    const sources = yield* Effect.forEach(migrationPaths, (migrationPath) =>
+      fs.readFileString(migrationPath).pipe(Effect.mapError(asSyncError)),
+    );
+    const difference = compareProjectionTableSet(sources);
+    if (difference.added.length === 0 && difference.removed.length === 0) return;
+
+    const added = difference.added.join(", ") || "none";
+    const removed = difference.removed.join(", ") || "none";
+    const reason = `added: ${added}; removed: ${removed}; fingerprint: ${difference.fingerprint}`;
+    return yield* new UpstreamSyncError({
+      message: [
+        `Projection table-set gate (halt ④): the merge of ${input.tag} changes upstream projection tables (${difference.fingerprint}).`,
+        `Added upstream tables: ${added}`,
+        `Removed upstream tables: ${removed}`,
+        `Adapt ${PROJECTION_TABLE_SET_PATH}, including rebuild deletes and deliberately kept tables, then run verify --tag ${input.tag}.`,
+      ].join("\n"),
+      stops: [{ stop: GATE_FAILED_STOP, path: PROJECTION_TABLE_SET_PATH, reason }],
+    });
+  },
+);
 
 const I18N_OVERLAY_SCRIPT = "scripts/plusplus-i18n.ts";
 
@@ -2496,6 +2555,7 @@ export const verifyUpstreamSync = Effect.fn("upstream-sync.verify")(function* (
   const { cwd, tag } = yield* resolveContext(options);
   const state = yield* verifyMergeState(cwd, tag);
   yield* requireSeamRefresh(tag, state.seamProblems);
+  yield* runGate(options, "projection-table-set", requireProjectionTableSet({ cwd, tag }));
   // The base registry pins the diff; the staged one carries the maintainer's clearing.
   const baseRegistry = yield* readRegistryAt(cwd, "HEAD");
   const stagedRegistry = yield* readStagedRegistry(cwd);
