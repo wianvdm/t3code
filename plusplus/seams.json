@@ -10691,15 +10691,32 @@
       "legacy": true
     },
     "scripts/release-smoke.ts": {
-      "delta": [3, 0],
+      "delta": [2, 0],
       "seams": [
+        {
+          "id": "release.smoke-entry-import",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus-release-smoke.ts",
+            "names": ["runReleaseSmokeAndExit"]
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/Effect"
+            }
+          },
+          "fingerprint": "sha256:dfb0fc88a65fce64"
+        },
         {
           "id": "release.smoke-entry",
           "feature": "release",
-          "mechanism": "override",
+          "mechanism": "hook",
           "op": {
-            "kind": "replaceNode",
-            "with": "const { runReleaseSmokeAndExit } = await import(\"./plusplus-release-smoke.ts\");\nawait runReleaseSmokeAndExit();\n\nconst repoRoot = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), \"..\");"
+            "kind": "insertStatement",
+            "text": "await runReleaseSmokeAndExit();",
+            "position": "before"
           },
           "anchor": {
             "node": {
@@ -10708,9 +10725,6 @@
               "text": "const repoRoot"
             }
           },
-          "reason": "The fork smoke must finish before upstream's incompatible artifact checks; an early dispatch keeps those upstream statements referenced without suppressing lint.",
-          "issue": 180,
-          "permanent": true,
           "fingerprint": "sha256:f0de2e4889f0ad32"
         }
       ]

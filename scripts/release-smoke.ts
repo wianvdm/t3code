@@ -6,10 +6,9 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import { runReleaseSmokeAndExit } from "./plusplus-release-smoke.ts";
 
-const { runReleaseSmokeAndExit } = await import("./plusplus-release-smoke.ts");
 await runReleaseSmokeAndExit();
-
 const repoRoot = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
 
 const workspaceFiles = [

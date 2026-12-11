@@ -5,7 +5,6 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CLI_RELEASE_CHECKSUMS_FILE,
@@ -526,7 +525,3 @@ export const runReleaseSmokeAndExit = async (): Promise<void> => {
   await runReleaseSmoke();
   process.exit(0);
 };
-
-if (import.meta.main) {
-  NodeRuntime.runMain(Effect.promise(runReleaseSmoke));
-}
