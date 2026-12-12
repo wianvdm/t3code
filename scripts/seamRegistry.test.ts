@@ -1241,6 +1241,16 @@ describe("schema v2 validation", () => {
           "text-only anchor is not allowed",
         ],
         [
+          "text-only anchor in TypeScript without an op",
+          withSeam("a.ts", { op: undefined, anchor: { text: "x" } }),
+          "text-only anchor is not allowed",
+        ],
+        [
+          "text-only anchor in JavaScript without an op",
+          withSeam("a.mjs", { op: undefined, anchor: { text: "x" } }),
+          "text-only anchor is not allowed",
+        ],
+        [
           "empty import specifier",
           withSeam("a.ts", {
             op: { kind: "replaceNode", with: "w" },

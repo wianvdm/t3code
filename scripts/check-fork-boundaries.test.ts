@@ -56,7 +56,7 @@ const UPSTREAM_REF = "a".repeat(40);
 const UPSTREAM_APP = "export function App() {\n  const first = 1;\n  return first;\n}\n";
 const FORK_APP = UPSTREAM_APP.replace("const first = 1;", "const first = 1;\n  const hook = true;");
 const UPSTREAM_MAIN = "export const main = 1;\nconst shared = 1;\nconst shared2 = 2;\n";
-const MAIN_ANCHOR: SeamAnchor = { text: "export const main" };
+const MAIN_ANCHOR: SeamAnchor = { symbol: "main" };
 const MIGRATION_REGISTRY_PATH = "apps/server/src/persistence/Migrations.ts";
 const APPLIED_MIGRATION_PATH = "apps/server/src/persistence/Migrations/001_initial.ts";
 const MIGRATION_TEST_PATH = "apps/server/src/persistence/Migrations/001_initial.test.ts";
@@ -1032,6 +1032,25 @@ describe("sharedModuleGroupFindings", () => {
     assert.deepStrictEqual(findings, []);
   });
 
+  it("ignores an insertImport override without a consumer specifier", () => {
+    const insertImportOverride: Seam = {
+      ...seam("app", { import: { from: GROUP_EXPORT_MODULE } }, WRONG_FINGERPRINT),
+      mechanism: "override",
+      reason: "adds a fork import",
+      op: { kind: "insertImport", from: GROUP_EXPORT_MODULE, names: ["added"] },
+    };
+    const findings = sharedModuleGroupFindings(
+      registryOf({
+        [GROUP_EXPORT_PATHS.app]: { delta: [0, 0], seams: [insertImportOverride] },
+        [GROUP_EXPORT_PATHS.main]: {
+          delta: [0, 0],
+          seams: [moduleImportSeam("override", GROUP_EXPORT_MODULE)],
+        },
+      }),
+    );
+    assert.deepStrictEqual(findings, []);
+  });
+
   it("lets a lone override omit its group", () => {
     const findings = sharedModuleGroupFindings(
       registryOf({
@@ -1098,51 +1117,80 @@ describe("checkForkBoundaries", () => {
     ),
   );
 
-  it.live("rule 1 ratchet: a registered docs fork line grows its class", () =>
+  it.live("rule 3: a text-only code anchor fails even without an op", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        const anchor: SeamAnchor = { text: "export const main" };
+        project.write(MAIN_PATH, EDITED_MAIN);
+        project.writeRegistry({
+          [MAIN_PATH]: {
+            delta: [1, 1],
+            seams: [seam("main", anchor, fingerprintAt(MAIN_PATH, UPSTREAM_MAIN, anchor))],
+          },
+        });
+        const checked = yield* runCheck(project.root, project.base);
+        const finding = checked.findings.find(({ verdict }) => verdict === "REGISTRY_INVALID");
+        assert.strictEqual(finding?.path, SEAM_REGISTRY_PATH);
+        assert.include(finding?.detail, "a text-only anchor is not allowed");
+        assert.include(finding?.detail, MAIN_PATH);
+      }),
+    ),
+  );
+
+  it.live("rule 1: upstream zero-delta fork lines fail without an exemption", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(GUIDE_PATH, `${UPSTREAM_GUIDE}fork`);
+        project.writeRegistry({ [GUIDE_PATH]: GUIDE_ENTRY });
+        const checked = yield* runCheck(project.root, project.base);
+        const finding = checked.findings.find(({ verdict }) => verdict === "ZERO_DELTA_FORK_LINES");
+        assert.strictEqual(finding?.path, GUIDE_PATH);
+        assert.include(finding?.detail, "docs: recorded delta +1 -0");
+
+        const guideSeam = GUIDE_ENTRY.seams[0]!;
+        project.writeRegistry({
+          [GUIDE_PATH]: {
+            ...GUIDE_ENTRY,
+            seams: [
+              {
+                ...guideSeam,
+                mechanism: "override",
+                reason: "the fork guide replaces this upstream answer",
+                issue: 184,
+                expires: "2027-06-30",
+              },
+            ],
+          },
+        });
+        yield* runOk(project.root, project.base);
+      }),
+    ),
+  );
+
+  it.live("rule 1: named residuals and ++-owned rows are exempt", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const project = yield* withFixture();
         project.write(GUIDE_PATH, `${UPSTREAM_GUIDE}fork\n`);
-        project.writeRegistry({ [GUIDE_PATH]: GUIDE_ENTRY });
-        const checked = yield* runCheck(project.root, project.base);
-        const finding = checked.findings.find(({ verdict }) => verdict === "CLASS_GREW");
-        assert.strictEqual(finding?.path, SEAM_REGISTRY_PATH);
-        assert.strictEqual(
-          finding?.detail,
-          "docs: 0 files +0 -> 1 files +1; the count per class may only fall",
-        );
-      }),
-    ),
-  );
-
-  it.live("rule 1 ratchet: a registered test fork line grows its class", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const project = yield* withFixture();
-        const path = "apps/server/src/demo.test.ts";
-        const upstream = "export const answer = 41;\n";
-        const anchor: SeamAnchor = { text: "answer = 41" };
-        project.write(path, upstream);
-        const base = project.commit("add upstream test");
-        project.write(path, upstream.replace("41", "42"));
         project.writeRegistry({
-          [path]: {
-            delta: [1, 1],
-            seams: [seam("answer", anchor, fingerprintAt(path, upstream, anchor))],
+          [GUIDE_PATH]: {
+            delta: [1, 0],
+            legacy: true,
+            reason: "Platform skip: this upstream example is Windows-specific.",
           },
+          "docs/fork.md": { delta: [1, 0], legacy: true },
         });
-        const checked = yield* runCheck(project.root, base);
-        const finding = checked.findings.find(({ verdict }) => verdict === "CLASS_GREW");
-        assert.strictEqual(finding?.path, SEAM_REGISTRY_PATH);
-        assert.strictEqual(
-          finding?.detail,
-          "tests: 0 files +0 -> 1 files +1; the count per class may only fall",
-        );
+        const base = project.commit("existing zero-delta residuals");
+        project.write("packages/plusplus/new.ts", "export const n = 1;\n");
+        const checked = yield* runOk(project.root, base);
+        assert.isFalse(checked.findings.some(({ verdict }) => verdict === "ZERO_DELTA_FORK_LINES"));
       }),
     ),
   );
 
-  it.live("rule 1 ratchet: lowering a class total passes", () =>
+  it.live("rule 1: removing an upstream zero-delta row passes", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const project = yield* withFixture();
@@ -1158,7 +1206,7 @@ describe("checkForkBoundaries", () => {
     ),
   );
 
-  it.live("rule 1 ratchet: a designated sync may raise a class", () =>
+  it.live("rule 1: a designated sync skips the zero-delta refusal", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const project = yield* withFixture();
@@ -1632,8 +1680,12 @@ describe("checkForkBoundaries", () => {
             delta: [1, 1],
             seams: [
               seam("stale", MAIN_ANCHOR, WRONG_FINGERPRINT),
-              seam("missing", { text: "nowhere" }, WRONG_FINGERPRINT),
-              seam("ambiguous", { text: "const shared" }, WRONG_FINGERPRINT),
+              seam("missing", { symbol: "nowhere" }, WRONG_FINGERPRINT),
+              seam(
+                "ambiguous",
+                { node: { symbol: "$file", kind: "NumericLiteral", text: "1" } },
+                WRONG_FINGERPRINT,
+              ),
             ],
           },
         });

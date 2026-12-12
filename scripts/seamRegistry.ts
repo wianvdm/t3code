@@ -323,8 +323,8 @@ function anchorKindIssues(path: string, seam: Seam): Array<string> {
   if (("import" in anchor || "node" in anchor) && !isScript) {
     issues.push("import and node anchors only work on TypeScript and JavaScript files");
   }
-  if (op !== undefined && isScript && "text" in anchor && !("symbol" in anchor)) {
-    issues.push("a text-only anchor is not allowed in a TypeScript or JavaScript file with an op");
+  if (isScript && "text" in anchor && !("symbol" in anchor)) {
+    issues.push("a text-only anchor is not allowed in a TypeScript or JavaScript file");
   }
   if ("import" in anchor && anchor.import.specifier === "") {
     issues.push("an import anchor specifier must not be empty");
