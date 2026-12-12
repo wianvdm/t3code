@@ -1210,6 +1210,16 @@ describe("schema v2 validation", () => {
           "mutually exclusive",
         ],
         [
+          "empty override reason",
+          withSeam("a.ts", { mechanism: "override", reason: "" }),
+          "an override needs a reason",
+        ],
+        [
+          "whitespace-only override reason",
+          withSeam("a.ts", { mechanism: "override", reason: " \t\n " }),
+          "an override needs a reason",
+        ],
+        [
           "issue on a hook",
           withSeam("a.ts", { issue: 3 }),
           "only an override carries issue, expires or permanent",

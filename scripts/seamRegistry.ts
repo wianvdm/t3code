@@ -387,7 +387,10 @@ function validateSeam(
   if (!seam.id.startsWith(prefix) || !SEAM_ID_SUFFIX_PATTERN.test(seam.id.slice(prefix.length))) {
     problem(`id must match ${seam.feature}.<a-z0-9-> `);
   }
-  if (seam.mechanism === "override" && seam.reason === undefined) {
+  if (
+    seam.mechanism === "override" &&
+    (seam.reason === undefined || seam.reason.trim().length === 0)
+  ) {
     problem("an override needs a reason");
   }
   if (seam.mechanism === "swap" && (seam.target === undefined || !isFileAnchor(seam.anchor))) {
