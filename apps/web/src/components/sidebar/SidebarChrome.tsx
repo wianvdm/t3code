@@ -318,8 +318,10 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter>
       <SidebarProviderUpdatePill />
-      <SidebarUpstreamReleasePill />
-      <SidebarUpdateArchitectureWarning />
+      <>
+        <SidebarUpstreamReleasePill />
+        <SidebarUpdateArchitectureWarning />
+      </>
       <SidebarUtilityMenu />
     </SidebarFooter>
   );

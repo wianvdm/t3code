@@ -760,15 +760,15 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     childInputNow,
     goalNow,
     handleSwitchCheckoutToThread,
-    handleStopBackgroundWorkStable,
     handleSwitchCheckoutToThreadStable,
     isRestoringThreadBranch,
-    isStoppingBackgroundWork,
     onOpenRelatedThread,
     onOpenRelatedThreadStable,
     sendStandaloneCommand,
     setBranchMismatchDismissTick,
     showBranchMismatchBanner,
     threadStatusLine,
+    handleStopBackgroundWorkStable,
+    isStoppingBackgroundWork,
   };
 }

@@ -98,7 +98,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import { useManagedPolicy } from "~/state/managedPolicy";
-import { ContextBridgeSettingsSection } from "~/plusplus/settings/ContextBridgeSettings";
+import { ContextBridgeSettingsSlot } from "~/plusplus/settings/ProviderContextBridgeSlot";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
@@ -1025,11 +1025,11 @@ export function EnvironmentProviderSettings({
 
   return (
     <>
-      <ContextBridgeSettingsSection
+      <ContextBridgeSettingsSlot
         environmentId={environmentId}
-        readOnly={readOnly || !canWriteSettings}
+        readOnly={readOnly}
+        canWriteSettings={canWriteSettings}
       />
-
       <SettingsSection
         {...searchableSetting("providers")}
         variant="plain"

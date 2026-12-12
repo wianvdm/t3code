@@ -308,7 +308,7 @@ import {
   PullRequestThreadDialogHost,
   RevertConfirmHost,
 } from "./chat/ChatOverlayHosts";
-import { ProcessDetailsDialogHost } from "~/plusplus/chat/ProcessDetailsDialogHost";
+import { ChatViewProcessSlot } from "~/plusplus/chat/ChatViewProcessSlot";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
@@ -4208,8 +4208,7 @@ export default function ChatView(props: ChatViewProps) {
                   cwd={activeProject?.workspaceRoot ?? null}
                   onPrepared={handlePreparedPullRequestThreadStable}
                 />
-
-                <ProcessDetailsDialogHost
+                <ChatViewProcessSlot
                   threadKey={activeThreadKey}
                   threadRef={routeThreadDetailRef}
                   cwd={gitCwd ?? undefined}

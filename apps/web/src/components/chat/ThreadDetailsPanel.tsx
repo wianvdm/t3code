@@ -26,7 +26,7 @@ import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
-import { ThreadProcessesPanel } from "~/plusplus/chat/ThreadProcessesPanel";
+import { ThreadDetailsProcessesSlot } from "~/plusplus/chat/ThreadDetailsProcessesSlot";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
@@ -166,7 +166,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       contentKey={THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
         .join(",")}
-      additionalScrollableContentSelector="[data-thread-processes-panel]"
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
         // keep their own menus.
@@ -330,16 +329,18 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 />
               ) : null}
 
-              {density === "full" && !props.draftId ? (
-                <ThreadProcessesPanel
+              <>
+                <ThreadDetailsProcessesSlot
+                  density={density}
+                  draftId={props.draftId}
                   environmentId={props.environmentId}
                   threadId={props.threadId}
                   isStoppingBackgroundWork={props.isStoppingBackgroundWork}
                   onStopBackgroundWork={props.onStopBackgroundWork}
                 />
-              ) : null}
 
-              {visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null}
+                {visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null}
+              </>
 
               {visible.context && props.usage.contextWindow ? (
                 <ThreadDetailsContext usage={props.usage.contextWindow} />

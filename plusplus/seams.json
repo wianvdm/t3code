@@ -5612,11 +5612,121 @@
     },
     "apps/web/src/components/AppSidebarLayout.tsx": {
       "delta": [2, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "upstream-sync.sidebar-dialog-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/upstreamSync/UpstreamSyncDialog",
+            "names": ["UpstreamSyncDialog"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./SidebarStageBackdrop"
+            }
+          },
+          "fingerprint": "sha256:4df3f05360b269f5"
+        },
+        {
+          "id": "upstream-sync.sidebar-dialog-mount",
+          "feature": "upstream-sync",
+          "mechanism": "mount",
+          "op": {
+            "kind": "addJsxChild",
+            "text": "<UpstreamSyncDialog />",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AppSidebarLayout",
+              "kind": "JsxElement",
+              "text": "<SidebarProvider"
+            }
+          },
+          "fingerprint": "sha256:b51945565045e585"
+        }
+      ]
     },
     "apps/web/src/components/ChatView.tsx": {
-      "delta": [13, 0],
-      "legacy": true
+      "delta": [12, 0],
+      "seams": [
+        {
+          "id": "terminal-session-start.chat-view-import",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/chat/ChatViewProcessSlot",
+            "names": ["ChatViewProcessSlot"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./chat/ChatOverlayHosts"
+            }
+          },
+          "fingerprint": "sha256:cae9509e65260a42"
+        },
+        {
+          "id": "terminal-session-start.chat-view-lifecycle-values",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "{\n    acknowledgeActiveThreadWoke,\n    activeBranchMismatchKey,\n    attentionNow,\n    workNow,\n    childInputNow,\n    goalNow,\n    handleSwitchCheckoutToThread,\n    handleStopBackgroundWorkStable,\n    handleSwitchCheckoutToThreadStable,\n    isRestoringThreadBranch,\n    isStoppingBackgroundWork,\n    onOpenRelatedThreadStable,\n    sendStandaloneCommand,\n    setBranchMismatchDismissTick,\n    showBranchMismatchBanner,\n    threadStatusLine,\n    shortcuts: threadLifecycleShortcuts,\n  }"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ChatView",
+              "kind": "ObjectBindingPattern",
+              "text": "handleSwitchCheckoutToThread"
+            }
+          },
+          "reason": "Background-work stopping props cross the upstream ChatView boundary and object binding patterns have no additive property op.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:2caab4d077586367"
+        },
+        {
+          "id": "terminal-session-start.chat-view-details-props",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<ThreadDetailsPanel\n                  anchor={threadPanelPopoverAnchorRef}\n                  handle={threadPanelPopoverHandle}\n                  forceNewWorktree={multipleModelSelections !== null}\n                  environmentId={activeThread.environmentId}\n                  threadId={activeThread.id}\n                  projectId={activeThread.projectId}\n                  worktreePath={activeThread.worktreePath}\n                  isServerThread={isServerThread}\n                  {...(draftId ? { draftId } : {})}\n                  composerDraftTarget={composerDraftTarget}\n                  activeProjectName={activeProject?.title}\n                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}\n                  preferredScriptId={\n                    activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null\n                  }\n                  keybindings={keybindings}\n                  availableEditors={availableEditors}\n                  showOpenInPicker={showOpenInPicker}\n                  openInShortcutEnabled={\n                    !(\n                      rightPanelOpen &&\n                      renderedRightPanelSurface?.kind === \"file\" &&\n                      renderedRightPanelSurface.attachment === undefined\n                    )\n                  }\n                  gitCwd={gitCwd}\n                  workspaceMutationId={workspaceRevision.revision}\n                  isGitRepo={isGitRepo}\n                  offersWorkspaceModes={workspaceModesOffered}\n                  envLocked={envLocked}\n                  availableEnvironments={logicalProjectEnvironments}\n                  autoEnvironmentLabel={autoEnvironmentLabel}\n                  onAutoEnvironment={\n                    draftId &&\n                    !envLocked &&\n                    canAutoBalanceEnvironments &&\n                    loadBalancingSettings.loadBalancingEnabled\n                      ? onAutoEnvironmentStable\n                      : undefined\n                  }\n                  {...(canChangeEnvironment\n                    ? { onEnvironmentChange: onEnvironmentChangeStable }\n                    : {})}\n                  onEnvModeChange={onEnvModeChangeStable}\n                  envMode={envMode}\n                  {...(canOverrideServerThreadEnvMode\n                    ? {\n                        activeThreadBranchOverride: activeThreadBranch,\n                        onActiveThreadBranchOverrideChange: setPendingServerThreadBranch,\n                      }\n                    : {})}\n                  startFromOrigin={startFromOrigin}\n                  onStartFromOriginChange={onStartFromOriginChange}\n                  {...(canCheckoutPullRequestIntoThread\n                    ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }\n                    : {})}\n                  onComposerFocusRequest={scheduleComposerFocusStable}\n                  {...(isServerThread && isGitRepo\n                    ? { onOpenChanges: openChangesFromThreadPanelStable }\n                    : {})}\n                  onRunProjectScript={runProjectScriptStable}\n                  onAddProjectScript={saveProjectScriptStable}\n                  onUpdateProjectScript={updateProjectScriptStable}\n                  onDeleteProjectScript={deleteProjectScriptStable}\n                  isStoppingBackgroundWork={isStoppingBackgroundWork}\n                  onStopBackgroundWork={handleStopBackgroundWorkStable}\n                  usage={{\n                    providerInstanceId: activeProviderInstanceId,\n                    model: activeUsageModel,\n                    providers: providerStatuses,\n                    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,\n                    contextWindow: activeContextWindow,\n                  }}\n                />"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ChatView",
+              "kind": "JsxSelfClosingElement",
+              "text": "<ThreadDetailsPanel"
+            }
+          },
+          "reason": "Background-work stopping props cross the upstream ThreadDetailsPanel boundary and JSX attributes have no additive property op.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:1973f5b634c63574"
+        },
+        {
+          "id": "terminal-session-start.chat-view-process-mount",
+          "feature": "terminal-session-start",
+          "mechanism": "mount",
+          "op": {
+            "kind": "addJsxChild",
+            "text": "<ChatViewProcessSlot\n                  threadKey={activeThreadKey}\n                  threadRef={routeThreadDetailRef}\n                  cwd={gitCwd ?? undefined}\n                  workspaceRoot={activeProject?.workspaceRoot}\n                  onOpenToolDiff={onOpenToolDiffStable}\n                />",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ChatView",
+              "kind": "JsxFragment",
+              "text": "PullRequestThreadDialogHost"
+            }
+          },
+          "fingerprint": "sha256:e5d07e6a1694a48d"
+        }
+      ]
     },
     "apps/web/src/components/InstallT3Commands.tsx": {
       "delta": [4, 2],
@@ -5817,8 +5927,45 @@
       ]
     },
     "apps/web/src/components/chat/ChatOverlayHosts.tsx": {
-      "delta": [10, 4],
-      "legacy": true
+      "delta": [3, 0],
+      "seams": [
+        {
+          "id": "terminal-session-start.overlay-helpers-export",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "\nexport { closeThreadOverlay, makeThreadOverlayAtom, useThreadOverlay };",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "RevertConfirmHost",
+              "kind": "FunctionDeclaration",
+              "text": "export function RevertConfirmHost"
+            }
+          },
+          "fingerprint": "sha256:1c4587a52f0bb7e2"
+        },
+        {
+          "id": "terminal-session-start.overlay-type-export",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export type { ThreadOverlayAtom };",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "RevertConfirmHost",
+              "kind": "FunctionDeclaration",
+              "text": "export function RevertConfirmHost"
+            }
+          },
+          "fingerprint": "sha256:1c4587a52f0bb7e2"
+        }
+      ]
     },
     "apps/web/src/components/chat/ComposerUsageLimits.tsx": {
       "delta": [1, 1],
@@ -5843,12 +5990,166 @@
       ]
     },
     "apps/web/src/components/chat/ThreadDetailsCard.tsx": {
-      "delta": [12, 3],
-      "legacy": true
+      "delta": [6, 1],
+      "seams": [
+        {
+          "id": "terminal-session-start.details-card-selector-import",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/chat/ThreadDetailsProcessesSlot",
+            "names": ["threadDetailsScrollableContentSelector"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../../lib/observeResize"
+            }
+          },
+          "fingerprint": "sha256:91a637ab76fad605"
+        },
+        {
+          "id": "terminal-session-start.details-card-binding",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "{\n  threadRef,\n  anchor,\n  handle,\n  contentKey,\n  additionalScrollableContentSelector,\n  onContextMenu,\n  children,\n}"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ThreadDetailsCard",
+              "kind": "ObjectBindingPattern",
+              "text": "contentKey"
+            }
+          },
+          "reason": "Background-work selector compatibility crosses the upstream parameter binding; binding patterns have no additive property op.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:ad80a02365032f5f"
+        },
+        {
+          "id": "terminal-session-start.details-card-props",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "{\n  threadRef: ScopedThreadRef;\n  anchor: RefObject<Element | null>;\n  handle: ReturnType<typeof PopoverCreateHandle>;\n  /** Changes when the set of rendered items changes, so cached heights are measured again. */\n  contentKey: string;\n  /** Extra growing lists that must not count toward density, as a querySelectorAll argument. */\n  additionalScrollableContentSelector?: string;\n  onContextMenu?: MouseEventHandler<HTMLDivElement>;\n  children: (density: \"full\" | \"compact\" | \"essential\") => ReactNode;\n}"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ThreadDetailsCard",
+              "kind": "TypeLiteral",
+              "text": "contentKey"
+            }
+          },
+          "reason": "Background-work selector compatibility crosses the upstream prop type; type literals have no additive property op.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:97f2844e66a1e4f3"
+        },
+        {
+          "id": "terminal-session-start.details-card-dependencies",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "[\n    contentElement,\n    density,\n    measurementKey,\n    additionalScrollableContentSelector,\n    cardWidth,\n    measureDetailsCard,\n    environmentId,\n    threadId,\n  ]"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ThreadDetailsCard",
+              "kind": "ArrayLiteralExpression",
+              "text": "measurementKey"
+            }
+          },
+          "reason": "The measurement dependency must include the optional selector and array literals have no additive item op.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:a19b6a40512770aa"
+        },
+        {
+          "id": "terminal-session-start.details-card-selector",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "threadDetailsScrollableContentSelector(additionalScrollableContentSelector)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ThreadDetailsCard",
+              "kind": "StringLiteral",
+              "text": "data-thread-relationships-panel"
+            }
+          },
+          "reason": "The ++ process list must be excluded from density measurement without changing the existing optional selector contract.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:b3fba8100667c08a"
+        }
+      ]
     },
     "apps/web/src/components/chat/ThreadDetailsPanel.tsx": {
-      "delta": [13, 0],
-      "legacy": true
+      "delta": [15, 1],
+      "seams": [
+        {
+          "id": "terminal-session-start.thread-details-import",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/chat/ThreadDetailsProcessesSlot",
+            "names": ["ThreadDetailsProcessesSlot"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./ThreadRelationshipsControl"
+            }
+          },
+          "fingerprint": "sha256:0d19df8f96136f9d"
+        },
+        {
+          "id": "terminal-session-start.thread-details-props",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "interface ThreadDetailsPanelProps extends Pick<\n  ComponentProps<typeof ThreadDetailsCard>,\n  \"anchor\" | \"handle\"\n> {\n  forceNewWorktree?: boolean;\n  environmentId: EnvironmentId;\n  threadId: ThreadId;\n  projectId: ProjectId;\n  worktreePath: string | null;\n  isServerThread: boolean;\n  draftId?: DraftId;\n  composerDraftTarget: ComposerThreadTarget;\n  activeProjectName: string | undefined;\n  activeProjectScripts: ReadonlyArray<ProjectScript> | undefined;\n  preferredScriptId: string | null;\n  keybindings: ResolvedKeybindingsConfig;\n  availableEditors: ReadonlyArray<EditorId>;\n  showOpenInPicker: boolean;\n  openInShortcutEnabled: boolean;\n  gitCwd: string | null;\n  workspaceMutationId: string | null;\n  isGitRepo: boolean;\n  /** False when no worktree can come from this folder, so it offers no workspace modes. */\n  offersWorkspaceModes: boolean;\n  envLocked: boolean;\n  availableEnvironments: readonly EnvironmentOption[];\n  autoEnvironmentLabel?: string | undefined;\n  onAutoEnvironment?: (() => void) | undefined;\n  onEnvironmentChange?: (environmentId: EnvironmentId) => void;\n  onEnvModeChange: (mode: EnvMode) => void;\n  envMode: EnvMode;\n  activeThreadBranchOverride?: string | null;\n  onActiveThreadBranchOverrideChange?: (branch: string | null) => void;\n  startFromOrigin: boolean;\n  onStartFromOriginChange: (startFromOrigin: boolean) => void;\n  onCheckoutPullRequestRequest?: (reference: string) => void;\n  onComposerFocusRequest: () => void;\n  onOpenChanges?: () => void;\n  onRunProjectScript: (script: ProjectScript) => void;\n  onAddProjectScript: (input: NewProjectScriptInput) => Promise<ProjectScriptActionResult>;\n  onUpdateProjectScript: (\n    scriptId: string,\n    input: NewProjectScriptInput,\n  ) => Promise<ProjectScriptActionResult>;\n  onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;\n  isStoppingBackgroundWork?: boolean | undefined;\n  onStopBackgroundWork?: (() => void) | undefined;\n  usage: ThreadDetailsUsageInput;\n}"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ThreadDetailsPanelProps",
+              "kind": "InterfaceDeclaration",
+              "text": "onDeleteProjectScript"
+            }
+          },
+          "reason": "Background-work stopping props cross this upstream component boundary and interfaces have no additive property op.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:45edf5f930a3ad3a"
+        },
+        {
+          "id": "terminal-session-start.thread-details-process-mount",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<>\n                <ThreadDetailsProcessesSlot\n                  density={density}\n                  draftId={props.draftId}\n                  environmentId={props.environmentId}\n                  threadId={props.threadId}\n                  isStoppingBackgroundWork={props.isStoppingBackgroundWork}\n                  onStopBackgroundWork={props.onStopBackgroundWork}\n                />\n\n                {visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null}\n              </>"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ThreadDetailsPanel",
+              "kind": "JsxExpression",
+              "text": "visible.usage ?"
+            }
+          },
+          "reason": "Processes must remain immediately before Usage; addJsxChild only inserts at a fragment's boundaries.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:22260b0650e424eb"
+        }
+      ]
     },
     "apps/web/src/components/chat/ThreadDetailsUsage.logic.ts": {
       "delta": [2, 2],
@@ -5930,7 +6231,44 @@
     },
     "apps/web/src/components/chat/useThreadLifecycle.tsx": {
       "delta": [2, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "terminal-session-start.lifecycle-stop-handler",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "handleStopBackgroundWorkStable",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "useThreadLifecycle",
+              "kind": "ObjectLiteralExpression",
+              "text": "threadStatusLine"
+            }
+          },
+          "fingerprint": "sha256:dd1d81fbdcf29749"
+        },
+        {
+          "id": "terminal-session-start.lifecycle-stopping-state",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "isStoppingBackgroundWork",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "useThreadLifecycle",
+              "kind": "ObjectLiteralExpression",
+              "text": "threadStatusLine"
+            }
+          },
+          "fingerprint": "sha256:dd1d81fbdcf29749"
+        }
+      ]
     },
     "apps/web/src/components/chat/useUsageLimitsPanel.ts": {
       "delta": [4, 1],
@@ -6121,16 +6459,143 @@
       ]
     },
     "apps/web/src/components/settings/ProviderInstanceCard.tsx": {
-      "delta": [8, 0],
-      "legacy": true
+      "delta": [15, 6],
+      "seams": [
+        {
+          "id": "context-bridge.provider-instance-import",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/settings/ProviderContextBridgeSlot",
+            "names": ["ProviderContextBridgeSlot"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./AcpSessionManagementSection"
+            }
+          },
+          "fingerprint": "sha256:f04f06bc60def8c4"
+        },
+        {
+          "id": "context-bridge.provider-instance-mount",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<>\n        <ProviderContextBridgeSlot\n          environmentId={environmentId}\n          driverOption={driverOption}\n          driver={instance.driver}\n          readOnly={readOnly}\n        />\n        {environmentId !== undefined && liveProvider?.driver === \"acpRegistry\" ? (\n          <AcpSessionManagementSection\n            environmentId={environmentId}\n            instanceId={instanceId}\n            provider={liveProvider}\n            projects={acpProjects}\n            readOnly={readOnly}\n          />\n        ) : null}\n      </>"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ProviderInstanceCard",
+              "kind": "JsxExpression",
+              "text": "liveProvider?.driver === \"acpRegistry\""
+            }
+          },
+          "reason": "The context-bridge section must remain before ACP session management; addJsxChild only inserts at a fragment's boundaries.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:dc0fd0a28a4ac1bf"
+        }
+      ]
     },
     "apps/web/src/components/settings/ProviderSettingsPanel.tsx": {
       "delta": [6, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "context-bridge.provider-settings-import",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/settings/ProviderContextBridgeSlot",
+            "names": ["ContextBridgeSettingsSlot"]
+          },
+          "anchor": {
+            "import": {
+              "from": "~/state/managedPolicy"
+            }
+          },
+          "fingerprint": "sha256:e634d0af0690ab86"
+        },
+        {
+          "id": "context-bridge.provider-settings-mount",
+          "feature": "context-bridge",
+          "mechanism": "mount",
+          "op": {
+            "kind": "addJsxChild",
+            "text": "<ContextBridgeSettingsSlot\n        environmentId={environmentId}\n        readOnly={readOnly}\n        canWriteSettings={canWriteSettings}\n      />",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "EnvironmentProviderSettings",
+              "kind": "JsxFragment",
+              "text": "canAddProvider"
+            }
+          },
+          "fingerprint": "sha256:7b31f708d4ffcf68"
+        }
+      ]
     },
     "apps/web/src/components/settings/SettingsPanels.tsx": {
-      "delta": [5, 0],
-      "legacy": true
+      "delta": [28, 23],
+      "seams": [
+        {
+          "id": "upstream-sync.about-release-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/settings/AboutUpstreamSlot",
+            "names": ["AboutUpstreamSlot", "runManualUpstreamCheck"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../../state/managedPolicy"
+            }
+          },
+          "fingerprint": "sha256:023abfd249e4cb54"
+        },
+        {
+          "id": "upstream-sync.about-release-check",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "void runManualUpstreamCheck();",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AboutVersionSection",
+              "kind": "ExpressionStatement",
+              "text": "void checkProviderUpdates()"
+            }
+          },
+          "fingerprint": "sha256:641824f0dfd77dcd"
+        },
+        {
+          "id": "upstream-sync.about-release-mount",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<>\n        <SettingsRow\n          id={setting(\"app-version\").id}\n          title={<AboutVersionTitle />}\n          description={description}\n          managed={updatesDenial}\n          control={\n            <Tooltip>\n              <TooltipTrigger\n                render={\n                  <Button\n                    size=\"sm\"\n                    variant=\"outline\"\n                    disabled={buttonDisabled || isUpdateActionPending}\n                    onClick={handleButtonClick}\n                  >\n                    {buttonLabel}\n                  </Button>\n                }\n              />\n              {buttonTooltip ? <TooltipPopup>{buttonTooltip}</TooltipPopup> : null}\n            </Tooltip>\n          }\n        />\n        <AboutUpstreamSlot />\n      </>"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AboutVersionSection",
+              "kind": "JsxSelfClosingElement",
+              "text": "id={setting(\"app-version\").id}"
+            }
+          },
+          "reason": "The upstream release row must remain directly below the app version row; addJsxChild only inserts at a fragment's boundaries.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:c5f4deeefc71c3a9"
+        }
+      ]
     },
     "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx": {
       "delta": [5, 13],
@@ -6258,8 +6723,61 @@
       ]
     },
     "apps/web/src/components/settings/settingsSearch.ts": {
-      "delta": [23, 0],
-      "legacy": true
+      "delta": [4, 0],
+      "seams": [
+        {
+          "id": "context-bridge.settings-search-import",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/settings/contextBridgeSearch",
+            "names": ["CONTEXT_BRIDGE_SETTINGS_SEARCH_ITEMS"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./settingsScope"
+            }
+          },
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "token-efficiency.settings-search-import",
+          "feature": "token-efficiency",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/settings/tokenEfficiencySearch",
+            "names": ["TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./settingsScope"
+            }
+          },
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "context-bridge.settings-search-items",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "[\n  {\n    id: \"storage-worktree-keep-when\",\n    targetId: \"storage-worktrees\",\n    title: msg(\"Keep worktrees with local changes\"),\n    to: \"/settings/worktrees\",\n    scope: \"project-defaults\",\n    searchTerms: [\n      msg(\n        \"any local files uncommitted changes edited tracked files ignored env build output cleanup\",\n      ),\n    ],\n  },\n  {\n    id: \"storage-delete-now\",\n    title: msg(\"Delete now\"),\n    to: \"/settings/maintenance\",\n    scope: \"environment-defaults\",\n    searchTerms: [msg(\"storage cleanup run now results report removed kept failed\")],\n  },\n  {\n    id: \"storage-worktrees\",\n    title: msg(\"Worktree cleanup\"),\n    to: \"/settings/worktrees\",\n    scope: \"project-defaults\",\n    searchTerms: [\n      msg(\n        \"disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom\",\n      ),\n    ],\n  },\n  {\n    id: \"storage-worktrees-location\",\n    title: msg(\"Worktree location\"),\n    to: \"/settings/worktrees\",\n    scope: \"environment-defaults\",\n    searchTerms: [msg(\"worktree location folder directory path drive external disk\")],\n  },\n  {\n    id: \"storage-artifacts\",\n    title: msg(\"Artifacts and logs\"),\n    to: \"/settings/maintenance\",\n    scope: \"environment-defaults\",\n    searchTerms: [\n      msg(\n        \"disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention\",\n      ),\n    ],\n  },\n  ...CONTEXT_BRIDGE_SETTINGS_SEARCH_ITEMS,\n  {\n    id: \"project-defaults\",\n    title: msg(\"Project defaults and overrides\"),\n    to: \"/settings/threads\",\n    scope: \"project-defaults\",\n    searchTerms: [msg(\"model workspace environments projects inheritance checkout\")],\n  },\n  ...TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS,\n  {\n    id: \"project-overview\",\n    title: msg(\"Project overview\"),\n    to: \"/settings/projects\",\n    searchTerms: [msg(\"name icon emoji image checkout remove delete\")],\n  },\n  {\n    id: \"default-model\",\n    title: msg(\"Default model\"),\n    to: \"/settings/threads\",\n    scope: \"project-defaults\",\n    searchTerms: [msg(\"new thread project provider reasoning effort\")],\n  },\n  {\n    id: \"fallback-model\",\n    title: msg(\"Fallback model\"),\n    to: \"/settings/threads\",\n    scope: \"environment-defaults\",\n    searchTerms: [msg(\"fallback agent provider out of usage new threads\")],\n    environmentOnly: true,\n  },\n  {\n    id: \"default-permissions\",\n    title: msg(\"Permissions\"),\n    to: \"/settings/threads\",\n    scope: \"project-defaults\",\n    searchTerms: [\n      msg(\"new thread default runtime mode supervised approvals auto accept edits full access\"),\n    ],\n  },\n  {\n    id: \"color-scheme\",\n    title: msg(\"Color scheme\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"appearance light dark system mode\")],\n    targetId: \"appearance\",\n  },\n  {\n    id: \"theme\",\n    title: msg(\"Themes\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"appearance colors palette custom import\")],\n    targetId: \"appearance\",\n  },\n  {\n    // Prefixed because the slider control already owns the `appearance-contrast` id.\n    id: \"setting-appearance-contrast\",\n    title: msg(\"Contrast\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"colors borders interface\")],\n  },\n  {\n    // Prefixed because the slider control already owns the `glass-opacity` id.\n    id: \"setting-glass-opacity\",\n    title: msg(\"Glass opacity\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"transparent transparency solid menus dialogs composer\")],\n  },\n  {\n    id: \"diff-color-scheme\",\n    title: msg(\"Diff colors\"),\n    to: \"/settings/diffs\",\n    searchTerms: [\n      msg(\"red green blue orange additions deletions changes counts palette colorblind\"),\n    ],\n  },\n  {\n    id: \"chat-width\",\n    title: msg(\"Chat width\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"wide full width column layout messages composer monitor\")],\n  },\n  {\n    id: \"html-preview-width\",\n    title: msg(\"HTML preview width\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"wide full width inline page render chart dashboard artifact centered\")],\n  },\n  {\n    id: \"thread-details-items\",\n    title: msg(\"Thread details\"),\n    to: \"/settings/appearance\",\n    searchTerms: [\n      msg(\n        \"customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window\",\n      ),\n    ],\n  },\n  {\n    id: \"effort-display\",\n    title: msg(\"Effort display\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"reasoning effort thinking bars graph word label level composer\")],\n  },\n  {\n    id: \"math-rendering\",\n    title: msg(\"Render math\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"latex tex katex equations formulas markdown\")],\n  },\n  {\n    id: \"panel-animations\",\n    title: msg(\"Panel animations\"),\n    to: \"/settings/appearance\",\n  },\n  {\n    id: \"environment-identification\",\n    title: msg(\"Environment identification\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"dev nightly latest channel artwork pill label hide none\")],\n    targetId: \"appearance-interface\",\n  },\n  {\n    id: \"interface-font\",\n    title: msg(\"Interface font\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"typography family size system sans\")],\n  },\n  {\n    id: \"prompt-font\",\n    title: msg(\"Prompt font\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"typography family size composer input\")],\n  },\n  {\n    id: \"code-font\",\n    title: msg(\"Code font\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"typography family size monospace code blocks diffs file previews\")],\n  },\n  {\n    id: \"terminal-font\",\n    title: msg(\"Terminal font\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"typography family size monospace output\")],\n  },\n  {\n    id: \"separate-fonts\",\n    title: msg(\"Separate fonts\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"typography advanced prompt code terminal font family size individually\")],\n  },\n  {\n    id: \"font-smoothing\",\n    title: msg(\"Font smoothing\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"typography text grayscale anti aliasing macos thin\")],\n    macOnly: true,\n  },\n  {\n    id: \"word-wrap\",\n    title: msg(\"Word wrap\"),\n    to: \"/settings/appearance\",\n    searchTerms: [msg(\"long lines code blocks diffs file previews\")],\n  },\n  {\n    id: \"composer-context\",\n    title: msg(\"Composer context\"),\n    to: \"/settings/appearance\",\n  },\n  {\n    id: \"project-grouping\",\n    title: msg(\"Project grouping\"),\n    to: \"/settings/general\",\n    searchTerms: [msg(\"combine matching repositories environments sidebar\")],\n  },\n  {\n    id: \"project-order\",\n    title: msg(\"Project order\"),\n    to: \"/settings/general\",\n    searchTerms: [msg(\"sort projects sidebar manual created recent\")],\n  },\n  {\n    id: \"snooze-options\",\n    title: msg(\"Snooze options\"),\n    to: \"/settings/threads\",\n    searchTerms: [msg(\"snooze presets times later tonight tomorrow next week remind\")],\n    environmentOnly: true,\n    scope: \"environment-defaults\",\n  },\n  {\n    id: \"snooze-limited-threads\",\n    title: msg(\"Snooze until limits reset\"),\n    to: \"/settings/threads\",\n    searchTerms: [msg(\"usage quota rate limit reset wake recover continue\")],\n  },\n  {\n    id: \"auto-resume-limited-threads\",\n    title: msg(\"Resume after usage limits\"),\n    to: \"/settings/threads\",\n    searchTerms: [msg(\"usage quota rate limit reset recover continue\")],\n  },\n  {\n    id: \"working-shelf\",\n    title: msg(\"Working section\"),\n    to: \"/settings/general\",\n    searchTerms: [msg(\"hide fold running monitoring threads inbox sidebar shelf\")],\n  },\n  {\n    id: \"boring-sidebar\",\n    title: msg(\"Boring sidebar (group by project)\"),\n    to: \"/settings/labs\",\n    searchTerms: [msg(\"beta folders project tree classic sidebar\")],\n  },\n  {\n    id: \"boring-sidebar-multiline\",\n    title: msg(\"Two-line folder rows\"),\n    to: \"/settings/labs\",\n    // Shown inside the boring sidebar row only while it is on, so search lands on the parent.\n    targetId: \"boring-sidebar\",\n    searchTerms: [msg(\"beta boring sidebar folder rows multiline branch pull request details\")],\n  },\n\n  {\n    id: \"tool-call-visibility\",\n    title: msg(\"Tool calls in chat\"),\n    to: \"/settings/chat\",\n    searchTerms: [\n      msg(\n        \"hide tool calls commands edits searches work log activity quiet chat zen final answers only\",\n      ),\n    ],\n  },\n  {\n    id: \"screen-reader-announcements\",\n    title: msg(\"Screen reader announcements\"),\n    to: \"/settings/chat\",\n    searchTerms: [\n      msg(\n        \"accessibility a11y screen reader nvda jaws voiceover orca narrator speech announce read aloud messages activity steps\",\n      ),\n    ],\n  },\n  {\n    id: \"screen-reader-window-title\",\n    title: msg(\"Screen reader window title\"),\n    to: \"/settings/chat\",\n    searchTerms: [\n      msg(\n        \"accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval\",\n      ),\n    ],\n  },\n  {\n    id: \"guest-links\",\n    title: msg(\"Guest links\"),\n    to: \"/settings/labs\",\n    scope: \"environment\",\n    searchTerms: [msg(\"beta share guest invite link teammate watch t3 connect tunnel\")],\n  },\n  {\n    id: \"linked-environments-beta\",\n    title: msg(\"Linked environments\"),\n    to: \"/settings/labs\",\n    scope: \"environment\",\n    searchTerms: [msg(\"beta link another machine vps peer agents work there delegate\")],\n  },\n  {\n    id: \"workflows-beta\",\n    title: msg(\"Workflows\"),\n    to: \"/settings/labs\",\n    scope: \"environment\",\n    searchTerms: [msg(\"beta workflow durable runs automation steps schedule webhook folder\")],\n  },\n  {\n    id: \"workflow-skipped-runs\",\n    title: msg(\"Skipped runs kept\"),\n    to: \"/settings/labs\",\n    // Shown only while workflows are on, so search lands on the switch that turns them on.\n    targetId: \"workflows-beta\",\n    scope: \"environment\",\n    searchTerms: [msg(\"workflow history retention delete old skipped runs webhook\")],\n  },\n  {\n    id: \"prompt-suggestions-beta\",\n    title: msg(\"Suggest next prompt\"),\n    to: \"/settings/labs\",\n    scope: \"environment\",\n    searchTerms: [msg(\"beta tab autocomplete predict next message claude codex ghost text\")],\n  },\n  {\n    id: \"simlock-hosts\",\n    title: msg(\"Simlock device hosts (alpha)\"),\n    to: \"/settings/labs\",\n    scope: \"environment\",\n    searchTerms: [\n      msg(\"beta alpha simlock callstack simulator emulator ios android pool lease gateway\"),\n    ],\n  },\n  {\n    id: \"worktree-fast-checkout\",\n    title: msg(\"Fast worktree checkout\"),\n    to: \"/settings/labs\",\n    scope: \"environment\",\n    fastWorktreeCheckoutOnly: true,\n    searchTerms: [msg(\"beta fast worktree checkout clone apfs copy-on-write cache macos speed\")],\n  },\n  {\n    id: \"voice-transcription-destination\",\n    title: msg(\"Transcribe with\"),\n    to: \"/settings/voice\",\n    searchTerms: [\n      msg(\n        \"send microphone audio dictation destination speech voice stt transcription environment machine consent privacy cloud OpenAI Grok OpenRouter\",\n      ),\n    ],\n  },\n  {\n    id: \"voice-microphone\",\n    title: msg(\"Microphone\"),\n    to: \"/settings/voice\",\n    searchTerms: [msg(\"mic input audio device order priority preferred\")],\n  },\n  {\n    id: \"dictation-shortcut-mode\",\n    title: msg(\"Dictation shortcut\"),\n    to: \"/settings/voice\",\n    searchTerms: [msg(\"speech voice keyboard hotkey hold toggle auto\")],\n  },\n  {\n    id: \"speech-language\",\n    title: msg(\"Transcription language\"),\n    to: \"/settings/voice\",\n    searchTerms: [msg(\"speech voice translate english auto detect\")],\n  },\n  {\n    id: \"speech-dictionary\",\n    title: msg(\"Dictionary\"),\n    to: \"/settings/voice\",\n    searchTerms: [msg(\"speech voice transcription vocabulary names glossary alias\")],\n  },\n  {\n    id: \"speech-project-dictionary\",\n    title: msg(\"Project dictionary\"),\n    to: \"/settings/voice\",\n    scope: \"project-defaults\",\n    searchTerms: [\n      msg(\"speech voice transcription vocabulary shared dictionary team environment glossary\"),\n    ],\n  },\n  {\n    id: \"speech-post-processing-model\",\n    title: msg(\"Cleanup model\"),\n    to: \"/settings/voice\",\n    scope: \"environment\",\n    searchTerms: [msg(\"speech voice transcript cleanup provider model post-processing\")],\n  },\n  {\n    id: \"speech-correction-word\",\n    title: msg(\"Correction cue\"),\n    to: \"/settings/voice\",\n    searchTerms: [msg(\"speech voice cleanup sorry scratch that fix mistake\")],\n  },\n  {\n    id: \"speech-silence-filtering\",\n    title: msg(\"Silence filtering\"),\n    to: \"/settings/voice\",\n    searchTerms: [msg(\"voice speech vad silero pauses noise\")],\n  },\n  {\n    id: \"remove-filler-words\",\n    title: msg(\"Remove filler words\"),\n    to: \"/settings/voice\",\n    searchTerms: [msg(\"voice speech transcription hesitation um uh cleanup\")],\n  },\n  {\n    id: \"speech-post-processing\",\n    title: msg(\"Clean up transcripts\"),\n    to: \"/settings/voice\",\n    searchTerms: [msg(\"speech transcription polish clean provider prompt post-processing\")],\n  },\n  {\n    id: \"speech-models\",\n    title: msg(\"Transcription models\"),\n    to: \"/settings/voice\",\n    searchTerms: [\n      msg(\n        \"speech voice stt download whisper parakeet canary moonshine accuracy speed benchmark languages\",\n      ),\n    ],\n  },\n  {\n    id: \"speech-hardware\",\n    title: msg(\"Transcription hardware and model unloading\"),\n    to: \"/settings/voice\",\n    searchTerms: [msg(\"speech voice stt advanced gpu cpu acceleration memory unload idle\")],\n  },\n  {\n    id: \"speech-streaming\",\n    title: msg(\"Streaming transcription\"),\n    to: \"/settings/voice\",\n    searchTerms: [\n      msg(\"speech voice stt advanced native live preview batch after stopping slow lag\"),\n    ],\n  },\n  {\n    id: \"microphone-test\",\n    title: msg(\"Test microphone\"),\n    to: \"/settings/voice\",\n    searchTerms: [msg(\"test mic audio playback loopback record input level\")],\n  },\n  {\n    id: \"transcription-test\",\n    title: msg(\"Test model\"),\n    to: \"/settings/voice\",\n    searchTerms: [msg(\"test voice speech model transcription recognition\")],\n  },\n  {\n    id: \"auto-settle-inactive-threads\",\n    title: msg(\"Auto-settle inactive threads\"),\n    to: \"/settings/threads\",\n    searchTerms: [msg(\"sidebar inactivity days no activity automatically\")],\n    requiresThreadAutoSettlement: true,\n    scope: \"project-defaults\",\n  },\n  {\n    id: \"compact-idle-threads\",\n    title: msg(\"Compact idle threads\"),\n    to: \"/settings/providers\",\n    scope: \"environment-defaults\",\n    searchTerms: [msg(\"claude context compaction idle cache tokens usage summary resume\")],\n  },\n  {\n    id: \"auto-settle-merged-threads\",\n    title: msg(\"Auto-settle merged threads\"),\n    to: \"/settings/threads\",\n    searchTerms: [msg(\"pull request merge closed automatically sidebar\")],\n    requiresThreadAutoSettlement: true,\n    scope: \"project-defaults\",\n  },\n  {\n    id: \"keep-threads-with-pull-requests\",\n    title: msg(\"Keep threads with a PR\"),\n    to: \"/settings/threads\",\n    targetId: \"auto-settle-inactive-threads\",\n    searchTerms: [msg(\"pull request inactivity auto-settle merge close sidebar\")],\n    requiresThreadAutoSettlement: true,\n    scope: \"project-defaults\",\n  },\n  {\n    id: \"days-before-auto-settle\",\n    title: msg(\"Days of inactivity before auto-settle\"),\n    to: \"/settings/threads\",\n    targetId: \"auto-settle-inactive-threads\",\n    searchTerms: [msg(\"thread timeout activity sidebar\")],\n    requiresThreadAutoSettlement: true,\n    scope: \"project-defaults\",\n  },\n  {\n    id: \"thread-notifications\",\n    title: msg(\"Thread notifications\"),\n    to: \"/settings/general\",\n    searchTerms: [msg(\"notification sound alert completion input approval desktop\")],\n  },\n  {\n    id: \"in-app-notifications\",\n    title: msg(\"In-app notifications\"),\n    to: \"/settings/general\",\n    searchTerms: [msg(\"notification toast popup completion input approval failure\")],\n  },\n  {\n    id: \"language\",\n    title: msg(\"Language\"),\n    to: \"/settings/general\",\n    searchTerms: [\n      msg(\n        \"locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык\",\n      ),\n    ],\n  },\n  {\n    id: \"time-format\",\n    title: msg(\"Time format\"),\n    to: \"/settings/general\",\n    searchTerms: [msg(\"timestamp clock locale system browser os 12 hour 24 hour\")],\n  },\n  {\n    id: \"response-streaming\",\n    title: msg(\"Response streaming\"),\n    to: \"/settings/threads\",\n    scope: \"project-defaults\",\n    searchTerms: [msg(\"output token paragraph buffered wait turn legacy\")],\n  },\n  {\n    id: \"hide-whitespace-changes\",\n    title: msg(\"Hide whitespace changes\"),\n    to: \"/settings/diffs\",\n    searchTerms: [msg(\"diff ignore spaces edits default\")],\n  },\n  {\n    id: \"default-diff-file-state\",\n    title: msg(\"Default diff file state\"),\n    to: \"/settings/diffs\",\n    searchTerms: [msg(\"collapsed expanded collapse expand files pull request pr code tab\")],\n  },\n  {\n    id: \"diff-layout\",\n    title: msg(\"Diff layout\"),\n    to: \"/settings/diffs\",\n    searchTerms: [msg(\"stacked split side by side unified inline view\")],\n  },\n  {\n    id: \"proactive-panels\",\n    title: msg(\"Open pull requests and changes panels proactively\"),\n    to: \"/settings/diffs\",\n    searchTerms: [\n      msg(\"proactive automatically open diff pull request pr right panel agent completion\"),\n    ],\n  },\n  {\n    id: \"skills-in-slash-menu\",\n    title: msg(\"Show skills in slash menu\"),\n    to: \"/settings/chat\",\n    searchTerms: [msg(\"command menu dollar $ slash /\")],\n  },\n  {\n    id: \"composer-rich-text\",\n    title: msg(\"Rich text composer\"),\n    to: \"/settings/chat\",\n    searchTerms: [msg(\"composer rich text tiptap bold italic markdown styled wysiwyg\")],\n  },\n  {\n    id: \"send-shortcut\",\n    title: msg(\"Send shortcut\"),\n    to: \"/settings/chat\",\n    searchTerms: [msg(\"enter return command ctrl multiline prompt new line composer\")],\n  },\n  {\n    id: \"follow-up-behavior\",\n    title: msg(\"Follow-up behavior\"),\n    to: \"/settings/chat\",\n    searchTerms: [msg(\"queue steer running turn send default behavior composer\")],\n  },\n  {\n    id: \"side-thread-open-target\",\n    title: msg(\"Open subagents and side chats in\"),\n    to: \"/settings/chat\",\n    searchTerms: [\n      msg(\n        \"subagent side chat linked thread click right panel side panel main view command ctrl middle click\",\n      ),\n    ],\n  },\n  {\n    id: \"provider-update-checks\",\n    title: msg(\"Provider update checks\"),\n    to: \"/settings/maintenance\",\n    searchTerms: [\n      msg(\"installed cli versions newer available codex claude cursor grok fx kiro opencode\"),\n    ],\n    scope: \"environment-defaults\",\n  },\n  {\n    id: \"continue-threads-after-server-update\",\n    title: msg(\"Continue threads after restarts\"),\n    to: \"/settings/maintenance\",\n    scope: \"project-defaults\",\n    searchTerms: [\n      msg(\n        \"resume running active interrupted work restart reboot machine crash desktop update automatically\",\n      ),\n    ],\n  },\n  {\n    id: \"keep-awake-while-agents-work\",\n    title: msg(\"Keep awake while agents work\"),\n    to: \"/settings/maintenance\",\n    scope: \"environment-defaults\",\n    searchTerms: [msg(\"caffeinate sleep prevent stay awake power laptop lid inhibit\")],\n  },\n  {\n    id: \"background-activity\",\n    title: msg(\"Background activity\"),\n    to: \"/settings/maintenance\",\n    scope: \"environment-defaults\",\n    searchTerms: [\n      msg(\n        \"balanced performance battery saver advanced git fetch provider health refresh host power monitor idle policy\",\n      ),\n    ],\n  },\n  {\n    id: \"new-threads\",\n    title: msg(\"New threads\"),\n    to: \"/settings/threads\",\n    scope: \"project-defaults\",\n    searchTerms: [msg(\"default workspace mode draft local worktree\")],\n  },\n  {\n    id: \"worktree-submodules\",\n    title: msg(\"Submodules\"),\n    to: \"/settings/worktrees\",\n    scope: \"project-defaults\",\n    searchTerms: [msg(\"git submodule init recursive top-level none worktree t3.json\")],\n  },\n  {\n    id: \"start-from-origin\",\n    title: msg(\"Start from remote\"),\n    to: \"/settings/worktrees\",\n    scope: \"project-defaults\",\n    searchTerms: [msg(\"new worktrees start remote origin latest fetched branch local\")],\n  },\n  {\n    id: \"add-project-starts-in\",\n    title: msg(\"Add project starts in\"),\n    to: \"/settings/threads\",\n    scope: \"environment-defaults\",\n    searchTerms: [msg(\"base directory folder browser path home\")],\n  },\n  {\n    id: \"ghq-clone-layout\",\n    title: msg(\"Clone into host folders\"),\n    to: \"/settings/threads\",\n    scope: \"environment-defaults\",\n    searchTerms: [msg(\"ghq clone destination host owner repository root layout\")],\n  },\n  {\n    id: \"unpin-confirmation\",\n    title: msg(\"Unpin confirmation\"),\n    to: \"/settings/general\",\n    searchTerms: [msg(\"ask before thread pinned section\")],\n  },\n  {\n    id: \"archive-confirmation\",\n    title: msg(\"Archive confirmation\"),\n    to: \"/settings/general\",\n    searchTerms: [msg(\"ask before thread second click inline action\")],\n  },\n  {\n    id: \"delete-confirmation\",\n    title: msg(\"Delete confirmation\"),\n    to: \"/settings/general\",\n    searchTerms: [msg(\"ask before thread chat history\")],\n  },\n  {\n    id: \"terminal-close-confirmation\",\n    title: msg(\"Terminal close confirmation\"),\n    to: \"/settings/general\",\n    searchTerms: [\"ask before delete stop process shell console history\"],\n  },\n  {\n    id: \"quit-confirmation\",\n    title: msg(\"Quit shortcut\"),\n    to: \"/settings/general\",\n    searchTerms: [msg(\"confirmation desktop app exit direct hold double click press twice\")],\n    desktopOnly: true,\n  },\n  {\n    id: \"text-generation-model\",\n    title: msg(\"Text generation model\"),\n    to: \"/settings/threads\",\n    scope: \"project-defaults\",\n    searchTerms: [msg(\"generated thread titles source control content default provider\")],\n  },\n  {\n    id: \"thread-title-instructions\",\n    title: msg(\"Thread title instructions\"),\n    to: \"/settings/threads\",\n    scope: \"project-defaults\",\n    searchTerms: [msg(\"generated thread titles prompt custom style naming rename regenerate\")],\n  },\n  {\n    id: \"app-version\",\n    title: msg(\"Version\"),\n    to: \"/settings/about\",\n    searchTerms: [msg(\"about check for updates download install upgrade release\")],\n  },\n  {\n    id: \"update-track\",\n    title: msg(\"Update track\"),\n    to: \"/settings/about\",\n    searchTerms: [msg(\"release channel stable latest nightly prerelease\")],\n    releaseChannelOnly: true,\n  },\n  {\n    id: \"cli-command\",\n    title: msg(\"t3 command\"),\n    to: \"/settings/about\",\n    searchTerms: [msg(\"cli terminal shell path install command line\")],\n    desktopOnly: true,\n  },\n  {\n    id: \"mobile-app\",\n    title: msg(\"Mobile app\"),\n    to: \"/settings/about\",\n    searchTerms: [msg(\"phone tablet iPhone iPad iOS Android App Store Google Play QR\")],\n  },\n  {\n    id: \"welcome-page\",\n    title: msg(\"Welcome page\"),\n    to: \"/settings/about\",\n    primaryEnvironmentOnly: true,\n    searchTerms: [msg(\"onboarding setup first run getting started agents import projects\")],\n  },\n  {\n    id: \"privacy-policy\",\n    title: msg(\"Privacy policy\"),\n    to: \"/settings/about\",\n    searchTerms: [msg(\"telemetry analytics usage data tracking legal opt out\")],\n  },\n  {\n    id: \"telemetry-export\",\n    title: msg(\"OpenTelemetry export\"),\n    to: \"/settings/diagnostics\",\n    targetId: \"telemetry-export\",\n    scope: \"environment\",\n    searchTerms: [msg(\"OTel OTLP telemetry export endpoints logs traces metrics Grafana\")],\n  },\n  {\n    id: \"diagnostics\",\n    title: msg(\"Diagnostics\"),\n    to: \"/settings/maintenance\",\n    searchTerms: [msg(\"logs traces processes resource history failures spans cpu memory\")],\n  },\n  {\n    id: \"agent-feedback\",\n    title: msg(\"Agent feedback\"),\n    to: \"/settings/labs\",\n    scope: \"environment-defaults\",\n    agentFeedbackOnly: true,\n    searchTerms: [\n      msg(\"report bug problem t3 team send feedback agents tools automatic when i ask\"),\n    ],\n  },\n  {\n    id: \"open-source-licenses\",\n    title: msg(\"Open source licenses\"),\n    to: \"/settings/about\",\n  },\n  {\n    id: \"keybindings\",\n    title: msg(\"Keybindings\"),\n    to: \"/settings/keybindings\",\n    searchTerms: [msg(\"keyboard shortcuts hotkeys commands bindings json\")],\n  },\n  ...KEYBINDING_SEARCH_ITEMS,\n  {\n    id: \"snap-shot-enabled\",\n    title: msg(\"SnapShots\"),\n    searchTerms: [msg(\"window capture screenshot\")],\n    to: \"/settings/snap-shot\",\n  },\n  {\n    id: \"snap-shot-accessibility\",\n    title: msg(\"Include app text\"),\n    to: \"/settings/snap-shot\",\n    targetId: \"snap-shot-enabled\",\n    searchTerms: [\n      msg(\"capture accessibility data text UI structure elements privacy omit agent context\"),\n    ],\n  },\n  {\n    id: \"snap-shot-shortcut\",\n    title: msg(\"Capture shortcut\"),\n    to: \"/settings/snap-shot\",\n    targetId: \"snap-shot-enabled\",\n  },\n  {\n    id: \"snap-shot-sound\",\n    title: msg(\"Capture sound\"),\n    to: \"/settings/snap-shot\",\n    targetId: \"snap-shot-enabled\",\n  },\n  {\n    id: \"snap-shot-flash\",\n    title: msg(\"Capture flash\"),\n    to: \"/settings/snap-shot\",\n    targetId: \"snap-shot-enabled\",\n  },\n  {\n    id: \"snap-shot-animations\",\n    title: msg(\"Capture animations\"),\n    to: \"/settings/snap-shot\",\n    targetId: \"snap-shot-enabled\",\n  },\n  {\n    id: \"providers\",\n    title: msg(\"Providers\"),\n    to: \"/settings/providers\",\n    searchTerms: [\n      msg(\n        \"agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume\",\n      ),\n    ],\n  },\n  {\n    id: \"usage-providers\",\n    title: msg(\"Usage providers\"),\n    to: \"/settings/providers\",\n    searchTerms: [\n      msg(\n        \"usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add remove\",\n      ),\n    ],\n    providerSettingsOnly: true,\n  },\n  {\n    id: \"text-generators\",\n    title: msg(\"Text generators\"),\n    to: \"/settings/providers\",\n    searchTerms: [\n      msg(\n        \"model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages\",\n      ),\n    ],\n    providerSettingsOnly: true,\n    textGeneratorsOnly: true,\n  },\n  {\n    id: \"provider-health-check-interval\",\n    title: msg(\"Health check interval\"),\n    to: \"/settings/providers\",\n    searchTerms: [\n      msg(\"refresh availability versions auth state models background probes seconds off\"),\n    ],\n    providerSettingsOnly: true,\n  },\n  {\n    id: \"scheduled-tasks\",\n    title: msg(\"Scheduled tasks\"),\n    to: \"/settings/scheduled-tasks\",\n  },\n  {\n    id: \"agent-browser-access\",\n    title: msg(\"Agent browser access\"),\n    to: \"/settings/browser\",\n    scope: \"project-defaults\",\n    searchTerms: [msg(\"allow disable enable open drive preview tools sessions project override\")],\n  },\n  {\n    id: \"device-sources\",\n    title: msg(\"Device sources\"),\n    to: \"/settings/devices\",\n    searchTerms: [\n      msg(\n        \"device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators\",\n      ),\n    ],\n  },\n  {\n    id: \"agent-device-access\",\n    title: msg(\"Agents can use devices\"),\n    to: \"/settings/devices\",\n    targetId: \"devices\",\n    searchTerms: [msg(\"allow simulator emulator ios android drive tools sessions\")],\n  },\n  {\n    id: \"device-hub\",\n    title: msg(\"Use devices\"),\n    to: \"/settings/devices\",\n    targetId: \"devices\",\n    searchTerms: [msg(\"device hub simulator emulator ios android install start version\")],\n  },\n  {\n    id: \"device-platform-support\",\n    title: msg(\"Local simulators\"),\n    to: \"/settings/devices\",\n    targetId: \"device-sources\",\n    searchTerms: [msg(\"simulator support xcode android studio sdk avd runtime\")],\n  },\n  {\n    id: \"browser-profiles\",\n    title: msg(\"Browser profiles\"),\n    to: \"/settings/browser\",\n    targetId: \"browser\",\n  },\n  {\n    id: \"browser-default-profile\",\n    title: msg(\"Default browser profile\"),\n    to: \"/settings/browser\",\n    targetId: \"browser-profiles\",\n  },\n  {\n    id: \"browser-default-viewport\",\n    title: msg(\"Default browser viewport\"),\n    to: \"/settings/browser\",\n    searchTerms: [msg(\"preview size width height device desktop mobile rotate\")],\n  },\n  {\n    id: \"browser-default-zoom\",\n    title: msg(\"Default browser zoom\"),\n    to: \"/settings/browser\",\n    searchTerms: [msg(\"preview page scale tabs percent\")],\n  },\n  {\n    id: \"browser-default-appearance\",\n    title: msg(\"Default browser appearance\"),\n    to: \"/settings/browser\",\n    searchTerms: [msg(\"preview color scheme light dark system os\")],\n  },\n  {\n    id: \"browser-recording-frame-rate\",\n    title: msg(\"Browser recording frame rate\"),\n    to: \"/settings/browser\",\n  },\n  {\n    id: \"browser-recording-key-presses\",\n    title: msg(\"Show key presses in recordings\"),\n    to: \"/settings/browser\",\n    searchTerms: [msg(\"browser preview keyboard shortcuts keystrokes overlay capture\")],\n  },\n  {\n    id: \"browser-recording-mouse-presses\",\n    title: msg(\"Show mouse presses in recordings\"),\n    to: \"/settings/browser\",\n    searchTerms: [msg(\"browser preview clicks buttons drag overlay capture\")],\n  },\n  {\n    id: \"browser-link-target\",\n    title: msg(\"Open links in\"),\n    to: \"/settings/browser\",\n    searchTerms: [msg(\"links default browser in-app browser external open\")],\n  },\n  {\n    id: \"browser-search-engine\",\n    title: msg(\"Search engine\"),\n    to: \"/settings/browser\",\n    searchTerms: [msg(\"address bar duckduckgo google bing brave kagi ecosia custom url\")],\n  },\n  {\n    id: \"pull-request-links-open-in-app\",\n    title: msg(\"Open pull requests in T3 Code\"),\n    to: \"/settings/diffs\",\n    searchTerms: [\n      `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,\n    ],\n  },\n  {\n    id: \"browser-auto-show-floating-preview\",\n    title: msg(\"Auto-show floating preview\"),\n    to: \"/settings/browser\",\n    searchTerms: [msg(\"agent opens browser device simulator pop into view hide\")],\n  },\n  {\n    id: \"automatic-pull\",\n    title: msg(\"Automatically pull\"),\n    to: \"/settings/source-control\",\n    scope: \"project-defaults\",\n    searchTerms: [msg(\"auto pull default branch current checkout fast forward upstream\")],\n  },\n  {\n    id: \"remove-agent-credits-on-merge\",\n    title: msg(\"Remove agent credits when merging\"),\n    to: \"/settings/source-control\",\n    scope: \"project-defaults\",\n    searchTerms: [\n      `pull request ${SOURCE_CONTROL_HOST_LABELS} squash co-authored-by attribution claude codex generated`,\n    ],\n  },\n  {\n    id: \"pull-request-merge-method\",\n    title: msg(\"Default merge method\"),\n    to: \"/settings/source-control\",\n    scope: \"project-defaults\",\n    searchTerms: [msg(\"pull request merge squash rebase last selected\")],\n  },\n  {\n    id: \"issue-trackers\",\n    title: msg(\"Issue trackers\"),\n    to: \"/settings/source-control\",\n    scope: \"environment-defaults\",\n    searchTerms: [msg(\"linear jira issues tracker team api key connect bind project\")],\n  },\n  {\n    id: \"source-control\",\n    title: msg(\"Source control\"),\n    to: \"/settings/source-control\",\n    scope: \"environment-defaults\",\n    searchTerms: [\n      `version control git ${SOURCE_CONTROL_HOST_TERMS} hosting integrations credentials scan server environment`,\n    ],\n  },\n  {\n    id: \"git-fetch-interval\",\n    title: msg(\"Git fetch interval\"),\n    to: \"/settings/maintenance\",\n    targetId: \"background-activity\",\n    searchTerms: [\n      msg(\"automatic remote branch refresh background credentials security keys seconds off\"),\n    ],\n    environmentOnly: true,\n    scope: \"environment-defaults\",\n  },\n  {\n    id: \"worktree-branch-naming\",\n    title: msg(\"Worktree branch naming\"),\n    to: \"/settings/worktrees\",\n    searchTerms: [msg(\"static semantic prefix custom prompt instructions feat fix refactor chore\")],\n    environmentOnly: true,\n    scope: \"project-defaults\",\n  },\n  ...sourceControlHostSearchItems(sourceControlClients.definitions),\n  {\n    id: \"source-control-writing-style\",\n    title: msg(\"Commit and pull request writing\"),\n    to: \"/settings/source-control\",\n    searchTerms: [\n      msg(\n        \"repository conventions conventional commits custom instructions commit messages change pr pull request merge request titles descriptions body style prompt write my own\",\n      ),\n    ],\n    environmentOnly: true,\n  },\n  {\n    id: \"follow-change-request-templates\",\n    title: msg(\"Follow pull request templates\"),\n    to: \"/settings/source-control\",\n    searchTerms: [\n      msg(\"repository pr pull request merge request change request description structure\"),\n    ],\n    environmentOnly: true,\n  },\n  {\n    id: \"source-control-writer-model\",\n    title: msg(\"Source control writer model\"),\n    to: \"/settings/source-control\",\n    searchTerms: [\n      msg(\"override generated commit change request pr titles descriptions branch bookmark\"),\n    ],\n    environmentOnly: true,\n    scope: \"project-defaults\",\n  },\n  {\n    id: \"review-guides\",\n    title: msg(\"Review guides (beta)\"),\n    to: \"/settings/source-control\",\n    searchTerms: [msg(\"pull request pr guided review guide tour beta experimental\")],\n    environmentOnly: true,\n  },\n  {\n    id: \"review-guide-model\",\n    title: msg(\"Review guide model\"),\n    to: \"/settings/source-control\",\n    // Hidden until review guides are on, so a search lands on the switch that shows it.\n    targetId: \"review-guides\",\n    searchTerms: [msg(\"pull request pr guided review guide brief maintainer\")],\n    environmentOnly: true,\n    scope: \"project-defaults\",\n  },\n  {\n    id: \"review-guide-instructions\",\n    title: msg(\"Review guide instructions\"),\n    to: \"/settings/source-control\",\n    targetId: \"review-guides\",\n    searchTerms: [msg(\"pull request pr guided review guide preferences taste prompt custom\")],\n    environmentOnly: true,\n    scope: \"project-defaults\",\n  },\n  {\n    id: \"project-actions\",\n    title: msg(\"Actions\"),\n    to: \"/settings/projects\",\n    searchTerms: [msg(\"commands scripts setup run dev server checkout worktree t3.json import\")],\n  },\n  {\n    id: \"project-repositories\",\n    title: msg(\"Repositories\"),\n    to: \"/settings/projects\",\n    searchTerms: [msg(\"tracked folders multi repo workspace code-workspace rescan add folder\")],\n  },\n  {\n    id: \"environment-icon\",\n    title: msg(\"Environment icon\"),\n    to: \"/settings/access\",\n    targetId: \"connections-environment\",\n    searchTerms: [msg(\"machine glyph sidebar mac mini studio laptop desktop server cloud vm\")],\n  },\n  {\n    id: \"local-environment\",\n    title: msg(\"Local environment\"),\n    to: \"/settings/connections\",\n    searchTerms: [msg(\"turn off on disable enable local server agents remote only restart\")],\n    desktopOnly: true,\n  },\n  {\n    id: \"network-access\",\n    title: msg(\"Network access\"),\n    to: \"/settings/access\",\n    targetId: \"connections-environment\",\n    searchTerms: [msg(\"expose backend remote pairing local machine interfaces host restart\")],\n    localBackendManagementOnly: true,\n  },\n  {\n    id: \"tailscale-https\",\n    title: msg(\"Tailscale HTTPS\"),\n    to: \"/settings/access\",\n    targetId: \"connections-environment\",\n    searchTerms: [msg(\"serve magicdns endpoint remote secure network\")],\n    desktopOnly: true,\n    localBackendManagementOnly: true,\n  },\n  {\n    id: \"wsl-backend\",\n    title: msg(\"WSL backend\"),\n    to: \"/settings/access\",\n    searchTerms: [\n      msg(\n        \"windows subsystem linux distro second server projects stop windows backend restart wsl only\",\n      ),\n    ],\n    desktopOnly: true,\n    windowsOnly: true,\n    localBackendManagementOnly: true,\n    wslAvailableOnly: true,\n  },\n  {\n    id: \"t3-connect\",\n    localEnvironmentOnly: true,\n    title: msg(\"T3 Connect\"),\n    to: \"/settings/access\",\n    targetId: \"connections-environment\",\n    searchTerms: [msg(\"managed tunnel cloud other devices remote tunnels limit t3 chat\")],\n    desktopOnly: true,\n    cloudOnly: true,\n  },\n  {\n    id: \"connect-device-approval\",\n    title: msg(\"Require approval for new devices\"),\n    to: \"/settings/access\",\n    targetId: \"connections-environment\",\n    searchTerms: [\n      msg(\"t3 connect devices approve deny trust revoke pairing code security account\"),\n    ],\n    cloudOnly: true,\n    managedTunnelOnly: true,\n  },\n  {\n    id: \"hold-webhooks-while-offline\",\n    localEnvironmentOnly: true,\n    title: msg(\"Hold webhooks while offline\"),\n    to: \"/settings/access\",\n    targetId: \"connections-environment\",\n    searchTerms: [msg(\"webhook automations offline queue mailbox t3 connect\")],\n    cloudOnly: true,\n    managedTunnelOnly: true,\n  },\n  {\n    id: \"publish-agent-activity\",\n    localEnvironmentOnly: true,\n    title: msg(\"Publish agent activity\"),\n    to: \"/settings/access\",\n    targetId: \"connections-environment\",\n    searchTerms: [msg(\"mobile push notifications live activities cloud tunnel\")],\n    cloudOnly: true,\n  },\n  {\n    id: \"preview-tunnel\",\n    title: msg(\"Preview tunnel\"),\n    to: \"/settings/access\",\n    targetId: \"connections-environment\",\n    searchTerms: [\n      msg(\"localhost loopback port forwarding open on this device browser tabs stream security\"),\n    ],\n  },\n  {\n    id: \"connections-environment\",\n    title: msg(\"This machine\"),\n    to: \"/settings/access\",\n    searchTerms: [\n      msg(\n        \"connections server backend local remote access administrative permissions scope pairing links qr code authorized clients sessions revoke endpoint\",\n      ),\n    ],\n  },\n  {\n    id: \"linked-environments\",\n    peerLinksOnly: true,\n    title: msg(\"Linked environments\"),\n    to: \"/settings/connections\",\n    targetId: \"linked-environments\",\n    searchTerms: [msg(\"link peer another machine vps agents work there handoff pairing code\")],\n  },\n  {\n    id: \"remote-environments\",\n    title: msg(\"Environments\"),\n    to: \"/settings/connections\",\n    searchTerms: [msg(\"add pair backend host code ssh config agent tunnel saved t3 connect\")],\n  },\n  {\n    id: \"load-balancing\",\n    title: msg(\"Load balancing\"),\n    to: \"/settings/connections\",\n    searchTerms: [\n      msg(\n        \"automatic machine environment resources cpu memory capacity preference weight shared projects\",\n      ),\n    ],\n  },\n  {\n    id: \"pull-request-routing\",\n    title: msg(\"Pull request sharing\"),\n    to: \"/settings/connections\",\n    searchTerms: [\n      `pull request routing trusted environments shared credentials permissions read actions source control ${SOURCE_CONTROL_HOST_LABELS}`,\n    ],\n  },\n  {\n    id: \"secret-providers\",\n    title: msg(\"Secret providers\"),\n    to: \"/settings/secrets\",\n    searchTerms: [msg(\"1password vault credentials api key\")],\n    secretProvidersOnly: true,\n  },\n  {\n    id: \"secret-providers-add\",\n    title: msg(\"Add secret provider\"),\n    to: \"/settings/secrets\",\n    targetId: \"secret-providers\",\n    searchTerms: [msg(\"new 1password vault op cli account\")],\n    secretProvidersOnly: true,\n  },\n  {\n    id: \"archive\",\n    title: msg(\"Archived threads\"),\n    to: \"/settings/archived\",\n    searchTerms: [msg(\"restore reopen deleted history projects\")],\n  },\n]"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "SETTINGS_SEARCH_ITEMS",
+              "kind": "ArrayLiteralExpression",
+              "text": "storage-worktree-keep-when"
+            }
+          },
+          "reason": "The registry has no additive array-item op; both ++ search groups must retain their positions in this array.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:07ad9d1aaf4f4d2a"
+        }
+      ]
     },
     "apps/web/src/components/settings/useScopedSettings.ts": {
       "delta": [1, 0],
@@ -6286,8 +6804,45 @@
       ]
     },
     "apps/web/src/components/sidebar/SidebarChrome.tsx": {
-      "delta": [2, 0],
-      "legacy": true
+      "delta": [5, 1],
+      "seams": [
+        {
+          "id": "upstream-sync.sidebar-release-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/sidebar/SidebarUpstreamReleasePill",
+            "names": ["SidebarUpstreamReleasePill"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./SidebarProviderUpdatePill"
+            }
+          },
+          "fingerprint": "sha256:41376b22637519e0"
+        },
+        {
+          "id": "upstream-sync.sidebar-release-mount",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<>\n        <SidebarUpstreamReleasePill />\n        <SidebarUpdateArchitectureWarning />\n      </>"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "SidebarChromeFooter",
+              "kind": "JsxSelfClosingElement",
+              "text": "<SidebarUpdateArchitectureWarning />"
+            }
+          },
+          "reason": "The release pill must stay between the provider pill and architecture warning; addJsxChild only inserts at a parent's boundaries.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:89a30e5d2ad3b1e0"
+        }
+      ]
     },
     "apps/web/src/components/sidebar/SidebarUpdatePill.tsx": {
       "delta": [2, 0],
@@ -6372,8 +6927,43 @@
       ]
     },
     "apps/web/src/components/usage/UsageLimits.tsx": {
-      "delta": [4, 0],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "usage-vendor-icons.limit-window-import",
+          "feature": "usage-vendor-icons",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/usage/LimitWindowVendorIconSlot",
+            "names": ["LimitWindowVendorIconSlot"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/usageLimitsCopy"
+            }
+          },
+          "fingerprint": "sha256:d90a7ebd34344e46"
+        },
+        {
+          "id": "usage-vendor-icons.limit-window-mount",
+          "feature": "usage-vendor-icons",
+          "mechanism": "mount",
+          "op": {
+            "kind": "addJsxChild",
+            "text": "<LimitWindowVendorIconSlot driver={driver} name={window.label} />",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "LimitWindows",
+              "kind": "JsxElement",
+              "text": "flex min-w-0 items-center gap-2 text-xs"
+            }
+          },
+          "fingerprint": "sha256:5f153fdb46649838"
+        }
+      ]
     },
     "apps/web/src/components/usage/UsageLimitsPooled.tsx": {
       "delta": [19, 3],
