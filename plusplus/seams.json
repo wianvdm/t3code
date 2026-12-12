@@ -3253,7 +3253,7 @@
         {
           "id": "usage-limits.thread-composer-import",
           "feature": "usage-limits",
-          "group": "collect-provider-usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3278,7 +3278,7 @@
         {
           "id": "usage-limits.thread-detail-screen-import",
           "feature": "usage-limits",
-          "group": "collect-provider-usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3303,6 +3303,7 @@
         {
           "id": "usage-limits.chat-gpt-usage-summary-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3322,7 +3323,7 @@
         {
           "id": "usage-limits.chat-gpt-usage-summary-copy-import",
           "feature": "usage-limits",
-          "group": "collect-external-usage-links",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3347,7 +3348,7 @@
         {
           "id": "usage-limits.mobile-pooled-import",
           "feature": "usage-limits",
-          "group": "collect-limit-pools",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3424,7 +3425,7 @@
         {
           "id": "usage-limits.mobile-pooled-copy-import",
           "feature": "usage-limits",
-          "group": "collect-external-usage-links",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3449,7 +3450,7 @@
         {
           "id": "usage-limits.mobile-account-import",
           "feature": "usage-limits",
-          "group": "pace-of",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3504,6 +3505,7 @@
         {
           "id": "usage-limits.mobile-account-copy-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3569,7 +3571,7 @@
         {
           "id": "usage-limits.subscription-usage-snapshot-import",
           "feature": "usage-limits",
-          "group": "collect-limit-pools",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6036,6 +6038,7 @@
         {
           "id": "usage-limits.ws-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6619,7 +6622,7 @@
         {
           "id": "usage-limits.composer-usage-limits-import",
           "feature": "usage-limits",
-          "group": "limits-notice",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6745,7 +6748,7 @@
         {
           "id": "usage-limits.thread-details-usage-logic-import",
           "feature": "usage-limits",
-          "group": "collect-provider-usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6765,7 +6768,7 @@
         {
           "id": "usage-limits.thread-details-usage-logic-copy-import",
           "feature": "usage-limits",
-          "group": "limits-notice",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6790,7 +6793,7 @@
         {
           "id": "usage-limits.thread-details-usage-import",
           "feature": "usage-limits",
-          "group": "pace-of",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6810,7 +6813,7 @@
         {
           "id": "usage-limits.thread-details-usage-copy-import",
           "feature": "usage-limits",
-          "group": "limits-notice",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6876,7 +6879,7 @@
         {
           "id": "usage-limits.use-usage-limits-panel-import",
           "feature": "usage-limits",
-          "group": "collect-provider-usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -7616,7 +7619,7 @@
         {
           "id": "usage-limits.web-pooled-import",
           "feature": "usage-limits",
-          "group": "collect-limit-pools",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -7729,7 +7732,7 @@
         {
           "id": "usage-limits.web-pooled-copy-import",
           "feature": "usage-limits",
-          "group": "collect-external-usage-links",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -12163,9 +12166,9 @@
               "text": "\"Linux arm64\" | \"Linux aarch64\""
             }
           },
-          "reason": "The fork intentionally publishes only linux-x64, win32-x64 and darwin-arm64 archives (CLI_ARCHIVE_PLATFORM_KEYS), so the Linux arm64/aarch64 branch permanently fails fast with an error naming the missing build instead of downloading a nonexistent archive. Maintainer decision on #115.",
+          "reason": "The fork publishes only linux-x64, win32-x64 and darwin-arm64 archives (CLI_ARCHIVE_PLATFORM_KEYS), so the Linux arm64/aarch64 case branch fails fast with an error naming the missing build instead of downloading a nonexistent archive. Maintainer decision on #115.",
           "issue": 115,
-          "permanent": true,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:a2c868b03554dd05"
         }
       ]

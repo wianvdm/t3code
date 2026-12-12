@@ -25,6 +25,7 @@ import {
   renderReport,
   replayIdentityProblems,
   seamAnchorProblems,
+  sharedModuleGroupFindings,
   summarizeRegistryChanges,
   touchedPaths,
   zeroDeltaClassOf,
@@ -908,38 +909,45 @@ const overrideEntry = (
   ],
 });
 
-const GROUP_EXPORT_PREFIX = 'import { main } from "./upstream.ts";\n';
-const GROUP_EXPORT_ANCHOR: SeamAnchor = {
-  import: { from: "./upstream.ts", specifier: "main" },
-};
-const GROUP_EXPORT_UPSTREAM = {
-  app: `${GROUP_EXPORT_PREFIX}${UPSTREAM_APP}`,
-  main: `${GROUP_EXPORT_PREFIX}${UPSTREAM_MAIN}`,
-};
-const GROUP_EXPORT_FORK = {
-  app: `${GROUP_EXPORT_PREFIX}${FORK_APP}`.replace("./upstream.ts", "./fork.ts"),
-  main: GROUP_EXPORT_UPSTREAM.main.replace("./upstream.ts", "./fork.ts"),
-};
+const GROUP_EXPORT_MODULE = "@fixture/upstream";
 const GROUP_EXPORT_PATHS = {
   app: "apps/web/src/App.tsx",
   main: MAIN_PATH,
 } as const;
-
-type GroupExportPath = keyof typeof GROUP_EXPORT_UPSTREAM;
-
-const groupOverride = (path: GroupExportPath, group?: string): Seam => ({
-  ...seam(
-    path,
-    GROUP_EXPORT_ANCHOR,
-    fingerprintAt(GROUP_EXPORT_PATHS[path], GROUP_EXPORT_UPSTREAM[path], GROUP_EXPORT_ANCHOR),
-  ),
-  mechanism: "override",
-  reason: "the fork wraps this upstream export",
-  issue: 184,
-  expires: "2027-06-30",
-  op: { kind: "replaceNode", with: 'import { main } from "./fork.ts";' },
-  ...(group === undefined ? {} : { group }),
+const GROUP_EXPORT_SPECIFIERS = { app: "main", main: "other" } as const;
+const groupExportStatement = (path: keyof typeof GROUP_EXPORT_PATHS) =>
+  `import { ${GROUP_EXPORT_SPECIFIERS[path]} } from "${GROUP_EXPORT_MODULE}";`;
+const groupExportAnchor = (path: keyof typeof GROUP_EXPORT_PATHS): SeamAnchor => ({
+  import: { from: GROUP_EXPORT_MODULE, specifier: GROUP_EXPORT_SPECIFIERS[path] },
 });
+const GROUP_EXPORT_UPSTREAM = {
+  app: `${groupExportStatement("app")}\n${UPSTREAM_APP}`,
+  main: `${groupExportStatement("main")}\n${UPSTREAM_MAIN}`,
+};
+const GROUP_EXPORT_FORK = {
+  app: `${groupExportStatement("app")}\n${FORK_APP}`.replace(GROUP_EXPORT_MODULE, "@fixture/fork"),
+  main: GROUP_EXPORT_UPSTREAM.main.replace(GROUP_EXPORT_MODULE, "@fixture/fork"),
+};
+
+const groupOverride = (path: keyof typeof GROUP_EXPORT_PATHS, group?: string): Seam => {
+  const anchor = groupExportAnchor(path);
+  return {
+    ...seam(
+      path,
+      anchor,
+      fingerprintAt(GROUP_EXPORT_PATHS[path], GROUP_EXPORT_UPSTREAM[path], anchor),
+    ),
+    mechanism: "override",
+    reason: "the fork wraps this upstream module",
+    issue: 184,
+    expires: "2027-06-30",
+    op: {
+      kind: "replaceNode",
+      with: groupExportStatement(path).replace(GROUP_EXPORT_MODULE, "@fixture/fork"),
+    },
+    ...(group === undefined ? {} : { group }),
+  };
+};
 
 const groupExportEntries = (groups: {
   readonly app?: string;
@@ -950,6 +958,11 @@ const groupExportEntries = (groups: {
     seams: [...appEntry.seams, groupOverride("app", groups.app)],
   },
   [GROUP_EXPORT_PATHS.main]: { delta: [1, 1], seams: [groupOverride("main", groups.main)] },
+});
+
+const moduleImportSeam = (mechanism: Seam["mechanism"], from: string): Seam => ({
+  ...seam("module", { import: { from, specifier: "main" } }, WRONG_FINGERPRINT),
+  mechanism,
 });
 
 const HOOK_OP: SeamOp = { kind: "insertStatement", text: "const hook = 1;", position: "after" };
@@ -1002,12 +1015,58 @@ describe("replayIdentityProblems", () => {
   });
 });
 
+describe("sharedModuleGroupFindings", () => {
+  it("ignores a non-override import seam on the same module", () => {
+    const findings = sharedModuleGroupFindings(
+      registryOf({
+        [GROUP_EXPORT_PATHS.app]: {
+          delta: [0, 0],
+          seams: [moduleImportSeam("override", GROUP_EXPORT_MODULE)],
+        },
+        [GROUP_EXPORT_PATHS.main]: {
+          delta: [0, 0],
+          seams: [moduleImportSeam("hook", GROUP_EXPORT_MODULE)],
+        },
+      }),
+    );
+    assert.deepStrictEqual(findings, []);
+  });
+
+  it("lets a lone override omit its group", () => {
+    const findings = sharedModuleGroupFindings(
+      registryOf({
+        [GROUP_EXPORT_PATHS.app]: {
+          delta: [0, 0],
+          seams: [moduleImportSeam("override", GROUP_EXPORT_MODULE)],
+        },
+      }),
+    );
+    assert.deepStrictEqual(findings, []);
+  });
+
+  it("does not collide relative specifiers from different directories", () => {
+    const findings = sharedModuleGroupFindings(
+      registryOf({
+        [GROUP_EXPORT_PATHS.app]: {
+          delta: [0, 0],
+          seams: [moduleImportSeam("override", "./upstream.ts")],
+        },
+        [GROUP_EXPORT_PATHS.main]: {
+          delta: [0, 0],
+          seams: [moduleImportSeam("override", "./upstream.ts")],
+        },
+      }),
+    );
+    assert.deepStrictEqual(findings, []);
+  });
+});
+
 describe("checkForkBoundaries", () => {
   const withGroupExportFixture = (groups: { readonly app?: string; readonly main?: string }) =>
     Effect.gen(function* () {
       const project = yield* withFixture(undefined, {
-        app: GROUP_EXPORT_PREFIX,
-        main: GROUP_EXPORT_PREFIX,
+        app: `${groupExportStatement("app")}\n`,
+        main: `${groupExportStatement("main")}\n`,
       });
       project.write(GROUP_EXPORT_PATHS.app, GROUP_EXPORT_FORK.app);
       project.write(GROUP_EXPORT_PATHS.main, GROUP_EXPORT_FORK.main);
@@ -1173,14 +1232,14 @@ describe("checkForkBoundaries", () => {
     ),
   );
 
-  it.live("rule 5: missing or differing groups for one upstream export fail", () =>
+  it.live("rule 5: one upstream module needs one group across different specifiers", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const project = yield* withGroupExportFixture({});
         const missing = yield* runCheck(project.root, project.base);
         const finding = missing.findings.find(({ verdict }) => verdict === "GROUP_SPLIT");
         assert.strictEqual(finding?.path, SEAM_REGISTRY_PATH);
-        assert.include(finding?.detail, "main from ./upstream.ts");
+        assert.include(finding?.detail, `${GROUP_EXPORT_MODULE}:`);
         assert.include(finding?.detail, GROUP_EXPORT_PATHS.app);
         assert.include(finding?.detail, GROUP_EXPORT_PATHS.main);
         assert.include(finding?.detail, "demo.app: missing");
@@ -1204,6 +1263,22 @@ describe("checkForkBoundaries", () => {
         });
         const checked = yield* runOk(project.root, project.base);
         assert.isFalse(checked.findings.some(({ verdict }) => verdict === "GROUP_SPLIT"));
+      }),
+    ),
+  );
+
+  it.live("rule 5: a designated sync reports split upstream module groups", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withGroupExportFixture({
+          app: "app-module",
+          main: "main-module",
+        });
+        project.mergeUpstream(project.upstreamRef);
+        const sync = yield* runCheck(project.root, project.base, { exempt: true });
+        const finding = sync.findings.find(({ verdict }) => verdict === "GROUP_SPLIT");
+        assert.include(finding?.detail, "demo.app: app-module");
+        assert.include(finding?.detail, "demo.main: main-module");
       }),
     ),
   );

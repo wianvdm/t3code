@@ -528,40 +528,40 @@ export function expiredOverrides(registry: SeamRegistry, today: string) {
   );
 }
 
-export function sharedExportGroupFindings(registry: SeamRegistry): Array<BoundaryFinding> {
-  const byExport = new Map<
+export function sharedModuleGroupFindings(registry: SeamRegistry): Array<BoundaryFinding> {
+  const byModule = new Map<
     string,
     {
       readonly from: string;
-      readonly specifier: string;
       readonly rows: Array<{ readonly path: string; readonly seam: Seam }>;
     }
   >();
   for (const [path, entry] of Object.entries(registry.files)) {
     for (const seam of seamsOf(entry)) {
       if (seam.mechanism !== "override" || !("import" in seam.anchor)) continue;
-      const { from, specifier } = seam.anchor.import;
-      if (specifier === undefined) continue;
-      const key = JSON.stringify([from, specifier]);
-      const shared = byExport.get(key) ?? { from, specifier, rows: [] };
+      const { from } = seam.anchor.import;
+      const module = from.startsWith(".")
+        ? NodePath.posix.normalize(NodePath.posix.join(NodePath.posix.dirname(path), from))
+        : from;
+      const shared = byModule.get(module) ?? { from: module, rows: [] };
       shared.rows.push({ path, seam });
-      byExport.set(key, shared);
+      byModule.set(module, shared);
     }
   }
-  return [...byExport.values()]
-    .sort((a, b) => compareText(a.from, b.from) || compareText(a.specifier, b.specifier))
-    .flatMap(({ from, specifier, rows }) => {
+  return [...byModule.values()]
+    .sort((a, b) => compareText(a.from, b.from))
+    .flatMap(({ from, rows }) => {
       if (rows.length < 2) return [];
       const groups = new Set(rows.map(({ seam }) => seam.group));
       if (groups.size === 1 && !groups.has(undefined)) return [];
-      const paths = rows
+      const consumers = rows
         .map(({ path, seam }) => `${path} (${seam.id}: ${seam.group ?? "missing"})`)
         .join(", ");
       return [
         {
           path: SEAM_REGISTRY_PATH,
           verdict: "GROUP_SPLIT" as const,
-          detail: `${specifier} from ${from}: ${paths}; consumer overrides of one upstream export must share one group id`,
+          detail: `${from}: ${consumers}; consumer overrides of one upstream module must share one group id`,
         },
       ];
     });
@@ -1194,7 +1194,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     } satisfies BoundaryRun;
   }
   const headRegistry = headLoad.registry;
-  const exportGroups = sharedExportGroupFindings(headRegistry);
+  const moduleGroups = sharedModuleGroupFindings(headRegistry);
   const checkedRun = {
     ...run,
     zeroDelta: { base: zeroDeltaTotals(baseRegistry), head: zeroDeltaTotals(headRegistry) },
@@ -1257,7 +1257,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
       registryChanges: identity.additions,
       findings: sortFindings([
         ...inconsistent,
-        ...exportGroups,
+        ...moduleGroups,
         ...migrations,
         ...identity.findings,
         ...facade,
@@ -1283,7 +1283,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
       ...checkedRun,
       findings: [
         ...opRequired,
-        ...exportGroups,
+        ...moduleGroups,
         { path: SEAM_REGISTRY_PATH, verdict: "UPSTREAM_REF_MOVED", detail },
       ],
     } satisfies BoundaryRun;
@@ -1328,7 +1328,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     ],
     findings: sortFindings([
       ...opRequired,
-      ...exportGroups,
+      ...moduleGroups,
       ...findings.filter((finding) => isViolation(finding) || !opRequiredPaths.has(finding.path)),
       ...migrations,
       ...identity.findings,
