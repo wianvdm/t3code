@@ -7,15 +7,12 @@ import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 
 import { rpcRequestDuration, rpcRequestsTotal, withMetrics } from "./Metrics.ts";
-import * as TokenEfficiencyRpcHandlers from "../plusplus/tokenEfficiency/rpcHandlers.ts";
-import * as UpstreamSyncRpcHandlers from "../plusplus/upstreamSync/rpcHandlers.ts";
+import { PLUSPLUS_RPC_AGGREGATES } from "../plusplus/rpcAggregates.ts";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 // Trace queries and dashboards depend on these labels, including deviations from method prefixes.
 const RPC_AGGREGATES = {
-  ...TokenEfficiencyRpcHandlers.RPC_AGGREGATES,
-  ...UpstreamSyncRpcHandlers.RPC_AGGREGATES,
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: "orchestration",
@@ -189,7 +186,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.sourceControlAppAccess]: "source-control",
   [WS_METHODS.sourceControlStarred]: "source-control",
   [WS_METHODS.sourceControlStar]: "source-control",
-  [WS_METHODS.plusplusUpstreamMergeAccess]: "plusplus",
   [WS_METHODS.projectCloneStart]: "source-control",
   [WS_METHODS.projectCloneCancel]: "source-control",
   [WS_METHODS.projectCloneRetry]: "source-control",
@@ -276,6 +272,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
+  ...PLUSPLUS_RPC_AGGREGATES,
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";
