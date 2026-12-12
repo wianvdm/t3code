@@ -8631,8 +8631,8 @@
           },
           "reason": "Identity literal: the fork's CLI is not run as npx t3.",
           "issue": 182,
-          "fingerprint": "sha256:dac66ee6f536a5df",
-          "permanent": true
+          "permanent": true,
+          "fingerprint": "sha256:dac66ee6f536a5df"
         }
       ]
     },
