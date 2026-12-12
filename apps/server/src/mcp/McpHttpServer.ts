@@ -89,8 +89,7 @@ import {
   PreviewSnapshotToolkit,
   PreviewStandardToolkit,
 } from "./toolkits/preview/tools.ts";
-import * as UpstreamSyncHandlers from "./toolkits/upstreamSync/handlers.ts";
-import { UpstreamSyncToolkit } from "./toolkits/upstreamSync/tools.ts";
+import { plusPlusToolkits } from "../plusplus/mcp/toolkits.ts";
 import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
@@ -1426,11 +1425,6 @@ const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeHandlers.layer,
 ).pipe(Layer.provide(WorktreeMcpService.layer));
 
-const layerUpstreamSyncToolkitRegistration = toolkitRegistration(
-  UpstreamSyncToolkit,
-  UpstreamSyncHandlers.layer,
-);
-
 const layerPreviewControlsRegistration = toolkitRegistration(
   PreviewControlsToolkit,
   PreviewControlsHandlers.layer,
@@ -1527,12 +1521,12 @@ export const layerTools = Layer.mergeAll(
   layerThemeToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
-  layerUpstreamSyncToolkitRegistration,
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  plusPlusToolkits(toolkitRegistration),
 );
 
 const layerToolExposure = Layer.effect(
