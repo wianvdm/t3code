@@ -425,12 +425,195 @@
       "reason": "Non-vitest test: node:test covers ++ stable-release resolution and release-workflow guards; the Vitest-only divergentTests gate cannot list these cases."
     },
     ".github/scripts/ci-changes.cjs": {
-      "delta": [217, 19],
-      "legacy": true
+      "delta": [216, 18],
+      "seams": [
+        {
+          "id": "github-meta.ci-changes-inert",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "/^\\.(agents|cursor|vscode|devcontainer|repos)\\//"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "INERT",
+              "kind": "RegularExpressionLiteral",
+              "text": "macroscope"
+            }
+          },
+          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:ac35c32e3ba84074"
+        },
+        {
+          "id": "github-meta.ci-changes-detection-paths",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "// CI's own detection files join explicitly: an edit to the detector must\n// exercise the full pipeline it selects for, not the filtering it changes.\nconst RUNS_EVERYTHING = [\n  /^packages\\/shared\\/src\\/(HostProcess|testing\\/(longTempDir|providerEnv|gitEnv|gitRepositoryEnv))\\.ts$/,\n  /^apps\\/mobile\\/deps\\//,\n  /^\\.github\\/workflows\\/(ci|windows-tests)\\.yml$/,\n  /^\\.github\\/actions\\/ci-changes\\//,\n  /^\\.github\\/scripts\\/(ci-changes|upstream-sync-pr)/,\n];\n\n// The ++ fork-boundary infrastructure shapes how every other change is gated, so\n// a change to any of its files runs full CI. The list lives in this file, which\n// is itself on it: a PR cannot narrow its own run by editing the list.\nconst BOUNDARY_INFRASTRUCTURE = new Set([\n  \"package.json\",\n  \"scripts/seamRegistry.ts\",\n  \"scripts/seamRegistry.test.ts\",\n  \"scripts/check-fork-boundaries.ts\",\n  \"scripts/check-fork-boundaries.test.ts\",\n  \"scripts/check-changed.ts\",\n  \"scripts/check-changed.test.ts\",\n  \".github/scripts/ci-changes.cjs\",\n  \".github/scripts/ci-changes.test.cjs\",\n  \".github/workflows/ci.yml\",\n]);"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const RUNS_EVERYTHING = ["
+            }
+          },
+          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:adc3998749229dba"
+        },
+        {
+          "id": "github-meta.ci-changes-extra-owners",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const EXTRA_OWNERS = [\n  // seamRegistry.test.ts decodes the committed registry.\n  [/^plusplus\\//, [\"@t3tools/scripts\"]],\n  // Vite configs and tsconfigs of these apps import scripts/lib directly.\n  [/^scripts\\/lib\\//, [\"@t3tools/desktop\", \"@t3tools/mobile\", \"@t3tools/web\", \"t3\"]],\n  // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.\n  [/^apps\\/desktop\\/gnome-extension\\//, [\"@t3tools/scripts\"]],\n  [/^native\\/browser-secret\\//, [\"@t3tools/desktop\"]],\n  [/^native\\/kde-snap-shot\\//, [\"@t3tools/desktop\"]],\n  [/^native\\/libghostty-vt\\//, [\"@t3tools/web\"]],\n  // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.\n  [/^docs\\/user\\/t3-connect-troubleshooting\\.md$/, [\"t3\"]],\n];"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const EXTRA_OWNERS = ["
+            }
+          },
+          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:189d9119ad2f4953"
+        },
+        {
+          "id": "github-meta.ci-changes-windows-registry-dependency",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const CLIENT_RUNTIME_REGISTRY_DEP = /^@t3tools\\/(provider|source-control)-/;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const MOBILE_NATIVE ="
+            }
+          },
+          "reason": "The fork drops the mobile_native gate and prunes registry dependencies from scoped Windows checks.",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:c83a9788c2ce2cee"
+        },
+        {
+          "id": "github-meta.ci-changes-decision-policy",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "// Required through its own check name in branch protection, so it stays out of Check's needs (plusplus/ARCHITECTURE.md, \"PR guard\").\nconst SEPARATELY_REQUIRED_JOBS = [\"fork_boundaries\"];\n\n// The Check job's contract: every required CI job except `check` itself, and the\n// `changes` gates that explain its skip. gates: null means the job always\n// runs and can never skip. Kept in sync with ci.yml by ci-changes.test.cjs.\nconst EXPECTED_JOBS = {\n  changes: { gates: null },\n  lint: { gates: null },\n  build: { gates: [\"build\", \"typecheck\", \"desktop_launch\"] },\n  test: { gates: [\"test\"] },\n  test_web: { gates: [\"test_web\"] },\n  test_server: { gates: [\"test_server\"] },\n  rust: { gates: [\"rust\"] },\n  release_smoke: { gates: [\"release_smoke\"] },\n  shared_persistence_compat: { gates: null },\n  windows: { gates: [\"windows\"] },\n  sync: { gates: [\"upstream_sync\"] },\n  divergent_tests: { gates: [\"upstream_sync\"] },\n};\n\n// Fail-closed result policy shared by CI's Check job (--check-results) and\n// scripts/check-changed.ts. `needs` is GitHub's toJSON(needs); returns one\n// problem per violation. A success is valid whatever its gates said: a server\n// shard detects before skipping its test steps, so it succeeds with gates off.\nfunction checkJobResults(needs) {\n  const jobs = Object.entries(needs ?? {});\n  if (jobs.length === 0) return [\"needs is empty: no job results to check\"];\n  const problems = [];\n  for (const job of Object.keys(EXPECTED_JOBS)) {\n    if (!(job in needs)) problems.push(`${job}: missing from needs`);\n  }\n  for (const [job] of jobs) {\n    if (!(job in EXPECTED_JOBS)) problems.push(`${job}: not an expected CI job`);\n  }\n  const gates = needs.changes?.outputs ?? {};\n  for (const [job, entry] of jobs) {\n    const expected = EXPECTED_JOBS[job];\n    if (!expected) continue;\n    const result = entry?.result;\n    if (result === \"success\") {\n      // changes may succeed after a fetch/diff fallback, but a fail-open\n      // detection is never a healthy run: Check requires the explicit all-clear.\n      if (job === \"changes\" && gates.fail_open !== \"false\") {\n        problems.push(`changes: fail_open is ${JSON.stringify(gates.fail_open)}, expected \"false\"`);\n      }\n      // An invalid or unproven upstream-sync claim (#50) forces full CI and can\n      // never merge green: Check requires this explicit all-clear too.\n      if (job === \"changes\" && gates.sync_designation_error !== \"false\") {\n        problems.push(\n          `changes: sync_designation_error is ${JSON.stringify(\n            gates.sync_designation_error,\n          )}, expected \"false\"`,\n        );\n      }\n      continue;\n    }\n    if (result === \"skipped\") {\n      if (expected.gates === null) problems.push(`${job}: skipped, but it always runs`);\n      else if (!expected.gates.every((gate) => gates[gate] === \"false\")) {\n        problems.push(\n          `${job}: skipped, but not every gate it represents (${expected.gates.join(\", \")}) is \"false\"`,\n        );\n      }\n      continue;\n    }\n    problems.push(`${job}: result ${JSON.stringify(result ?? null)} never merges`);\n  }\n  return problems;\n}\n\n// Windows lane invariant: the Electron shell imports only client-runtime's\n// authorization/connection/environment/platform/rpc entry points, which never\n// load its provider or source-control registries. Both Windows traversals drop\n// those edges; Linux CI keeps the full graph.\nfunction windowsDeps(pkg) {\n  return pkg.name === \"@t3tools/client-runtime\"\n    ? pkg.deps.filter((dep) => !CLIENT_RUNTIME_REGISTRY_DEP.test(dep))\n    : pkg.deps;\n}\n\n// Names in the Windows dependency closure of @t3tools/desktop, including\n// desktop itself. deps already excludes build-only edges.\nfunction desktopClosure(packages) {\n  const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));\n  const closure = new Set([\"@t3tools/desktop\"]);\n  const queue = [\"@t3tools/desktop\"];\n  while (queue.length > 0) {\n    const pkg = byName.get(queue.pop());\n    if (!pkg) continue;\n    for (const dep of windowsDeps(pkg)) {\n      if (!closure.has(dep)) {\n        closure.add(dep);\n        queue.push(dep);\n      }\n    }\n  }\n  return closure;\n}\n\nfunction propagateDependents(packages, seed, depsOf) {\n  const result = new Set(seed);\n  let grew = true;\n  while (grew) {\n    grew = false;\n    for (const pkg of packages) {\n      if (!result.has(pkg.name) && depsOf(pkg).some((dep) => result.has(dep))) {\n        result.add(pkg.name);\n        grew = true;\n      }\n    }\n  }\n  return result;\n}\n\n// Sync designation states from the ci-changes action: \"none\" (no claim),\n// \"designated\" (verified upstream-sync), \"invalid\" (claimed but unproven or a\n// resolver/API failure). Anything but \"none\" forces the full run.\nconst SYNC_DESIGNATIONS = new Set([\"none\", \"designated\", \"invalid\"]);\n\nfunction decide(files, packages, full, sync = \"none\") {\n  if (!SYNC_DESIGNATIONS.has(sync)) {\n    throw new Error(\n      `Invalid --sync designation ${JSON.stringify(sync)}. Expected none, designated, or invalid.`,\n    );\n  }\n  const all = new Set(packages.map((pkg) => pkg.name));\n  let affected = new Set();\n  let everything = full || files === null || sync !== \"none\";\n  let rust = false;\n\n  for (const file of files ?? []) {\n    if (RUST.test(file)) rust = true;\n    if (BOUNDARY_INFRASTRUCTURE.has(file)) {\n      everything = true;\n      console.error(`Boundary infrastructure runs everything: ${file}`);\n      continue;\n    }\n    const owners = ownersOf(file, packages);\n    if (owners === null) {\n      everything = true;\n      console.error(`Runs everything: ${file}`);\n    } else {\n      for (const owner of owners) affected.add(owner);\n    }\n  }\n\n  // Release smoke reads scripts/ itself, not what the scripts tests read.\n  let scriptsChanged = everything;\n  let windowsAffected = all;\n  if (everything) {\n    affected = all;\n  } else {\n    // The Windows gate propagates over the pruned graph; see windowsDeps.\n    windowsAffected = propagateDependents(packages, affected, windowsDeps);\n    affected = propagateDependents(packages, affected, (pkg) => pkg.deps);\n    scriptsChanged = affected.has(\"@t3tools/scripts\");\n    for (const [name, deps] of Object.entries(TEST_ONLY_DEPS)) {\n      if (deps.some((dep) => affected.has(dep))) affected.add(name);\n    }\n  }\n\n  const tested = packages.filter(\n    (pkg) => pkg.hasTest && !OWN_TEST_JOB.has(pkg.name) && affected.has(pkg.name),\n  );\n  const has = (name) => affected.has(name);\n  const desktopLaunch =\n    everything ||\n    files.some(\n      (file) => !/\\.test\\.tsx?$/.test(file) && DESKTOP_LAUNCH.some((pattern) => pattern.test(file)),\n    );\n\n  // Scoped Windows verification: the desktop distribution and the release\n  // scripts that package it. scriptsChanged was captured before TEST_ONLY_DEPS\n  // added scripts as a test-only dependent, so unrelated web/mobile changes do\n  // not start Windows merely because scripts tests read those sources.\n  const windows = everything || windowsAffected.has(\"@t3tools/desktop\") || scriptsChanged;\n  const closure = windows ? desktopClosure(packages) : null;\n  const windowsPackages = windows\n    ? packages\n        .filter(\n          (pkg) =>\n            pkg.hasTest &&\n            affected.has(pkg.name) &&\n            (pkg.name === \"@t3tools/scripts\" || closure.has(pkg.name)),\n        )\n        .map((pkg) => pkg.dir)\n    : [];\n\n  return {\n    affected: [...affected].sort(),\n    outputs: {\n      typecheck: affected.size > 0,\n      build: has(\"@t3tools/desktop\") || has(\"t3\") || has(\"@t3tools/web\") || desktopLaunch,\n      desktop_launch: desktopLaunch,\n      test: tested.length > 0,\n      // Empty means every package the Test job covers.\n      test_packages: everything ? \"\" : tested.map((pkg) => pkg.name).join(\" \"),\n      test_web: has(\"@t3tools/web\"),\n      test_server: has(\"t3\"),\n      rust: everything || rust,\n      release_smoke: scriptsChanged,\n      windows,\n      windows_packages: windowsPackages.join(\" \"),\n      upstream_sync: sync !== \"none\",\n      sync_designation_error: sync === \"invalid\",\n    },\n  };\n}"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "decide",
+              "kind": "FunctionDeclaration",
+              "text": "function decide(files, packages, full)"
+            }
+          },
+          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:be5233d9b3fbe80d"
+        },
+        {
+          "id": "github-meta.ci-changes-main",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "// The Check job's entry point: applies the shared policy to toJSON(needs) in\n// RESULTS. Runs from a sparse checkout, so it must not read the workspace.\nfunction checkResults() {\n  const raw = process.env.RESULTS;\n  if (typeof raw !== \"string\" || raw.trim() === \"\") {\n    console.error(\"check-results: RESULTS is empty or unset\");\n    process.exit(1);\n  }\n  let needs;\n  try {\n    needs = JSON.parse(raw);\n  } catch (error) {\n    console.error(`check-results: RESULTS is not valid JSON: ${error.message}`);\n    process.exit(1);\n  }\n  for (const [job, entry] of Object.entries(needs)) console.log(`${job}: ${entry?.result}`);\n  const problems = checkJobResults(needs);\n  for (const problem of problems) console.error(problem);\n  if (problems.length > 0) process.exit(1);\n}\n\nfunction main() {\n  const args = process.argv.slice(2);\n  if (args.includes(\"--check-results\")) return checkResults();\n  const pathsIndex = args.indexOf(\"--paths\");\n  const syncIndex = args.indexOf(\"--sync\");\n  const sync = syncIndex === -1 ? \"none\" : args[syncIndex + 1];\n  const files =\n    pathsIndex === -1\n      ? null\n      : fs\n          .readFileSync(args[pathsIndex + 1], \"utf8\")\n          .split(\"\\n\")\n          .filter(Boolean);\n  const { affected, outputs } = decide(files, readWorkspace(), args.includes(\"--full\"), sync);\n\n  console.error(`Affected packages: ${affected.join(\", \") || \"none\"}`);\n  for (const [key, value] of Object.entries(outputs)) console.log(`${key}=${value}`);\n}"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "main",
+              "kind": "FunctionDeclaration",
+              "text": "function main()"
+            }
+          },
+          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:503a826d332a0716"
+        },
+        {
+          "id": "github-meta.ci-changes-exports",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "{\n  readWorkspace,\n  decide,\n  desktopClosure,\n  BOUNDARY_INFRASTRUCTURE,\n  checkJobResults,\n  EXPECTED_JOBS,\n  SEPARATELY_REQUIRED_JOBS,\n}"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ObjectLiteralExpression",
+              "text": "readWorkspace"
+            }
+          },
+          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:a8950895af787f9b"
+        }
+      ]
     },
     ".github/scripts/ci-changes.d.cts": {
       "delta": [18, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "github-meta.ci-changes-workspace-types",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "\n// One job entry of GitHub's toJSON(needs), as the Check job passes it.\nexport interface JobNeed {\n  readonly result?: string | undefined;\n  readonly outputs?: Readonly<Record<string, string | undefined>> | undefined;\n}\n\n// The Check job's expected-job map: gates null means the job always runs.\nexport const EXPECTED_JOBS: Readonly<\n  Record<string, { readonly gates: ReadonlyArray<string> | null }>\n>;\n\n// Shared fail-closed result policy; returns one problem per violation.\nexport function checkJobResults(\n  needs: Readonly<Record<string, JobNeed | undefined>>,\n): Array<string>;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "readWorkspace",
+              "kind": "FunctionDeclaration",
+              "text": "export function readWorkspace"
+            }
+          },
+          "reason": "Types for the self-contained ci-changes.cjs overrides.",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:0cd144a35a500d37"
+        },
+        {
+          "id": "github-meta.ci-changes-decide-type",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "windows: boolean;\n    windows_packages: string;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "decide",
+              "kind": "PropertySignature",
+              "text": "mobile_native: boolean"
+            }
+          },
+          "reason": "Types for the self-contained ci-changes.cjs overrides.",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:4593a262536b535f"
+        }
+      ]
     },
     ".github/workflows/agent-context-budget.yml": {
       "delta": [7, 0],
@@ -10775,8 +10958,89 @@
       ]
     },
     "scripts/check-changed.ts": {
-      "delta": [29, 8],
-      "legacy": true
+      "delta": [26, 8],
+      "seams": [
+        {
+          "id": "github-meta.check-changed-result-policy-import",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import { checkJobResults, decide, readWorkspace } from \"../.github/scripts/ci-changes.cjs\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../.github/scripts/ci-changes.cjs",
+              "specifier": "decide"
+            }
+          },
+          "reason": "Loaded standalone only by the upstream launcher fixture.",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:74edf446161ef8c0"
+        },
+        {
+          "id": "github-meta.check-changed-summary-policy",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "\n// Work this branch still owes CI, in summary order, with the gates that decide\n// each. `changes` only emits a gate it checked, so an absent one is off.\nconst CI_ONLY_JOBS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [\n  [\"full test suites\", [\"test\", \"test_web\", \"test_server\"]],\n  [\"build\", [\"build\"]],\n  [\"rust\", [\"rust\"]],\n  [\"release smoke\", [\"release_smoke\"]],\n  [\"windows\", [\"windows\"]],\n];\n\nexport const ciOnlyJobs = (gates: Record<string, unknown>) =>\n  CI_ONLY_JOBS.flatMap(([job, keys]) => (keys.some((key) => gates[key] === true) ? [job] : []));\n\n// Re-exported so local `check:changed` callers and the CI Check job share\n// the same fail-closed result policy. The canonical definition lives in\n// .github/scripts/ci-changes.cjs.\nexport { checkJobResults };",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "override",
+              "kind": "VariableStatement",
+              "text": "const override ="
+            }
+          },
+          "reason": "Loaded standalone only by the upstream launcher fixture.",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:1c0daf8bc9890538"
+        },
+        {
+          "id": "github-meta.check-changed-fork-boundaries-step",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "// Unconditional: the ++ fork-boundary checker compares this run's working tree\n    // and registry against the resolved base; its failures propagate like any step.\n    {\n      name: \"fork boundaries\",\n      run: vp([\"exec\", \"node\", \"scripts/check-fork-boundaries.ts\", base]),\n    },\n    ...(runPatchCheck ? [{ name: \"unused patches\", run: checkPatches }] : [])"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "checkChanged",
+              "kind": "SpreadElement",
+              "text": "...(runPatchCheck ?"
+            }
+          },
+          "reason": "Loaded standalone only by the upstream launcher fixture.",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:2d5384cf82f0912c"
+        },
+        {
+          "id": "github-meta.check-changed-ci-only",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "ciOnlyJobs(outputs)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "checkChanged",
+              "kind": "CallExpression",
+              "text": ".flatMap(([job, runs])"
+            }
+          },
+          "reason": "Loaded standalone only by the upstream launcher fixture.",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:9785e0a2c67ff306"
+        }
+      ]
     },
     "scripts/i18n-check.ts": {
       "delta": [6, 1],
