@@ -8243,7 +8243,7 @@
         {
           "id": "fork-docs.faq-pointer",
           "feature": "fork-docs",
-          "mechanism": "config",
+          "mechanism": "override",
           "op": {
             "kind": "replaceText",
             "lines": [
@@ -8258,6 +8258,8 @@
             "text": "# FAQ"
           },
           "reason": "Pointer line to the ++ FAQ page, so fork readers skip upstream's answers.",
+          "issue": 107,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:6e7eb2b647daa8aa"
         }
       ]
@@ -8268,7 +8270,7 @@
         {
           "id": "fork-docs.install-pointer",
           "feature": "fork-docs",
-          "mechanism": "config",
+          "mechanism": "override",
           "op": {
             "kind": "replaceText",
             "lines": [
@@ -8283,12 +8285,14 @@
             "text": "# Install T3 Code"
           },
           "reason": "Pointer line to the ++ install page, so fork readers skip upstream's installers.",
+          "issue": 107,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:82de0a33abde9d19"
         },
         {
           "id": "fork-docs.install-command-line-pointer",
           "feature": "fork-docs",
-          "mechanism": "config",
+          "mechanism": "override",
           "op": {
             "kind": "replaceText",
             "lines": [
@@ -8305,6 +8309,8 @@
             "text": "## Command line"
           },
           "reason": "Pointer line under the command-line heading, so inbound #command-line links warn fork readers before upstream's installers.",
+          "issue": 107,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:e0dfde9a1c38047d"
         }
       ]
@@ -8315,7 +8321,7 @@
         {
           "id": "token-efficiency.docs-pointer",
           "feature": "token-efficiency",
-          "mechanism": "config",
+          "mechanism": "override",
           "op": {
             "kind": "replaceText",
             "lines": [
@@ -8330,6 +8336,8 @@
             "text": "# Settings and project overrides"
           },
           "reason": "Pointer line to the ++ token-efficiency guide, so fork readers find the per-project instructions feature.",
+          "issue": 140,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:4129d8aeb1946c75"
         }
       ]
@@ -8432,7 +8440,7 @@
         {
           "id": "token-efficiency.eval-row",
           "feature": "token-efficiency",
-          "mechanism": "config",
+          "mechanism": "override",
           "op": {
             "kind": "replaceText",
             "lines": [
@@ -8449,6 +8457,8 @@
             "text": "| [test-signal](test-signal/)"
           },
           "reason": "The eval index links the initial token-efficiency behavior comparison.",
+          "issue": 132,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:5f56a83059b50c05"
         }
       ]

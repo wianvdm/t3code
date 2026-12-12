@@ -323,8 +323,8 @@ function anchorKindIssues(path: string, seam: Seam): Array<string> {
   if (("import" in anchor || "node" in anchor) && !isScript) {
     issues.push("import and node anchors only work on TypeScript and JavaScript files");
   }
-  if (op !== undefined && isScript && "text" in anchor && !("symbol" in anchor)) {
-    issues.push("a text-only anchor is not allowed in a TypeScript or JavaScript file with an op");
+  if (isScript && "text" in anchor && !("symbol" in anchor)) {
+    issues.push("a text-only anchor is not allowed in a TypeScript or JavaScript file");
   }
   if ("import" in anchor && anchor.import.specifier === "") {
     issues.push("an import anchor specifier must not be empty");
@@ -387,7 +387,10 @@ function validateSeam(
   if (!seam.id.startsWith(prefix) || !SEAM_ID_SUFFIX_PATTERN.test(seam.id.slice(prefix.length))) {
     problem(`id must match ${seam.feature}.<a-z0-9-> `);
   }
-  if (seam.mechanism === "override" && seam.reason === undefined) {
+  if (
+    seam.mechanism === "override" &&
+    (seam.reason === undefined || seam.reason.trim().length === 0)
+  ) {
     problem("an override needs a reason");
   }
   if (seam.mechanism === "swap" && (seam.target === undefined || !isFileAnchor(seam.anchor))) {

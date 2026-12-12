@@ -1210,6 +1210,16 @@ describe("schema v2 validation", () => {
           "mutually exclusive",
         ],
         [
+          "empty override reason",
+          withSeam("a.ts", { mechanism: "override", reason: "" }),
+          "an override needs a reason",
+        ],
+        [
+          "whitespace-only override reason",
+          withSeam("a.ts", { mechanism: "override", reason: " \t\n " }),
+          "an override needs a reason",
+        ],
+        [
           "issue on a hook",
           withSeam("a.ts", { issue: 3 }),
           "only an override carries issue, expires or permanent",
@@ -1238,6 +1248,16 @@ describe("schema v2 validation", () => {
         [
           "text-only anchor in TypeScript with an op",
           withSeam("a.ts", { op: { kind: "wrapCall", callee: "w" }, anchor: { text: "x" } }),
+          "text-only anchor is not allowed",
+        ],
+        [
+          "text-only anchor in TypeScript without an op",
+          withSeam("a.ts", { op: undefined, anchor: { text: "x" } }),
+          "text-only anchor is not allowed",
+        ],
+        [
+          "text-only anchor in JavaScript without an op",
+          withSeam("a.mjs", { op: undefined, anchor: { text: "x" } }),
           "text-only anchor is not allowed",
         ],
         [

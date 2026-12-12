@@ -61,7 +61,7 @@ export type BoundaryVerdict =
   | "ALLOW_OWNED"
   | "ALLOW_UPSTREAM_EQUAL"
   | "ALLOW_REGISTERED"
-  | "CLASS_GREW"
+  | "ZERO_DELTA_FORK_LINES"
   | "REGISTRY_INVALID"
   | "UPSTREAM_REF_MOVED"
   | "UNREGISTERED"
@@ -133,25 +133,42 @@ export function zeroDeltaTotals(registry: SeamRegistry): ZeroDeltaTotals {
   return totals;
 }
 
-const zeroDeltaGrowthFindings = (
-  baseRegistry: SeamRegistry,
-  headRegistry: SeamRegistry,
-): Array<BoundaryFinding> => {
-  const base = zeroDeltaTotals(baseRegistry);
-  const head = zeroDeltaTotals(headRegistry);
-  return ZERO_DELTA_CLASSES.flatMap((className) => {
-    const before = base[className];
-    const after = head[className];
-    if (after.files <= before.files && after.added <= before.added) return [];
+const ZERO_DELTA_RESIDUAL_PREFIXES = [
+  "++ service fixture:",
+  "++ type changes:",
+  "Non-vitest test:",
+  "Platform skip:",
+  "Windows Tests runs this file:",
+] as const;
+
+const zeroDeltaForkLineFindings = (
+  registry: SeamRegistry,
+  upstreamPaths: ReadonlySet<string>,
+): Array<BoundaryFinding> =>
+  Object.entries(registry.files).flatMap(([path, entry]) => {
+    const className = zeroDeltaClassOf(path);
+    if (className === undefined || !upstreamPaths.has(path) || entry.delta[0] === 0) return [];
+    if (
+      className === "tests" &&
+      "legacy" in entry &&
+      ZERO_DELTA_RESIDUAL_PREFIXES.some((prefix) => entry.reason?.startsWith(prefix))
+    ) {
+      return [];
+    }
+    if (
+      !("legacy" in entry) &&
+      entry.seams.every((seam) => seam.mechanism === "override" && seam.reason !== undefined)
+    ) {
+      return [];
+    }
     return [
       {
-        path: SEAM_REGISTRY_PATH,
-        verdict: "CLASS_GREW" as const,
-        detail: `${className}: ${before.files} files +${before.added} -> ${after.files} files +${after.added}; the count per class may only fall`,
+        path,
+        verdict: "ZERO_DELTA_FORK_LINES" as const,
+        detail: `${className}: recorded delta ${deltaText(entry.delta)}; fork lines in an upstream zero-delta file need a reasoned override or a named residual`,
       },
     ];
   });
-};
 
 const git = Effect.fn("forkBoundaries.git")(function* (cwd: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -539,6 +556,7 @@ export function sharedModuleGroupFindings(registry: SeamRegistry): Array<Boundar
   for (const [path, entry] of Object.entries(registry.files)) {
     for (const seam of seamsOf(entry)) {
       if (seam.mechanism !== "override" || !("import" in seam.anchor)) continue;
+      if (seam.anchor.import.specifier === undefined) continue;
       const { from } = seam.anchor.import;
       const module = from.startsWith(".")
         ? NodePath.posix.normalize(NodePath.posix.join(NodePath.posix.dirname(path), from))
@@ -1262,6 +1280,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
         ...identity.findings,
         ...facade,
         ...legacyGrowth,
+        ...zeroDeltaForkLineFindings(headRegistry, upstreamPaths.head),
       ]),
     } satisfies BoundaryRun;
   }
@@ -1333,7 +1352,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
       ...migrations,
       ...identity.findings,
       ...facade,
-      ...zeroDeltaGrowthFindings(baseRegistry, headRegistry),
+      ...zeroDeltaForkLineFindings(headRegistry, upstreamPaths),
     ]),
   } satisfies BoundaryRun;
 });
