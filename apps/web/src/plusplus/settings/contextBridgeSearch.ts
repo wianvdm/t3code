@@ -29,7 +29,14 @@ const CONTEXT_BRIDGE_SETTINGS_SEARCH_ITEMS = [
 export function withContextBridgeSettingsSearchItems<
   const Items extends ReadonlyArray<SettingsSearchItem>,
   const TokenEfficiencyItems extends ReadonlyArray<SettingsSearchItem>,
->(items: Items, tokenEfficiencyItems: TokenEfficiencyItems) {
+>(
+  items: Items,
+  tokenEfficiencyItems: TokenEfficiencyItems,
+): Array<
+  | Items[number]
+  | (typeof CONTEXT_BRIDGE_SETTINGS_SEARCH_ITEMS)[number]
+  | TokenEfficiencyItems[number]
+> {
   return items.flatMap((item) => {
     if (item.id === "storage-artifacts") {
       return [item, ...CONTEXT_BRIDGE_SETTINGS_SEARCH_ITEMS];
