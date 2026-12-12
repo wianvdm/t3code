@@ -2194,7 +2194,9 @@
               "text": "DesktopHomeOwner.homeOwnedMessage(owner)"
             }
           },
-          "reason": "Upstream's ownerless hint says `npx t3@latest`, which installs upstream's CLI; the ++ wrapper points at the fork's CLI releases.",
+          "reason": "The fork publishes no npm CLI, so this recovery message permanently points to fork CLI releases instead of upstream's `npx t3@latest` hint.",
+          "issue": 108,
+          "permanent": true,
           "fingerprint": "sha256:9de0fcf138c57e35"
         }
       ]
@@ -3251,6 +3253,7 @@
         {
           "id": "usage-limits.thread-composer-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3263,6 +3266,8 @@
             }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
+          "issue": 94,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:bf86b1f553e5ea6f"
         }
       ]
@@ -3273,6 +3278,7 @@
         {
           "id": "usage-limits.thread-detail-screen-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3285,6 +3291,8 @@
             }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
+          "issue": 94,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:1406469f117de038"
         }
       ]
@@ -3295,6 +3303,7 @@
         {
           "id": "usage-limits.chat-gpt-usage-summary-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3307,11 +3316,14 @@
             }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
+          "issue": 94,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:6ada9f35c2fda672"
         },
         {
           "id": "usage-limits.chat-gpt-usage-summary-copy-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3324,6 +3336,8 @@
             }
           },
           "reason": "The paired ++ module replaces the upstream module.",
+          "issue": 94,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:12de255b7c799bab"
         }
       ]
@@ -3334,6 +3348,7 @@
         {
           "id": "usage-limits.mobile-pooled-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3346,6 +3361,8 @@
             }
           },
           "reason": "Pooled usage needs the ++ aggregation that retains usage accounts and monetary-only rows.",
+          "issue": 104,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:ce4c77859b0c92ae"
         },
         {
@@ -3382,6 +3399,8 @@
             }
           },
           "reason": "Pools with monetary usage but no rate-limit windows must remain visible.",
+          "issue": 104,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:4daf154e6659594d"
         },
         {
@@ -3406,6 +3425,7 @@
         {
           "id": "usage-limits.mobile-pooled-copy-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3418,6 +3438,8 @@
             }
           },
           "reason": "The paired ++ module replaces the upstream module.",
+          "issue": 104,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:fea8aa7d27ad377d"
         }
       ]
@@ -3428,6 +3450,7 @@
         {
           "id": "usage-limits.mobile-account-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3440,6 +3463,8 @@
             }
           },
           "reason": "Account limits need the ++ wrappers that understand usage accounts and monetary usage.",
+          "issue": 104,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:a443c41c09757235"
         },
         {
@@ -3480,6 +3505,7 @@
         {
           "id": "usage-limits.mobile-account-copy-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3492,6 +3518,8 @@
             }
           },
           "reason": "The paired ++ module replaces the upstream module.",
+          "issue": 104,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:47b0ad6e8cb06059"
         }
       ]
@@ -3543,6 +3571,7 @@
         {
           "id": "usage-limits.subscription-usage-snapshot-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -3555,6 +3584,8 @@
             }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
+          "issue": 94,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:f9466895cf00b4d4"
         }
       ]
@@ -3793,7 +3824,9 @@
               "text": "const script = windows"
             }
           },
-          "reason": "Issues #108 and #113: non-standalone recovery must name the fork installer, so the upstream command expression is replaced.",
+          "reason": "The fork install command permanently names the fork installer; upstream has neither the ++ package nor its release versions.",
+          "issue": 113,
+          "permanent": true,
           "fingerprint": "sha256:3dcc5c2c6ced2f43"
         },
         {
@@ -3832,7 +3865,9 @@
               "text": "npx t3@"
             }
           },
-          "reason": "The hint names the fork's plain command (keeping upstream's --base-dir), and an added line cannot replace the upstream command text.",
+          "reason": "The fork has no npm package, so pairing permanently names the installed fork command while keeping upstream's --base-dir.",
+          "issue": 95,
+          "permanent": true,
           "fingerprint": "sha256:c71e0ce4077cd83a"
         },
         {
@@ -3850,7 +3885,9 @@
               "text": "Pair with the matching CLI instead:"
             }
           },
-          "reason": "The fork has no npm package to pin, so the message tells the user to update and restart before pairing, in commands Windows PowerShell 5.1 can run.",
+          "reason": "The fork has no npm package to pin, so protocol recovery permanently uses PowerShell 5.1-compatible fork update, restart and pairing commands.",
+          "issue": 95,
+          "permanent": true,
           "fingerprint": "sha256:450d641fb3085c79"
         },
         {
@@ -3889,7 +3926,9 @@
               "text": "On the server machine, install this exact CLI:"
             }
           },
-          "reason": "Issues #108 and #113: launcher recovery must install the matching fork release, not an upstream version that does not exist.",
+          "reason": "Launcher recovery permanently installs the matching fork release; upstream has neither the ++ package nor its release versions.",
+          "issue": 108,
+          "permanent": true,
           "fingerprint": "sha256:2b4731971ecda8ab"
         },
         {
@@ -4746,6 +4785,8 @@
             }
           },
           "reason": "discoverClaudeSkills needs the context bridge settings, so the call itself changes; an added call cannot supply them.",
+          "issue": 35,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:1ab3a1af4a176531"
         },
         {
@@ -4781,6 +4822,8 @@
             }
           },
           "reason": "discoverClaudeSkills needs the context bridge settings, so the call itself changes; an added call cannot supply them.",
+          "issue": 35,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:3ed12a9990ab8148"
         }
       ]
@@ -5995,6 +6038,7 @@
         {
           "id": "usage-limits.ws-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6007,6 +6051,8 @@
             }
           },
           "reason": "Usage-limit commands must cover the ++ usage accounts as well as native providers.",
+          "issue": 104,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:48b8739efaabd38e"
         },
         {
@@ -6345,7 +6391,9 @@
               "text": "command=\"curl -fsSL https://t3.codes/install.sh | sh\""
             }
           },
-          "reason": "Issue #108: the remote-machine shell setup command uses the shared fork installer helper.",
+          "reason": "Remote-machine shell setup permanently uses the shared fork installer; upstream's installer would replace the fork CLI.",
+          "issue": 113,
+          "permanent": true,
           "fingerprint": "sha256:56c9b4e52686b5ae"
         },
         {
@@ -6363,7 +6411,9 @@
               "text": "command=\"irm https://t3.codes/install.ps1 | iex\""
             }
           },
-          "reason": "Issue #113: the remote-machine PowerShell setup command uses the shared fork installer helper.",
+          "reason": "Remote-machine PowerShell setup permanently uses the shared fork installer; upstream's installer would replace the fork CLI.",
+          "issue": 113,
+          "permanent": true,
           "fingerprint": "sha256:9bc85e9b736f6c5b"
         },
         {
@@ -6572,6 +6622,7 @@
         {
           "id": "usage-limits.composer-usage-limits-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6584,6 +6635,8 @@
             }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
+          "issue": 94,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:17c2d77b524c1285"
         }
       ]
@@ -6695,6 +6748,7 @@
         {
           "id": "usage-limits.thread-details-usage-logic-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6707,11 +6761,14 @@
             }
           },
           "reason": "Upstream moved the thread details limits report here; it needs the ++ variants that count usage accounts and monetary usage. Only the module specifiers change.",
+          "issue": 94,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:3edd422b33556d25"
         },
         {
           "id": "usage-limits.thread-details-usage-logic-copy-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6724,6 +6781,8 @@
             }
           },
           "reason": "The paired ++ module replaces the upstream module.",
+          "issue": 94,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:17c2d77b524c1285"
         }
       ]
@@ -6734,6 +6793,7 @@
         {
           "id": "usage-limits.thread-details-usage-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6746,11 +6806,14 @@
             }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
+          "issue": 94,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:0321f08cd4cd4a7a"
         },
         {
           "id": "usage-limits.thread-details-usage-copy-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6763,6 +6826,8 @@
             }
           },
           "reason": "The paired ++ module replaces the upstream module.",
+          "issue": 94,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:c0aab685dcbb040a"
         }
       ]
@@ -6814,6 +6879,7 @@
         {
           "id": "usage-limits.use-usage-limits-panel-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -6826,6 +6892,8 @@
             }
           },
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
+          "issue": 94,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:f8ad43cc2f80bd81"
         }
       ]
@@ -7256,6 +7324,8 @@
             }
           },
           "reason": "++ needs upstream's grouped, offline-aware writes for a sidecar key planScopedSettingsPatch rejects as unscopable; copying the body is forbidden.",
+          "issue": 73,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:0253d76d90c830c5"
         }
       ]
@@ -7375,6 +7445,8 @@
             }
           },
           "reason": "++ needs upstream's scope checks, failure toasts and dropped-key detection; copying the hook is forbidden.",
+          "issue": 73,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:338e0ef2b23df80d"
         }
       ]
@@ -7547,6 +7619,7 @@
         {
           "id": "usage-limits.web-pooled-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -7559,6 +7632,8 @@
             }
           },
           "reason": "Pooled usage needs the ++ aggregation that retains usage accounts and monetary-only rows.",
+          "issue": 104,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:fce93db8c50800c6"
         },
         {
@@ -7613,6 +7688,8 @@
             }
           },
           "reason": "The pool window label uses the ++ model vendor icon when its driver supports one.",
+          "issue": 104,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:aa50e44310fe89de"
         },
         {
@@ -7655,6 +7732,7 @@
         {
           "id": "usage-limits.web-pooled-copy-import",
           "feature": "usage-limits",
+          "group": "shared-usage-limits-copy",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
@@ -7667,6 +7745,8 @@
             }
           },
           "reason": "The paired ++ module replaces the upstream module.",
+          "issue": 104,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:ca7c426303585a4c"
         },
         {
@@ -7742,6 +7822,8 @@
             }
           },
           "reason": "The model row mark must pick a vendor icon per model, so the upstream ProviderMark element is replaced by a ++ conditional.",
+          "issue": 38,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:4701aa2791489aba"
         }
       ]
@@ -11088,6 +11170,8 @@
             }
           },
           "reason": "The static extension source import gives way to the builder that embeds a session's context bridge payload.",
+          "issue": 35,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:c7395ff2017b6c62"
         },
         {
@@ -11140,6 +11224,8 @@
             }
           },
           "reason": "The generated extension embeds a per-session payload, so the materializer builds its source instead of writing a constant.",
+          "issue": 35,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:068658cf3a31cee6"
         },
         {
@@ -12081,6 +12167,8 @@
             }
           },
           "reason": "The fork publishes only linux-x64, win32-x64 and darwin-arm64 archives (CLI_ARCHIVE_PLATFORM_KEYS), so the Linux arm64/aarch64 case branch fails fast with an error naming the missing build instead of downloading a nonexistent archive. Maintainer decision on #115.",
+          "issue": 115,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:a2c868b03554dd05"
         }
       ]
