@@ -39,7 +39,7 @@ import {
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
-import * as ServerConfig from "../config.ts";
+import { makeProjectArtifactHooks } from "../plusplus/projectArtifacts.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -203,7 +203,7 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const serverConfig = yield* ServerConfig.ServerConfig;
+  const projectArtifacts = yield* makeProjectArtifactHooks;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
@@ -814,30 +814,6 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  // encodeURIComponent keeps dots; encode them so "." and ".." ids cannot escape the project directory.
-  const projectArtifactDirectory = (projectId: ProjectId) =>
-    encodeURIComponent(projectId).replaceAll(".", "%2E");
-
-  const clearProjectArtifacts = (projectId: ProjectId) =>
-    fileSystem
-      .remove(
-        path.join(
-          serverConfig.stateDir,
-          "artifacts",
-          "projects",
-          projectArtifactDirectory(projectId),
-        ),
-        {
-          recursive: true,
-          force: true,
-        },
-      )
-      .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning(`Failed to clear artifacts for deleted project ${projectId}.`, cause),
-        ),
-      );
-
   const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
     function* (input) {
       const { projectId } = input;
@@ -854,7 +830,7 @@ export const make = Effect.gen(function* () {
       yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
       if (isFirstDelete) {
         yield* clearProjectSettingsOverrides(projectId);
-        yield* clearProjectArtifacts(projectId);
+        yield* projectArtifacts.clearDeleted(projectId);
       }
       yield* projectEnrichment.invalidate([existing.value.workspaceRoot]);
       return yield* readCommitted(projectId);
