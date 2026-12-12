@@ -503,9 +503,9 @@ export function AppSidebarLayout({
         ) : null}
         {children}
         <BackgroundThreadAnnouncer />
-        <UpstreamSyncDialog />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
+        <UpstreamSyncDialog />
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>
   );

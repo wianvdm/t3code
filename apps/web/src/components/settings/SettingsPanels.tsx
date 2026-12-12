@@ -73,8 +73,7 @@ import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettin
 import { SnoozePresetsRow } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
-import { runManualUpstreamCheck } from "~/plusplus/state/upstreamRelease";
-import { UpstreamReleaseRow } from "~/plusplus/settings/UpstreamReleaseRow";
+import { AboutUpstreamSlot, runManualUpstreamCheck } from "~/plusplus/settings/AboutUpstreamSlot";
 import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
@@ -171,7 +170,6 @@ const QUIT_CONFIRMATION_MODE_LABELS: Record<QuitConfirmationMode, string> = {
 };
 
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
-
 function AboutVersionSection() {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -345,30 +343,32 @@ function AboutVersionSection() {
 
   return (
     <>
-      <SettingsRow
-        id={setting("app-version").id}
-        title={<AboutVersionTitle />}
-        description={description}
-        managed={updatesDenial}
-        control={
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={buttonDisabled || isUpdateActionPending}
-                  onClick={handleButtonClick}
-                >
-                  {buttonLabel}
-                </Button>
-              }
-            />
-            {buttonTooltip ? <TooltipPopup>{buttonTooltip}</TooltipPopup> : null}
-          </Tooltip>
-        }
-      />
-      <UpstreamReleaseRow />
+      <>
+        <SettingsRow
+          id={setting("app-version").id}
+          title={<AboutVersionTitle />}
+          description={description}
+          managed={updatesDenial}
+          control={
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={buttonDisabled || isUpdateActionPending}
+                    onClick={handleButtonClick}
+                  >
+                    {buttonLabel}
+                  </Button>
+                }
+              />
+              {buttonTooltip ? <TooltipPopup>{buttonTooltip}</TooltipPopup> : null}
+            </Tooltip>
+          }
+        />
+        <AboutUpstreamSlot />
+      </>
       {hasDesktopBridge ? (
         <SettingsRow
           {...setting("update-track")}

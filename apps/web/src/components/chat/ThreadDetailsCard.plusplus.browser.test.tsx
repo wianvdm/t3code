@@ -45,7 +45,7 @@ function Card({
   automationRows?: number;
   /** Rows of 100px that expanded server lists add, which density ignores. */
   serverOverflowRows?: number;
-  /** Rows of 100px in a list only the additional density selector excludes. */
+  /** Rows of 100px in the ++ process list, which density ignores. */
   processRows?: number;
 }) {
   return (
@@ -69,7 +69,6 @@ function Card({
           anchor={fixture.anchor}
           handle={fixture.handle}
           contentKey={String(rows)}
-          additionalScrollableContentSelector="[data-thread-processes-panel]"
         >
           {(density) => (
             <>
@@ -96,7 +95,7 @@ function Card({
   );
 }
 
-it("keeps full density when a list named by the additional selector grows tall", async () => {
+it("keeps full density when the ++ process list grows tall", async () => {
   using fixture = setup();
   await using _screen = await render(
     <Card threadRef={threadB} inline fixture={fixture} rows={2} processRows={6} />,

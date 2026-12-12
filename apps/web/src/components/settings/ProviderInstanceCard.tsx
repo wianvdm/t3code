@@ -69,7 +69,7 @@ import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
-import { ProviderContextBridgeSection } from "~/plusplus/settings/ContextBridgeSettings";
+import { ProviderContextBridgeSlot } from "~/plusplus/settings/ProviderContextBridgeSlot";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import {
@@ -1475,22 +1475,23 @@ export function ProviderInstanceCard({
           />
         </div>
       </SettingsSection>
-      {environmentId !== undefined && driverOption !== undefined ? (
-        <ProviderContextBridgeSection
+      <>
+        <ProviderContextBridgeSlot
           environmentId={environmentId}
+          driverOption={driverOption}
           driver={instance.driver}
           readOnly={readOnly}
         />
-      ) : null}
-      {environmentId !== undefined && liveProvider?.driver === "acpRegistry" ? (
-        <AcpSessionManagementSection
-          environmentId={environmentId}
-          instanceId={instanceId}
-          provider={liveProvider}
-          projects={acpProjects}
-          readOnly={readOnly}
-        />
-      ) : null}
+        {environmentId !== undefined && liveProvider?.driver === "acpRegistry" ? (
+          <AcpSessionManagementSection
+            environmentId={environmentId}
+            instanceId={instanceId}
+            provider={liveProvider}
+            projects={acpProjects}
+            readOnly={readOnly}
+          />
+        ) : null}
+      </>
 
       {driverOption !== undefined ? (
         <SettingsSection title={gt("Models")}>

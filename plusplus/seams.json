@@ -5795,11 +5795,121 @@
     },
     "apps/web/src/components/AppSidebarLayout.tsx": {
       "delta": [2, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "upstream-sync.sidebar-dialog-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/upstreamSync/UpstreamSyncDialog",
+            "names": ["UpstreamSyncDialog"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./SidebarStageBackdrop"
+            }
+          },
+          "fingerprint": "sha256:4df3f05360b269f5"
+        },
+        {
+          "id": "upstream-sync.sidebar-dialog-mount",
+          "feature": "upstream-sync",
+          "mechanism": "mount",
+          "op": {
+            "kind": "addJsxChild",
+            "text": "<UpstreamSyncDialog />",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AppSidebarLayout",
+              "kind": "JsxElement",
+              "text": "<SidebarProvider"
+            }
+          },
+          "fingerprint": "sha256:b51945565045e585"
+        }
+      ]
     },
     "apps/web/src/components/ChatView.tsx": {
-      "delta": [13, 0],
-      "legacy": true
+      "delta": [12, 0],
+      "seams": [
+        {
+          "id": "terminal-session-start.chat-view-import",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/chat/ChatViewProcessSlot",
+            "names": ["ChatViewProcessSlot"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./chat/ChatOverlayHosts"
+            }
+          },
+          "fingerprint": "sha256:cae9509e65260a42"
+        },
+        {
+          "id": "terminal-session-start.chat-view-lifecycle-values",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "{\n    acknowledgeActiveThreadWoke,\n    activeBranchMismatchKey,\n    attentionNow,\n    workNow,\n    childInputNow,\n    goalNow,\n    handleSwitchCheckoutToThread,\n    handleStopBackgroundWorkStable,\n    handleSwitchCheckoutToThreadStable,\n    isRestoringThreadBranch,\n    isStoppingBackgroundWork,\n    onOpenRelatedThreadStable,\n    sendStandaloneCommand,\n    setBranchMismatchDismissTick,\n    showBranchMismatchBanner,\n    threadStatusLine,\n    shortcuts: threadLifecycleShortcuts,\n  }"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ChatView",
+              "kind": "ObjectBindingPattern",
+              "text": "handleSwitchCheckoutToThread"
+            }
+          },
+          "reason": "Background-work stopping props cross the upstream ChatView boundary and object binding patterns have no additive property op.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:2caab4d077586367"
+        },
+        {
+          "id": "terminal-session-start.chat-view-details-props",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<ThreadDetailsPanel\n                  anchor={threadPanelPopoverAnchorRef}\n                  handle={threadPanelPopoverHandle}\n                  forceNewWorktree={multipleModelSelections !== null}\n                  environmentId={activeThread.environmentId}\n                  threadId={activeThread.id}\n                  projectId={activeThread.projectId}\n                  worktreePath={activeThread.worktreePath}\n                  isServerThread={isServerThread}\n                  {...(draftId ? { draftId } : {})}\n                  composerDraftTarget={composerDraftTarget}\n                  activeProjectName={activeProject?.title}\n                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}\n                  preferredScriptId={\n                    activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null\n                  }\n                  keybindings={keybindings}\n                  availableEditors={availableEditors}\n                  showOpenInPicker={showOpenInPicker}\n                  openInShortcutEnabled={\n                    !(\n                      rightPanelOpen &&\n                      renderedRightPanelSurface?.kind === \"file\" &&\n                      renderedRightPanelSurface.attachment === undefined\n                    )\n                  }\n                  gitCwd={gitCwd}\n                  workspaceMutationId={workspaceRevision.revision}\n                  isGitRepo={isGitRepo}\n                  offersWorkspaceModes={workspaceModesOffered}\n                  envLocked={envLocked}\n                  availableEnvironments={logicalProjectEnvironments}\n                  autoEnvironmentLabel={autoEnvironmentLabel}\n                  onAutoEnvironment={\n                    draftId &&\n                    !envLocked &&\n                    canAutoBalanceEnvironments &&\n                    loadBalancingSettings.loadBalancingEnabled\n                      ? onAutoEnvironmentStable\n                      : undefined\n                  }\n                  {...(canChangeEnvironment\n                    ? { onEnvironmentChange: onEnvironmentChangeStable }\n                    : {})}\n                  onEnvModeChange={onEnvModeChangeStable}\n                  envMode={envMode}\n                  {...(canOverrideServerThreadEnvMode\n                    ? {\n                        activeThreadBranchOverride: activeThreadBranch,\n                        onActiveThreadBranchOverrideChange: setPendingServerThreadBranch,\n                      }\n                    : {})}\n                  startFromOrigin={startFromOrigin}\n                  onStartFromOriginChange={onStartFromOriginChange}\n                  {...(canCheckoutPullRequestIntoThread\n                    ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }\n                    : {})}\n                  onComposerFocusRequest={scheduleComposerFocusStable}\n                  {...(isServerThread && isGitRepo\n                    ? { onOpenChanges: openChangesFromThreadPanelStable }\n                    : {})}\n                  onRunProjectScript={runProjectScriptStable}\n                  onAddProjectScript={saveProjectScriptStable}\n                  onUpdateProjectScript={updateProjectScriptStable}\n                  onDeleteProjectScript={deleteProjectScriptStable}\n                  isStoppingBackgroundWork={isStoppingBackgroundWork}\n                  onStopBackgroundWork={handleStopBackgroundWorkStable}\n                  usage={{\n                    providerInstanceId: activeProviderInstanceId,\n                    model: activeUsageModel,\n                    providers: providerStatuses,\n                    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,\n                    contextWindow: activeContextWindow,\n                  }}\n                />"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ChatView",
+              "kind": "JsxSelfClosingElement",
+              "text": "<ThreadDetailsPanel"
+            }
+          },
+          "reason": "Background-work stopping props cross the upstream ThreadDetailsPanel boundary and JSX attributes have no additive property op.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:1973f5b634c63574"
+        },
+        {
+          "id": "terminal-session-start.chat-view-process-mount",
+          "feature": "terminal-session-start",
+          "mechanism": "mount",
+          "op": {
+            "kind": "addJsxChild",
+            "text": "<ChatViewProcessSlot\n                  threadKey={activeThreadKey}\n                  threadRef={routeThreadDetailRef}\n                  cwd={gitCwd ?? undefined}\n                  workspaceRoot={activeProject?.workspaceRoot}\n                  onOpenToolDiff={onOpenToolDiffStable}\n                />",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ChatView",
+              "kind": "JsxFragment",
+              "text": "PullRequestThreadDialogHost"
+            }
+          },
+          "fingerprint": "sha256:e5d07e6a1694a48d"
+        }
+      ]
     },
     "apps/web/src/components/InstallT3Commands.tsx": {
       "delta": [4, 2],
@@ -6000,8 +6110,45 @@
       ]
     },
     "apps/web/src/components/chat/ChatOverlayHosts.tsx": {
-      "delta": [10, 4],
-      "legacy": true
+      "delta": [3, 0],
+      "seams": [
+        {
+          "id": "terminal-session-start.overlay-helpers-export",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "\nexport { closeThreadOverlay, makeThreadOverlayAtom, useThreadOverlay };",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "RevertConfirmHost",
+              "kind": "FunctionDeclaration",
+              "text": "export function RevertConfirmHost"
+            }
+          },
+          "fingerprint": "sha256:1c4587a52f0bb7e2"
+        },
+        {
+          "id": "terminal-session-start.overlay-type-export",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export type { ThreadOverlayAtom };",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "RevertConfirmHost",
+              "kind": "FunctionDeclaration",
+              "text": "export function RevertConfirmHost"
+            }
+          },
+          "fingerprint": "sha256:1c4587a52f0bb7e2"
+        }
+      ]
     },
     "apps/web/src/components/chat/ComposerUsageLimits.tsx": {
       "delta": [1, 1],
@@ -6026,12 +6173,105 @@
       ]
     },
     "apps/web/src/components/chat/ThreadDetailsCard.tsx": {
-      "delta": [12, 3],
-      "legacy": true
+      "delta": [4, 1],
+      "seams": [
+        {
+          "id": "terminal-session-start.details-card-selector-import",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/chat/ThreadDetailsProcessesSlot",
+            "names": ["threadDetailsScrollableContentSelector"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../../lib/observeResize"
+            }
+          },
+          "fingerprint": "sha256:91a637ab76fad605"
+        },
+        {
+          "id": "terminal-session-start.details-card-selector",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "threadDetailsScrollableContentSelector(\n          \"[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-automations-panel], [data-thread-details-server-overflow]\",\n        )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ThreadDetailsCard",
+              "kind": "StringLiteral",
+              "text": "data-thread-relationships-panel"
+            }
+          },
+          "reason": "The ++ process list must be excluded from density measurement while the upstream selector list stays in the host.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:b3fba8100667c08a"
+        }
+      ]
     },
     "apps/web/src/components/chat/ThreadDetailsPanel.tsx": {
-      "delta": [13, 0],
-      "legacy": true
+      "delta": [17, 1],
+      "seams": [
+        {
+          "id": "terminal-session-start.thread-details-import",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/chat/ThreadDetailsProcessesSlot",
+            "names": ["ThreadDetailsProcessesSlot"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./ThreadRelationshipsControl"
+            }
+          },
+          "fingerprint": "sha256:0d19df8f96136f9d"
+        },
+        {
+          "id": "terminal-session-start.thread-details-props",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "interface ThreadDetailsPanelProps {\n  isStoppingBackgroundWork?: boolean | undefined;\n  onStopBackgroundWork?: (() => void) | undefined;\n}",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ThreadDetailsPanelProps",
+              "kind": "InterfaceDeclaration",
+              "text": "onDeleteProjectScript"
+            }
+          },
+          "reason": "Background-work stopping props cross this upstream component boundary through interface declaration merging.",
+          "fingerprint": "sha256:45edf5f930a3ad3a"
+        },
+        {
+          "id": "terminal-session-start.thread-details-process-mount",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<>\n                <ThreadDetailsProcessesSlot\n                  density={density}\n                  draftId={props.draftId}\n                  environmentId={props.environmentId}\n                  threadId={props.threadId}\n                  isStoppingBackgroundWork={props.isStoppingBackgroundWork}\n                  onStopBackgroundWork={props.onStopBackgroundWork}\n                />\n\n                {visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null}\n              </>"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ThreadDetailsPanel",
+              "kind": "JsxExpression",
+              "text": "visible.usage ?"
+            }
+          },
+          "reason": "Processes must remain immediately before Usage; addJsxChild only inserts at a fragment's boundaries.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:22260b0650e424eb"
+        }
+      ]
     },
     "apps/web/src/components/chat/ThreadDetailsUsage.logic.ts": {
       "delta": [2, 2],
@@ -6113,7 +6353,44 @@
     },
     "apps/web/src/components/chat/useThreadLifecycle.tsx": {
       "delta": [2, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "terminal-session-start.lifecycle-stop-handler",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "handleStopBackgroundWorkStable",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "useThreadLifecycle",
+              "kind": "ObjectLiteralExpression",
+              "text": "threadStatusLine"
+            }
+          },
+          "fingerprint": "sha256:dd1d81fbdcf29749"
+        },
+        {
+          "id": "terminal-session-start.lifecycle-stopping-state",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "isStoppingBackgroundWork",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "useThreadLifecycle",
+              "kind": "ObjectLiteralExpression",
+              "text": "threadStatusLine"
+            }
+          },
+          "fingerprint": "sha256:dd1d81fbdcf29749"
+        }
+      ]
     },
     "apps/web/src/components/chat/useUsageLimitsPanel.ts": {
       "delta": [4, 1],
@@ -6304,16 +6581,143 @@
       ]
     },
     "apps/web/src/components/settings/ProviderInstanceCard.tsx": {
-      "delta": [8, 0],
-      "legacy": true
+      "delta": [15, 6],
+      "seams": [
+        {
+          "id": "context-bridge.provider-instance-import",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/settings/ProviderContextBridgeSlot",
+            "names": ["ProviderContextBridgeSlot"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./AcpSessionManagementSection"
+            }
+          },
+          "fingerprint": "sha256:f04f06bc60def8c4"
+        },
+        {
+          "id": "context-bridge.provider-instance-mount",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<>\n        <ProviderContextBridgeSlot\n          environmentId={environmentId}\n          driverOption={driverOption}\n          driver={instance.driver}\n          readOnly={readOnly}\n        />\n        {environmentId !== undefined && liveProvider?.driver === \"acpRegistry\" ? (\n          <AcpSessionManagementSection\n            environmentId={environmentId}\n            instanceId={instanceId}\n            provider={liveProvider}\n            projects={acpProjects}\n            readOnly={readOnly}\n          />\n        ) : null}\n      </>"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ProviderInstanceCard",
+              "kind": "JsxExpression",
+              "text": "liveProvider?.driver === \"acpRegistry\""
+            }
+          },
+          "reason": "The context-bridge section must remain before ACP session management; addJsxChild only inserts at a fragment's boundaries.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:dc0fd0a28a4ac1bf"
+        }
+      ]
     },
     "apps/web/src/components/settings/ProviderSettingsPanel.tsx": {
       "delta": [6, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "context-bridge.provider-settings-import",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/settings/ProviderContextBridgeSlot",
+            "names": ["ContextBridgeSettingsSlot"]
+          },
+          "anchor": {
+            "import": {
+              "from": "~/state/managedPolicy"
+            }
+          },
+          "fingerprint": "sha256:e634d0af0690ab86"
+        },
+        {
+          "id": "context-bridge.provider-settings-mount",
+          "feature": "context-bridge",
+          "mechanism": "mount",
+          "op": {
+            "kind": "addJsxChild",
+            "text": "<ContextBridgeSettingsSlot\n        environmentId={environmentId}\n        readOnly={readOnly}\n        canWriteSettings={canWriteSettings}\n      />",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "EnvironmentProviderSettings",
+              "kind": "JsxFragment",
+              "text": "canAddProvider"
+            }
+          },
+          "fingerprint": "sha256:7b31f708d4ffcf68"
+        }
+      ]
     },
     "apps/web/src/components/settings/SettingsPanels.tsx": {
-      "delta": [5, 0],
-      "legacy": true
+      "delta": [28, 23],
+      "seams": [
+        {
+          "id": "upstream-sync.about-release-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/settings/AboutUpstreamSlot",
+            "names": ["AboutUpstreamSlot", "runManualUpstreamCheck"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../../state/managedPolicy"
+            }
+          },
+          "fingerprint": "sha256:023abfd249e4cb54"
+        },
+        {
+          "id": "upstream-sync.about-release-check",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "void runManualUpstreamCheck();",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AboutVersionSection",
+              "kind": "ExpressionStatement",
+              "text": "void checkProviderUpdates()"
+            }
+          },
+          "fingerprint": "sha256:641824f0dfd77dcd"
+        },
+        {
+          "id": "upstream-sync.about-release-mount",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<>\n        <SettingsRow\n          id={setting(\"app-version\").id}\n          title={<AboutVersionTitle />}\n          description={description}\n          managed={updatesDenial}\n          control={\n            <Tooltip>\n              <TooltipTrigger\n                render={\n                  <Button\n                    size=\"sm\"\n                    variant=\"outline\"\n                    disabled={buttonDisabled || isUpdateActionPending}\n                    onClick={handleButtonClick}\n                  >\n                    {buttonLabel}\n                  </Button>\n                }\n              />\n              {buttonTooltip ? <TooltipPopup>{buttonTooltip}</TooltipPopup> : null}\n            </Tooltip>\n          }\n        />\n        <AboutUpstreamSlot />\n      </>"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AboutVersionSection",
+              "kind": "JsxSelfClosingElement",
+              "text": "id={setting(\"app-version\").id}"
+            }
+          },
+          "reason": "The upstream release row must remain directly below the app version row; addJsxChild only inserts at a fragment's boundaries.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:c5f4deeefc71c3a9"
+        }
+      ]
     },
     "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx": {
       "delta": [5, 13],
@@ -6441,8 +6845,99 @@
       ]
     },
     "apps/web/src/components/settings/settingsSearch.ts": {
-      "delta": [23, 0],
-      "legacy": true
+      "delta": [8, 1],
+      "seams": [
+        {
+          "id": "context-bridge.settings-search-import",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/settings/contextBridgeSearch",
+            "names": ["withContextBridgeSettingsSearchItems"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./settingsScope"
+            }
+          },
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "token-efficiency.settings-search-import",
+          "feature": "token-efficiency",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../plusplus/settings/tokenEfficiencySearch",
+            "names": ["TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./settingsScope"
+            }
+          },
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "context-bridge.settings-search-upstream-export",
+          "feature": "context-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "/** @public -- seam replay preserves upstream's export modifier. */",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "SETTINGS_SEARCH_ITEMS",
+              "kind": "Identifier",
+              "text": "SETTINGS_SEARCH_ITEMS"
+            }
+          },
+          "reason": "The renamed input remains exported because the smallest override changes only its identifier; the tag prevents a false unused-export report.",
+          "fingerprint": "sha256:e876f0f64376cdc7"
+        },
+        {
+          "id": "context-bridge.settings-search-items",
+          "feature": "context-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "UPSTREAM_SETTINGS_SEARCH_ITEMS"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "SETTINGS_SEARCH_ITEMS",
+              "kind": "Identifier",
+              "text": "SETTINGS_SEARCH_ITEMS"
+            }
+          },
+          "reason": "The upstream settings array keeps its body under a private name so ++ items can be inserted without replacing it.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:e876f0f64376cdc7"
+        },
+        {
+          "id": "token-efficiency.settings-search-items",
+          "feature": "token-efficiency",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export const SETTINGS_SEARCH_ITEMS = withContextBridgeSettingsSearchItems(\n  UPSTREAM_SETTINGS_SEARCH_ITEMS,\n  TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS,\n);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "SETTINGS_SEARCH_ITEMS",
+              "kind": "Identifier",
+              "text": "SETTINGS_SEARCH_ITEMS"
+            }
+          },
+          "reason": "Token-efficiency search items follow project defaults without copying the upstream settings array.",
+          "fingerprint": "sha256:e876f0f64376cdc7"
+        }
+      ]
     },
     "apps/web/src/components/settings/useScopedSettings.ts": {
       "delta": [1, 0],
@@ -6469,8 +6964,45 @@
       ]
     },
     "apps/web/src/components/sidebar/SidebarChrome.tsx": {
-      "delta": [2, 0],
-      "legacy": true
+      "delta": [5, 1],
+      "seams": [
+        {
+          "id": "upstream-sync.sidebar-release-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/sidebar/SidebarUpstreamReleasePill",
+            "names": ["SidebarUpstreamReleasePill"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./SidebarProviderUpdatePill"
+            }
+          },
+          "fingerprint": "sha256:41376b22637519e0"
+        },
+        {
+          "id": "upstream-sync.sidebar-release-mount",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "<>\n        <SidebarUpstreamReleasePill />\n        <SidebarUpdateArchitectureWarning />\n      </>"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "SidebarChromeFooter",
+              "kind": "JsxSelfClosingElement",
+              "text": "<SidebarUpdateArchitectureWarning />"
+            }
+          },
+          "reason": "The release pill must stay between the provider pill and architecture warning; addJsxChild only inserts at a parent's boundaries.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:89a30e5d2ad3b1e0"
+        }
+      ]
     },
     "apps/web/src/components/sidebar/SidebarUpdatePill.tsx": {
       "delta": [2, 0],
@@ -6555,8 +7087,43 @@
       ]
     },
     "apps/web/src/components/usage/UsageLimits.tsx": {
-      "delta": [4, 0],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "usage-vendor-icons.limit-window-import",
+          "feature": "usage-vendor-icons",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/usage/LimitWindowVendorIconSlot",
+            "names": ["LimitWindowVendorIconSlot"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/usageLimitsCopy"
+            }
+          },
+          "fingerprint": "sha256:d90a7ebd34344e46"
+        },
+        {
+          "id": "usage-vendor-icons.limit-window-mount",
+          "feature": "usage-vendor-icons",
+          "mechanism": "mount",
+          "op": {
+            "kind": "addJsxChild",
+            "text": "<LimitWindowVendorIconSlot driver={driver} name={window.label} />",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "LimitWindows",
+              "kind": "JsxElement",
+              "text": "flex min-w-0 items-center gap-2 text-xs"
+            }
+          },
+          "fingerprint": "sha256:5f153fdb46649838"
+        }
+      ]
     },
     "apps/web/src/components/usage/UsageLimitsPooled.tsx": {
       "delta": [19, 3],

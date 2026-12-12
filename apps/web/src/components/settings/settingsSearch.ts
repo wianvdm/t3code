@@ -16,6 +16,7 @@ import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
+import { withContextBridgeSettingsSearchItems } from "../../plusplus/settings/contextBridgeSearch";
 import { TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS } from "../../plusplus/settings/tokenEfficiencySearch";
 
 export type SettingsPath =
@@ -253,7 +254,8 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .flatMap((definition) => [definition.label, ...(definition.searchKeywords ?? [])])
   .join(" ");
 
-export const SETTINGS_SEARCH_ITEMS = [
+/** @public -- seam replay preserves upstream's export modifier. */
+export const UPSTREAM_SETTINGS_SEARCH_ITEMS = [
   {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
@@ -303,34 +305,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "context-bridge",
-    title: msg("Context bridge"),
-    to: "/settings/providers",
-    searchTerms: [msg("context bridge instructions skills hooks bridging routes")],
-    providerSettingsOnly: true,
-  },
-  {
-    id: "context-bridge-enabled",
-    title: msg("Enable context bridge"),
-    to: "/settings/providers",
-    searchTerms: [msg("enable context bridge toggle switch instructions skills hooks")],
-    providerSettingsOnly: true,
-  },
-  {
-    id: "context-bridge-default-source",
-    title: msg("Default source"),
-    to: "/settings/providers",
-    searchTerms: [msg("default source context bridge fallback provider driver")],
-    providerSettingsOnly: true,
-  },
-  {
     id: "project-defaults",
     title: msg("Project defaults and overrides"),
     to: "/settings/threads",
     scope: "project-defaults",
     searchTerms: [msg("model workspace environments projects inheritance checkout")],
   },
-  ...TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS,
   {
     id: "project-overview",
     title: msg("Project overview"),
@@ -1549,6 +1529,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("restore reopen deleted history projects")],
   },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
+export const SETTINGS_SEARCH_ITEMS = withContextBridgeSettingsSearchItems(
+  UPSTREAM_SETTINGS_SEARCH_ITEMS,
+  TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS,
+);
 
 export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 
