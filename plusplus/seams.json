@@ -3656,12 +3656,85 @@
       ]
     },
     "apps/server/src/binCli.ts": {
-      "delta": [3, 0],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "fork-cli.commands-import",
+          "feature": "fork-cli",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus/cliCommands.ts",
+            "names": ["plusPlusCommands"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./cli/servicePreflight.ts"
+            }
+          },
+          "reason": "The old-fork import commands live in the ++ command list.",
+          "fingerprint": "sha256:7b2c8d329bbfdd16"
+        },
+        {
+          "id": "fork-cli.commands-register",
+          "feature": "fork-cli",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "doctorCommand,\n      ...plusPlusCommands"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCli",
+              "kind": "Identifier",
+              "text": "doctorCommand"
+            }
+          },
+          "reason": "The ++ commands retain their position after the upstream doctor command.",
+          "fingerprint": "sha256:adabf725eaf59827"
+        }
+      ]
     },
     "apps/server/src/cli/config.ts": {
-      "delta": [47, 0],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "fork-cli.old-fork-home-import",
+          "feature": "fork-cli",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/oldForkHome.ts",
+            "names": ["mergeOldForkHome"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../os-jank.ts"
+            }
+          },
+          "reason": "Old-fork home migration lives in apps/server/src/plusplus/oldForkHome.ts.",
+          "fingerprint": "sha256:2619e6939edadd17"
+        },
+        {
+          "id": "fork-cli.old-fork-home-merge",
+          "feature": "fork-cli",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* mergeOldForkHome({ baseDir, devUrl, explicitBaseDir });",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "resolveServerConfig",
+              "kind": "ExpressionStatement",
+              "text": "yield* ServerConfig.ensureServerDirectories(derivedPaths);"
+            }
+          },
+          "reason": "The default production home merges once after its directories exist.",
+          "fingerprint": "sha256:094dc922c01ea534"
+        }
+      ]
     },
     "apps/server/src/cli/install.ts": {
       "delta": [2, 3],
@@ -3838,12 +3911,105 @@
       ]
     },
     "apps/server/src/httpCors.ts": {
-      "delta": [7, 1],
-      "legacy": true
+      "delta": [6, 1],
+      "seams": [
+        {
+          "id": "branding.desktop-renderer-origins-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/forkIdentity",
+            "names": ["FORK_DESKTOP_RENDERER_ORIGINS"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/contracts"
+            }
+          },
+          "reason": "Fork renderer origins derive from the shared fork app-link schemes.",
+          "fingerprint": "sha256:24d97849d7fc8a49"
+        },
+        {
+          "id": "branding.desktop-renderer-origins",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "[\n  ...FORK_DESKTOP_RENDERER_ORIGINS,\n  \"t3code://app\",\n  \"t3code-dev://app\",\n]"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "DESKTOP_RENDERER_ORIGINS",
+              "kind": "ArrayLiteralExpression",
+              "text": "\"t3code://app\""
+            }
+          },
+          "reason": "Stock T3 Code desktops pair from the legacy renderer origins; the two fork identity literals precede them.",
+          "issue": 182,
+          "permanent": true,
+          "fingerprint": "sha256:ef3ea35c02f9f904"
+        }
+      ]
     },
     "apps/server/src/mcp/McpHttpServer.ts": {
-      "delta": [9, 0],
-      "legacy": true
+      "delta": [3, 0],
+      "seams": [
+        {
+          "id": "upstream-sync.mcp-toolkits-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/mcp/toolkits.ts",
+            "names": ["plusPlusToolkits"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./toolkits/preview/tools.ts"
+            }
+          },
+          "reason": "The ++ MCP registration composes the upstream-sync and thread-handover toolkits.",
+          "fingerprint": "sha256:faae273ad3a49c03"
+        },
+        {
+          "id": "plusplus-rpc.thread-handover-access",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "\"t3_thread_launch\",\n  \"t3_thread_handover\""
+          },
+          "anchor": {
+            "node": {
+              "symbol": "HANDOFF_TOOLS",
+              "kind": "StringLiteral",
+              "text": "t3_thread_launch"
+            }
+          },
+          "reason": "Thread handover follows thread launch in the handoff-tool access rule.",
+          "fingerprint": "sha256:566f0f6703fc0aad"
+        },
+        {
+          "id": "upstream-sync.mcp-toolkits-register",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "plusPlusToolkits(toolkitRegistration)",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "layerTools",
+              "kind": "CallExpression",
+              "text": "Layer.mergeAll("
+            }
+          },
+          "reason": "The ++ toolkits join the upstream MCP tool layer without changing its registrations; this also registers thread handover.",
+          "fingerprint": "sha256:cc14ab5fa988c938"
+        }
+      ]
     },
     "apps/server/src/mcp/linkOrigin.test.ts": {
       "delta": [4, 1],
@@ -3854,14 +4020,6 @@
       "delta": [5, 0],
       "legacy": true,
       "reason": "++ service fixture: Four shared MCP thread-toolkit layers provide Layer.mock(ThreadHandoverService)({}), required by the ++ thread toolkit even where handover is not invoked."
-    },
-    "apps/server/src/mcp/toolkits/thread/handlers.ts": {
-      "delta": [67, 1],
-      "legacy": true
-    },
-    "apps/server/src/mcp/toolkits/thread/tools.ts": {
-      "delta": [32, 0],
-      "legacy": true
     },
     "apps/server/src/observability/RpcInstrumentation.ts": {
       "delta": [2, 0],
@@ -4356,8 +4514,46 @@
       ]
     },
     "apps/server/src/orchestration-v2/runtimeLayer.ts": {
-      "delta": [5, 0],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "plusplus-rpc.thread-handover-layer-import",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./ThreadHandoverService.ts",
+            "names": ["ThreadHandoverService"],
+            "statement": "import * as ThreadHandoverService from \"./ThreadHandoverService.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "./ThreadLaunchService.ts"
+            }
+          },
+          "reason": "The ++ thread-handover service joins the production runtime layer.",
+          "fingerprint": "sha256:bd31d26df0a03831"
+        },
+        {
+          "id": "plusplus-rpc.thread-handover-layer-register",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "ThreadHandoverService.layerWith(layerThreadLaunchProvided, layerThreadManagementProvided)",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "layerProduction",
+              "kind": "CallExpression",
+              "text": "Layer.mergeAll(\n  WorktreeBranchSync.layer.pipe("
+            }
+          },
+          "reason": "Thread handover receives the same launch and management layers as the upstream runtime.",
+          "fingerprint": "sha256:e64ec06bdeb632f5"
+        }
+      ]
     },
     "apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts": {
       "delta": [1, 1],
@@ -4390,8 +4586,67 @@
       "reason": "++ service fixture: Peer-forwarding fixtures provide Layer.mock(ThreadHandoverService)({}) for the ++ thread toolkit."
     },
     "apps/server/src/project/ProjectService.ts": {
-      "delta": [27, 0],
-      "legacy": true
+      "delta": [3, 0],
+      "seams": [
+        {
+          "id": "plusplus-rpc.project-artifacts-import",
+          "feature": "plusplus-rpc",
+          "group": "project-artifacts",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/projectArtifacts.ts",
+            "names": ["makeProjectArtifactHooks"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../orchestration-v2/ThreadDeletion.ts"
+            }
+          },
+          "reason": "Project artifact cleanup lives in apps/server/src/plusplus/projectArtifacts.ts.",
+          "fingerprint": "sha256:fdd89bdabc98c008"
+        },
+        {
+          "id": "plusplus-rpc.project-artifacts-hooks",
+          "feature": "plusplus-rpc",
+          "group": "project-artifacts",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const projectArtifacts = yield* makeProjectArtifactHooks;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "VariableStatement",
+              "text": "const serverSettings = yield* ServerSettings.ServerSettingsService;"
+            }
+          },
+          "reason": "The artifact hooks capture ServerConfig, FileSystem and Path during service construction.",
+          "fingerprint": "sha256:5363f4490ab9c57e"
+        },
+        {
+          "id": "plusplus-rpc.project-artifacts-clear",
+          "feature": "plusplus-rpc",
+          "group": "project-artifacts",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* projectArtifacts.clearDeleted(projectId);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "ExpressionStatement",
+              "text": "yield* clearProjectSettingsOverrides(projectId);"
+            }
+          },
+          "reason": "Deleting a project also clears its handover artifacts after its settings overrides.",
+          "fingerprint": "sha256:acba70ddf9a6aeaf"
+        }
+      ]
     },
     "apps/server/src/provider/AgentContextBudget.test.ts": {
       "delta": [4, 0],
@@ -5184,8 +5439,89 @@
       ]
     },
     "apps/server/src/provider/antigravityAuthSupport.ts": {
-      "delta": [20, 3],
-      "legacy": true
+      "delta": [14, 3],
+      "seams": [
+        {
+          "id": "context-bridge.antigravity-link-skills-input",
+          "feature": "context-bridge",
+          "group": "antigravity-session",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly platform: NodeJS.Platform;\n  readonly linkSkills: boolean;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "linkAntigravityUserConfig",
+              "kind": "PropertySignature",
+              "text": "readonly platform: NodeJS.Platform;"
+            }
+          },
+          "reason": "linkSkills is false when the context bridge owns the profile skill directories.",
+          "fingerprint": "sha256:917db7bce40dda6d"
+        },
+        {
+          "id": "context-bridge.antigravity-link-skills-loop",
+          "feature": "context-bridge",
+          "group": "antigravity-session",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "[\n    ...(input.linkSkills\n      ? ([\n          [links[0], targets[0], directoryType],\n          [links[1], targets[1], directoryType],\n        ] as const)\n      : []),\n    // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.\n    ...(input.platform === \"win32\"\n      ? []\n      : antigravityUserConfigFiles.map(\n          (segments) =>\n            [\n              path.join(input.profileDirectory, ...segments),\n              path.join(userGemini, ...segments),\n              \"file\",\n            ] as const,\n        )),\n  ]"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "linkAntigravityUserConfig",
+              "kind": "ArrayLiteralExpression",
+              "text": "[links[0], targets[0], directoryType],\n    [links[1], targets[1], directoryType]"
+            }
+          },
+          "reason": "The two upstream skill tuples become one conditional spread; no additive op can conditionally omit existing array elements.",
+          "issue": 182,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:4905923108bf748a"
+        },
+        {
+          "id": "context-bridge.antigravity-link-user-skills-input",
+          "feature": "context-bridge",
+          "group": "antigravity-session",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly tempDirectory?: string;\n  readonly linkUserSkills?: boolean;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "prepareAntigravityProfile",
+              "kind": "PropertySignature",
+              "text": "readonly tempDirectory?: string;"
+            }
+          },
+          "reason": "linkUserSkills controls linking the user's global skill directories; the context bridge disables it when it owns config/skills and syncs bridged skills instead.",
+          "fingerprint": "sha256:2a37da21f7aa9c48"
+        },
+        {
+          "id": "context-bridge.antigravity-link-user-skills-call",
+          "feature": "context-bridge",
+          "group": "antigravity-session",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "{\n    profileDirectory: geminiHome,\n    userHome,\n    platform,\n    linkSkills: input.linkUserSkills !== false,\n  }"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "prepareAntigravityProfile",
+              "kind": "ObjectLiteralExpression",
+              "text": "{ profileDirectory: geminiHome, userHome, platform }"
+            }
+          },
+          "reason": "The default preserves upstream linking; insertProperty cannot reproduce the formatter's multiline object literal.",
+          "issue": 182,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:bf59d4ad36f87287"
+        }
+      ]
     },
     "apps/server/src/provider/antigravityUsageLimits.ts": {
       "delta": [2, 1],
@@ -5230,8 +5566,45 @@
       ]
     },
     "apps/server/src/server.ts": {
-      "delta": [15, 0],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "upstream-sync.server-vcs-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus/serverLayers.ts",
+            "names": ["provideVcsPlusPlus"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./sourceControl/SourceControlSignIn.ts"
+            }
+          },
+          "reason": "The ++ VCS layers live in apps/server/src/plusplus/serverLayers.ts.",
+          "fingerprint": "sha256:6a125340900c7096"
+        },
+        {
+          "id": "upstream-sync.server-vcs-provide",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "provideVcsPlusPlus(layerSourceControlProviderRegistry)",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "layerVcs",
+              "kind": "CallExpression",
+              "text": "Layer.empty.pipe("
+            }
+          },
+          "reason": "Upstream-sync and project-instructions layers enter at the head of the VCS chain; this also wires upstream-merge-access and token-efficiency.",
+          "fingerprint": "sha256:53f2e8dbf90d5ddb"
+        }
+      ]
     },
     "apps/server/src/serverOwnership.ts": {
       "delta": [2, 1],
@@ -7964,7 +8337,7 @@
       ]
     },
     "evals/mcp-tool-use/run.ts": {
-      "delta": [2, 0],
+      "delta": [4, 0],
       "seams": [
         {
           "id": "upstream-sync.eval-import",
@@ -8000,6 +8373,41 @@
           },
           "reason": "Issue #168 lists the upstream sync toolkit among the tools the eval advertises.",
           "fingerprint": "sha256:de91da2b5c49d0d9"
+        },
+        {
+          "id": "plusplus-rpc.thread-handover-eval-import",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../apps/server/src/plusplus/mcp/threadHandover/tools.ts",
+            "names": ["ThreadHandoverToolkit"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../../apps/server/src/mcp/toolkits/thread/tools.ts"
+            }
+          },
+          "reason": "Thread handover is advertised to the MCP tool-use eval.",
+          "fingerprint": "sha256:b5395294c89ecf94"
+        },
+        {
+          "id": "plusplus-rpc.thread-handover-eval-toolkit",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "ThreadToolkit,\n  ThreadHandoverToolkit"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "t3SourceTools",
+              "kind": "Identifier",
+              "text": "ThreadToolkit"
+            }
+          },
+          "reason": "Thread handover joins the toolkits whose tools the eval advertises.",
+          "fingerprint": "sha256:7ff82ed03db48da0"
         }
       ]
     },

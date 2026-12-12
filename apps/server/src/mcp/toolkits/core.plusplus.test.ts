@@ -15,6 +15,7 @@ import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
+import { threadHandoverToolkitRegistration } from "../../plusplus/mcp/toolkits.ts";
 
 const threadId = ThreadId.make("mcp-core-thread");
 const scope: McpInvocationContext.McpInvocationScope = {
@@ -69,7 +70,7 @@ it.effect("the same client request id hands over to the same command from any se
     expect(commandIds[2]).toBe(commandIds[0]);
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerThreadToolkit.pipe(
+      threadHandoverToolkitRegistration(McpHttpServer.toolkitRegistration).pipe(
         Layer.provide(
           Layer.mock(ThreadHandoverService.ThreadHandoverService)({
             handover: (input) =>

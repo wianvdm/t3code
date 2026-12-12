@@ -88,10 +88,7 @@ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.t
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
-import * as UpstreamMergeAccess from "./plusplus/UpstreamMergeAccess.ts";
-import * as TokenEfficiencySnapshotService from "./plusplus/tokenEfficiency/TokenEfficiencySnapshotService.ts";
-import * as ProjectInstructions from "./plusplus/tokenEfficiency/ProjectInstructions.ts";
-import * as UpstreamSyncService from "./plusplus/upstreamSync/UpstreamSyncService.ts";
+import { provideVcsPlusPlus } from "./plusplus/serverLayers.ts";
 import { BUILT_IN_SOURCE_CONTROL_DRIVER_LIST } from "./sourceControl/sourceControlDefinitions.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
@@ -519,12 +516,7 @@ const layerReview = ReviewService.layer.pipe(
 );
 
 const layerVcs = Layer.empty.pipe(
-  Layer.provideMerge(
-    UpstreamSyncService.layer.pipe(
-      Layer.provide(ProjectionStoreV2.layer),
-      Layer.provide(RuntimeLayer.layerProjectService),
-    ),
-  ),
+  provideVcsPlusPlus(layerSourceControlProviderRegistry),
   Layer.provideMerge(VcsProjectConfig.layer),
   Layer.provideMerge(layerVcsDriverRegistry),
   Layer.provideMerge(VcsProvisioningService.layer.pipe(Layer.provide(layerVcsDriverRegistry))),
@@ -535,11 +527,6 @@ const layerVcs = Layer.empty.pipe(
     SourceControlSignIn.layer.pipe(Layer.provide(layerSourceControlProviderRegistry)),
   ),
   Layer.provideMerge(layerProjectCloneTracker),
-  Layer.provideMerge(
-    UpstreamMergeAccess.layer.pipe(Layer.provide(layerSourceControlProviderRegistry)),
-  ),
-  ProjectInstructions.provideResolver,
-  Layer.provideMerge(TokenEfficiencySnapshotService.layerLive),
   Layer.provideMerge(
     VcsStatusBroadcaster.layer.pipe(
       Layer.provide(layerGitWorkflow),

@@ -19,6 +19,10 @@ export const FORK_REPOSITORY_CANONICAL_KEY = `github.com/${FORK_REPOSITORY.toLow
 
 export const FORK_APP_LINK_SCHEME = "t3codeplusplus";
 export const FORK_APP_LINK_DEVELOPMENT_SCHEME = "t3codeplusplus-dev";
+export const FORK_DESKTOP_RENDERER_ORIGINS = [
+  `${FORK_APP_LINK_SCHEME}://app`,
+  `${FORK_APP_LINK_DEVELOPMENT_SCHEME}://app`,
+] as const;
 export const UPSTREAM_APP_LINK_SCHEME = "t3code";
 export const FORK_APP_LINK_PROTOCOL = /^(?:t3codeplusplus|t3code)(?:-[a-z]+)?:$/;
 export const LEGACY_DESKTOP_LOCAL_STORAGE_ORIGIN = `${UPSTREAM_APP_LINK_SCHEME}://app`;
