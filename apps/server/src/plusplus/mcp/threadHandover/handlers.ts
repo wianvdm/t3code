@@ -31,6 +31,7 @@ const handoverFailure = (
         : "The thread handover could not be completed.",
   });
 
+// Copy of the unexported upstream helper in mcp/toolkits/thread/handlers.ts; keep in step.
 const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);

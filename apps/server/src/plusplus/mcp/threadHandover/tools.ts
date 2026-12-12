@@ -14,6 +14,7 @@ import { Tool, Toolkit } from "effect/ai";
 import * as ThreadHandoverService from "../../../orchestration-v2/ThreadHandoverService.ts";
 import { McpInvocationContext, ThreadManagementService } from "../../facade.ts";
 
+// Copy of the unexported upstream helper in mcp/toolkits/thread/tools.ts; keep in step.
 const commandTool = {
   success: OrchestrationV2DispatchCommandResult,
   failure: OrchestratorMcpFailure,

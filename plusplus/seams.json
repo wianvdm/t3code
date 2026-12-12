@@ -4002,7 +4002,7 @@
               "text": "Layer.mergeAll("
             }
           },
-          "reason": "The ++ toolkits join the upstream MCP tool layer without changing its registrations.",
+          "reason": "The ++ toolkits join the upstream MCP tool layer without changing its registrations; this also registers thread handover.",
           "fingerprint": "sha256:cc14ab5fa988c938"
         }
       ]
@@ -5500,7 +5500,7 @@
           "id": "context-bridge.antigravity-link-user-skills-call",
           "feature": "context-bridge",
           "group": "antigravity-session",
-          "mechanism": "hook",
+          "mechanism": "override",
           "op": {
             "kind": "replaceNode",
             "with": "{\n    profileDirectory: geminiHome,\n    userHome,\n    platform,\n    linkSkills: input.linkUserSkills !== false,\n  }"
@@ -5513,6 +5513,8 @@
             }
           },
           "reason": "The default preserves upstream linking; insertProperty cannot reproduce the formatter's multiline object literal.",
+          "issue": 182,
+          "expires": "2027-06-30",
           "fingerprint": "sha256:bf59d4ad36f87287"
         }
       ]
@@ -5595,7 +5597,7 @@
               "text": "Layer.empty.pipe("
             }
           },
-          "reason": "Upstream-sync, merge-access, project-instructions and token-efficiency layers enter at the head of the VCS chain.",
+          "reason": "Upstream-sync and project-instructions layers enter at the head of the VCS chain; this also wires upstream-merge-access and token-efficiency.",
           "fingerprint": "sha256:53f2e8dbf90d5ddb"
         }
       ]
@@ -8331,7 +8333,7 @@
       ]
     },
     "evals/mcp-tool-use/run.ts": {
-      "delta": [2, 0],
+      "delta": [4, 0],
       "seams": [
         {
           "id": "upstream-sync.eval-import",
@@ -8367,6 +8369,41 @@
           },
           "reason": "Issue #168 lists the upstream sync toolkit among the tools the eval advertises.",
           "fingerprint": "sha256:de91da2b5c49d0d9"
+        },
+        {
+          "id": "plusplus-rpc.thread-handover-eval-import",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../apps/server/src/plusplus/mcp/threadHandover/tools.ts",
+            "names": ["ThreadHandoverToolkit"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../../apps/server/src/mcp/toolkits/thread/tools.ts"
+            }
+          },
+          "reason": "Thread handover is advertised to the MCP tool-use eval.",
+          "fingerprint": "sha256:b5395294c89ecf94"
+        },
+        {
+          "id": "plusplus-rpc.thread-handover-eval-toolkit",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "ThreadToolkit,\n  ThreadHandoverToolkit"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "t3SourceTools",
+              "kind": "Identifier",
+              "text": "ThreadToolkit"
+            }
+          },
+          "reason": "Thread handover joins the toolkits whose tools the eval advertises.",
+          "fingerprint": "sha256:7ff82ed03db48da0"
         }
       ]
     },
