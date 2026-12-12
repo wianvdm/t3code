@@ -15,7 +15,6 @@ import { cursorRateModel } from "./accountUsage.ts";
 import { readCursorUsageLimits } from "./usageLimits.ts";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { currentContextBridgeSettings } from "@t3tools/provider-core/server/contextBridgeRuntime";
 import { makeCursorTextGeneration } from "./textGeneration.ts";
 import { makeCursorAdapterV2, type CursorAdapterV2DriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
@@ -36,6 +35,7 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import { probeCursorSkills } from "./skills.ts";
+import { probeBridgedCursorSkills } from "../plusplus/driverHooks.ts";
 import { makeCursorAuth } from "./auth.ts";
 import * as CursorCredentialStore from "./credentialStore.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
@@ -306,27 +306,22 @@ export const CursorDriver: ProviderDriver<
       snapshotForCwd: (cwd) =>
         !effectiveConfig.enabled
           ? snapshot.getSnapshot
-          : currentContextBridgeSettings(host).pipe(
-              Effect.flatMap((contextBridge) =>
-                Effect.all([
-                  snapshot.getSnapshot,
-                  probeCursorSkills(cwd, processEnv, contextBridge).pipe(
-                    Effect.provideService(FileSystem.FileSystem, fileSystem),
-                    Effect.provideService(Path.Path, path),
-                    Effect.mapError(
-                      (cause) =>
-                        new ProviderDriverError({
-                          driver: DRIVER_KIND,
-                          instanceId,
-                          detail: `Failed to discover Cursor skills for '${cwd}'`,
-                          cause,
-                        }),
-                    ),
-                  ),
-                ]),
+          : Effect.all([
+              snapshot.getSnapshot,
+              probeBridgedCursorSkills(probeCursorSkills, host, cwd, processEnv).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderDriverError({
+                      driver: DRIVER_KIND,
+                      instanceId,
+                      detail: `Failed to discover Cursor skills for '${cwd}'`,
+                      cause,
+                    }),
+                ),
               ),
-              Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills })),
-            ),
+            ]).pipe(Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills }))),
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

@@ -1,6 +1,6 @@
 // Scan skills without opening an ACP session and starting its MCP servers.
 
-import type { ContextBridgeSettings, ServerProviderSkill } from "@t3tools/contracts";
+import type { ServerProviderSkill } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,8 +9,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import { parse as parseYamlDocument } from "yaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-
-import { resolveBridgedSkillRoots } from "@t3tools/provider-core/server/contextBridge";
+import { cursorBridgedSkillRoots, type CursorContextBridge } from "../plusplus/driverHooks.ts";
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const SKILL_MENTION_PATTERN =
@@ -229,10 +228,7 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
 const inspectCursorSkills = Effect.fn("inspectCursorSkills")(function* (
   cwd?: string,
   environment: NodeJS.ProcessEnv = process.env,
-  // Resolved by the caller from the host captured at construction; undefined
-  // means no bridge applies. Read per call so a settings change applies to
-  // the next snapshot without a restart.
-  contextBridge?: ContextBridgeSettings,
+  contextBridge?: CursorContextBridge,
 ) {
   const path = yield* Path.Path;
   const userHome =
@@ -245,33 +241,13 @@ const inspectCursorSkills = Effect.fn("inspectCursorSkills")(function* (
     { directory: path.join(base, ".codex", "skills"), scope },
     { directory: path.join(base, ".claude", "skills"), scope },
   ];
-  const bridgedRoots =
-    contextBridge === undefined
-      ? null
-      : resolveBridgedSkillRoots({
-          settings: contextBridge,
-          targetDriver: "cursor",
-          cwd,
-          userHome,
-        });
   const roots = [
-    ...(bridgedRoots === null
-      ? []
-      : [
-          ...bridgedRoots.global.map((directory) => ({
-            directory,
-            scope: "user" as const,
-          })),
-          ...bridgedRoots.project.map((directory) => ({
-            directory,
-            scope: "project" as const,
-          })),
-        ]),
     ...(cwd ? rootsBelow(cwd, "project") : []),
     ...rootsBelow(userHome, "user"),
     // Cursor syncs its built-in skills here; same-named user and project skills win.
     { directory: path.join(userHome, ".cursor", "skills-cursor"), scope: "system" as const },
   ];
+  roots.unshift(...cursorBridgedSkillRoots({ contextBridge, cwd, userHome }));
 
   const skillsByName = new Map<string, ServerProviderSkill>();
   const budget: CursorSkillScanBudget = {
@@ -302,7 +278,7 @@ const inspectCursorSkills = Effect.fn("inspectCursorSkills")(function* (
 export const discoverCursorSkills = Effect.fn("discoverCursorSkills")(function* (
   cwd?: string,
   environment: NodeJS.ProcessEnv = process.env,
-  contextBridge?: ContextBridgeSettings,
+  contextBridge?: CursorContextBridge,
 ) {
   return (yield* inspectCursorSkills(cwd, environment, contextBridge)).skills;
 });
@@ -310,7 +286,7 @@ export const discoverCursorSkills = Effect.fn("discoverCursorSkills")(function* 
 export const probeCursorSkills = Effect.fn("probeCursorSkills")(function* (
   cwd?: string,
   environment: NodeJS.ProcessEnv = process.env,
-  contextBridge?: ContextBridgeSettings,
+  contextBridge?: CursorContextBridge,
 ) {
   const inspection = yield* inspectCursorSkills(cwd, environment, contextBridge);
   if (inspection.failureReason) {
