@@ -14,6 +14,14 @@
       "title": "++ contract sidecar",
       "issue": 80
     },
+    "plusplus-rpc": {
+      "title": "++ RPC contract registration",
+      "issue": 178
+    },
+    "terminal-session-start": {
+      "title": "Terminal PTY start timestamps",
+      "issue": 178
+    },
     "fork-cli": {
       "title": "Fork CLI command names",
       "issue": 95
@@ -3602,8 +3610,45 @@
       ]
     },
     "apps/server/src/auth/RpcAuthorization.ts": {
-      "delta": [5, 0],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "plusplus-rpc.required-scopes-import",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/rpcScopes.ts",
+            "names": ["PLUSPLUS_RPC_REQUIRED_SCOPES"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/contracts"
+            }
+          },
+          "reason": "Issue #178 moves all ++ RPC authorization entries into one ++ scope map.",
+          "fingerprint": "sha256:5be028f1be98e57f"
+        },
+        {
+          "id": "plusplus-rpc.required-scopes",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...PLUSPLUS_RPC_REQUIRED_SCOPES",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "RPC_REQUIRED_SCOPES",
+              "kind": "PropertyAssignment",
+              "text": "[WS_METHODS.subscribeAuthAccess]:"
+            }
+          },
+          "reason": "Token-efficiency, upstream-sync and merge-access methods retain their existing authorization scopes.",
+          "fingerprint": "sha256:bd947ab195db57ff"
+        }
+      ]
     },
     "apps/server/src/binCli.ts": {
       "delta": [3, 0],
@@ -3814,8 +3859,45 @@
       "legacy": true
     },
     "apps/server/src/observability/RpcInstrumentation.ts": {
-      "delta": [5, 0],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "plusplus-rpc.aggregates-import",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/rpcAggregates.ts",
+            "names": ["PLUSPLUS_RPC_AGGREGATES"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./Metrics.ts"
+            }
+          },
+          "reason": "Issue #178 moves all ++ RPC metric labels into one ++ aggregate map.",
+          "fingerprint": "sha256:b0ac43049617a329"
+        },
+        {
+          "id": "plusplus-rpc.aggregates",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...PLUSPLUS_RPC_AGGREGATES",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "RPC_AGGREGATES",
+              "kind": "PropertyAssignment",
+              "text": "[WS_METHODS.subscribeAuthAccess]:"
+            }
+          },
+          "reason": "Token-efficiency, upstream-sync and merge-access methods retain the plusplus metric aggregate.",
+          "fingerprint": "sha256:8a22587141de5f9f"
+        }
+      ]
     },
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts": {
       "delta": [237, 0],
@@ -5189,8 +5271,148 @@
       ]
     },
     "apps/server/src/terminal/Manager.ts": {
-      "delta": [15, 0],
-      "legacy": true
+      "delta": [13, 1],
+      "seams": [
+        {
+          "id": "terminal-session-start.manager-import",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/terminal/sessionStart.ts",
+            "names": [
+              "initialTerminalSessionStart",
+              "resetTerminalSessionStart",
+              "stampTerminalSessionStart",
+              "terminalSessionStartSummaryFields",
+              "type TerminalSessionStartState"
+            ],
+            "statement": "import {\n  initialTerminalSessionStart,\n  resetTerminalSessionStart,\n  stampTerminalSessionStart,\n  terminalSessionStartSummaryFields,\n  type TerminalSessionStartState,\n} from \"../plusplus/terminal/sessionStart.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../preview/PortScanner.ts"
+            }
+          },
+          "reason": "Issue #178 moves the terminal start state and lifecycle operations into the ++ terminal module.",
+          "fingerprint": "sha256:589065d3370a1416"
+        },
+        {
+          "id": "terminal-session-start.manager-state",
+          "feature": "terminal-session-start",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "TerminalSessionState extends TerminalSessionStartState"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "TerminalSessionState",
+              "kind": "Identifier",
+              "text": "TerminalSessionState"
+            }
+          },
+          "reason": "The seam engine has no additive op for an interface heritage clause, so the ++ start state is mixed in by replacing the declaration identifier.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:a6a6ce3db2ad3a43"
+        },
+        {
+          "id": "terminal-session-start.manager-summary",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...terminalSessionStartSummaryFields(session)",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "summary",
+              "kind": "PropertyAssignment",
+              "text": "updatedAt: session.updatedAt"
+            }
+          },
+          "reason": "Summaries omit an unknown start and include the successful spawn timestamp when one exists.",
+          "fingerprint": "sha256:7a9ff5de38087e43"
+        },
+        {
+          "id": "terminal-session-start.manager-reset",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "resetTerminalSessionStart(session);",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeWithOptions",
+              "kind": "ExpressionStatement",
+              "text": "session.updatedAt = startingAt"
+            }
+          },
+          "reason": "Every start or restart clears the previous PTY start before shell resolution and spawn attempts.",
+          "fingerprint": "sha256:fedac4dda099c07c"
+        },
+        {
+          "id": "terminal-session-start.manager-spawned-at",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const spawnedAt = yield* nowIso;",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeWithOptions",
+              "kind": "ExpressionStatement",
+              "text": "startedShell = spawnResult.shellLabel"
+            }
+          },
+          "reason": "The timestamp is captured only after a spawn succeeds, after shell resolution and any retries.",
+          "fingerprint": "sha256:6066dd1ca4ebfb45"
+        },
+        {
+          "id": "terminal-session-start.manager-stamp",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "stampTerminalSessionStart(session, spawnedAt);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeWithOptions",
+              "kind": "ExpressionStatement",
+              "text": "session.status = \"running\""
+            }
+          },
+          "reason": "The successful spawn timestamp enters session state only as the process transitions to running.",
+          "fingerprint": "sha256:5887cbc7d9a7ea9f"
+        },
+        {
+          "id": "terminal-session-start.manager-initial",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...initialTerminalSessionStart()",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeWithOptions",
+              "kind": "PropertyAssignment",
+              "text": "startupError: null"
+            }
+          },
+          "reason": "A newly created session has no PTY start until its first successful spawn.",
+          "fingerprint": "sha256:9bfdd77d1644ef47"
+        }
+      ]
     },
     "apps/server/src/triage/TriageService.ts": {
       "delta": [2, 1],
@@ -7585,18 +7807,245 @@
       ]
     },
     "packages/contracts/src/providerUsageLimits.ts": {
-      "delta": [11, 0],
-      "legacy": true,
-      "reason": "The only ++ contract data dual-written next to the typed plusplus sidecar carrier are the four released legacy seam groups: SEAM-185 contextBridge on ServerSettings and its patch, SEAM-181 startedAt on PendingBackgroundTask, SEAM-182 monetaryUsage on ServerProviderUsageLimits, and SEAM-183 usageAccounts on ServerProvider. Released clients and stored payloads read those fields directly, so writers keep emitting them while sidecar-first reads prefer the typed carrier. All future ++ data must be sidecar-only; no new direct ++ fields may be added to upstream structs."
+      "delta": [13, 0],
+      "seams": [
+        {
+          "id": "usage-limits.monetary-contract-import",
+          "feature": "usage-limits",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus/usageLimits.ts",
+            "names": [
+              "PlusplusCarrierField",
+              "ServerProviderMonetaryUsageField",
+              "serverProviderUsageAccountsField"
+            ],
+            "statement": "import {\n  PlusplusCarrierField,\n  ServerProviderMonetaryUsageField,\n  serverProviderUsageAccountsField,\n} from \"./plusplus/usageLimits.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "./baseSchemas.ts"
+            }
+          },
+          "reason": "Issue #178 moves the monetary usage and shared sidecar field schemas into the ++ contract module.",
+          "fingerprint": "sha256:4912b3498e0f82c4"
+        },
+        {
+          "id": "usage-limits.monetary-contract-reexport",
+          "feature": "usage-limits",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "\nexport { ServerProviderMonetaryUsage } from \"./plusplus/usageLimits.ts\";",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "TypeAliasDeclaration",
+              "text": "export type ServerProviderResetCredits"
+            }
+          },
+          "reason": "Existing @t3tools/contracts consumers keep importing the monetary schema from its released host path.",
+          "fingerprint": "sha256:2223173156f7c171"
+        },
+        {
+          "id": "usage-limits.usage-accounts-field-binding",
+          "feature": "usage-limits",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "\nexport const ServerProviderUsageAccountsField = serverProviderUsageAccountsField(\n  ForwardCompatibleArray(UsageLimitSourceAccount),\n);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "TypeAliasDeclaration",
+              "text": "export type UsageLimitSourceAccount"
+            }
+          },
+          "reason": "The ++ optional-field factory binds the upstream account schema where it is declared, keeping server.ts free of account-schema dependencies.",
+          "fingerprint": "sha256:c75aecafd8122c46"
+        },
+        {
+          "id": "usage-limits.monetary-contract-field",
+          "feature": "usage-limits",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "monetaryUsage: ServerProviderMonetaryUsageField",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ServerProviderUsageLimits",
+              "kind": "PropertyAssignment",
+              "text": "checkedAt:"
+            }
+          },
+          "reason": "The released monetaryUsage field keeps its name, optionality and non-negative USD schema.",
+          "fingerprint": "sha256:c0d465aec76428e4"
+        },
+        {
+          "id": "contract-sidecar.provider-usage-limits",
+          "feature": "contract-sidecar",
+          "mechanism": "mount",
+          "op": {
+            "kind": "insertProperty",
+            "text": "plusplus: PlusplusCarrierField",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ServerProviderUsageLimits",
+              "kind": "PropertyAssignment",
+              "text": "unavailable:"
+            }
+          },
+          "reason": "The optional unknown sidecar carrier remains available to released usage-limit payloads.",
+          "fingerprint": "sha256:b5798ec26a1a3109"
+        }
+      ]
     },
     "packages/contracts/src/rpc.ts": {
-      "delta": [12, 0],
-      "legacy": true
+      "delta": [3, 0],
+      "seams": [
+        {
+          "id": "plusplus-rpc.contract-import",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus/rpc.ts",
+            "names": ["PLUSPLUS_WS_METHODS", "PlusplusRpcs"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./orchestrationDispatch.ts"
+            }
+          },
+          "reason": "Issue #178 centralizes token-efficiency, upstream-sync and merge-access RPC registration in ++ contracts.",
+          "fingerprint": "sha256:c6508db3c2a48a10"
+        },
+        {
+          "id": "plusplus-rpc.contract-methods",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...PLUSPLUS_WS_METHODS",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "WS_METHODS",
+              "kind": "PropertyAssignment",
+              "text": "subscribeResourceTelemetry:"
+            }
+          },
+          "reason": "The plusplus.upstreamMergeAccess method string remains available through WS_METHODS.",
+          "fingerprint": "sha256:1239eac6b52a0bd1"
+        },
+        {
+          "id": "plusplus-rpc.contract-group",
+          "feature": "plusplus-rpc",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "...PlusplusRpcs",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "WsRpcGroup",
+              "kind": "Identifier",
+              "text": "WsIssuesListRpc"
+            }
+          },
+          "reason": "All ++ RPCs retain their payload, success, error and streaming schemas in the server group.",
+          "fingerprint": "sha256:0ec14c1fc34c0ccf"
+        }
+      ]
     },
     "packages/contracts/src/server.ts": {
-      "delta": [10, 1],
-      "legacy": true,
-      "reason": "The only ++ contract data dual-written next to the typed plusplus sidecar carrier are the four released legacy seam groups: SEAM-185 contextBridge on ServerSettings and its patch, SEAM-181 startedAt on PendingBackgroundTask, SEAM-182 monetaryUsage on ServerProviderUsageLimits, and SEAM-183 usageAccounts on ServerProvider. Released clients and stored payloads read those fields directly, so writers keep emitting them while sidecar-first reads prefer the typed carrier. All future ++ data must be sidecar-only; no new direct ++ fields may be added to upstream structs."
+      "delta": [4, 0],
+      "seams": [
+        {
+          "id": "usage-limits.server-provider-fields-import",
+          "feature": "usage-limits",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./providerUsageLimits.ts",
+            "names": ["ServerProviderUsageAccountsField"],
+            "statement": "import { ServerProviderUsageAccountsField } from \"./providerUsageLimits.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "./providerUsageLimits.ts"
+            }
+          },
+          "reason": "server.ts consumes the bound ++ usageAccounts field without importing or changing upstream account-schema imports.",
+          "fingerprint": "sha256:ffe225b65f5466a9"
+        },
+        {
+          "id": "contract-sidecar.server-provider-import",
+          "feature": "contract-sidecar",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus/usageLimits.ts",
+            "names": ["PlusplusCarrierField"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./providerUsageLimits.ts"
+            }
+          },
+          "reason": "Issue #178 moves the usageAccounts optional field and shared sidecar schema into ++ contracts.",
+          "fingerprint": "sha256:ffe225b65f5466a9"
+        },
+        {
+          "id": "usage-limits.server-provider-accounts-field",
+          "feature": "usage-limits",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "usageAccounts: ServerProviderUsageAccountsField",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ServerProvider",
+              "kind": "PropertyAssignment",
+              "text": "loadedCatalogDigest:"
+            }
+          },
+          "reason": "The usageAccounts field retains its optional forward-compatible UsageLimitSourceAccount array.",
+          "fingerprint": "sha256:40ab41490d68bfee"
+        },
+        {
+          "id": "contract-sidecar.server-provider",
+          "feature": "contract-sidecar",
+          "mechanism": "mount",
+          "op": {
+            "kind": "insertProperty",
+            "text": "plusplus: PlusplusCarrierField",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ServerProvider",
+              "kind": "PropertyAssignment",
+              "text": "loadedCatalogDigest:"
+            }
+          },
+          "reason": "The optional unknown sidecar carrier remains available on released ServerProvider payloads.",
+          "fingerprint": "sha256:40ab41490d68bfee"
+        }
+      ]
     },
     "packages/contracts/src/settings.ts": {
       "delta": [46, 0],
@@ -7693,8 +8142,45 @@
       ]
     },
     "packages/contracts/src/terminal.ts": {
-      "delta": [5, 0],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "terminal-session-start.summary-import",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus/terminal.ts",
+            "names": ["TerminalSummaryStartedAtField"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./baseSchemas.ts"
+            }
+          },
+          "reason": "Issue #178 moves the TerminalSummary start field schema into ++ contracts.",
+          "fingerprint": "sha256:43f3e2f06b1c8a06"
+        },
+        {
+          "id": "terminal-session-start.summary-field",
+          "feature": "terminal-session-start",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "startedAt: TerminalSummaryStartedAtField",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "TerminalSummary",
+              "kind": "PropertyAssignment",
+              "text": "updatedAt:"
+            }
+          },
+          "reason": "TerminalSummary.startedAt remains an optional string for compatibility with older servers.",
+          "fingerprint": "sha256:48eeb52fc1d39b6d"
+        }
+      ]
     },
     "packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts": {
       "delta": [4, 1],
