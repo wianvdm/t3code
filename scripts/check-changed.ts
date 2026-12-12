@@ -6,9 +6,6 @@
 // coverage of the changed client files).
 // A dependency change also gets the unused-patch install check below. CI still
 // runs the full test suites and the jobs listed in the summary.
-// Every run also gets the ++ fork-boundary check against the resolved base
-// (scripts/check-fork-boundaries.ts); its violations fail this command even
-// though CI runs the same check only as an advisory job.
 //
 //   vp run check:changed                  compare against the closest merge base with any remote main
 //   vp run check:changed <ref>            compare against the merge base with <ref>
@@ -252,6 +249,12 @@ const override = Effect.fn("checkChanged.override")(function* (
   return value;
 });
 
+// Tests that read a doc; a changed doc has no test beside it to select them.
+export const docReaderTests = (files: ReadonlyArray<string>) =>
+  files.includes("docs/user/t3-connect-troubleshooting.md")
+    ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
+    : [];
+
 // Work this branch still owes CI, in summary order, with the gates that decide
 // each. `changes` only emits a gate it checked, so an absent one is off.
 const CI_ONLY_JOBS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
@@ -269,12 +272,6 @@ export const ciOnlyJobs = (gates: Record<string, unknown>) =>
 // the same fail-closed result policy. The canonical definition lives in
 // .github/scripts/ci-changes.cjs.
 export { checkJobResults };
-
-// Tests that read a doc; a changed doc has no test beside it to select them.
-export const docReaderTests = (files: ReadonlyArray<string>) =>
-  files.includes("docs/user/t3-connect-troubleshooting.md")
-    ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
-    : [];
 
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;

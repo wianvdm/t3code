@@ -71,6 +71,8 @@ const TEST_ONLY_DEPS = {
 // The server bundles the web build without importing it.
 const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
 
+const CLIENT_RUNTIME_REGISTRY_DEP = /^@t3tools\/(provider|source-control)-/;
+
 // Startup, migration, settlement, and sidebar paths that decide whether an upgraded user's
 // threads show after launch. Build runs scripts/smoke-desktop-app.ts for them, so they do not
 // first fail in the release launch check.
@@ -219,8 +221,6 @@ function checkJobResults(needs) {
 // authorization/connection/environment/platform/rpc entry points, which never
 // load its provider or source-control registries. Both Windows traversals drop
 // those edges; Linux CI keeps the full graph.
-const CLIENT_RUNTIME_REGISTRY_DEP = /^@t3tools\/(provider|source-control)-/;
-
 function windowsDeps(pkg) {
   return pkg.name === "@t3tools/client-runtime"
     ? pkg.deps.filter((dep) => !CLIENT_RUNTIME_REGISTRY_DEP.test(dep))
