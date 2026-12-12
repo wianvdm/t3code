@@ -7,6 +7,7 @@ const test = require("node:test");
 
 const {
   AUTHORIZED_PERMISSIONS,
+  COMMENT_BODY_LIMIT,
   HOTSPOT_COMMENT_MARKER,
   OFFICIAL_ACTIONS_BOT,
   UPSTREAM_SYNC_LABEL,
@@ -14,10 +15,12 @@ const {
   hasUpstreamSyncClaim,
   isOfficialActionsBot,
   planCommentUpsert,
+  planHotspotCommentUpserts,
   rankDryRunArtifactRuns,
   reconcileUpstreamSyncDesignation,
   resolveUpstreamSyncDesignation,
   selectMatchingReport,
+  splitHotspotComment,
 } = require("./upstream-sync-pr.cjs");
 
 const repoRoot = path.resolve(__dirname, "../..");
@@ -514,7 +517,7 @@ test("selectMatchingReport accepts schemaVersion 4 and rejects 3", () => {
   assert.equal(selectMatchingReport([stale], expected), undefined);
 });
 
-// One bot comment, found by its marker; the PR body is never edited.
+// Bot comments are found by their marker; the PR body is never edited.
 test("findHotspotComment and planCommentUpsert upsert exactly one comment", () => {
   const comments = [
     { id: 1, body: "unrelated" },
@@ -525,6 +528,44 @@ test("findHotspotComment and planCommentUpsert upsert exactly one comment", () =
   assert.deepEqual(planCommentUpsert(found), { method: "patch", commentId: 2 });
   assert.deepEqual(planCommentUpsert(undefined), { method: "post" });
   assert.equal(findHotspotComment([]), undefined);
+});
+
+test("oversized hotspot comments keep every ordered line and delete leftover parts", () => {
+  const lines = Array.from(
+    { length: 5000 },
+    (_, index) => `- \`pkg/${String(index).padStart(4, "0")}.ts\`: \`rule ${index}\``,
+  );
+  const content = `${lines.join("\n")}\n`;
+  const parts = splitHotspotComment(`${HOTSPOT_COMMENT_MARKER}\n${content}`);
+  assert.ok(parts.length > 1);
+  for (const [index, part] of parts.entries()) {
+    assert.ok(part.length <= COMMENT_BODY_LIMIT);
+    assert.ok(
+      part.startsWith(`<!-- upstream-sync-hotspot-report part ${index + 1} -->\n`),
+      `part ${index + 1} marker`,
+    );
+  }
+  const rebuilt = parts.map((part) => part.split("\n").slice(1).join("\n")).join("\n");
+  assert.equal(rebuilt, content);
+
+  const existing = Array.from({ length: parts.length + 2 }, (_, index) => ({
+    id: index + 1,
+    body: `<!-- upstream-sync-hotspot-report part ${index + 1} -->\nold`,
+  }));
+  const plan = planHotspotCommentUpserts(parts, existing);
+  assert.deepEqual(
+    plan.upserts.map((part) => part.body),
+    parts,
+  );
+  assert.deepEqual(
+    plan.upserts.map((part) => ({
+      part: part.part,
+      method: part.method,
+      commentId: part.commentId,
+    })),
+    parts.map((_, index) => ({ part: index + 1, method: "patch", commentId: index + 1 })),
+  );
+  assert.deepEqual(plan.deletes, [parts.length + 1, parts.length + 2]);
 });
 
 // Workflow safety: the reconciliation and reporting jobs run trusted base code

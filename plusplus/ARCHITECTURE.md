@@ -145,7 +145,7 @@ Canonical insert order: where upstream added something exactly where an op inser
 
 ## Per-merge report
 
-`scripts/upstream-sync.ts` builds it for any upstream ref U: in the daily dry run (job summary and artifact) and in the sync PR hotspot comment. Grouped by ++ feature, each seam and sibling shows its state (`same`, `changed`, `missing`, `ambiguous`, `file-deleted`, comparing the region at `upstreamRef` with U), whether `git merge-tree` reports a conflict on its path, and for `changed`, upstream's diff of that region with the prompt "adapt ++ or drop the ++ change".
+`scripts/upstream-sync.ts` builds it for any upstream ref U: in the daily dry run (job summary and artifact) and in the sync PR hotspot comment, split across continuation comments when needed. Both surfaces use the same renderer and end with the resolver dry run (#184 rule 8): each path's resolver rule and every stop (path and reason), with an explicit empty stop list. Grouped by ++ feature, each seam and sibling shows its state (`same`, `changed`, `missing`, `ambiguous`, `file-deleted`, comparing the region at `upstreamRef` with U), whether `git merge-tree` reports a conflict on its path, and for `changed`, upstream's diff of that region with the prompt "adapt ++ or drop the ++ change".
 
 Then: legacy files U touches (by path, with conflict flag), conflict paths and hunks outside the registry, and fork deltas with no entry (should be none). The daily dry run stays report-only: drift is information, and it fails only when the report cannot be computed. A registry refresh that would fail in `verify` (a lost anchor, an unregistered fork delta) is listed under its own heading and does not stop the test lanes.
 
