@@ -423,3 +423,12 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ThreadHandoverService, make);
+
+export const layerWith = <LaunchError, LaunchRequirements, ThreadError, ThreadRequirements>(
+  launches: Layer.Layer<ThreadLaunchService.ThreadLaunchService, LaunchError, LaunchRequirements>,
+  threads: Layer.Layer<
+    ThreadManagementService.ThreadManagementService,
+    ThreadError,
+    ThreadRequirements
+  >,
+) => layer.pipe(Layer.provide(Layer.merge(launches, threads)));

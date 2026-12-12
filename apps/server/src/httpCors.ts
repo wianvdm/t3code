@@ -1,4 +1,5 @@
 import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import { FORK_DESKTOP_RENDERER_ORIGINS } from "@t3tools/plusplus/forkIdentity";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;
 export const browserApiCorsAllowedHeaders = [
@@ -11,9 +12,7 @@ export const browserApiCorsAllowedHeaders = [
 ] as const;
 
 export const DESKTOP_RENDERER_ORIGINS = [
-  "t3codeplusplus://app",
-  "t3codeplusplus-dev://app",
-  // Stock T3 Code desktops pair with this server from the legacy renderer origins.
+  ...FORK_DESKTOP_RENDERER_ORIGINS,
   "t3code://app",
   "t3code-dev://app",
 ] as const;
