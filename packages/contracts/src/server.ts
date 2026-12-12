@@ -27,11 +27,9 @@ import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ProviderOptionDescriptor } from "./model.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
-import {
-  ServerProviderUsageLimits,
-  UsageLimitSourceAccount,
-  UsageLimitSourceSnapshots,
-} from "./providerUsageLimits.ts";
+import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
+import { ServerProviderUsageAccountsField } from "./providerUsageLimits.ts";
+import { PlusplusCarrierField } from "./plusplus/usageLimits.ts";
 import { ServerSettings } from "./settings.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 
@@ -298,14 +296,9 @@ export const ServerProvider = Schema.Struct({
    */
   workspaceRescannedAt: Schema.optionalKey(IsoDateTime),
   usageLimits: Schema.optional(ServerProviderUsageLimits),
-  // One CLI provider may expose several authenticated upstream accounts; kept
-  // separate so clients that predate it never replace `usageLimits` handling.
-  usageAccounts: Schema.optional(ForwardCompatibleArray(UsageLimitSourceAccount)),
   versionAdvisory: Schema.optionalKey(ServerProviderVersionAdvisory),
   compatibilityAdvisory: Schema.optionalKey(ServerProviderCompatibilityAdvisory),
   updateState: Schema.optionalKey(ServerProviderUpdateState),
-  /** Fork sidecar carrier; typed areas live in `@t3tools/plusplus/contracts`. Upstream never reads it. */
-  plusplus: Schema.optionalKey(Schema.Unknown),
   /**
    * Stands for the machine slash commands and skills, which are then left out. Sent to clients
    * that ask for catalog digests; they load both lists with their next cwd snapshot.
@@ -313,6 +306,8 @@ export const ServerProvider = Schema.Struct({
   catalogDigest: Schema.optionalKey(TrimmedNonEmptyString),
   /** Set by the client, never sent: the `catalogDigest` its slash commands and skills belong to. */
   loadedCatalogDigest: Schema.optionalKey(TrimmedNonEmptyString),
+  usageAccounts: ServerProviderUsageAccountsField,
+  plusplus: PlusplusCarrierField,
 });
 export type ServerProvider = typeof ServerProvider.Type;
 

@@ -1,5 +1,3 @@
-import { TokenEfficiencyRpcs } from "./plusplus/tokenEfficiency.ts";
-import { UpstreamSyncRpcs } from "./plusplus/upstreamSync.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -8,6 +6,7 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
+import { PLUSPLUS_WS_METHODS, PlusplusRpcs } from "./plusplus/rpc.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -726,7 +725,6 @@ export const WS_METHODS = {
   sourceControlAppAccess: "sourceControl.appAccess",
   sourceControlStarred: "sourceControl.starred",
   sourceControlStar: "sourceControl.star",
-  plusplusUpstreamMergeAccess: "plusplus.upstreamMergeAccess",
   projectCloneStart: "projectClone.start",
   projectCloneCancel: "projectClone.cancel",
   projectCloneRetry: "projectClone.retry",
@@ -745,6 +743,7 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+  ...PLUSPLUS_WS_METHODS,
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -1591,12 +1590,6 @@ const WsSourceControlStarredRpc = Rpc.make(WS_METHODS.sourceControlStarred, {
 // Stars the repository as the server's forge account. False when the forge refused or cannot star.
 const WsSourceControlStarRpc = Rpc.make(WS_METHODS.sourceControlStar, {
   payload: SourceControlStarredInput,
-  success: Schema.Boolean,
-  error: EnvironmentAuthorizationError,
-});
-
-const WsPlusplusUpstreamMergeAccessRpc = Rpc.make(WS_METHODS.plusplusUpstreamMergeAccess, {
-  payload: Schema.Struct({}),
   success: Schema.Boolean,
   error: EnvironmentAuthorizationError,
 });
@@ -2485,8 +2478,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
-  ...TokenEfficiencyRpcs,
-  ...UpstreamSyncRpcs,
+  ...PlusplusRpcs,
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
@@ -2634,7 +2626,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsSourceControlAppAccessRpc,
   WsSourceControlStarredRpc,
   WsSourceControlStarRpc,
-  WsPlusplusUpstreamMergeAccessRpc,
   WsProjectCloneStartRpc,
   WsProjectCloneCancelRpc,
   WsProjectCloneRetryRpc,

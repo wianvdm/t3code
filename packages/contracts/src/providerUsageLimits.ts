@@ -6,6 +6,11 @@ import {
   NonNegativeInt,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import {
+  PlusplusCarrierField,
+  ServerProviderMonetaryUsageField,
+  serverProviderUsageAccountsField,
+} from "./plusplus/usageLimits.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 
@@ -43,23 +48,17 @@ export const ServerProviderResetCredits = Schema.Struct({
 });
 export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
 
-/** Normalized pay-as-you-go / credit spend in USD; distinct from reset credits. */
-export const ServerProviderMonetaryUsage = Schema.Struct({
-  usedUsd: Schema.optional(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
-  remainingUsd: Schema.optional(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
-  limitUsd: Schema.optional(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
-});
-export type ServerProviderMonetaryUsage = typeof ServerProviderMonetaryUsage.Type;
+export { ServerProviderMonetaryUsage } from "./plusplus/usageLimits.ts";
 
 /** Clear bars for unavailable accounts; retain last good bars after a failed probe. */
 export const ServerProviderUsageLimits = Schema.Struct({
+  monetaryUsage: ServerProviderMonetaryUsageField,
   checkedAt: IsoDateTime,
   windows: ForwardCompatibleArray(ServerProviderUsageWindow),
   /** A $0 monthly spend cap has no percentage, so it cannot be a window. */
   zeroSpendCap: Schema.optional(Schema.Boolean),
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
   resetCredits: Schema.optional(ServerProviderResetCredits),
-  monetaryUsage: Schema.optional(ServerProviderMonetaryUsage),
   externalUsage: Schema.optional(
     Schema.Struct({
       label: TrimmedNonEmptyString,
@@ -72,8 +71,7 @@ export const ServerProviderUsageLimits = Schema.Struct({
       message: Schema.optional(TrimmedNonEmptyString),
     }),
   ),
-  /** Fork sidecar carrier; typed areas live in `@t3tools/plusplus/contracts`. Upstream never reads it. */
-  plusplus: Schema.optionalKey(Schema.Unknown),
+  plusplus: PlusplusCarrierField,
 });
 export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
 
@@ -94,6 +92,10 @@ export const UsageLimitSourceAccount = Schema.Struct({
   usageLimits: ServerProviderUsageLimits,
 });
 export type UsageLimitSourceAccount = typeof UsageLimitSourceAccount.Type;
+
+export const ServerProviderUsageAccountsField = serverProviderUsageAccountsField(
+  ForwardCompatibleArray(UsageLimitSourceAccount),
+);
 
 export const HttpQuotaAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
