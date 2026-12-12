@@ -728,7 +728,12 @@ const env = {
 // An upstream commit, then a fork base on top of it that edits one upstream file
 // (a registered seam), deletes another, adds a ++ file, and carries the registry
 // that names the upstream commit.
-function boundaryFixture(registryOverride?: string) {
+function boundaryFixture(
+  registryOverride?: string,
+  prefixes: { readonly app?: string; readonly main?: string } = {},
+) {
+  const upstreamApp = `${prefixes.app ?? ""}${UPSTREAM_APP}`;
+  const upstreamMain = `${prefixes.main ?? ""}${UPSTREAM_MAIN}`;
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-boundaries-")),
   );
@@ -745,8 +750,8 @@ function boundaryFixture(registryOverride?: string) {
     return git("rev-parse", "HEAD");
   };
   try {
-    write("apps/web/src/App.tsx", UPSTREAM_APP);
-    write("apps/server/src/main.ts", UPSTREAM_MAIN);
+    write("apps/web/src/App.tsx", upstreamApp);
+    write("apps/server/src/main.ts", upstreamMain);
     write(MIGRATION_REGISTRY_PATH, "export const migrations = [];\n");
     write(UPSTREAM_MIGRATION_PATH, "export const migration = 6;\n");
     write("meta/app.xml", "<app/>\n");
@@ -756,7 +761,7 @@ function boundaryFixture(registryOverride?: string) {
     const upstreamRef = commitAll("upstream");
 
     git("rm", "-f", "--quiet", "scripts/old.ts");
-    write("apps/web/src/App.tsx", FORK_APP);
+    write("apps/web/src/App.tsx", `${prefixes.app ?? ""}${FORK_APP}`);
     write("docs/fork.md", "# fork\n");
     if (registryOverride !== "") {
       write(
@@ -844,8 +849,10 @@ const runCheck = (root: string, baseRef: string, overrides: Partial<CheckOptions
 
 // Wall-clock it.live: these run real git subprocesses. The fixture is an
 // Effect resource so it disposes even when an assertion fails.
-const withFixture = (registryOverride?: string) =>
-  Effect.acquireDisposable(Effect.sync(() => boundaryFixture(registryOverride)));
+const withFixture = (
+  registryOverride?: string,
+  prefixes: { readonly app?: string; readonly main?: string } = {},
+) => Effect.acquireDisposable(Effect.sync(() => boundaryFixture(registryOverride, prefixes)));
 
 const tempDir = (prefix: string) =>
   Effect.acquireRelease(
@@ -901,6 +908,50 @@ const overrideEntry = (
   ],
 });
 
+const GROUP_EXPORT_PREFIX = 'import { main } from "./upstream.ts";\n';
+const GROUP_EXPORT_ANCHOR: SeamAnchor = {
+  import: { from: "./upstream.ts", specifier: "main" },
+};
+const GROUP_EXPORT_UPSTREAM = {
+  app: `${GROUP_EXPORT_PREFIX}${UPSTREAM_APP}`,
+  main: `${GROUP_EXPORT_PREFIX}${UPSTREAM_MAIN}`,
+};
+const GROUP_EXPORT_FORK = {
+  app: `${GROUP_EXPORT_PREFIX}${FORK_APP}`.replace("./upstream.ts", "./fork.ts"),
+  main: GROUP_EXPORT_UPSTREAM.main.replace("./upstream.ts", "./fork.ts"),
+};
+const GROUP_EXPORT_PATHS = {
+  app: "apps/web/src/App.tsx",
+  main: MAIN_PATH,
+} as const;
+
+type GroupExportPath = keyof typeof GROUP_EXPORT_UPSTREAM;
+
+const groupOverride = (path: GroupExportPath, group?: string): Seam => ({
+  ...seam(
+    path,
+    GROUP_EXPORT_ANCHOR,
+    fingerprintAt(GROUP_EXPORT_PATHS[path], GROUP_EXPORT_UPSTREAM[path], GROUP_EXPORT_ANCHOR),
+  ),
+  mechanism: "override",
+  reason: "the fork wraps this upstream export",
+  issue: 184,
+  expires: "2027-06-30",
+  op: { kind: "replaceNode", with: 'import { main } from "./fork.ts";' },
+  ...(group === undefined ? {} : { group }),
+});
+
+const groupExportEntries = (groups: {
+  readonly app?: string;
+  readonly main?: string;
+}): Record<string, RegistryFile> => ({
+  [GROUP_EXPORT_PATHS.app]: {
+    delta: [2, 1],
+    seams: [...appEntry.seams, groupOverride("app", groups.app)],
+  },
+  [GROUP_EXPORT_PATHS.main]: { delta: [1, 1], seams: [groupOverride("main", groups.main)] },
+});
+
 const HOOK_OP: SeamOp = { kind: "insertStatement", text: "const hook = 1;", position: "after" };
 const SHARED_ANCHOR: SeamAnchor = { node: { symbol: "shared", kind: "NumericLiteral", text: "1" } };
 
@@ -952,6 +1003,18 @@ describe("replayIdentityProblems", () => {
 });
 
 describe("checkForkBoundaries", () => {
+  const withGroupExportFixture = (groups: { readonly app?: string; readonly main?: string }) =>
+    Effect.gen(function* () {
+      const project = yield* withFixture(undefined, {
+        app: GROUP_EXPORT_PREFIX,
+        main: GROUP_EXPORT_PREFIX,
+      });
+      project.write(GROUP_EXPORT_PATHS.app, GROUP_EXPORT_FORK.app);
+      project.write(GROUP_EXPORT_PATHS.main, GROUP_EXPORT_FORK.main);
+      project.writeRegistry(groupExportEntries(groups));
+      return project;
+    });
+
   it.live("allows owned CRUD, registered edits within budget and untracked owned files", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1106,6 +1169,41 @@ describe("checkForkBoundaries", () => {
         project.writeRegistry({ [MAIN_PATH]: overrideEntry({ issue: 184 }) });
         const edited = yield* runCheck(project.root, permanentBase);
         assert.isTrue(edited.findings.some(({ verdict }) => verdict === "OVERRIDE_LIFETIME"));
+      }),
+    ),
+  );
+
+  it.live("rule 5: missing or differing groups for one upstream export fail", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withGroupExportFixture({});
+        const missing = yield* runCheck(project.root, project.base);
+        const finding = missing.findings.find(({ verdict }) => verdict === "GROUP_SPLIT");
+        assert.strictEqual(finding?.path, SEAM_REGISTRY_PATH);
+        assert.include(finding?.detail, "main from ./upstream.ts");
+        assert.include(finding?.detail, GROUP_EXPORT_PATHS.app);
+        assert.include(finding?.detail, GROUP_EXPORT_PATHS.main);
+        assert.include(finding?.detail, "demo.app: missing");
+        assert.include(finding?.detail, "demo.main: missing");
+
+        project.writeRegistry(groupExportEntries({ app: "app-export", main: "main-export" }));
+        const split = yield* runCheck(project.root, project.base);
+        const splitFinding = split.findings.find(({ verdict }) => verdict === "GROUP_SPLIT");
+        assert.include(splitFinding?.detail, "demo.app: app-export");
+        assert.include(splitFinding?.detail, "demo.main: main-export");
+      }),
+    ),
+  );
+
+  it.live("rule 5: consumer overrides with one shared group pass", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withGroupExportFixture({
+          app: "shared-export",
+          main: "shared-export",
+        });
+        const checked = yield* runOk(project.root, project.base);
+        assert.isFalse(checked.findings.some(({ verdict }) => verdict === "GROUP_SPLIT"));
       }),
     ),
   );
