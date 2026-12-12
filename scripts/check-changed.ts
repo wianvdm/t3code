@@ -249,12 +249,6 @@ const override = Effect.fn("checkChanged.override")(function* (
   return value;
 });
 
-// Tests that read a doc; a changed doc has no test beside it to select them.
-export const docReaderTests = (files: ReadonlyArray<string>) =>
-  files.includes("docs/user/t3-connect-troubleshooting.md")
-    ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
-    : [];
-
 // Work this branch still owes CI, in summary order, with the gates that decide
 // each. `changes` only emits a gate it checked, so an absent one is off.
 const CI_ONLY_JOBS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
@@ -272,6 +266,12 @@ export const ciOnlyJobs = (gates: Record<string, unknown>) =>
 // the same fail-closed result policy. The canonical definition lives in
 // .github/scripts/ci-changes.cjs.
 export { checkJobResults };
+
+// Tests that read a doc; a changed doc has no test beside it to select them.
+export const docReaderTests = (files: ReadonlyArray<string>) =>
+  files.includes("docs/user/t3-connect-troubleshooting.md")
+    ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
+    : [];
 
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;

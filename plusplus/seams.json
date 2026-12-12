@@ -433,19 +433,19 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "const INERT = [\n  /^docs\\//,\n  /^\\.(agents|cursor|vscode|devcontainer|repos)\\//,\n  /^[^/]+\\.md$/,\n  /^LICENSE$/,\n];"
+            "with": "/^\\.(agents|cursor|vscode|devcontainer|repos)\\//"
           },
           "anchor": {
             "node": {
-              "symbol": "$file",
-              "kind": "VariableStatement",
-              "text": "const INERT = ["
+              "symbol": "INERT",
+              "kind": "RegularExpressionLiteral",
+              "text": "macroscope"
             }
           },
           "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
           "issue": 180,
           "permanent": true,
-          "fingerprint": "sha256:eb468da9f1123189"
+          "fingerprint": "sha256:ac35c32e3ba84074"
         },
         {
           "id": "github-meta.ci-changes-detection-paths",
@@ -502,7 +502,7 @@
               "text": "const MOBILE_NATIVE ="
             }
           },
-          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "reason": "The fork drops the mobile_native gate and prunes registry dependencies from scoped Windows checks.",
           "issue": 180,
           "permanent": true,
           "fingerprint": "sha256:c83a9788c2ce2cee"
@@ -577,8 +577,9 @@
           "feature": "github-meta",
           "mechanism": "override",
           "op": {
-            "kind": "replaceNode",
-            "with": "export function readWorkspace(): Array<WorkspacePackage>;\n\n// One job entry of GitHub's toJSON(needs), as the Check job passes it.\nexport interface JobNeed {\n  readonly result?: string | undefined;\n  readonly outputs?: Readonly<Record<string, string | undefined>> | undefined;\n}\n\n// The Check job's expected-job map: gates null means the job always runs.\nexport const EXPECTED_JOBS: Readonly<\n  Record<string, { readonly gates: ReadonlyArray<string> | null }>\n>;\n\n// Shared fail-closed result policy; returns one problem per violation.\nexport function checkJobResults(\n  needs: Readonly<Record<string, JobNeed | undefined>>,\n): Array<string>;"
+            "kind": "insertStatement",
+            "text": "\n// One job entry of GitHub's toJSON(needs), as the Check job passes it.\nexport interface JobNeed {\n  readonly result?: string | undefined;\n  readonly outputs?: Readonly<Record<string, string | undefined>> | undefined;\n}\n\n// The Check job's expected-job map: gates null means the job always runs.\nexport const EXPECTED_JOBS: Readonly<\n  Record<string, { readonly gates: ReadonlyArray<string> | null }>\n>;\n\n// Shared fail-closed result policy; returns one problem per violation.\nexport function checkJobResults(\n  needs: Readonly<Record<string, JobNeed | undefined>>,\n): Array<string>;",
+            "position": "after"
           },
           "anchor": {
             "node": {
@@ -587,7 +588,7 @@
               "text": "export function readWorkspace"
             }
           },
-          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "reason": "Types for the self-contained ci-changes.cjs overrides.",
           "issue": 180,
           "permanent": true,
           "fingerprint": "sha256:0cd144a35a500d37"
@@ -598,19 +599,19 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "export function decide(\n  files: ReadonlyArray<string> | null,\n  packages: ReadonlyArray<WorkspacePackage>,\n  full: boolean,\n): {\n  affected: Array<string>;\n  outputs: {\n    typecheck: boolean;\n    build: boolean;\n    desktop_launch: boolean;\n    test: boolean;\n    test_packages: string;\n    test_web: boolean;\n    test_server: boolean;\n    rust: boolean;\n    release_smoke: boolean;\n    windows: boolean;\n    windows_packages: string;\n  };\n};"
+            "with": "windows: boolean;\n    windows_packages: string;"
           },
           "anchor": {
             "node": {
               "symbol": "decide",
-              "kind": "FunctionDeclaration",
-              "text": "export function decide"
+              "kind": "PropertySignature",
+              "text": "mobile_native: boolean"
             }
           },
-          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "reason": "Types for the self-contained ci-changes.cjs overrides.",
           "issue": 180,
           "permanent": true,
-          "fingerprint": "sha256:18baa23cc8b69b8d"
+          "fingerprint": "sha256:4593a262536b535f"
         }
       ]
     },
@@ -10973,7 +10974,7 @@
               "specifier": "decide"
             }
           },
-          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "reason": "Loaded standalone only by the upstream launcher fixture.",
           "issue": 180,
           "permanent": true,
           "fingerprint": "sha256:74edf446161ef8c0"
@@ -10983,20 +10984,21 @@
           "feature": "github-meta",
           "mechanism": "override",
           "op": {
-            "kind": "replaceNode",
-            "with": "export const docReaderTests = (files: ReadonlyArray<string>) =>\n  files.includes(\"docs/user/t3-connect-troubleshooting.md\")\n    ? [\"apps/server/src/cloud/ConnectReachability.test.ts\"]\n    : [];\n\n// Work this branch still owes CI, in summary order, with the gates that decide\n// each. `changes` only emits a gate it checked, so an absent one is off.\nconst CI_ONLY_JOBS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [\n  [\"full test suites\", [\"test\", \"test_web\", \"test_server\"]],\n  [\"build\", [\"build\"]],\n  [\"rust\", [\"rust\"]],\n  [\"release smoke\", [\"release_smoke\"]],\n  [\"windows\", [\"windows\"]],\n];\n\nexport const ciOnlyJobs = (gates: Record<string, unknown>) =>\n  CI_ONLY_JOBS.flatMap(([job, keys]) => (keys.some((key) => gates[key] === true) ? [job] : []));\n\n// Re-exported so local `check:changed` callers and the CI Check job share\n// the same fail-closed result policy. The canonical definition lives in\n// .github/scripts/ci-changes.cjs.\nexport { checkJobResults };"
+            "kind": "insertStatement",
+            "text": "\n// Work this branch still owes CI, in summary order, with the gates that decide\n// each. `changes` only emits a gate it checked, so an absent one is off.\nconst CI_ONLY_JOBS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [\n  [\"full test suites\", [\"test\", \"test_web\", \"test_server\"]],\n  [\"build\", [\"build\"]],\n  [\"rust\", [\"rust\"]],\n  [\"release smoke\", [\"release_smoke\"]],\n  [\"windows\", [\"windows\"]],\n];\n\nexport const ciOnlyJobs = (gates: Record<string, unknown>) =>\n  CI_ONLY_JOBS.flatMap(([job, keys]) => (keys.some((key) => gates[key] === true) ? [job] : []));\n\n// Re-exported so local `check:changed` callers and the CI Check job share\n// the same fail-closed result policy. The canonical definition lives in\n// .github/scripts/ci-changes.cjs.\nexport { checkJobResults };",
+            "position": "after"
           },
           "anchor": {
             "node": {
-              "symbol": "docReaderTests",
+              "symbol": "override",
               "kind": "VariableStatement",
-              "text": "export const docReaderTests"
+              "text": "const override ="
             }
           },
-          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "reason": "Loaded standalone only by the upstream launcher fixture.",
           "issue": 180,
           "permanent": true,
-          "fingerprint": "sha256:9f997a4eaaf111ab"
+          "fingerprint": "sha256:1c0daf8bc9890538"
         },
         {
           "id": "github-meta.check-changed-fork-boundaries-step",
@@ -11013,7 +11015,7 @@
               "text": "...(runPatchCheck ?"
             }
           },
-          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "reason": "Loaded standalone only by the upstream launcher fixture.",
           "issue": 180,
           "permanent": true,
           "fingerprint": "sha256:2d5384cf82f0912c"
@@ -11033,7 +11035,7 @@
               "text": ".flatMap(([job, runs])"
             }
           },
-          "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
+          "reason": "Loaded standalone only by the upstream launcher fixture.",
           "issue": 180,
           "permanent": true,
           "fingerprint": "sha256:9785e0a2c67ff306"
