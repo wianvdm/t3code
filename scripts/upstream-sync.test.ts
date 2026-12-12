@@ -2895,6 +2895,12 @@ const emptyImpact = (targetRef: string): ImpactReport => ({
   unregisteredDeltas: [],
 });
 
+const withoutResolver = (report: DryRunReport): DryRunReport => {
+  const result = { ...report };
+  delete result.resolver;
+  return result;
+};
+
 describe("hotspot report validation", () => {
   const real = {
     tag: TAG,
@@ -2921,11 +2927,38 @@ describe("hotspot report validation", () => {
     conflicts: [],
     seamRefreshProblems: [],
     windowsPackages: ["apps/desktop"],
+    resolver: { paths: [], stops: [] },
     ...overrides,
   });
 
   it("accepts a report that matches the recomputed real merge", () => {
     assert.deepEqual(validateHotspotReport(report(), real), []);
+  });
+
+  it("requires resolver output for clean, conflict and merge verification failure reports", () => {
+    assert.include(
+      validateHotspotReport(withoutResolver(report()), real),
+      'resolver must be set for status "clean"',
+    );
+    const conflict = report({
+      status: "conflict",
+      mergeCommit: null,
+      tree: null,
+      conflicts: [{ path: "conflict.txt", stages: [1, 2, 3] }],
+    });
+    assert.include(
+      validateHotspotReport(withoutResolver(conflict), real),
+      'resolver must be set for status "conflict"',
+    );
+    const verificationFailed = report({
+      status: "merge_verification_failed",
+      mergeCommit: null,
+      tree: null,
+    });
+    assert.include(
+      validateHotspotReport(withoutResolver(verificationFailed), real),
+      'resolver must be set for status "merge_verification_failed"',
+    );
   });
 
   it("rejects an identity mismatch against the real merge", () => {
@@ -3177,6 +3210,48 @@ describe("hotspot report rendering", () => {
     assert.include(noStops, "### Stops (0)\n\n(none)");
   });
 
+  it("states when the merge resolver did not run", () => {
+    const markdown = renderHotspotReport({
+      ...view,
+      report: withoutResolver({ ...view.report, status: "error" }),
+    });
+    assert.include(
+      markdown,
+      "## Merge resolver\n\nThe merge resolver did not run (dry-run status: error).",
+    );
+  });
+
+  it("keeps every resolver path and stop after the other hotspot sections", () => {
+    const paths = Array.from({ length: 201 }, (_, index) => ({
+      path: `pkg/${index}.ts`,
+      class: "upstream",
+      rule: `rule ${index}`,
+    }));
+    const markdown = renderHotspotReport({
+      ...view,
+      report: {
+        ...view.report,
+        resolver: {
+          paths,
+          stops: [{ stop: 3, path: "pkg/200.ts", reason: "last stop" }],
+        },
+        rates: {
+          unit: { hit: 1, total: 2 },
+          event: { hit: 1, total: 4 },
+          sync: { hit: 1, total: 1 },
+        },
+        gateHalts: [{ stop: 4, path: "plusplus/seams.json", reason: "gate failed" }],
+        signals: { convergence: [], drift: [] },
+        seamRefreshProblems: ["refresh problem"],
+        tree: null,
+      },
+    });
+    assert.include(markdown, "- ③ `pkg/200.ts`: `last stop`");
+    assert.include(markdown, "- `pkg/200.ts`: `rule 200`");
+    assert.isBelow(markdown.indexOf("### Stops (1)"), markdown.indexOf("Rate per unit"));
+    assert.isTrue(markdown.trimEnd().endsWith("- `pkg/200.ts`: `rule 200`"));
+  });
+
   it("renders the seam registry refresh problems", () => {
     const markdown = renderHotspotReport({
       ...view,
@@ -3294,6 +3369,7 @@ const trustedReport = (overrides: Record<string, unknown>): string =>
     conflicts: [],
     seamRefreshProblems: [],
     windowsPackages: [],
+    resolver: { paths: [], stops: [] },
     ...overrides,
   });
 
@@ -3882,6 +3958,7 @@ describe("report rates and signals", () => {
       conflicts: [],
       seamRefreshProblems: [],
       windowsPackages: [],
+      resolver: { paths: [], stops: [] },
     };
     assert.deepEqual(validateHotspotReport(current, real), []);
     assert.isNotEmpty(validateHotspotReport({ ...current, schemaVersion: 3 as 4 }, real));

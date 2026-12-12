@@ -480,17 +480,16 @@ export function renderImpactReport(report: ImpactReport): Array<string> {
 const renderImpactSection = (impact: ImpactReport | null): Array<string> =>
   impact === null ? ["## ++ impact", "", "(not computed)"] : renderImpactReport(impact);
 
-const renderResolverSection = (resolver: ResolverReport | undefined): Array<string> => {
-  if (resolver === undefined) return [];
+const renderResolverSection = (report: DryRunReport): Array<string> => {
+  const { resolver } = report;
+  if (resolver === undefined) {
+    return report.status === "error"
+      ? ["", "## Merge resolver", "", "The merge resolver did not run (dry-run status: error)."]
+      : [];
+  }
   return [
     "",
     `## Merge resolver (${resolver.paths.length} paths, ${resolver.stops.length} stops)`,
-    "",
-    "### Path rules",
-    "",
-    ...(resolver.paths.length === 0
-      ? ["(none)"]
-      : resolver.paths.map((entry) => `- ${codeCell(entry.path)}: ${codeCell(entry.rule)}`)),
     "",
     `### Stops (${resolver.stops.length})`,
     "",
@@ -500,6 +499,18 @@ const renderResolverSection = (resolver: ResolverReport | undefined): Array<stri
           (entry) =>
             `- ${stopMark(entry.stop)} ${codeCell(entry.path ?? entry.paths?.join(", ") ?? "(no path)")}: ${codeCell(entry.reason)}`,
         )),
+  ];
+};
+
+const renderResolverPathRules = (resolver: ResolverReport | undefined): Array<string> => {
+  if (resolver === undefined) return [];
+  return [
+    "",
+    "### Path rules",
+    "",
+    ...(resolver.paths.length === 0
+      ? ["(none)"]
+      : resolver.paths.map((entry) => `- ${codeCell(entry.path)}: ${codeCell(entry.rule)}`)),
   ];
 };
 
@@ -626,7 +637,7 @@ export function renderDryRunSummary(report: DryRunReport, detail: string | null)
       ),
     );
   }
-  lines.push(...renderResolverSection(report.resolver));
+  lines.push(...renderResolverSection(report));
   if (report.gateHalts !== undefined) lines.push(...renderGateHaltsSection(report.gateHalts));
   if (report.signals !== undefined) lines.push(...renderSignalsSection(report.signals));
   lines.push("", ...renderImpactSection(report.impact));
@@ -654,6 +665,7 @@ export function renderDryRunSummary(report: DryRunReport, detail: string | null)
       "```",
     );
   }
+  lines.push(...renderResolverPathRules(report.resolver));
   return `${lines.join("\n")}\n`;
 }
 
@@ -4247,6 +4259,14 @@ export function validateHotspotReport(report: DryRunReport, real: HotspotRealMer
       problems.push(`${field} must be null for status ${jsonText(report.status)}`);
     }
   }
+  if (
+    report.resolver === undefined &&
+    (report.status === "clean" ||
+      report.status === "conflict" ||
+      report.status === "merge_verification_failed")
+  ) {
+    problems.push(`resolver must be set for status ${jsonText(report.status)}`);
+  }
   const resolverStopCount = report.resolver?.stops.length ?? 0;
   if (report.status === "conflict" && report.conflicts.length === 0 && resolverStopCount === 0) {
     problems.push("a conflict status requires conflict entries or resolver stops");
@@ -4365,12 +4385,13 @@ export function renderHotspotReport(view: HotspotReportView): string {
       ),
     );
   }
-  lines.push(...renderResolverSection(report.resolver));
+  lines.push(...renderResolverSection(report));
   if (report.rates !== undefined) lines.push("", ...renderRates(report.rates));
   if (report.gateHalts !== undefined) lines.push(...renderGateHaltsSection(report.gateHalts));
   if (report.signals !== undefined) lines.push(...renderSignalsSection(report.signals));
   lines.push("", ...renderImpactReport(real.impact));
   lines.push(...renderSeamRefreshSection(report.seamRefreshProblems));
+  lines.push(...renderResolverPathRules(report.resolver));
   return `${lines.join("\n")}\n`;
 }
 

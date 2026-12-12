@@ -252,14 +252,77 @@ function selectMatchingReport(candidates, expected) {
   );
 }
 
-function findHotspotComment(comments, marker = HOTSPOT_COMMENT_MARKER) {
-  return (comments ?? []).find(
-    (comment) => typeof comment?.body === "string" && comment.body.includes(marker),
-  );
+function hotspotCommentMarker(part) {
+  return HOTSPOT_COMMENT_MARKER.replace(" -->", ` part ${part} -->`);
+}
+
+function findHotspotCommentParts(comments) {
+  return (comments ?? [])
+    .map((comment) => {
+      if (typeof comment?.body !== "string") return undefined;
+      const match = comment.body.match(
+        /<!-- upstream-sync-hotspot-report(?: part ([1-9]\d*))? -->/,
+      );
+      if (match === null) return undefined;
+      return { comment, part: match[1] === undefined ? 1 : Number.parseInt(match[1], 10) };
+    })
+    .filter((entry) => entry !== undefined)
+    .sort((a, b) => a.part - b.part);
+}
+
+function findHotspotComment(comments) {
+  return findHotspotCommentParts(comments).find((entry) => entry.part === 1)?.comment;
 }
 
 function planCommentUpsert(existing) {
   return existing === undefined ? { method: "post" } : { method: "patch", commentId: existing.id };
+}
+
+function splitHotspotComment(body) {
+  const content = body.startsWith(`${HOTSPOT_COMMENT_MARKER}\n`)
+    ? body.slice(HOTSPOT_COMMENT_MARKER.length + 1)
+    : body;
+  const parts = [];
+  let lines = [];
+  let contentLength = 0;
+  let part = 1;
+  const flush = () => {
+    parts.push(`${hotspotCommentMarker(part)}\n${lines.join("\n")}`);
+    lines = [];
+    contentLength = 0;
+    part += 1;
+  };
+  for (const line of content.split("\n")) {
+    let candidateLength = contentLength + (lines.length === 0 ? 0 : 1) + line.length;
+    if (
+      lines.length > 0 &&
+      hotspotCommentMarker(part).length + 1 + candidateLength > COMMENT_BODY_LIMIT
+    ) {
+      flush();
+      candidateLength = line.length;
+    }
+    if (hotspotCommentMarker(part).length + 1 + candidateLength > COMMENT_BODY_LIMIT) {
+      throw new Error("A hotspot report line exceeds the comment limit.");
+    }
+    lines.push(line);
+    contentLength = candidateLength;
+  }
+  flush();
+  return parts;
+}
+
+function planHotspotCommentUpserts(bodies, comments) {
+  const existing = findHotspotCommentParts(comments);
+  return {
+    upserts: bodies.map((body, index) => {
+      const part = index + 1;
+      const current = existing.find((entry) => entry.part === part)?.comment;
+      return { part, body, ...planCommentUpsert(current) };
+    }),
+    deletes: existing
+      .filter((entry) => entry.part > bodies.length)
+      .map((entry) => entry.comment.id),
+  };
 }
 
 // Workflow drivers. Every lookup failure on a claimed PR fails closed to
@@ -620,7 +683,7 @@ async function listComments(env, number) {
   return comments;
 }
 
-// Upserts the single bot hotspot comment; never edits the PR body.
+// Upserts the bot hotspot comment and continuations; never edits the PR body.
 async function upsertCommentMode(args) {
   const env = readApiEnv();
   const number = requiredNumberArg(args, "--number");
@@ -628,47 +691,60 @@ async function upsertCommentMode(args) {
   if (!body.includes(HOTSPOT_COMMENT_MARKER)) {
     body = `${HOTSPOT_COMMENT_MARKER}\n${body}`;
   }
-  if (body.length > COMMENT_BODY_LIMIT) {
-    body = `${body.slice(0, COMMENT_BODY_LIMIT)}\n\n(report truncated to the comment limit)\n`;
+  const plan = planHotspotCommentUpserts(
+    splitHotspotComment(body),
+    await listComments(env, number),
+  );
+  for (const part of plan.upserts) {
+    const response =
+      part.method === "patch"
+        ? await githubFetch(env, `/repos/${env.repository}/issues/comments/${part.commentId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ body: part.body }),
+          })
+        : await githubFetch(env, `/repos/${env.repository}/issues/${number}/comments`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ body: part.body }),
+          });
+    if (!response.ok) throw new Error(`Comment ${part.method} failed: ${response.status}`);
+    console.log(`Hotspot report comment part ${part.part} ${part.method}ed on #${number}.`);
   }
-  const existing = findHotspotComment(await listComments(env, number));
-  const plan = planCommentUpsert(existing);
-  const response =
-    plan.method === "patch"
-      ? await githubFetch(env, `/repos/${env.repository}/issues/comments/${plan.commentId}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ body }),
-        })
-      : await githubFetch(env, `/repos/${env.repository}/issues/${number}/comments`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ body }),
-        });
-  if (!response.ok) throw new Error(`Comment ${plan.method} failed: ${response.status}`);
-  console.log(`Hotspot report comment ${plan.method}ed on #${number}.`);
+  for (const commentId of plan.deletes) {
+    const response = await githubFetch(
+      env,
+      `/repos/${env.repository}/issues/comments/${commentId}`,
+      {
+        method: "DELETE",
+      },
+    );
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`Deleting the comment failed: ${response.status}`);
+    }
+  }
 }
 
 // An authorized designation removal deletes the report with the label.
 async function deleteCommentMode(args) {
   const env = readApiEnv();
   const number = requiredNumberArg(args, "--number");
-  const existing = findHotspotComment(await listComments(env, number));
-  if (existing === undefined) {
+  const existing = findHotspotCommentParts(await listComments(env, number));
+  if (existing.length === 0) {
     console.log(`No hotspot report comment on #${number}.`);
     return;
   }
-  const response = await githubFetch(
-    env,
-    `/repos/${env.repository}/issues/comments/${existing.id}`,
-    {
-      method: "DELETE",
-    },
-  );
-  if (!response.ok && response.status !== 404) {
-    throw new Error(`Deleting the comment failed: ${response.status}`);
+  for (const entry of existing) {
+    const response = await githubFetch(
+      env,
+      `/repos/${env.repository}/issues/comments/${entry.comment.id}`,
+      { method: "DELETE" },
+    );
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`Deleting the comment failed: ${response.status}`);
+    }
   }
-  console.log(`Deleted the hotspot report comment on #${number}.`);
+  console.log(`Deleted ${existing.length} hotspot report comment(s) on #${number}.`);
 }
 
 async function main() {
@@ -705,6 +781,7 @@ if (require.main === module) {
 
 module.exports = {
   AUTHORIZED_PERMISSIONS,
+  COMMENT_BODY_LIMIT,
   DRY_RUN_ARTIFACT_NAME,
   DRY_RUN_REPORT_SCHEMA_VERSION,
   HOTSPOT_COMMENT_MARKER,
@@ -715,8 +792,10 @@ module.exports = {
   hasUpstreamSyncClaim,
   isOfficialActionsBot,
   planCommentUpsert,
+  planHotspotCommentUpserts,
   rankDryRunArtifactRuns,
   reconcileUpstreamSyncDesignation,
   resolveUpstreamSyncDesignation,
   selectMatchingReport,
+  splitHotspotComment,
 };
