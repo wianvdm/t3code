@@ -158,3 +158,11 @@ export function retainPublishedUsageAccounts(input: {
     (publishedAccounts?.length ?? 0) > 0;
   return retain ? withUsageAccounts(input.snapshot, publishedAccounts) : input.snapshot;
 }
+
+export function retainPublishedUsageAccountsOf(input: {
+  readonly published: ServerProvider;
+  readonly probed: ServerProvider;
+  readonly switchedAccount: boolean;
+}): (snapshot: ServerProvider) => ServerProvider {
+  return (snapshot) => retainPublishedUsageAccounts({ ...input, snapshot });
+}

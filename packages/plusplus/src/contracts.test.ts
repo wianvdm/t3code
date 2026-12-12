@@ -21,6 +21,7 @@ import {
   newlyEnabledTokenEfficiencyProjects,
   pendingBackgroundItemStartedAtFields,
   pendingBackgroundTaskStartedAtFields,
+  plusPlusSettingsPatchFields,
   readContextBridgeSettings,
   readMonetaryUsage,
   readPendingBackgroundTaskStartedAt,
@@ -192,6 +193,24 @@ describe("mergeSidecarCarriers", () => {
     expect(mergeSidecarCarriers(undefined, undefined)).toBeUndefined();
     expect(mergeSidecarCarriers("garbage", null)).toBeUndefined();
     expect(mergeSidecarCarriers({ a: 1 }, "garbage")).toEqual({ a: 1 });
+  });
+});
+
+describe("plusPlusSettingsPatchFields", () => {
+  it("dual-writes contextBridge and preserves other sidecar areas", () => {
+    const fields = plusPlusSettingsPatchFields(
+      { contextBridge: legacyBridge, plusplus: { future: 1 } },
+      { contextBridge: { enabled: false }, plusplus: { other: 2 } },
+    );
+    expect(fields).toEqual({
+      contextBridge: { ...legacyBridge, enabled: false },
+      plusplus: {
+        future: 1,
+        other: 2,
+        contextBridge: { ...legacyBridge, enabled: false },
+      },
+    });
+    expect(plusPlusSettingsPatchFields({}, {})).toEqual({});
   });
 });
 

@@ -15,13 +15,13 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
+import { retainPublishedUsageAccountsOf } from "@t3tools/plusplus/usageLimits";
 
 import * as ProviderHost from "./ProviderHost.ts";
 import {
   applyUsageLimitsUpdate,
   makeUsageLimits,
   resolveUsageLimitsAfterProbe,
-  retainPublishedUsageAccounts,
 } from "./usageLimits.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 
@@ -239,17 +239,18 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                 ...probedSnapshot,
                 auth: { ...probedSnapshot.auth, label: usageAuthLabel ?? undefined },
               };
-        const snapshot = retainPublishedUsageAccounts({
+        const snapshot = retainPublishedUsageAccountsOf({
           published: state.snapshot,
           probed: probedSnapshot,
           switchedAccount,
-          snapshot: withUsageLimits(
+        })(
+          withUsageLimits(
             workspaceId && !probedSnapshot.auth.workspaceId
               ? { ...labeledProbe, auth: { ...labeledProbe.auth, workspaceId } }
               : labeledProbe,
             usageLimits,
           ),
-        });
+        );
         return [
           { snapshot, generation },
           { snapshot, enrichmentGeneration: generation, usageAuthLabel, checked: true },
@@ -376,7 +377,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const shouldRefreshOnInterval = Effect.gen(function* () {
     const state = yield* Ref.get(snapshotStateRef);
-    // A disabled instance has nothing to probe, and a check only republishes a differing checkedAt.
+    // A disabled instance has nothing to probe; a periodic check would only
+    // republish a snapshot that differs in checkedAt.
     if (
       !state.snapshot.enabled ||
       (!needsUsageRecovery(state.snapshot) && !needsProviderRefresh(state.snapshot))

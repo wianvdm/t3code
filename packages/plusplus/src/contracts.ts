@@ -20,6 +20,8 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+export type { UsageLimitSourceAccount } from "@t3tools/contracts";
+
 /** Strict stored shape: no decoding defaults, so partial or malformed areas fall back to legacy. */
 export const ContextBridgeSidecarSettings = Schema.Struct({
   enabled: Schema.Boolean,
@@ -291,6 +293,19 @@ export function withProjectTokenEfficiency(
     : withoutArea(carrier, "tokenEfficiency");
   const next = { ...rest, ...(plusplus === undefined ? {} : { plusplus }) };
   return Object.keys(next).length === 0 ? null : (next as ProjectSettingsOverrides);
+}
+
+export function plusPlusSettingsPatchFields(
+  current: ContextBridgeSettingsLike,
+  patch: ContextBridgeSettingsPatchLike,
+) {
+  const contextBridge = mergeContextBridgeSettingsPatch(current, patch);
+  const carrier = mergeSidecarCarriers(current.plusplus, patch.plusplus);
+  const plusplus = contextBridge === null ? carrier : { ...carrier, contextBridge };
+  return {
+    ...(contextBridge === null ? {} : { contextBridge }),
+    ...(plusplus === undefined ? {} : { plusplus }),
+  };
 }
 
 /** Shallow carrier merge where the patch record wins; `undefined` keeps output sparse. */

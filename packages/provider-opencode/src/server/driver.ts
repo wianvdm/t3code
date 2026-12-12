@@ -24,6 +24,7 @@ import * as OpenCode2TextGeneration from "./v2/textGeneration.ts";
 import { makeOpenCodeTextGeneration } from "./textGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { makeOpenCodeDriverHooks } from "../plusplus/driverHooks.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -35,13 +36,6 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
-import {
-  discoverUpstreamCredentials,
-  probeUpstreamUsage,
-  type UpstreamUsageReaderContext,
-} from "@t3tools/provider-core/server/upstreamUsage";
-import { readKimiCodeUsageAccount } from "@t3tools/provider-core/server/kimiUsage";
-import { readOpenRouterUsageAccount } from "@t3tools/provider-core/server/openRouterUsage";
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
 import {
   checkOpenCodeProviderStatus,
@@ -61,7 +55,6 @@ import {
   type OpenCode2Model,
 } from "./status.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
-import { mergeBridgedSkillsForSnapshot } from "@t3tools/provider-core/server/contextBridgeRuntime";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import {
   makeOpenCodeRuntimeProbe,
@@ -117,56 +110,6 @@ function isOpenCodeNativeCommandPath(commandPath: string): boolean {
     normalized.endsWith("/.opencode/bin/opencode.exe")
   );
 }
-
-const readKimiUsage = (context: UpstreamUsageReaderContext) =>
-  readKimiCodeUsageAccount({
-    driver: context.driver,
-    credential: { provider: context.credential.providerId, key: context.credential.secret ?? "" },
-    checkedAt: context.checkedAt,
-  });
-
-const readOpenRouterUsage = (context: UpstreamUsageReaderContext) =>
-  readOpenRouterUsageAccount({
-    driver: context.driver,
-    credential: { provider: context.credential.providerId, key: context.credential.secret ?? "" },
-    checkedAt: context.checkedAt,
-  });
-
-const upstreamUsageReaders = {
-  kimi: readKimiUsage,
-  "kimi-coding": readKimiUsage,
-  openrouter: readOpenRouterUsage,
-};
-
-const readUpstreamUsageAccounts = Effect.fn("readUpstreamUsageAccounts")(function* (input: {
-  readonly enabled: boolean;
-  readonly installed: boolean;
-  readonly authenticated: boolean;
-  readonly serverUrl: string;
-  readonly environment: NodeJS.ProcessEnv;
-}) {
-  const usesExternalServer = input.serverUrl.trim().length > 0;
-  // External servers own their credentials; an uninstalled or signed-out CLI has none to probe.
-  if (!input.enabled || !input.installed || !input.authenticated || usesExternalServer) {
-    return [];
-  }
-  // A malformed or unreadable auth file must not break provider status.
-  return yield* Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const env = input.environment;
-    const home = env.HOME || env.USERPROFILE || (yield* HostProcess.HomeDirectory);
-    const dataHome = env.XDG_DATA_HOME || path.join(home, ".local", "share");
-    const credentials = yield* discoverUpstreamCredentials(
-      path.join(dataHome, "opencode", "auth.json"),
-    );
-    return yield* probeUpstreamUsage({
-      driver: DRIVER_KIND,
-      // The native Go account is already reported on provider.usageLimits.
-      credentials: credentials.filter((credential) => credential.providerId !== "opencode-go"),
-      readers: upstreamUsageReaders,
-    });
-  }).pipe(Effect.orElseSucceed(() => []));
-});
 
 function openCodeNativeHome(commandPath: string): string | null {
   const slashed = commandPath.replaceAll("\\", "/");
@@ -358,6 +301,14 @@ export const OpenCodeDriver: ProviderDriver<
       // The instance registry has already read a referenced password from its secret provider.
       serverPassword: settingsSecretLiteral(config.serverPassword),
     } satisfies OpenCodeSettings;
+    const openCodeDriverHooks = makeOpenCodeDriverHooks({
+      host,
+      config: effectiveConfig,
+      environment: processEnv,
+      fileSystem,
+      path: pathService,
+      httpClient,
+    });
     const probeRuntime = (probeEnv: NodeJS.ProcessEnv) =>
       probeOpenCodeRuntime(effectiveConfig, probeEnv).pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -615,28 +566,15 @@ export const OpenCodeDriver: ProviderDriver<
       },
       { concurrency: "unbounded" },
     ).pipe(
-      Effect.flatMap(({ provider, usageLimits, installedVersion }) =>
-        readUpstreamUsageAccounts({
-          enabled: effectiveConfig.enabled,
-          installed: provider.installed,
-          authenticated: provider.auth.status === "authenticated",
-          serverUrl: effectiveConfig.serverUrl,
-          environment: processEnv,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, pathService),
-          Effect.provideService(HttpClient.HttpClient, httpClient),
-          Effect.map((usageAccounts) => ({
-            ...provider,
-            usageLimits,
-            usageAccounts,
-            ...(installedVersion === undefined ? {} : { installedVersion }),
-          })),
-        ),
-      ),
+      Effect.map(({ provider, usageLimits, installedVersion }) => ({
+        ...provider,
+        usageLimits,
+        ...(installedVersion === undefined ? {} : { installedVersion }),
+      })),
       Effect.map(stampIdentity),
       Effect.provideService(OpenCodeServerOwner.OpenCodeServerOwner, serverOwner),
       Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
+      openCodeDriverHooks.withUsageAccounts,
     );
     // The CLI writes its full JSON inventory to stdout, but the Bun-compiled binary does not
     // flush more than one 64KB pipe buffer to a non-TTY stdout, so the piped output arrives
@@ -876,26 +814,16 @@ export const OpenCodeDriver: ProviderDriver<
                     ],
                     { concurrency: "unbounded" },
                   ).pipe(
-                    // Only 2.x syncs bridged skills for turns, so only it advertises them;
-                    // cold snapshots read them in place with no provider-home sync.
-                    Effect.flatMap(([machineSnapshot, cwdModels, { skills, commands }]) =>
-                      mergeBridgedSkillsForSnapshot({
-                        host,
-                        targetDriver: DRIVER_KIND,
-                        cwd,
-                        nativeSkills: openCode2SkillsToServerProviderSkills(skills),
-                      }).pipe(
-                        Effect.map((bridgedSkills) => ({
-                          ...machineSnapshot,
-                          ...workspaceModelsFor(machineSnapshot.models, cwdModels),
-                          skills: bridgedSkills,
-                          slashCommands: openCode2CommandsToServerProviderSlashCommands(commands),
-                          // A finished scan lists at least the built-ins. None means it
-                          // timed out, so the registry decides from the provider's health.
-                          slashCommandsPending: commands.length > 0 ? false : undefined,
-                        })),
-                      ),
-                    ),
+                    Effect.map(([machineSnapshot, cwdModels, { skills, commands }]) => ({
+                      ...machineSnapshot,
+                      ...workspaceModelsFor(machineSnapshot.models, cwdModels),
+                      skills: openCode2SkillsToServerProviderSkills(skills),
+                      slashCommands: openCode2CommandsToServerProviderSlashCommands(commands),
+                      // A finished scan lists at least the built-ins. None means it
+                      // timed out, so the registry decides from the provider's health.
+                      slashCommandsPending: commands.length > 0 ? false : undefined,
+                    })),
+                    openCodeDriverHooks.mergeBridgedSkills(cwd),
                   ),
                   v1: Effect.all([
                     snapshot.getSnapshot,

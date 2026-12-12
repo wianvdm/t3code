@@ -11,7 +11,6 @@ import type {
   ServerProviderUpdateRequiredModel,
   ServerProviderState,
   ServerProviderUsageLimits,
-  UsageLimitSourceAccount,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as PlatformError from "effect/PlatformError";
@@ -21,7 +20,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { usageAccountsFields } from "@t3tools/plusplus/contracts";
+import { usageAccountsFields, type UsageLimitSourceAccount } from "@t3tools/plusplus/contracts";
 import { createProviderVersionAdvisory } from "./maintenanceResolver.ts";
 import { collectUint8StreamText } from "./collectStreamText.ts";
 
@@ -339,8 +338,8 @@ export function buildServerProvider(input: {
     slashCommands: [...(input.slashCommands ?? [])],
     skills: [...(input.skills ?? [])],
     ...(input.probe.usageLimits ? { usageLimits: input.probe.usageLimits } : {}),
-    ...usageAccountsFields(input.probe.usageAccounts),
     ...(versionAdvisory ? { versionAdvisory } : {}),
+    ...usageAccountsFields(input.probe.usageAccounts),
   };
 }
 

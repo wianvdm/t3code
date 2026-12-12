@@ -37,6 +37,10 @@
       "title": "++ workspace wiring",
       "issue": 30
     },
+    "windows-host-fixes": {
+      "title": "Windows host correctness fixes",
+      "issue": 182
+    },
     "usage-limits": {
       "title": "Usage accounts and monetary usage on usage limits",
       "issue": 94
@@ -8147,7 +8151,47 @@
     },
     "packages/client-runtime/src/preview/serverBrowserStream.ts": {
       "delta": [2, 1],
-      "legacy": true
+      "seams": [
+        {
+          "id": "branding.browser-setup-import",
+          "feature": "branding",
+          "group": "browser-setup-command",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/shared/cliRelease",
+            "names": ["FORK_BROWSER_SETUP_COMMAND"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/contracts"
+            }
+          },
+          "reason": "The browser setup command derives from the fork CLI identity.",
+          "fingerprint": "sha256:77dc474ad53e32b1"
+        },
+        {
+          "id": "branding.browser-setup-command",
+          "feature": "branding",
+          "group": "browser-setup-command",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "FORK_BROWSER_SETUP_COMMAND"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "decodeHostSetup",
+              "kind": "StringLiteral",
+              "text": "sudo npx t3 browser setup"
+            }
+          },
+          "reason": "Identity literal: the fork's CLI is not run as npx t3.",
+          "issue": 182,
+          "fingerprint": "sha256:dac66ee6f536a5df",
+          "permanent": true
+        }
+      ]
     },
     "packages/client-runtime/src/rpc/client.ts": {
       "delta": [2, 0],
@@ -9134,8 +9178,48 @@
       "reason": "Windows Tests runs this file: Windows command/path assertions and fixtures match the required Windows lane; upstream's POSIX commands and paths fail there."
     },
     "packages/provider-core/src/server/managedProvider.ts": {
-      "delta": [13, 8],
-      "legacy": true
+      "delta": [12, 5],
+      "seams": [
+        {
+          "id": "usage-limits.managed-retain-import",
+          "feature": "usage-limits",
+          "group": "managed-retain",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/usageLimits",
+            "names": ["retainPublishedUsageAccountsOf"]
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/Semaphore"
+            }
+          },
+          "reason": "The retain-on-empty-probe rule lives in packages/plusplus/src/usageLimits.ts.",
+          "fingerprint": "sha256:8854a2d4b8c30675"
+        },
+        {
+          "id": "usage-limits.managed-retain-accounts",
+          "feature": "usage-limits",
+          "group": "managed-retain",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "retainPublishedUsageAccountsOf({\n          published: state.snapshot,\n          probed: probedSnapshot,\n          switchedAccount,\n        })(\n          withUsageLimits(\n            workspaceId && !probedSnapshot.auth.workspaceId\n              ? { ...labeledProbe, auth: { ...labeledProbe.auth, workspaceId } }\n              : labeledProbe,\n            usageLimits,\n          ),\n        )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeManagedServerProvider",
+              "kind": "CallExpression",
+              "text": "withUsageLimits( workspaceId && !probedSnapshot.auth.workspaceId"
+            }
+          },
+          "reason": "A wrapCall splices raw text, and the wrapped call must reflow one level deeper, which oxfmt would undo.",
+          "issue": 182,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:7345cbb4db1694ab"
+        }
+      ]
     },
     "packages/provider-core/src/server/runtimeInstructions.ts": {
       "delta": [7, 1],
@@ -9200,8 +9284,67 @@
       ]
     },
     "packages/provider-core/src/server/snapshotProbe.ts": {
-      "delta": [4, 0],
-      "legacy": true
+      "delta": [3, 0],
+      "seams": [
+        {
+          "id": "usage-limits.probe-accounts-import",
+          "feature": "usage-limits",
+          "group": "probe-accounts",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/contracts",
+            "names": ["usageAccountsFields", "type UsageLimitSourceAccount"],
+            "statement": "import { usageAccountsFields, type UsageLimitSourceAccount } from \"@t3tools/plusplus/contracts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/HostProcess"
+            }
+          },
+          "reason": "Probe results carry usage accounts through the ++ sidecar fields.",
+          "fingerprint": "sha256:118c947e57b02510"
+        },
+        {
+          "id": "usage-limits.probe-accounts-field",
+          "feature": "usage-limits",
+          "group": "probe-accounts",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly usageLimits?: ServerProviderUsageLimits;\n  readonly usageAccounts?: ReadonlyArray<UsageLimitSourceAccount>;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "ProviderProbeResult",
+              "kind": "PropertySignature",
+              "text": "readonly usageLimits?: ServerProviderUsageLimits;"
+            }
+          },
+          "reason": "A probe reports the accounts it lists beside the usage limits.",
+          "fingerprint": "sha256:84b44efedc55d52b"
+        },
+        {
+          "id": "usage-limits.probe-accounts-spread",
+          "feature": "usage-limits",
+          "group": "probe-accounts",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...usageAccountsFields(input.probe.usageAccounts)",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "buildServerProvider",
+              "kind": "SpreadAssignment",
+              "text": "input.probe.usageLimits"
+            }
+          },
+          "reason": "The built snapshot carries the probed usage accounts.",
+          "fingerprint": "sha256:005d9b56a0d34781"
+        }
+      ]
     },
     "packages/provider-core/src/server/usageLimits.ts": {
       "delta": [1, 0],
@@ -9433,12 +9576,189 @@
       ]
     },
     "packages/provider-cursor/src/server/driver.ts": {
-      "delta": [21, 15],
-      "legacy": true
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "context-bridge.cursor-driver-import",
+          "feature": "context-bridge",
+          "group": "cursor-driver-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/driverHooks.ts",
+            "names": ["probeBridgedCursorSkills"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./skills.ts"
+            }
+          },
+          "reason": "The workspace skill probe reads the bridge settings in packages/provider-cursor/src/plusplus/driverHooks.ts.",
+          "fingerprint": "sha256:e2bbe368fb7daccd"
+        },
+        {
+          "id": "context-bridge.cursor-driver-skills-probe",
+          "feature": "context-bridge",
+          "group": "cursor-driver-bridge",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "probeBridgedCursorSkills(probeCursorSkills, host, cwd, processEnv)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "CursorDriver",
+              "kind": "CallExpression",
+              "text": "probeCursorSkills(cwd, processEnv)"
+            }
+          },
+          "reason": "The settings read is an Effect and the call sits inside Effect.all, so no added argument can carry it.",
+          "issue": 182,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:cac6c72d71faae72"
+        }
+      ]
     },
     "packages/provider-cursor/src/server/skills.ts": {
-      "delta": [32, 3],
-      "legacy": true
+      "delta": [7, 2],
+      "seams": [
+        {
+          "id": "context-bridge.cursor-skills-import",
+          "feature": "context-bridge",
+          "group": "cursor-skills-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/driverHooks.ts",
+            "names": ["cursorBridgedSkillRoots", "type CursorContextBridge"],
+            "statement": "import { cursorBridgedSkillRoots, type CursorContextBridge } from \"../plusplus/driverHooks.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/HostProcess"
+            }
+          },
+          "reason": "Bridged skill roots resolve in packages/provider-cursor/src/plusplus/driverHooks.ts.",
+          "fingerprint": "sha256:118c947e57b02510"
+        },
+        {
+          "id": "context-bridge.cursor-skills-parameter-inspect",
+          "feature": "context-bridge",
+          "group": "cursor-skills-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "environment: NodeJS.ProcessEnv = process.env,\n  contextBridge?: CursorContextBridge"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "inspectCursorSkills",
+              "kind": "Parameter",
+              "text": "environment: NodeJS.ProcessEnv = process.env"
+            }
+          },
+          "reason": "inspectCursorSkills takes the caller's resolved bridge settings; undefined means no bridge applies.",
+          "fingerprint": "sha256:0373a70f23ba3742"
+        },
+        {
+          "id": "context-bridge.cursor-skills-parameter-discover",
+          "feature": "context-bridge",
+          "group": "cursor-skills-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "environment: NodeJS.ProcessEnv = process.env,\n  contextBridge?: CursorContextBridge"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "discoverCursorSkills",
+              "kind": "Parameter",
+              "text": "environment: NodeJS.ProcessEnv = process.env"
+            }
+          },
+          "reason": "discoverCursorSkills takes the caller's resolved bridge settings; undefined means no bridge applies.",
+          "fingerprint": "sha256:0373a70f23ba3742"
+        },
+        {
+          "id": "context-bridge.cursor-skills-parameter-probe",
+          "feature": "context-bridge",
+          "group": "cursor-skills-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "environment: NodeJS.ProcessEnv = process.env,\n  contextBridge?: CursorContextBridge"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "probeCursorSkills",
+              "kind": "Parameter",
+              "text": "environment: NodeJS.ProcessEnv = process.env"
+            }
+          },
+          "reason": "probeCursorSkills takes the caller's resolved bridge settings; undefined means no bridge applies.",
+          "fingerprint": "sha256:0373a70f23ba3742"
+        },
+        {
+          "id": "context-bridge.cursor-skills-roots",
+          "feature": "context-bridge",
+          "group": "cursor-skills-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "roots.unshift(...cursorBridgedSkillRoots({ contextBridge, cwd, userHome }));",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "inspectCursorSkills",
+              "kind": "VariableStatement",
+              "text": "const roots = ["
+            }
+          },
+          "reason": "Bridged roots scan first so they win name clashes.",
+          "fingerprint": "sha256:757a127f98f58ea8"
+        },
+        {
+          "id": "context-bridge.cursor-skills-discover-argument",
+          "feature": "context-bridge",
+          "group": "cursor-skills-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "contextBridge",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "discoverCursorSkills",
+              "kind": "CallExpression",
+              "text": "inspectCursorSkills(cwd, environment)"
+            }
+          },
+          "reason": "discoverCursorSkills forwards the bridge settings.",
+          "fingerprint": "sha256:cee02a7202c52b3a"
+        },
+        {
+          "id": "context-bridge.cursor-skills-probe-argument",
+          "feature": "context-bridge",
+          "group": "cursor-skills-bridge",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "contextBridge",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "probeCursorSkills",
+              "kind": "CallExpression",
+              "text": "inspectCursorSkills(cwd, environment)"
+            }
+          },
+          "reason": "probeCursorSkills forwards the bridge settings.",
+          "fingerprint": "sha256:cee02a7202c52b3a"
+        }
+      ]
     },
     "packages/provider-muse/src/server/adapter.ts": {
       "delta": [7, 0],
@@ -9692,8 +10012,87 @@
       ]
     },
     "packages/provider-opencode/src/server/driver.ts": {
-      "delta": [97, 14],
-      "legacy": true
+      "delta": [11, 0],
+      "seams": [
+        {
+          "id": "usage-limits.opencode-driver-hooks-import",
+          "feature": "usage-limits",
+          "group": "opencode-driver-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/driverHooks.ts",
+            "names": ["makeOpenCodeDriverHooks"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/ProviderHost"
+            }
+          },
+          "reason": "Usage accounts and bridged skills live in packages/provider-opencode/src/plusplus/driverHooks.ts.",
+          "fingerprint": "sha256:c8c3bcb3f5d5c249"
+        },
+        {
+          "id": "usage-limits.opencode-driver-hooks-capture",
+          "feature": "usage-limits",
+          "group": "opencode-driver-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const openCodeDriverHooks = makeOpenCodeDriverHooks({\n      host,\n      config: effectiveConfig,\n      environment: processEnv,\n      fileSystem,\n      path: pathService,\n      httpClient,\n    });",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "OpenCodeDriver",
+              "kind": "VariableStatement",
+              "text": "const effectiveConfig = {"
+            }
+          },
+          "reason": "The hooks capture the driver's host, config and platform services at creation.",
+          "fingerprint": "sha256:7b4fb5a470dc24ba"
+        },
+        {
+          "id": "usage-limits.opencode-driver-usage-accounts",
+          "feature": "usage-limits",
+          "group": "opencode-driver-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "openCodeDriverHooks.withUsageAccounts",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "OpenCodeDriver",
+              "kind": "CallExpression",
+              "text": "{ concurrency: \"unbounded\" }, ).pipe( Effect.map(({ provider, usageLimits, installedVersion })"
+            }
+          },
+          "reason": "The provider check lists the upstream usage accounts after its snapshot is built.",
+          "fingerprint": "sha256:6f483c5cca981608"
+        },
+        {
+          "id": "context-bridge.opencode-driver-skills",
+          "feature": "context-bridge",
+          "group": "opencode-driver-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "openCodeDriverHooks.mergeBridgedSkills(cwd)",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "OpenCodeDriver",
+              "kind": "CallExpression",
+              "text": "{ concurrency: \"unbounded\" }, ).pipe( Effect.map(([machineSnapshot, cwdModels"
+            }
+          },
+          "reason": "The workspace snapshot lists the bridged skills beside the native ones.",
+          "fingerprint": "sha256:cecaa33f2181ff4e"
+        }
+      ]
     },
     "packages/provider-opencode/src/server/v2/adapter.ts": {
       "delta": [14, 0],
@@ -10062,8 +10461,87 @@
       ]
     },
     "packages/provider-pi/src/server/driver.ts": {
-      "delta": [108, 16],
-      "legacy": true
+      "delta": [10, 0],
+      "seams": [
+        {
+          "id": "usage-limits.pi-driver-hooks-import",
+          "feature": "usage-limits",
+          "group": "pi-driver-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/driverHooks.ts",
+            "names": ["makePiDriverHooks"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/provider-core/server/ProviderHost"
+            }
+          },
+          "reason": "Usage accounts and bridged skills live in packages/provider-pi/src/plusplus/driverHooks.ts.",
+          "fingerprint": "sha256:c8c3bcb3f5d5c249"
+        },
+        {
+          "id": "usage-limits.pi-driver-hooks-capture",
+          "feature": "usage-limits",
+          "group": "pi-driver-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const piDriverHooks = yield* makePiDriverHooks({\n      host,\n      environment: processEnv,\n      fileSystem,\n      path: pathService,\n      httpClient,\n    });",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "PiDriver",
+              "kind": "VariableStatement",
+              "text": "const checkProvider = fileSystem"
+            }
+          },
+          "reason": "The hooks capture the driver's host and platform services, and read the home directory, at creation.",
+          "fingerprint": "sha256:e404ea3430de2372"
+        },
+        {
+          "id": "usage-limits.pi-driver-usage",
+          "feature": "usage-limits",
+          "group": "pi-driver-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "piDriverHooks.withUsage",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "PiDriver",
+              "kind": "CallExpression",
+              "text": "fileSystem .makeDirectory(probeCwd, { recursive: true }) .pipe("
+            }
+          },
+          "reason": "The provider check reports the Kimi Code account and upstream usage accounts.",
+          "fingerprint": "sha256:94fe336eaedc23c5"
+        },
+        {
+          "id": "context-bridge.pi-driver-skills",
+          "feature": "context-bridge",
+          "group": "pi-driver-hooks",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "piDriverHooks.mergeBridgedSkills(workspaceCwd)",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "PiDriver",
+              "kind": "CallExpression",
+              "text": "]).pipe( Effect.map(([machineSnapshot, commands])"
+            }
+          },
+          "reason": "The workspace snapshot lists the bridged skills beside the native ones.",
+          "fingerprint": "sha256:d88578db786ab874"
+        }
+      ]
     },
     "packages/provider-pi/src/server/mcpExtensionSource.ts": {
       "delta": [7, 1],
@@ -10847,8 +11325,48 @@
       "reason": "Windows Tests runs this file: Relay-client cases run rather than skip on Windows, use Windows lock assertions, and retitle the stale legacy install-lock case to match fork behavior on the required Windows lane."
     },
     "packages/shared/src/relayClient.ts": {
-      "delta": [15, 4],
-      "legacy": true
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "windows-host-fixes.install-lock-import",
+          "feature": "windows-host-fixes",
+          "group": "install-lock-publish",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus/installLock.ts",
+            "names": ["publishInstallLock"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./HostProcess.ts"
+            }
+          },
+          "reason": "The install-lock publish step lives in packages/shared/src/plusplus/installLock.ts.",
+          "fingerprint": "sha256:c4727eefef907c98"
+        },
+        {
+          "id": "windows-host-fixes.install-lock-publish",
+          "feature": "windows-host-fixes",
+          "group": "install-lock-publish",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "publishInstallLock({ fileSystem, candidate, lockPath, owner })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCloudflaredRelayClient",
+              "kind": "CallExpression",
+              "text": "fileSystem.rename(candidate, lockPath)"
+            }
+          },
+          "reason": "Windows rename silently replaces an occupied target, so ++ reserves the lock path with an exclusive wx write first; drop once upstream fixes it.",
+          "issue": 182,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:50cf77fdd9e6fd34"
+        }
+      ]
     },
     "packages/shared/src/remote.ts": {
       "delta": [6, 2],
@@ -10914,16 +11432,192 @@
       ]
     },
     "packages/shared/src/serverSettings.ts": {
-      "delta": [24, 0],
-      "legacy": true
+      "delta": [13, 0],
+      "seams": [
+        {
+          "id": "contract-sidecar.server-settings-import",
+          "feature": "contract-sidecar",
+          "group": "server-settings-sidecar",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/contracts",
+            "names": ["plusPlusSettingsPatchFields"]
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/Schema"
+            }
+          },
+          "reason": "The sidecar patch merge lives in packages/plusplus/src/contracts.ts.",
+          "fingerprint": "sha256:6ca70adaffbaf8f5"
+        },
+        {
+          "id": "context-bridge.server-settings-read-export",
+          "feature": "context-bridge",
+          "group": "server-settings-sidecar",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "export { readContextBridgeSettings } from \"@t3tools/plusplus/contracts\";",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ImportDeclaration",
+              "text": "./backgroundActivitySettings.ts"
+            }
+          },
+          "reason": "Clients read the sidecar-first bridge settings through the shared settings module.",
+          "fingerprint": "sha256:1111b4e0f9dcf169"
+        },
+        {
+          "id": "contract-sidecar.server-settings-override-key",
+          "feature": "contract-sidecar",
+          "group": "server-settings-sidecar",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "knownProjectOverrideKeys.add(\"plusplus\");",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "knownProjectOverrideKeys",
+              "kind": "VariableStatement",
+              "text": "const knownProjectOverrideKeys"
+            }
+          },
+          "reason": "Project overrides keep the ++ sidecar carrier.",
+          "fingerprint": "sha256:d5d71ec466aef424"
+        },
+        {
+          "id": "contract-sidecar.server-settings-patch-keys",
+          "feature": "contract-sidecar",
+          "group": "server-settings-sidecar",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "projectSettingsOverrides: projectSettingsOverridesPatch,\n    // `routes` replaces wholesale below: deepMerge would resurrect a route\n    // the client deleted to reset that provider back to native.\n    contextBridge: contextBridgePatch,\n    // Merged per sidecar area below; deepMerge must not recurse into the unknown carrier.\n    plusplus: plusplusPatch"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "applyServerSettingsPatch",
+              "kind": "BindingElement",
+              "text": "projectSettingsOverrides: projectSettingsOverridesPatch"
+            }
+          },
+          "reason": "The sidecar patch keys leave the deepMerge input.",
+          "fingerprint": "sha256:40e133fd8ebdb994"
+        },
+        {
+          "id": "contract-sidecar.server-settings-fields",
+          "feature": "contract-sidecar",
+          "group": "server-settings-sidecar",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const plusPlusFields = plusPlusSettingsPatchFields(current, {\n    contextBridge: contextBridgePatch,\n    plusplus: plusplusPatch,\n  });",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "applyServerSettingsPatch",
+              "kind": "VariableStatement",
+              "text": "const next = deepMerge(current, patchForMerge);"
+            }
+          },
+          "reason": "The sidecar fields merge once, with the context bridge dual-write.",
+          "fingerprint": "sha256:33652235f985661d"
+        },
+        {
+          "id": "contract-sidecar.server-settings-spread",
+          "feature": "contract-sidecar",
+          "group": "server-settings-sidecar",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...plusPlusFields",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "applyServerSettingsPatch",
+              "kind": "SpreadAssignment",
+              "text": "patch.defaultModelSelection !== undefined"
+            }
+          },
+          "reason": "The merged sidecar fields join the patched settings.",
+          "fingerprint": "sha256:80ea2a132f19179e"
+        }
+      ]
     },
     "packages/source-control-core/src/server/driver.ts": {
       "delta": [2, 0],
-      "legacy": true
+      "seams": [
+        {
+          "id": "upstream-merge-access.driver-can-push",
+          "feature": "upstream-merge-access",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "readonly isRepositoryStarred?: (host: string, repository: string) => Effect.Effect<boolean>;\n  /** Whether the server's account on `host` can push to `repository` (`owner/name`). */\n  readonly canPushRepository?: (host: string, repository: string) => Effect.Effect<boolean>;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "SourceControlDriverInstance",
+              "kind": "PropertySignature",
+              "text": "readonly isRepositoryStarred?:"
+            }
+          },
+          "reason": "A driver instance reports whether its account can push, which gates upstream merges.",
+          "fingerprint": "sha256:f2cc4bb760fb025a"
+        }
+      ]
     },
     "packages/source-control-github/src/server/driver.ts": {
-      "delta": [31, 3],
-      "legacy": true
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "upstream-merge-access.github-can-push-import",
+          "feature": "upstream-merge-access",
+          "group": "github-can-push",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/canPushRepository.ts",
+            "names": ["makeCanPushRepository"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../shared/definition.ts"
+            }
+          },
+          "reason": "The push-permission probe lives in packages/source-control-github/src/plusplus/canPushRepository.ts.",
+          "fingerprint": "sha256:c9d76f0683274bde"
+        },
+        {
+          "id": "upstream-merge-access.github-can-push",
+          "feature": "upstream-merge-access",
+          "group": "github-can-push",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "canPushRepository: makeCanPushRepository",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeInstance",
+              "kind": "PropertyAssignment",
+              "text": "isRepositoryStarred: makeIsRepositoryStarred"
+            }
+          },
+          "reason": "The GitHub driver instance exposes the push-permission probe.",
+          "fingerprint": "sha256:41ce6080a6ffc29b"
+        }
+      ]
     },
     "packages/ssh/src/tunnel.ts": {
       "delta": [1, 1],
