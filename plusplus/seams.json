@@ -2105,7 +2105,50 @@
     },
     "apps/desktop/resources/installer.nsh": {
       "delta": [4, 6],
-      "legacy": true
+      "seams": [
+        {
+          "id": "release.installer-start-menu-open",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "!macroend",
+              "",
+              "!macro customInstall",
+              "  !ifndef DO_NOT_CREATE_START_MENU_SHORTCUT"
+            ]
+          },
+          "anchor": {
+            "text": "!macro customInstall"
+          },
+          "reason": "Upstream skips the Start Menu shortcut when one exists, so a Windows update that changes the install directory keeps launching the old location; ++ recreates it on every install.",
+          "issue": 182,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:fc154a0521ca59be"
+        },
+        {
+          "id": "release.installer-start-menu-body",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "    !insertmacro createMenuDirectory",
+              "    CreateShortCut \"$newStartMenuLink\" \"$appExe\" \"\" \"$appExe\" 0 \"\" \"\" \"${APP_DESCRIPTION}\"",
+              "    ClearErrors",
+              "    WinShell::SetLnkAUMI \"$newStartMenuLink\" \"${APP_ID}\""
+            ]
+          },
+          "anchor": {
+            "text": "ClearErrors"
+          },
+          "reason": "Upstream skips the Start Menu shortcut when one exists, so a Windows update that changes the install directory keeps launching the old location; ++ recreates it on every install.",
+          "issue": 182,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:651a1d7c5934157f"
+        }
+      ]
     },
     "apps/desktop/scripts/electron-launcher.test.mjs": {
       "delta": [17, 12],
@@ -2981,10 +3024,6 @@
       "delta": [4, 1],
       "legacy": true,
       "reason": "Platform skip: Linux-only Niri capture tests are skipped on Windows."
-    },
-    "apps/desktop/src/updates/releaseNotes.ts": {
-      "delta": [4, 1],
-      "legacy": true
     },
     "apps/desktop/src/updates/updatesTestHarness.ts": {
       "delta": [3, 1],
@@ -7888,10 +7927,6 @@
           "fingerprint": "sha256:bceb9666d67fda81"
         }
       ]
-    },
-    "apps/web/src/state/use-orchestration-command.ts": {
-      "delta": [1, 1],
-      "legacy": true
     },
     "apps/web/src/versionSkew.ts": {
       "delta": [10, 4],
