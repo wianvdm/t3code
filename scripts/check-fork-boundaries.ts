@@ -138,7 +138,7 @@ const ZERO_DELTA_RESIDUAL_PREFIXES = [
   "++ type changes:",
   "Non-vitest test:",
   "Platform skip:",
-  "Windows Tests",
+  "Windows Tests runs this file:",
 ] as const;
 
 const zeroDeltaForkLineFindings = (
@@ -149,15 +149,15 @@ const zeroDeltaForkLineFindings = (
     const className = zeroDeltaClassOf(path);
     if (className === undefined || !upstreamPaths.has(path) || entry.delta[0] === 0) return [];
     if (
+      className === "tests" &&
       "legacy" in entry &&
-      entry.reason !== undefined &&
       ZERO_DELTA_RESIDUAL_PREFIXES.some((prefix) => entry.reason?.startsWith(prefix))
     ) {
       return [];
     }
     if (
       !("legacy" in entry) &&
-      entry.seams.some((seam) => seam.mechanism === "override" && seam.reason !== undefined)
+      entry.seams.every((seam) => seam.mechanism === "override" && seam.reason !== undefined)
     ) {
       return [];
     }
@@ -1280,6 +1280,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
         ...identity.findings,
         ...facade,
         ...legacyGrowth,
+        ...zeroDeltaForkLineFindings(headRegistry, upstreamPaths.head),
       ]),
     } satisfies BoundaryRun;
   }

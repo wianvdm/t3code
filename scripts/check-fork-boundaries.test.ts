@@ -107,6 +107,8 @@ const appEntry: RegistryFile = {
 };
 
 const GUIDE_PATH = "docs/guide.md";
+const TEST_RESIDUAL_PATH = "apps/server/src/demo.test.ts";
+const UPSTREAM_TEST = "export const answer = 41;\n";
 const UPSTREAM_GUIDE = "# guide\n";
 const GUIDE_ANCHOR: SeamAnchor = { text: "# guide" };
 const GUIDE_ENTRY: RegistryFile = {
@@ -114,7 +116,7 @@ const GUIDE_ENTRY: RegistryFile = {
   seams: [
     {
       ...seam("guide", GUIDE_ANCHOR, fingerprintAt(GUIDE_PATH, UPSTREAM_GUIDE, GUIDE_ANCHOR)),
-      op: { kind: "replaceText", lines: ["# guide", "fork"] },
+      op: { kind: "replaceText", lines: ["# guide", "fork", ""] },
     },
   ],
 };
@@ -753,6 +755,7 @@ function boundaryFixture(
   try {
     write("apps/web/src/App.tsx", upstreamApp);
     write("apps/server/src/main.ts", upstreamMain);
+    write(TEST_RESIDUAL_PATH, UPSTREAM_TEST);
     write(MIGRATION_REGISTRY_PATH, "export const migrations = [];\n");
     write(UPSTREAM_MIGRATION_PATH, "export const migration = 6;\n");
     write("meta/app.xml", "<app/>\n");
@@ -1142,7 +1145,7 @@ describe("checkForkBoundaries", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const project = yield* withFixture();
-        project.write(GUIDE_PATH, `${UPSTREAM_GUIDE}fork`);
+        project.write(GUIDE_PATH, `${UPSTREAM_GUIDE}fork\n`);
         project.writeRegistry({ [GUIDE_PATH]: GUIDE_ENTRY });
         const checked = yield* runCheck(project.root, project.base);
         const finding = checked.findings.find(({ verdict }) => verdict === "ZERO_DELTA_FORK_LINES");
@@ -1169,23 +1172,63 @@ describe("checkForkBoundaries", () => {
     ),
   );
 
-  it.live("rule 1: named residuals and ++-owned rows are exempt", () =>
+  it.live("rule 1: a mixed override and hook row is not exempt", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const project = yield* withFixture();
         project.write(GUIDE_PATH, `${UPSTREAM_GUIDE}fork\n`);
+        const guideSeam = GUIDE_ENTRY.seams[0]!;
+        project.writeRegistry({
+          [GUIDE_PATH]: {
+            ...GUIDE_ENTRY,
+            seams: [
+              guideSeam,
+              {
+                ...guideSeam,
+                id: "demo.guide-override",
+                mechanism: "override",
+                reason: "the fork guide replaces this upstream answer",
+                issue: 184,
+                expires: "2027-06-30",
+              },
+            ],
+          },
+        });
+        const checked = yield* runCheck(project.root, project.base);
+        const finding = checked.findings.find(({ verdict }) => verdict === "ZERO_DELTA_FORK_LINES");
+        assert.strictEqual(finding?.path, GUIDE_PATH);
+      }),
+    ),
+  );
+
+  it.live("rule 1: residuals exempt tests only and ignore ++-owned rows", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        project.write(GUIDE_PATH, `${UPSTREAM_GUIDE}fork\n`);
+        project.write(TEST_RESIDUAL_PATH, `${UPSTREAM_TEST}export const fork = 42;\n`);
         project.writeRegistry({
           [GUIDE_PATH]: {
             delta: [1, 0],
             legacy: true,
             reason: "Platform skip: this upstream example is Windows-specific.",
           },
+          [TEST_RESIDUAL_PATH]: {
+            delta: [1, 0],
+            legacy: true,
+            reason: "Platform skip: this upstream test is Windows-specific.",
+          },
           "docs/fork.md": { delta: [1, 0], legacy: true },
         });
         const base = project.commit("existing zero-delta residuals");
         project.write("packages/plusplus/new.ts", "export const n = 1;\n");
-        const checked = yield* runOk(project.root, base);
-        assert.isFalse(checked.findings.some(({ verdict }) => verdict === "ZERO_DELTA_FORK_LINES"));
+        const checked = yield* runCheck(project.root, base);
+        assert.deepStrictEqual(
+          checked.findings
+            .filter(({ verdict }) => verdict === "ZERO_DELTA_FORK_LINES")
+            .map(({ path }) => path),
+          [GUIDE_PATH],
+        );
       }),
     ),
   );
@@ -1206,7 +1249,7 @@ describe("checkForkBoundaries", () => {
     ),
   );
 
-  it.live("rule 1: a designated sync skips the zero-delta refusal", () =>
+  it.live("rule 1: a designated sync refuses upstream zero-delta fork lines", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const project = yield* withFixture();
@@ -1214,7 +1257,8 @@ describe("checkForkBoundaries", () => {
         project.write(GUIDE_PATH, `${UPSTREAM_GUIDE}fork\n`);
         project.writeRegistry({ [GUIDE_PATH]: GUIDE_ENTRY });
         const sync = yield* runCheck(project.root, project.base, { exempt: true });
-        assert.deepStrictEqual(sync.findings, []);
+        const finding = sync.findings.find(({ verdict }) => verdict === "ZERO_DELTA_FORK_LINES");
+        assert.strictEqual(finding?.path, GUIDE_PATH);
         assert.strictEqual(sync.zeroDelta?.head.docs.files, 1);
       }),
     ),

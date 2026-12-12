@@ -8457,7 +8457,7 @@
             "text": "| [test-signal](test-signal/)"
           },
           "reason": "The eval index links the initial token-efficiency behavior comparison.",
-          "issue": 140,
+          "issue": 132,
           "expires": "2027-06-30",
           "fingerprint": "sha256:5f56a83059b50c05"
         }
