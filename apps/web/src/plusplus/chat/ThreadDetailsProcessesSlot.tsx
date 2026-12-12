@@ -2,13 +2,8 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { ThreadProcessesPanel } from "./ThreadProcessesPanel";
 
-const SCROLLABLE_CONTENT_SELECTOR =
-  "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-processes-panel]";
-
-export function threadDetailsScrollableContentSelector(additional?: string): string {
-  return additional === undefined
-    ? SCROLLABLE_CONTENT_SELECTOR
-    : `${SCROLLABLE_CONTENT_SELECTOR}, ${additional}`;
+export function threadDetailsScrollableContentSelector(upstreamSelector: string): string {
+  return `${upstreamSelector}, [data-thread-processes-panel]`;
 }
 
 export function ThreadDetailsProcessesSlot(props: {

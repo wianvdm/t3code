@@ -16,7 +16,7 @@ import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
-import { CONTEXT_BRIDGE_SETTINGS_SEARCH_ITEMS } from "../../plusplus/settings/contextBridgeSearch";
+import { withContextBridgeSettingsSearchItems } from "../../plusplus/settings/contextBridgeSearch";
 import { TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS } from "../../plusplus/settings/tokenEfficiencySearch";
 
 export type SettingsPath =
@@ -254,7 +254,8 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .flatMap((definition) => [definition.label, ...(definition.searchKeywords ?? [])])
   .join(" ");
 
-export const SETTINGS_SEARCH_ITEMS = [
+/** @public -- seam replay preserves upstream's export modifier. */
+export const UPSTREAM_SETTINGS_SEARCH_ITEMS = [
   {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
@@ -303,7 +304,6 @@ export const SETTINGS_SEARCH_ITEMS = [
       ),
     ],
   },
-  ...CONTEXT_BRIDGE_SETTINGS_SEARCH_ITEMS,
   {
     id: "project-defaults",
     title: msg("Project defaults and overrides"),
@@ -311,7 +311,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
     searchTerms: [msg("model workspace environments projects inheritance checkout")],
   },
-  ...TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS,
   {
     id: "project-overview",
     title: msg("Project overview"),
@@ -1530,6 +1529,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("restore reopen deleted history projects")],
   },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
+export const SETTINGS_SEARCH_ITEMS = withContextBridgeSettingsSearchItems(
+  UPSTREAM_SETTINGS_SEARCH_ITEMS,
+  TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS,
+);
 
 export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 

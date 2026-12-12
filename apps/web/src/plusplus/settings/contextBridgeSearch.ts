@@ -2,7 +2,7 @@ import { msg } from "gt-react";
 
 import type { SettingsSearchItem } from "../facade";
 
-export const CONTEXT_BRIDGE_SETTINGS_SEARCH_ITEMS = [
+const CONTEXT_BRIDGE_SETTINGS_SEARCH_ITEMS = [
   {
     id: "context-bridge",
     title: msg("Context bridge"),
@@ -25,3 +25,18 @@ export const CONTEXT_BRIDGE_SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
+
+export function withContextBridgeSettingsSearchItems<
+  const Items extends ReadonlyArray<SettingsSearchItem>,
+  const TokenEfficiencyItems extends ReadonlyArray<SettingsSearchItem>,
+>(items: Items, tokenEfficiencyItems: TokenEfficiencyItems) {
+  return items.flatMap((item) => {
+    if (item.id === "storage-artifacts") {
+      return [item, ...CONTEXT_BRIDGE_SETTINGS_SEARCH_ITEMS];
+    }
+    if (item.id === "project-defaults") {
+      return [item, ...tokenEfficiencyItems];
+    }
+    return [item];
+  });
+}

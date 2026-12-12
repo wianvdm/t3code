@@ -95,9 +95,11 @@ interface ThreadDetailsPanelProps extends Pick<
     input: NewProjectScriptInput,
   ) => Promise<ProjectScriptActionResult>;
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
+  usage: ThreadDetailsUsageInput;
+}
+interface ThreadDetailsPanelProps {
   isStoppingBackgroundWork?: boolean | undefined;
   onStopBackgroundWork?: (() => void) | undefined;
-  usage: ThreadDetailsUsageInput;
 }
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
