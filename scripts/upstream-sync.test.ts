@@ -3146,6 +3146,37 @@ describe("hotspot report rendering", () => {
     assert.include(markdown, JSON.stringify('weird "path".ts'));
   });
 
+  it("renders every resolver path rule and stop, including no stops", () => {
+    const paths = [
+      { path: "app.ts", class: "seamed", rule: "replayed seam ops" },
+      { path: "upstream.txt", class: "upstream", rule: "took upstream" },
+    ];
+    const markdown = renderHotspotReport({
+      ...view,
+      report: {
+        ...view.report,
+        resolver: {
+          paths,
+          stops: [
+            { stop: 3, path: "app.ts", reason: "legacy fork delta" },
+            { stop: 4, paths: ["a.yml", "b.yml"], reason: "workflow gate failed" },
+          ],
+        },
+      },
+    });
+    assert.include(markdown, "## Merge resolver (2 paths, 2 stops)");
+    assert.include(markdown, "- `app.ts`: `replayed seam ops`");
+    assert.include(markdown, "- `upstream.txt`: `took upstream`");
+    assert.include(markdown, "- ③ `app.ts`: `legacy fork delta`");
+    assert.include(markdown, "- ④ `a.yml, b.yml`: `workflow gate failed`");
+
+    const noStops = renderHotspotReport({
+      ...view,
+      report: { ...view.report, resolver: { paths, stops: [] } },
+    });
+    assert.include(noStops, "### Stops (0)\n\n(none)");
+  });
+
   it("renders the seam registry refresh problems", () => {
     const markdown = renderHotspotReport({
       ...view,

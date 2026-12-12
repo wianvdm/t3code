@@ -482,20 +482,24 @@ const renderImpactSection = (impact: ImpactReport | null): Array<string> =>
 
 const renderResolverSection = (resolver: ResolverReport | undefined): Array<string> => {
   if (resolver === undefined) return [];
-  const header = [
+  return [
     "",
     `## Merge resolver (${resolver.paths.length} paths, ${resolver.stops.length} stops)`,
-  ];
-  if (resolver.stops.length === 0) return header;
-  return [
-    ...header,
     "",
-    ...summaryList(
-      resolver.stops.map(
-        (entry) =>
-          `- ${stopMark(entry.stop)} ${codeCell(entry.path ?? entry.paths?.join(", ") ?? "")}: ${codeCell(entry.reason)}`,
-      ),
-    ),
+    "### Path rules",
+    "",
+    ...(resolver.paths.length === 0
+      ? ["(none)"]
+      : resolver.paths.map((entry) => `- ${codeCell(entry.path)}: ${codeCell(entry.rule)}`)),
+    "",
+    `### Stops (${resolver.stops.length})`,
+    "",
+    ...(resolver.stops.length === 0
+      ? ["(none)"]
+      : resolver.stops.map(
+          (entry) =>
+            `- ${stopMark(entry.stop)} ${codeCell(entry.path ?? entry.paths?.join(", ") ?? "(no path)")}: ${codeCell(entry.reason)}`,
+        )),
   ];
 };
 
@@ -4361,6 +4365,7 @@ export function renderHotspotReport(view: HotspotReportView): string {
       ),
     );
   }
+  lines.push(...renderResolverSection(report.resolver));
   if (report.rates !== undefined) lines.push("", ...renderRates(report.rates));
   if (report.gateHalts !== undefined) lines.push(...renderGateHaltsSection(report.gateHalts));
   if (report.signals !== undefined) lines.push(...renderSignalsSection(report.signals));
