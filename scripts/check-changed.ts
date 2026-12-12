@@ -6,9 +6,6 @@
 // coverage of the changed client files).
 // A dependency change also gets the unused-patch install check below. CI still
 // runs the full test suites and the jobs listed in the summary.
-// Every run also gets the ++ fork-boundary check against the resolved base
-// (scripts/check-fork-boundaries.ts); its violations fail this command even
-// though CI runs the same check only as an advisory job.
 //
 //   vp run check:changed                  compare against the closest merge base with any remote main
 //   vp run check:changed <ref>            compare against the merge base with <ref>
