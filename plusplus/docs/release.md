@@ -381,16 +381,17 @@ to run when the state the previous phase owes it is missing.
 - Review upstream's `release.yml` and `release-desktop.yml` changes since the last sync and port what
   applies into the ++ release workflows.
 - Use a dedicated worktree on a detached or throwaway checkout of `origin/main`, never the checkout
-  you develop in. The script requires a clean working tree and the exact remotes (`origin` =
-  `WianVDM/t3code`, `upstream` = `pingdotgg/t3code`) and fails otherwise.
+  you develop in. The script requires a clean working tree and an `origin` remote of
+  `WianVDM/t3code`, and fails otherwise. No `upstream` remote is needed: tags are read from
+  `UPSTREAM_URL` (`https://github.com/pingdotgg/t3code.git`) in `scripts/upstream-sync.ts`.
 - Run:
 
   ```sh
   node scripts/upstream-sync.ts prepare --tag vX.Y.Z
   ```
 
-  This creates `sync/upstream-vX.Y.Z` from `origin/main`, fetches the tag into the namespaced
-  `refs/upstream-sync/vX.Y.Z` ref, stages the merge without committing, and resolves every
+  This creates `sync/upstream-vX.Y.Z` from `origin/main`, fetches the tag from `UPSTREAM_URL` into
+  the namespaced `refs/upstream-sync/vX.Y.Z` ref, stages the merge without committing, and resolves every
   upstream-touched path by rule. It stops only where no rule decides: ① ② a seam cannot replay,
   ③ unregistered fork changes, ④ an unsafe generated or renamed file. Flags ⑤ (add/add rename) and
   ⑥ (sibling source changed) ask for review but do not stop. The dry-run report prints three

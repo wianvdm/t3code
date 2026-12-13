@@ -50,6 +50,7 @@ import {
   resolveDryRunOutcome,
   resolveUpstreamSync,
   selectLatestUpstreamTag,
+  UPSTREAM_URL,
   UpstreamSyncError,
   validateHotspotReport,
   validateSyncPullRequestMetadata,
@@ -81,7 +82,6 @@ const NIGHTLY_TAG = "v0.1.8-nightly.20261108.4380";
 // Must stay in sync with the private VERIFIED_MERGE_RECORD_NAME in upstream-sync.ts.
 const VERIFIED_MERGE_RECORD_NAME = "upstream-sync.verified.json";
 const ORIGIN_REMOTE = `https://github.com/${EXPECTED_REMOTES.origin}.git`;
-const UPSTREAM_REMOTE = `https://github.com/${EXPECTED_REMOTES.upstream}.git`;
 
 const collect = <E>(stream: Stream.Stream<Uint8Array, E>) =>
   stream.pipe(
@@ -198,6 +198,8 @@ const makeRepositoryFixture = Effect.fn("test.makeUpstreamSyncFixture")(function
   readonly forkSyncHistoryText?: string;
   readonly workflows?: RegistryWorkflows;
   readonly forge?: ForgeResponse;
+  // false builds the checkout with only an origin remote.
+  readonly upstreamRemote?: false;
   // Extra files at the shared base and on the fork, and registry rows for the fork deltas.
   readonly baseFiles?: Readonly<Record<string, string>>;
   readonly forkFiles?: Readonly<Record<string, string>>;
@@ -294,16 +296,20 @@ const makeRepositoryFixture = Effect.fn("test.makeUpstreamSyncFixture")(function
   const cwd = path.join(root, "work");
   yield* git(root, ["clone", "--branch", "main", originLocalUrl, cwd]);
   yield* git(cwd, ["remote", "set-url", "origin", ORIGIN_REMOTE]);
-  yield* git(cwd, ["remote", "add", "upstream", UPSTREAM_REMOTE]);
+  if (options.upstreamRemote !== false) {
+    yield* git(cwd, ["remote", "add", "upstream", UPSTREAM_URL]);
+  }
   yield* git(cwd, ["config", "user.name", "Upstream Sync Test"]);
   yield* git(cwd, ["config", "user.email", "upstream-sync@example.invalid"]);
   yield* git(cwd, ["config", "commit.gpgsign", "false"]);
   assert.equal((yield* git(cwd, ["remote", "get-url", "origin"])).trim(), ORIGIN_REMOTE);
-  assert.equal((yield* git(cwd, ["remote", "get-url", "upstream"])).trim(), UPSTREAM_REMOTE);
+  if (options.upstreamRemote !== false) {
+    assert.equal((yield* git(cwd, ["remote", "get-url", "upstream"])).trim(), UPSTREAM_URL);
+  }
 
   const rewrites: ReadonlyArray<readonly [string, string]> = [
     [originLocalUrl, ORIGIN_REMOTE],
-    [upstreamLocalUrl, UPSTREAM_REMOTE],
+    [upstreamLocalUrl, UPSTREAM_URL],
   ];
 
   return {
@@ -641,9 +647,61 @@ it.live("prepare, verify, and finish create a real two-parent merge", () =>
       assert.equal((yield* fixture.git(["show", "HEAD:fork.txt"])).trim(), "fork");
       assert.equal((yield* fixture.git(["show", "HEAD:upstream.txt"])).trim(), "upstream");
       assert.equal((yield* fixture.git(["remote", "get-url", "origin"])).trim(), ORIGIN_REMOTE);
-      assert.equal((yield* fixture.git(["remote", "get-url", "upstream"])).trim(), UPSTREAM_REMOTE);
+      assert.equal((yield* fixture.git(["remote", "get-url", "upstream"])).trim(), UPSTREAM_URL);
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live(
+  "prepare, resolve, verify, and finish run with only origin and leave git config unchanged",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({ variant: "clean", upstreamRemote: false });
+        const spawner = yield* localFetchSpawner(fixture);
+        const options = { tag: TAG, cwd: fixture.cwd };
+        const readLocalConfig = fixture.git(["config", "--local", "--list"]);
+        const configBefore = yield* readLocalConfig;
+        assert.equal(yield* fixture.git(["remote"]), "origin\n");
+
+        yield* Effect.gen(function* () {
+          yield* prepareUpstreamSync(options);
+          yield* resolveUpstreamSync(options);
+          yield* verifyUpstreamSync(options);
+          yield* finishUpstreamSync(options);
+        }).pipe(withSpawner(spawner));
+
+        const parents = yield* headParents(fixture.git);
+        assert.deepEqual(parents.slice(1), [fixture.forkHead, fixture.upstreamHead]);
+        assert.equal(yield* fixture.git(["remote"]), "origin\n");
+        assert.equal(yield* readLocalConfig, configBefore);
+        assert.equal(
+          (yield* fixture.git(["rev-parse", `refs/upstream-sync/${TAG}^{commit}`])).trim(),
+          fixture.upstreamHead,
+        );
+        assert.equal((yield* fixture.git(["tag", "--list"])).trim(), "");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+// Read as text: the composite scripts project cannot import server sources (TS6307).
+it.live("uses the same upstream URL as server preflight", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const preflightSource = yield* fs.readFileString(
+      NodeURL.fileURLToPath(
+        new URL("../apps/server/src/plusplus/upstreamSync/preflight.ts", import.meta.url),
+      ),
+    );
+    const serverRepository = /export const UPSTREAM_REPOSITORY = "([^"]+)"/.exec(
+      preflightSource,
+    )?.[1];
+    assert.isDefined(
+      serverRepository,
+      'apps/server/src/plusplus/upstreamSync/preflight.ts must keep the line `export const UPSTREAM_REPOSITORY = "<owner>/<repo>";`',
+    );
+    assert.equal(parseGitHubRepository(UPSTREAM_URL), serverRepository?.toLowerCase());
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.live("verify refuses to refresh the registry past a lost anchor or an unregistered delta", () =>
@@ -1949,7 +2007,7 @@ it.live("dry-run merges on a detached ref and mutates no branch, tag, or remote"
       );
       assert.equal((yield* git(["ls-remote", fixture.originLocalUrl])).trim(), originRefsBefore);
       assert.equal((yield* git(["remote", "get-url", "origin"])).trim(), ORIGIN_REMOTE);
-      assert.equal((yield* git(["remote", "get-url", "upstream"])).trim(), UPSTREAM_REMOTE);
+      assert.equal((yield* git(["remote", "get-url", "upstream"])).trim(), UPSTREAM_URL);
       assert.equal((yield* git(["status", "--porcelain"])).trim(), "");
       assert.equal((yield* git(["show", "HEAD:upstream.txt"])).trim(), "upstream");
       assert.equal((yield* git(["show", "HEAD:fork.txt"])).trim(), "fork");
@@ -2574,6 +2632,31 @@ it.live("scheduled dry-run selects the latest annotated stable tag", () =>
         (yield* git(["rev-parse", `refs/upstream-sync/v1.10.0^{commit}`])).trim(),
         fixture.upstreamHead,
       );
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("dry-run latest finds the tag by URL without an upstream remote", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeRepositoryFixture({ variant: "clean", upstreamRemote: false });
+      const spawner = yield* localFetchSpawner(fixture);
+      const path = yield* Path.Path;
+
+      const report = yield* withSpawner(spawner)(
+        dryRunUpstreamSync({
+          tag: "latest",
+          cwd: fixture.cwd,
+          ...dryRunPaths(fixture, path),
+          githubOutput: false,
+          windowsPackages: [],
+        }),
+      );
+
+      assert.equal(report.requestedTag, "latest");
+      assert.equal(report.tag, TAG);
+      assert.equal(report.upstreamSha, fixture.upstreamHead);
+      assert.equal(yield* fixture.git(["remote"]), "origin\n");
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );

@@ -56,6 +56,11 @@ const MERGE_PREPARED_PHASES: ReadonlyArray<UpstreamSyncPhase> = ["prepare", "ver
 
 const SYNC_SCRIPT = "scripts/upstream-sync.ts";
 const BASE_REF = "origin/main";
+/**
+ * Setup installs with --ignore-scripts: the root `prepare` writes `core.hooksPath` into the shared checkout config.
+ * react-native-enriched-markdown is left out: its mobile-only postinstall downloads native assets.
+ */
+const NATIVE_DEPENDENCIES = ["esbuild", "node-pty", "sharp"];
 const GATE_STOP = 4;
 const FINISH_GATE = "check:changed";
 const REASON_MAX_LENGTH = 300;
@@ -388,8 +393,16 @@ export const make = Effect.gen(function* () {
       ]);
       if (added.exitCode !== 0) return failed("git worktree add", added);
     }
-    const installed = yield* runCommand(run.worktreePath, "vp", ["i"]);
-    return installed.exitCode === 0 ? { events: [], completed: true } : failed("vp i", installed);
+    const installed = yield* runCommand(run.worktreePath, "vp", ["i", "--ignore-scripts"]);
+    if (installed.exitCode !== 0) return failed("vp i", installed);
+    const rebuilt = yield* runCommand(run.worktreePath, "vp", [
+      "pm",
+      "rebuild",
+      ...NATIVE_DEPENDENCIES,
+    ]);
+    return rebuilt.exitCode === 0
+      ? { events: [], completed: true }
+      : failed("vp pm rebuild", rebuilt);
   });
 
   const refExists = Effect.fn("UpstreamSyncService.refExists")(function* (

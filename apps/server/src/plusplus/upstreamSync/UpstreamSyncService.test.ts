@@ -55,7 +55,10 @@ const syncKey = (subcommand: "prepare" | "resolve" | "verify" | "finish") =>
   `node ${SYNC_SCRIPT} ${subcommand} --tag ${TAG} --cwd .${subcommand === "finish" ? "" : " --events jsonl"}`;
 const BRANCH_KEY = `git rev-parse --verify --quiet refs/heads/${BRANCH}`;
 const MERGE_HEAD_KEY = "git rev-parse --verify --quiet MERGE_HEAD";
-const UPSTREAM_KEY = "git remote get-url upstream";
+const UPSTREAM_URL = "https://github.com/pingdotgg/t3code.git";
+const TAG_PROBE_KEY = `git ls-remote --exit-code ${UPSTREAM_URL} refs/tags/${TAG}`;
+const INSTALL_KEY = "vp i --ignore-scripts";
+const REBUILD_KEY = "vp pm rebuild esbuild node-pty sharp";
 const ORIGIN_KEY = "git remote get-url origin";
 const GATE_KEY = "vp run check:changed HEAD";
 const FETCH_KEY = "git fetch --no-tags origin";
@@ -100,11 +103,12 @@ const healthyResponses: Overrides = {
   "node --version": ok("v24.0.0\n"),
   "vp --version": ok("1.8.0\n"),
   [ORIGIN_KEY]: ok("https://github.com/WianVDM/t3code.git\n"),
-  [UPSTREAM_KEY]: ok("https://github.com/pingdotgg/t3code.git\n"),
+  [TAG_PROBE_KEY]: ok(`0123456789abcdef\trefs/tags/${TAG}\n`),
   [BRANCH_KEY]: failed(""),
   [MERGE_HEAD_KEY]: failed(""),
   [FETCH_KEY]: ok(),
-  "vp i": ok(),
+  [INSTALL_KEY]: ok(),
+  [REBUILD_KEY]: ok(),
   [syncKey("prepare")]: syncSucceeded([
     {
       _tag: "syncStarted",
@@ -334,7 +338,9 @@ it.effect("runs preflight, setup, prepare and verify in a worktree beside the ch
         args: ["worktree", "add", "--detach", worktree, "origin/main"],
         cwd: checkout,
       });
-      expect(callsOf(calls, "vp i").map((command) => command.cwd)).toEqual([worktree]);
+      expect(callsOf(calls, INSTALL_KEY).map((command) => command.cwd)).toEqual([worktree]);
+      expect(callsOf(calls, REBUILD_KEY).map((command) => command.cwd)).toEqual([worktree]);
+      expect(callsOf(calls, TAG_PROBE_KEY).map((command) => command.cwd)).toEqual([checkout]);
       expect(callsOf(calls, syncKey("prepare")).map((command) => command.cwd)).toEqual([worktree]);
       expect(yield* readRunStates(stateDirectory)).toEqual([ready]);
     }),
@@ -459,7 +465,7 @@ it.effect("fails the setup phase without adding a worktree when the fetch fails"
 );
 
 it.effect("fails the setup phase with a named reason when vp cannot start", () =>
-  harness({ overrides: { "vp i": "spawn-error" } }, ({ service }) =>
+  harness({ overrides: { [INSTALL_KEY]: "spawn-error" } }, ({ service }) =>
     Effect.gen(function* () {
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
       const failedRun = yield* awaitStatus(service, started.runId, "failed");
@@ -473,15 +479,34 @@ it.effect("fails the setup phase with a named reason when vp cannot start", () =
   ),
 );
 
-it.effect("halts preflight with the exact git remote add command for a missing upstream", () =>
+it.effect("starts on a checkout without an upstream remote", () =>
   harness(
-    { overrides: { [UPSTREAM_KEY]: failed("error: No such remote 'upstream'") } },
+    { overrides: { "git remote get-url upstream": failed("error: No such remote 'upstream'") } },
+    ({ service, fake, checkout, worktree }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        yield* awaitStatus(service, started.runId, "ready");
+        const calls = yield* Ref.get(fake.calls);
+        expect(calls.find((command) => command.args[0] === "worktree")).toEqual({
+          command: "git",
+          args: ["worktree", "add", "--detach", worktree, "origin/main"],
+          cwd: checkout,
+        });
+        expect(callsOf(calls, "git remote get-url upstream")).toEqual([]);
+      }),
+  ),
+);
+
+it.effect("halts on a missing upstream tag before creating the worktree", () =>
+  harness(
+    { overrides: { [TAG_PROBE_KEY]: { exitCode: 2, stdout: "", stderr: "" } } },
     ({ service, fake, overrides }) =>
       Effect.gen(function* () {
         const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
         const halted = yield* awaitStatus(service, started.runId, "halted");
-        const command = "git remote add upstream https://github.com/pingdotgg/t3code.git";
-        expect(halted.haltReason).toBe(`Remote "upstream" is missing. Run: ${command}`);
+        expect(halted.haltReason).toBe(
+          `Upstream tag ${TAG} was not found at ${UPSTREAM_URL}. Discard this run, then start again with an existing release tag.`,
+        );
         expect(halted.phase).toBe("preflight");
         expect(halted.lastCompletedPhase).toBeUndefined();
         expect(halted.events).toContainEqual({
@@ -490,6 +515,36 @@ it.effect("halts preflight with the exact git remote add command for a missing u
           status: "failed",
           detail: halted.haltReason,
         });
+        const calls = yield* Ref.get(fake.calls);
+        expect(calls.filter((call) => call.args[0] === "worktree")).toEqual([]);
+        for (const key of [FETCH_KEY, INSTALL_KEY, REBUILD_KEY]) {
+          expect(callsOf(calls, key)).toEqual([]);
+        }
+
+        yield* service.discard(started.runId);
+        const otherTag = "v1.2.4";
+        yield* Ref.set(overrides, {
+          [`git ls-remote --exit-code ${UPSTREAM_URL} refs/tags/${otherTag}`]: ok(),
+          [`git rev-parse --verify --quiet refs/heads/sync/upstream-${otherTag}`]: failed(""),
+        });
+        const next = yield* service.start({ projectId: PROJECT_ID, tag: otherTag });
+        expect(next.runId).not.toBe(started.runId);
+        expect(next.tag).toBe(otherTag);
+        expect((yield* service.current({ projectId: PROJECT_ID }))?.runId).toBe(next.runId);
+      }),
+  ),
+);
+
+it.effect("halts on a failed tag lookup, then resumes into setup once the network is back", () =>
+  harness(
+    { overrides: { [TAG_PROBE_KEY]: failed("fatal: Could not resolve host: github.com") } },
+    ({ service, fake, overrides }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        expect(halted.haltReason).toBe(
+          `Could not check upstream tag ${TAG} at ${UPSTREAM_URL}: fatal: Could not resolve host: github.com. Check the network connection and GitHub access, then resume.`,
+        );
         expect((yield* Ref.get(fake.calls)).filter((call) => call.args[0] === "worktree")).toEqual(
           [],
         );
@@ -500,6 +555,29 @@ it.effect("halts preflight with the exact git remote add command for a missing u
         expect(ready.haltReason).toBeUndefined();
         expect(yield* fake.countOf("node --version")).toBe(2);
       }),
+  ),
+);
+
+it.effect("installs without lifecycle scripts, then rebuilds only the native dependencies", () =>
+  harness({}, ({ service, fake, worktree }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      const setupCommands = (yield* Ref.get(fake.calls))
+        .filter((command) => command.command === "vp" && command.cwd === worktree)
+        .map(keyOf);
+      expect(setupCommands).toEqual([INSTALL_KEY, REBUILD_KEY]);
+    }),
+  ),
+);
+
+it.effect("fails the setup phase with a named reason when the native rebuild fails", () =>
+  harness({ overrides: { [REBUILD_KEY]: failed("sharp: build failed") } }, ({ service }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      const failedRun = yield* awaitStatus(service, started.runId, "failed");
+      expect(failedRun.haltReason).toBe("vp pm rebuild failed: sharp: build failed");
+    }),
   ),
 );
 
@@ -804,7 +882,7 @@ it.effect("tells the user to discard when a resumed prepare cannot resolve its m
 );
 
 it.effect("cancels by the captured pid and keeps the worktree", () =>
-  harness({ overrides: { "vp i": "block" } }, ({ service, fake, worktree }) =>
+  harness({ overrides: { [INSTALL_KEY]: "block" } }, ({ service, fake, worktree }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
@@ -826,7 +904,7 @@ it.effect("cancels by the captured pid and keeps the worktree", () =>
 it.effect(
   "lets a quick resume run beside a cancelled child without the stale fiber interfering",
   () =>
-    harness({ overrides: { "vp i": "block" } }, ({ service, fake, overrides }) =>
+    harness({ overrides: { [INSTALL_KEY]: "block" } }, ({ service, fake, overrides }) =>
       Effect.gen(function* () {
         const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
         const blockedPid = yield* Queue.take(fake.blockedPids);
@@ -843,7 +921,7 @@ it.effect(
           ),
         ).toEqual([]);
         expect(ready.haltReason).toBeUndefined();
-        expect(yield* fake.countOf("vp i")).toBe(2);
+        expect(yield* fake.countOf(INSTALL_KEY)).toBe(2);
         expect(yield* fake.countOf(syncKey("verify"))).toBe(1);
       }),
     ),
@@ -874,7 +952,7 @@ it.effect("resumes a cancelled run from its last completed phase", () =>
 
       expect(ready.lastCompletedPhase).toBe("verify");
       expect(yield* fake.countOf("node --version")).toBe(1);
-      expect(yield* fake.countOf("vp i")).toBe(1);
+      expect(yield* fake.countOf(INSTALL_KEY)).toBe(1);
       expect(yield* fake.countOf(syncKey("prepare"))).toBe(2);
       expect(yield* fake.countOf(syncKey("verify"))).toBe(1);
       expect(
@@ -1031,7 +1109,7 @@ it.effect("reruns resolve then verify without preparing again", () =>
 );
 
 it.effect("refuses to rerun before a merge is prepared", () =>
-  harness({ overrides: { [UPSTREAM_KEY]: failed("no remote") } }, ({ service }) =>
+  harness({ overrides: { [BRANCH_KEY]: ok() } }, ({ service }) =>
     Effect.gen(function* () {
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
       yield* awaitStatus(service, started.runId, "halted");
@@ -1126,7 +1204,7 @@ it.effect("names the latest unapplied seam outcome for the stop's number and pat
 );
 
 it.effect("offers no handoff for a halted run without stops or a run that is not halted", () =>
-  harness({ overrides: { [UPSTREAM_KEY]: failed("no remote") } }, ({ service }) =>
+  harness({ overrides: { [BRANCH_KEY]: ok() } }, ({ service }) =>
     Effect.gen(function* () {
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
       const halted = yield* awaitStatus(service, started.runId, "halted");
@@ -1330,7 +1408,7 @@ it.effect("refuses to discard while a thread in the worktree has a running turn"
 );
 
 it.effect("refuses to discard a running sync", () =>
-  harness({ overrides: { "vp i": "block" } }, ({ service, fake }) =>
+  harness({ overrides: { [INSTALL_KEY]: "block" } }, ({ service, fake }) =>
     Effect.gen(function* () {
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
       yield* Queue.take(fake.blockedPids);
@@ -1340,7 +1418,7 @@ it.effect("refuses to discard a running sync", () =>
 );
 
 it.effect("streams the current run first, then exactly the events the snapshot lacks", () =>
-  harness({ overrides: { "vp i": "block" } }, ({ service, fake, overrides }) =>
+  harness({ overrides: { [INSTALL_KEY]: "block" } }, ({ service, fake, overrides }) =>
     Effect.gen(function* () {
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
       yield* Queue.take(fake.blockedPids);
@@ -1366,7 +1444,7 @@ it.effect("streams the current run first, then exactly the events the snapshot l
 );
 
 it.effect("carries the halt reason on the event that ends the run", () =>
-  harness({ overrides: { "vp i": "block" } }, ({ service, fake, overrides }) =>
+  harness({ overrides: { [INSTALL_KEY]: "block" } }, ({ service, fake, overrides }) =>
     Effect.gen(function* () {
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
       yield* Queue.take(fake.blockedPids);
