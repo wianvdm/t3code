@@ -41,6 +41,7 @@ const runOf = (runId: string): UpstreamSyncRun => ({
 });
 
 const serviceCalls: Array<string> = [];
+const statusRuns = new Map<string, UpstreamSyncRun>();
 // Stops of halted runs the fake service hands off like the real one: agent-routed stops only, none left is refused.
 const haltedRunStops = new Map<string, ReadonlyArray<UpstreamSyncStop>>();
 const handoffFor = (runId: string) => {
@@ -77,7 +78,7 @@ const recordedService = Layer.mock(UpstreamSyncService.UpstreamSyncService)({
   status: (runId) =>
     Effect.sync(() => {
       serviceCalls.push(`status:${runId}`);
-      return runOf("status");
+      return UpstreamSyncService.projectUpstreamSyncRun(statusRuns.get(runId) ?? runOf("status"));
     }),
   resume: (runId) =>
     Effect.sync(() => {
@@ -189,6 +190,49 @@ it.effect("passes each call straight to the service for a full-access caller", (
       "rerun:run-1",
       "handoffPrompt:run-1",
     ]);
+  }),
+);
+
+it.effect("returns MCP status without stale events from the service's stored run", () =>
+  Effect.gen(function* () {
+    const firstStart = { _tag: "phaseChanged", phase: "preflight", status: "started" } as const;
+    const restarted = { _tag: "phaseChanged", phase: "preflight", status: "started" } as const;
+    const staleGate = {
+      _tag: "gateResult",
+      gate: "preflight",
+      status: "failed",
+      detail: "Remove the old branch, then resume.",
+      action: {
+        kind: "user",
+        next: "resume",
+        commands: ["git branch -D sync/upstream-v0.1.13"],
+      },
+    } as const;
+    const staleHalt = {
+      _tag: "syncHalted",
+      stops: [
+        {
+          stop: 4,
+          reason: "Remove the old branch, then resume.",
+          action: staleGate.action,
+        },
+      ],
+    } as const;
+    const stored = {
+      ...runOf("run-stale"),
+      events: [firstStart, staleGate, staleHalt, restarted],
+    } satisfies UpstreamSyncRun;
+    statusRuns.set(stored.runId, stored);
+
+    yield* withToolkit("full-access", (handle) =>
+      Effect.gen(function* () {
+        const result = (yield* handle("t3_upstream_sync_status", {
+          runId: stored.runId,
+        })) as UpstreamSyncRun;
+        expect(result.events).toEqual([firstStart, restarted]);
+        expect(statusRuns.get(stored.runId)?.events).toEqual(stored.events);
+      }),
+    );
   }),
 );
 
