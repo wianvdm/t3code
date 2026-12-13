@@ -22,7 +22,7 @@ const shared = {
 
 const runIdParameters = Schema.Struct({
   runId: UpstreamSyncRunId.annotate({
-    description: "The run's `runId` from `t3_upstream_sync_current` or `t3_upstream_sync_start`.",
+    description: "From `t3_upstream_sync_current`.",
   }),
 });
 
@@ -53,7 +53,7 @@ const UpstreamSyncCurrentTool = Tool.make("t3_upstream_sync_current", {
 const UpstreamSyncStatusTool = Tool.make("t3_upstream_sync_status", {
   ...shared,
   description:
-    "Report an upstream sync run: phase, status, numbered stops needing a decision, and events so far.",
+    "Report an upstream sync run: phase, status, events, numbered stops and gate results, each with its `action`. User actions: the user runs its commands on the server host in its cwd, then `next` (resume, rerun or discard). Agent actions: hand it off.",
   parameters: runIdParameters,
   success: UpstreamSyncRun,
 })
@@ -85,7 +85,7 @@ const UpstreamSyncRerunTool = Tool.make("t3_upstream_sync_rerun", {
 const UpstreamSyncHandoffPromptTool = Tool.make("t3_upstream_sync_handoff_prompt", {
   ...shared,
   description:
-    "Return the prompt that hands a halted run's stops to an agent. Use to resolve conflicted paths in the run's worktree. Fails unless the run is halted with stops.",
+    "Return the prompt that hands a halted run's agent-action stops to an agent, to resolve conflicted paths in the run's worktree. Fails when no agent stop remains: never hand off a user-only halt.",
   parameters: runIdParameters,
   success: Schema.Struct({ prompt: Schema.String }),
 })

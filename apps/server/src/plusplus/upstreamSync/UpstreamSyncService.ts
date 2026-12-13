@@ -1153,7 +1153,7 @@ export const make = Effect.gen(function* () {
     if (run.status !== "halted" || agentStops.length === 0) {
       return yield* failure(
         "invalid_state",
-        "Only a halted sync with stops for an agent can hand off to an agent.",
+        "Only a halted sync with agent-routed stops can be handed off.",
       );
     }
     const stops = agentStops.map((stop) => {

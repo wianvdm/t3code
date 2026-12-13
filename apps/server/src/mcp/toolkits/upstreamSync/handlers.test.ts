@@ -1,12 +1,18 @@
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import type { UpstreamSyncRun } from "@t3tools/contracts/plusplus/upstreamSync";
+import {
+  UpstreamSyncFailure,
+  type UpstreamSyncRun,
+  type UpstreamSyncStop,
+} from "@t3tools/contracts/plusplus/upstreamSync";
+import { buildUpstreamSyncHandoffPrompt } from "@t3tools/plusplus/upstreamSyncHandoff";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import { actionForStop, isAgentAction } from "../../../plusplus/upstreamSync/actions.ts";
 import * as UpstreamSyncService from "../../../plusplus/upstreamSync/UpstreamSyncService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -35,6 +41,28 @@ const runOf = (runId: string): UpstreamSyncRun => ({
 });
 
 const serviceCalls: Array<string> = [];
+// Stops of halted runs the fake service hands off like the real one: agent-routed stops only, none left is refused.
+const haltedRunStops = new Map<string, ReadonlyArray<UpstreamSyncStop>>();
+const handoffFor = (runId: string) => {
+  const stops = haltedRunStops.get(runId);
+  if (stops === undefined) return Effect.succeed(`prompt for ${runId}`);
+  const agentStops = stops.filter((stop) => isAgentAction(actionForStop(stop)));
+  if (agentStops.length === 0) {
+    return Effect.fail(
+      new UpstreamSyncFailure({
+        code: "invalid_state",
+        message: "Only a halted sync with agent-routed stops can be handed off.",
+      }),
+    );
+  }
+  return Effect.succeed(
+    buildUpstreamSyncHandoffPrompt({
+      tag: "v0.1.13",
+      worktreePath: "/work/fork-sync",
+      stops: agentStops,
+    }),
+  );
+};
 const recordedService = Layer.mock(UpstreamSyncService.UpstreamSyncService)({
   start: (input) =>
     Effect.sync(() => {
@@ -62,9 +90,9 @@ const recordedService = Layer.mock(UpstreamSyncService.UpstreamSyncService)({
       return runOf("rerun");
     }),
   handoffPrompt: (runId) =>
-    Effect.sync(() => {
+    Effect.suspend(() => {
       serviceCalls.push(`handoffPrompt:${runId}`);
-      return `prompt for ${runId}`;
+      return handoffFor(runId);
     }),
   subscribe: () => Stream.empty,
 });
@@ -190,4 +218,52 @@ it.effect("returns the handoff prompt below full access, since it only reads", (
       });
     }),
   ),
+);
+
+it.effect("rejects the handoff prompt of a halt whose stops are all for the user", () =>
+  Effect.gen(function* () {
+    haltedRunStops.set("run-user-only", [
+      {
+        stop: 4,
+        reason: "gh is not signed in",
+        action: { kind: "user", next: "rerun", commands: ["gh auth login"] },
+      },
+      {
+        stop: 3,
+        path: "docs/user-only.md",
+        reason: "sync branch exists",
+        action: { kind: "user", next: "discard", commands: [] },
+      },
+    ]);
+    yield* withToolkit("full-access", (handle) =>
+      Effect.gen(function* () {
+        expect(
+          yield* handle("t3_upstream_sync_handoff_prompt", { runId: "run-user-only" }),
+        ).toMatchObject({ _tag: "UpstreamSyncFailure", code: "invalid_state" });
+      }),
+    );
+  }),
+);
+
+it.effect("returns a handoff prompt with only the agent stops of a mixed halt", () =>
+  Effect.gen(function* () {
+    haltedRunStops.set("run-mixed", [
+      {
+        stop: 3,
+        path: "docs/user-only.md",
+        reason: "sync branch exists",
+        action: { kind: "user", next: "rerun", commands: [] },
+      },
+      { stop: 2, path: "apps/server/src/agent-only.ts", reason: "Merge conflict" },
+    ]);
+    yield* withToolkit("full-access", (handle) =>
+      Effect.gen(function* () {
+        const result = (yield* handle("t3_upstream_sync_handoff_prompt", {
+          runId: "run-mixed",
+        })) as { readonly prompt: string };
+        expect(result.prompt).toContain("apps/server/src/agent-only.ts");
+        expect(result.prompt).not.toContain("docs/user-only.md");
+      }),
+    );
+  }),
 );
