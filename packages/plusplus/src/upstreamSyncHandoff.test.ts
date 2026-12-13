@@ -44,6 +44,35 @@ it("lists a gate stop with its code-only resolution and no diff command", () => 
   expect(prompt.match(/diff --/g)).toHaveLength(2);
 });
 
+it("excludes user stops and keeps class-C gate wording", () => {
+  const mixed = buildUpstreamSyncHandoffPrompt({
+    tag: "v1.2.3",
+    worktreePath: WORKTREE,
+    stops: [
+      {
+        stop: 3,
+        path: "src/user.ts",
+        reason: "user reason",
+        action: { kind: "user", commands: [] },
+      },
+      {
+        stop: 2,
+        path: "src/agent.ts",
+        reason: "agent reason",
+        action: { kind: "agent", commands: [] },
+      },
+      { stop: 3, path: "src/plain.ts", reason: "plain reason" },
+      { stop: 4, reason: "gate reason" },
+    ],
+  });
+  expect(mixed).not.toContain("src/user.ts");
+  expect(mixed).not.toContain("user reason");
+  expect(mixed).toContain("- src/agent.ts: stop ② (2, genuine overlap); agent reason");
+  expect(mixed).toContain("- src/plain.ts: stop ③ (3, no ops to replay); plain reason");
+  expect(mixed).toContain("- stop ④ (4, gate failed): gate reason");
+  expect(mixed).toContain("Resolve: fix the failing gate in code, not in plusplus/seams.json.");
+});
+
 it("carries the fixed instructions", () => {
   for (const instruction of [
     "Work only in the worktree above.",

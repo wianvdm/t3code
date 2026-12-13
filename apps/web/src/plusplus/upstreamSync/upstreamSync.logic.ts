@@ -14,6 +14,8 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type {
+  UpstreamSyncAction,
+  UpstreamSyncActionNext,
   UpstreamSyncEvent,
   UpstreamSyncPhase,
   UpstreamSyncRun,
@@ -54,6 +56,22 @@ export interface UpstreamSyncGateRow {
   readonly detail: string | undefined;
 }
 
+/** A halt the user clears on the server host, as the server routed it. */
+export interface UpstreamSyncUserActionRow {
+  readonly key: string;
+  readonly path: string | undefined;
+  readonly instruction: string;
+  readonly commands: ReadonlyArray<string>;
+  readonly cwd: string | undefined;
+  readonly next: UpstreamSyncActionNext;
+}
+
+/** A gate the service fixed itself, such as regenerating the i18n overlay. */
+export interface UpstreamSyncAutoFixRow {
+  readonly gate: string;
+  readonly detail: string | undefined;
+}
+
 export interface UpstreamSyncStopRow {
   readonly key: string;
   readonly stop: number;
@@ -85,6 +103,8 @@ export interface UpstreamSyncView {
   readonly gates: ReadonlyArray<UpstreamSyncGateRow>;
   readonly lanes: UpstreamSyncLanes | null;
   readonly haltReason: string | undefined;
+  readonly userActions: ReadonlyArray<UpstreamSyncUserActionRow>;
+  readonly autoFixes: ReadonlyArray<UpstreamSyncAutoFixRow>;
   readonly stopGroups: ReadonlyArray<UpstreamSyncStopGroup>;
   readonly flags: ReadonlyArray<UpstreamSyncStopRow>;
   readonly pushCommands: ReadonlyArray<string>;
@@ -96,6 +116,8 @@ export interface UpstreamSyncActions {
   readonly retry: "rerun" | "resume" | null;
   readonly discard: boolean;
   readonly finish: boolean;
+  /** The button the server's `next` points at, when the halt names one. */
+  readonly primary: UpstreamSyncActionNext | null;
 }
 
 const NO_ACTIONS: UpstreamSyncActions = {
@@ -103,7 +125,15 @@ const NO_ACTIONS: UpstreamSyncActions = {
   retry: null,
   discard: false,
   finish: false,
+  primary: null,
 };
+
+type GateResultEvent = Extract<UpstreamSyncEvent, { _tag: "gateResult" }>;
+
+const isUserAction = (action: UpstreamSyncAction | undefined) => action?.kind === "user";
+
+/** An agent action, or none on a run stored before actions existed. */
+const isAgentStop = (stop: UpstreamSyncStop) => !isUserAction(stop.action);
 
 export function stopNumeral(stop: number): string {
   return STOP_NUMERALS[stop - 1] ?? String(stop);
@@ -156,13 +186,123 @@ function phaseState(
   return status;
 }
 
-function deriveGates(events: ReadonlyArray<UpstreamSyncEvent>): ReadonlyArray<UpstreamSyncGateRow> {
-  const latest = new Map<string, UpstreamSyncGateRow>();
-  for (const event of events) {
-    if (event._tag !== "gateResult") continue;
-    latest.set(event.gate, { gate: event.gate, status: event.status, detail: event.detail });
-  }
+/** A rerun or resume starts a phase again, so a failure from before that start is stale. */
+function currentGateEvents(
+  events: ReadonlyArray<UpstreamSyncEvent>,
+): ReadonlyArray<GateResultEvent> {
+  const lastStart = events.findLastIndex(
+    (event) => event._tag === "phaseChanged" && event.status === "started",
+  );
+  return events.flatMap((event, index) =>
+    event._tag === "gateResult" && !(event.status === "failed" && index < lastStart) ? [event] : [],
+  );
+}
+
+function latestGateEvents(
+  events: ReadonlyArray<UpstreamSyncEvent>,
+): ReadonlyArray<GateResultEvent> {
+  const latest = new Map<string, GateResultEvent>();
+  for (const event of currentGateEvents(events)) latest.set(event.gate, event);
   return [...latest.values()];
+}
+
+const isAutoFix = (gate: GateResultEvent) =>
+  gate.status === "passed" && gate.action?.kind === "auto";
+
+const isFailedUserGate = (gate: GateResultEvent) =>
+  gate.status === "failed" && isUserAction(gate.action);
+
+function userActionRow(input: {
+  readonly origin: string;
+  readonly path: string | undefined;
+  readonly instruction: string;
+  readonly action: UpstreamSyncAction;
+}): UpstreamSyncUserActionRow {
+  const { action } = input;
+  return {
+    key: `${input.origin}:${input.path ?? ""}:${input.instruction}`,
+    path: input.path,
+    instruction: input.instruction,
+    commands: action.commands,
+    cwd: action.cwd,
+    next: action.next ?? "rerun",
+  };
+}
+
+/** The server's decoration gives every user action a `next`; `rerun` covers a run stored without one. */
+function deriveUserActions(run: UpstreamSyncRun): ReadonlyArray<UpstreamSyncUserActionRow> {
+  if (run.status !== "halted" && run.status !== "failed") return [];
+  const userStops = run.stops.filter(
+    (stop) => isUserAction(stop.action) && !FLAG_STOP_NUMBERS.includes(stop.stop),
+  );
+  const failedUserGates = latestGateEvents(run.events).filter(isFailedUserGate);
+  // The server truncates a gate's detail into its stop's reason, so match by prefix to list a gate
+  // once, and show the gate's full detail where the stop's copy was cut.
+  const stopCoversGate = (stop: UpstreamSyncStop, gate: GateResultEvent) =>
+    stop.reason !== "" && gate.detail?.startsWith(stop.reason) === true;
+  const fromStops = userStops.flatMap((stop) =>
+    stop.action === undefined
+      ? []
+      : [
+          userActionRow({
+            origin: `stop${stop.stop}`,
+            path: stop.path,
+            instruction:
+              failedUserGates.find((gate) => stopCoversGate(stop, gate))?.detail ?? stop.reason,
+            action: stop.action,
+          }),
+        ],
+  );
+  const fromGates = failedUserGates
+    .filter((gate) => !userStops.some((stop) => stopCoversGate(stop, gate)))
+    .flatMap((gate) =>
+      gate.action === undefined
+        ? []
+        : [
+            userActionRow({
+              origin: gate.gate,
+              path: undefined,
+              instruction: gate.detail ?? gate.gate,
+              action: gate.action,
+            }),
+          ],
+    );
+  return [...fromStops, ...fromGates];
+}
+
+function deriveGates(events: ReadonlyArray<UpstreamSyncEvent>): ReadonlyArray<UpstreamSyncGateRow> {
+  return latestGateEvents(events)
+    .filter((gate) => !isFailedUserGate(gate) && !isAutoFix(gate))
+    .map((gate) => ({ gate: gate.gate, status: gate.status, detail: gate.detail }));
+}
+
+function deriveAutoFixes(
+  events: ReadonlyArray<UpstreamSyncEvent>,
+): ReadonlyArray<UpstreamSyncAutoFixRow> {
+  return latestGateEvents(events)
+    .filter(isAutoFix)
+    .map((gate) => ({ gate: gate.gate, detail: gate.detail }));
+}
+
+/**
+ * A failed gate named after a phase says which phase failed. It wins over the phase events, so
+ * one lane fails and the lanes around it read as done or not yet run.
+ */
+function applyFailedPhaseGate(
+  phases: ReadonlyArray<UpstreamSyncPhaseRow>,
+  run: UpstreamSyncRun,
+): ReadonlyArray<UpstreamSyncPhaseRow> {
+  if (run.status !== "halted" && run.status !== "failed") return phases;
+  const failedGate = latestGateEvents(run.events).findLast(
+    (gate) => gate.status === "failed" && UPSTREAM_SYNC_PHASES.some((phase) => phase === gate.gate),
+  );
+  const failedIndex = phases.findIndex((row) => row.phase === failedGate?.gate);
+  if (failedIndex < 0) return phases;
+  return phases.map((row, index): UpstreamSyncPhaseRow => {
+    if (index === failedIndex) return { ...row, state: "failed" };
+    if (row.state !== "failed") return row;
+    return { ...row, state: index < failedIndex ? "completed" : "pending" };
+  });
 }
 
 function seamIdByPath(events: ReadonlyArray<UpstreamSyncEvent>): ReadonlyMap<string, string> {
@@ -291,16 +431,29 @@ export function deriveUpstreamSyncView(run: UpstreamSyncRun): UpstreamSyncView {
   const latestPhases = latestPhaseEvents(run.events);
   const finished = run.events.findLast((event) => event._tag === "syncFinished");
   const gates = deriveGates(run.events);
-  const haltReasonShownByGate = gates.some((gate) => gate.detail === run.haltReason);
+  const userActions = deriveUserActions(run);
+  const haltReasonShownByGate =
+    gates.some((gate) => gate.detail === run.haltReason) ||
+    userActions.some(
+      (action) => run.haltReason !== undefined && action.instruction.startsWith(run.haltReason),
+    );
+  const agentRows = withUniqueKeys(
+    run.stops.filter(isAgentStop).map((stop) => stopRow(stop, seams)),
+  ).filter((row) => !FLAG_STOP_NUMBERS.includes(row.stop));
   return {
-    phases: UPSTREAM_SYNC_PHASES.map((phase) => ({
-      phase,
-      state: phaseState(latestPhases.get(phase), run.status),
-    })),
+    phases: applyFailedPhaseGate(
+      UPSTREAM_SYNC_PHASES.map((phase) => ({
+        phase,
+        state: phaseState(latestPhases.get(phase), run.status),
+      })),
+      run,
+    ),
     gates,
     lanes: deriveLanes(run.events, haltingRows),
     haltReason: haltReasonShownByGate ? undefined : run.haltReason,
-    stopGroups: groupByStop(haltingRows),
+    userActions,
+    autoFixes: deriveAutoFixes(run.events),
+    stopGroups: groupByStop(agentRows),
     flags: flagRows,
     pushCommands: finished?.pushCommands ?? [],
     pullRequestCommands: finished === undefined ? [] : pullRequestCommands(run),
@@ -314,9 +467,22 @@ function mergePrepared(run: UpstreamSyncRun): boolean {
   );
 }
 
+/** The retry button a user action's `next` selects; discard alone leaves none. */
+function retryForUserActions(
+  actions: ReadonlyArray<UpstreamSyncUserActionRow>,
+): UpstreamSyncActions["retry"] {
+  if (actions.some((action) => action.next === "rerun")) return "rerun";
+  return actions.some((action) => action.next === "resume") ? "resume" : null;
+}
+
 /** Mirrors which statuses the server accepts for each command; the server stays authoritative. */
 export function upstreamSyncActions(run: UpstreamSyncRun | null): UpstreamSyncActions {
   if (run === null) return NO_ACTIONS;
+  const userActions = deriveUserActions(run);
+  if (userActions.length > 0) {
+    const retry = retryForUserActions(userActions);
+    return { ...NO_ACTIONS, retry, discard: true, primary: retry ?? "discard" };
+  }
   switch (run.status) {
     case "running":
       return { ...NO_ACTIONS, cancel: true };
@@ -339,9 +505,9 @@ export function upstreamSyncActions(run: UpstreamSyncRun | null): UpstreamSyncAc
   }
 }
 
-/** Only a halted sync with stops has anything to hand to an agent. */
+/** Only a halted sync with an agent stop has anything to hand to an agent. */
 export function offersAgentHandoff(run: UpstreamSyncRun): boolean {
-  return run.status === "halted" && run.stops.length > 0;
+  return run.status === "halted" && run.stops.some(isAgentStop);
 }
 
 /** The newest live threads of the fork project that can receive the handoff. */

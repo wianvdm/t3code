@@ -25,6 +25,8 @@ import {
   type UpstreamSyncPhaseRow,
   type UpstreamSyncStopGroup,
   type UpstreamSyncStopRow,
+  type UpstreamSyncUserActionRow,
+  type UpstreamSyncView,
   upstreamSyncActions,
 } from "./upstreamSync.logic";
 import {
@@ -113,6 +115,107 @@ function PhaseList({ phases }: { readonly phases: ReadonlyArray<UpstreamSyncPhas
   );
 }
 
+function CommandRow(props: {
+  readonly command: string;
+  readonly onError: (message: string | null) => void;
+}) {
+  const gt = useGT();
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(props.command);
+      setCopied(true);
+    } catch {
+      props.onError(gt("Could not copy the command."));
+    }
+  };
+  return (
+    <li className="flex items-start gap-2">
+      <pre className="min-w-0 flex-1 overflow-x-auto rounded-md bg-muted p-2 font-mono text-xs">
+        {props.command}
+      </pre>
+      <Button
+        size="xs"
+        variant="outline"
+        aria-label={gt("Copy {command}", { command: props.command })}
+        onClick={() => void copy()}
+      >
+        {copied ? gt("Copied") : gt("Copy")}
+      </Button>
+    </li>
+  );
+}
+
+function UserActionCard(props: {
+  readonly action: UpstreamSyncUserActionRow;
+  readonly onError: (message: string | null) => void;
+}) {
+  const { action } = props;
+  return (
+    <li className="space-y-1.5 rounded-md border border-border p-3 text-sm">
+      {action.path === undefined ? null : <p className="font-mono break-all">{action.path}</p>}
+      <p>{action.instruction}</p>
+      {action.commands.length === 0 ? null : (
+        <div className="space-y-1.5">
+          <p className="text-xs text-muted-foreground">
+            <T>Run on the server host</T>
+          </p>
+          {action.cwd === undefined ? null : (
+            <p className="font-mono text-xs break-all text-muted-foreground">{action.cwd}</p>
+          )}
+          <ul className="space-y-1.5">
+            {action.commands.map((command) => (
+              <CommandRow key={command} command={command} onError={props.onError} />
+            ))}
+          </ul>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function UserActions(props: {
+  readonly actions: ReadonlyArray<UpstreamSyncUserActionRow>;
+  readonly onError: (message: string | null) => void;
+}) {
+  const gt = useGT();
+  if (props.actions.length === 0) return null;
+  return (
+    <section aria-label={gt("Your action")} className="space-y-2">
+      <h3 className="text-sm font-medium text-destructive">
+        <T>Needs your action</T>
+      </h3>
+      <ul className="space-y-2">
+        {props.actions.map((action) => (
+          <UserActionCard key={action.key} action={action} onError={props.onError} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function AutoFixes({ fixes }: { readonly fixes: UpstreamSyncView["autoFixes"] }) {
+  const gt = useGT();
+  if (fixes.length === 0) return null;
+  return (
+    <section aria-label={gt("Automatic fixes")} className="space-y-1.5">
+      <h3 className="text-sm font-medium">
+        <T>Fixed automatically</T>
+      </h3>
+      <ul className="space-y-0.5 text-sm">
+        {fixes.map((fix) => (
+          <li key={fix.gate}>
+            <span className="font-medium">{fix.gate}</span>
+            {fix.detail === undefined ? null : (
+              <span className="text-muted-foreground">{` ${fix.detail}`}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function StopRow({ row }: { readonly row: UpstreamSyncStopRow }) {
   return (
     <li className="flex flex-col gap-0.5 text-sm">
@@ -173,7 +276,11 @@ function FlagList({ flags }: { readonly flags: ReadonlyArray<UpstreamSyncStopRow
   );
 }
 
-function RunSummary({ run }: { readonly run: UpstreamSyncRun }) {
+function RunSummary(props: {
+  readonly run: UpstreamSyncRun;
+  readonly onError: (message: string | null) => void;
+}) {
+  const { run } = props;
   const gt = useGT();
   const view = deriveUpstreamSyncView(run);
   return (
@@ -219,6 +326,8 @@ function RunSummary({ run }: { readonly run: UpstreamSyncRun }) {
           {view.haltReason}
         </p>
       )}
+      <AutoFixes fixes={view.autoFixes} />
+      <UserActions actions={view.userActions} onError={props.onError} />
       <StopGroups groups={view.stopGroups} />
       <FlagList flags={view.flags} />
       {view.pushCommands.length === 0 ? null : (
@@ -272,7 +381,7 @@ function RunActions(props: {
 
   const retry = actions.retry === "rerun" ? rerun : resume;
   const retryLabel =
-    run.status === "interrupted" || run.status === "cancelled"
+    actions.retry === "resume"
       ? gt("Resume", { $context: "button that continues an interrupted sync" })
       : gt("Re-run");
 
@@ -329,7 +438,7 @@ function RunActions(props: {
       ) : null}
       {actions.discard ? (
         <Button
-          variant="destructive-outline"
+          variant={actions.primary === "discard" ? "destructive" : "destructive-outline"}
           disabled={busy || !canOperate}
           onClick={() =>
             run.status === "finished" ? setConfirming("discard-finished") : void perform(discard)
@@ -340,7 +449,7 @@ function RunActions(props: {
       ) : null}
       {actions.retry === null ? null : (
         <Button
-          variant="outline"
+          variant={actions.primary === actions.retry ? "default" : "outline"}
           disabled={busy || !canOperate}
           onClick={() => void perform(retry)}
         >
@@ -452,7 +561,7 @@ export function UpstreamSyncDialog() {
         {run !== null && projectRef !== null ? (
           <>
             <DialogPanel>
-              <RunSummary run={run} />
+              <RunSummary run={run} onError={setActionError} />
               <Suspense fallback={null}>
                 <UpstreamSyncHandoffPanel
                   environmentId={projectRef.environmentId}

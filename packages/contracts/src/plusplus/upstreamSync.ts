@@ -43,13 +43,33 @@ export const UpstreamSyncRunStatus = Schema.Literals([
 ]);
 export type UpstreamSyncRunStatus = typeof UpstreamSyncRunStatus.Type;
 
-/** Stop numbers: 1 anchor lost, 2 genuine overlap, 3 no ops to replay, 4 gate failed, 5 convergence, 6 sibling drift. */
+/** Who clears a halt: the service (`auto`, on passed gates only), the user, or an agent. */
+export const UpstreamSyncActionKind = Schema.Literals(["auto", "user", "agent"]);
+export type UpstreamSyncActionKind = typeof UpstreamSyncActionKind.Type;
+
+export const UpstreamSyncActionNext = Schema.Literals(["resume", "rerun", "discard"]);
+export type UpstreamSyncActionNext = typeof UpstreamSyncActionNext.Type;
+
+/** `commands` are shell-quoted strings the user runs on the server host; the service never runs them. */
+export const UpstreamSyncAction = Schema.Struct({
+  kind: UpstreamSyncActionKind,
+  next: Schema.optionalKey(UpstreamSyncActionNext),
+  commands: Schema.Array(Schema.String),
+  cwd: Schema.optionalKey(Schema.String),
+});
+export type UpstreamSyncAction = typeof UpstreamSyncAction.Type;
+
+/**
+ * Stop numbers: 1 anchor lost, 2 genuine overlap, 3 no ops to replay, 4 gate failed, 5 convergence, 6 sibling drift.
+ * An absent `action` means an agent handoff.
+ */
 export const UpstreamSyncStop = Schema.Struct({
   stop: Schema.Int,
   path: Schema.optionalKey(Schema.String),
   /** Every member path of a seam group stop, halted or not. */
   paths: Schema.optionalKey(Schema.Array(Schema.String)),
   reason: Schema.String,
+  action: Schema.optionalKey(UpstreamSyncAction),
 });
 export type UpstreamSyncStop = typeof UpstreamSyncStop.Type;
 
@@ -81,6 +101,7 @@ export const UpstreamSyncEvent = Schema.Union([
     gate: Schema.String,
     status: Schema.Literals(["passed", "failed"]),
     detail: Schema.optionalKey(Schema.String),
+    action: Schema.optionalKey(UpstreamSyncAction),
   }),
   Schema.TaggedStruct("syncHalted", { stops: Schema.Array(UpstreamSyncStop) }),
   Schema.TaggedStruct("syncReady", {}),

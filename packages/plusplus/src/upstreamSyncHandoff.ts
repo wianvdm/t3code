@@ -59,7 +59,9 @@ export const buildUpstreamSyncHandoffPrompt = (input: UpstreamSyncHandoffInput):
     `Worktree: ${input.worktreePath}`,
     "",
     "Stops:",
-    ...input.stops.flatMap((stop) => stopLines(input.worktreePath, stop)),
+    ...input.stops
+      .filter((stop) => stop.action?.kind !== "user")
+      .flatMap((stop) => stopLines(input.worktreePath, stop)),
     "",
     "Rules:",
     "- Work only in the worktree above.",

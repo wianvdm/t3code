@@ -2,6 +2,7 @@ import type { ProjectId, ThreadId } from "@t3tools/contracts";
 import { buildUpstreamSyncHandoffPrompt } from "@t3tools/plusplus/upstreamSyncHandoff";
 import {
   UPSTREAM_SYNC_TAG_PATTERN,
+  type UpstreamSyncActionNext,
   UpstreamSyncEvent,
   UpstreamSyncFailure,
   type UpstreamSyncPhase,
@@ -29,7 +30,18 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import * as UpstreamMergeAccess from "../UpstreamMergeAccess.ts";
 import { ProjectionStoreV2, ProjectService, ServerConfig } from "../facade.ts";
-import { originIsFork, preflightHaltReason, syncBranchName } from "./preflight.ts";
+import {
+  AGENT_ACTION,
+  CHECK_CHANGED_GATE,
+  I18N_OVERLAY_GATE,
+  actionForGate,
+  actionForStop,
+  autoAction,
+  decorateAction,
+  isAgentAction,
+  userAction,
+} from "./actions.ts";
+import { originIsFork, preflightHalt, syncBranchName } from "./preflight.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import { readRunStates, runStateDirectory, writeRunState } from "./runState.ts";
 
@@ -62,7 +74,17 @@ const BASE_REF = "origin/main";
  */
 const NATIVE_DEPENDENCIES = ["esbuild", "node-pty", "sharp"];
 const GATE_STOP = 4;
-const FINISH_GATE = "check:changed";
+const I18N_GENERATE_ARGS = ["run", "i18n:plusplus:generate"];
+/**
+ * Exactly the files scripts/plusplus-i18n.ts writes: the default locale and `locales` of each app's
+ * gt.plusplus.config.json. Named one by one so nothing else under the translations directories is staged.
+ */
+const I18N_OVERLAY_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "sv", "zh"];
+const I18N_OVERLAY_CATALOGS = ["apps/web", "apps/mobile"].flatMap((app) =>
+  I18N_OVERLAY_LOCALES.map((locale) => `${app}/src/plusplus/i18n/translations/${locale}.json`),
+);
+const I18N_AUTO_FIX_DETAIL =
+  "Regenerated the ++ i18n overlay catalogs and staged them; the retried gate passed.";
 const REASON_MAX_LENGTH = 300;
 const INTERRUPTED_AT_BOOT_REASON =
   "The server restarted while this ran. A child process from before the restart may still hold the worktree.";
@@ -164,11 +186,76 @@ const hasStartedPhase = (run: UpstreamSyncRun, phase: UpstreamSyncPhase): boolea
     (event) => event._tag === "phaseChanged" && event.phase === phase && event.status === "started",
   );
 
-const lastFailedGateDetail = (events: ReadonlyArray<UpstreamSyncEvent>): string | undefined => {
+type GateResultEvent = Extract<UpstreamSyncEvent, { _tag: "gateResult" }>;
+
+const lastFailedGate = (events: ReadonlyArray<UpstreamSyncEvent>): GateResultEvent | undefined => {
   const failedGate = events.findLast(
     (event) => event._tag === "gateResult" && event.status === "failed",
   );
-  return failedGate?._tag === "gateResult" ? failedGate.detail : undefined;
+  return failedGate?._tag === "gateResult" ? failedGate : undefined;
+};
+
+const lastFailedGateDetail = (events: ReadonlyArray<UpstreamSyncEvent>): string | undefined =>
+  lastFailedGate(events)?.detail;
+
+/** The stop 4 a failed gate raises: it takes that gate's action, and agent when no gate said why. */
+const gateStop = (events: ReadonlyArray<UpstreamSyncEvent>, fallbackReason: string) => {
+  const gate = lastFailedGate(events);
+  return {
+    stop: GATE_STOP,
+    reason: (gate?.detail ?? fallbackReason).slice(0, REASON_MAX_LENGTH),
+    action: gate?.action ?? AGENT_ACTION,
+  } satisfies UpstreamSyncStop;
+};
+
+/** Failed gates and stops always leave the service with an action; passed gates stay as the script sent them. */
+const decorateEvent = (event: UpstreamSyncEvent): UpstreamSyncEvent => {
+  if (event._tag === "syncHalted") {
+    return {
+      ...event,
+      stops: event.stops.map((stop) => ({ ...stop, action: actionForStop(stop) })),
+    };
+  }
+  if (event._tag !== "gateResult" || event.status !== "failed") return event;
+  return { ...event, action: decorateAction(event.action, actionForGate(event.gate)) };
+};
+
+/** A run that ends failed names the phase as a failed gate carrying the next action, resume or discard. */
+const failedOutcome = (input: {
+  readonly phase: UpstreamSyncPhase;
+  readonly haltReason: string;
+  readonly events?: ReadonlyArray<UpstreamSyncEvent>;
+  readonly next: UpstreamSyncActionNext;
+}): PhaseOutcome => ({
+  events: [
+    ...(input.events ?? []),
+    {
+      _tag: "gateResult",
+      gate: input.phase,
+      status: "failed",
+      detail: input.haltReason,
+      action: userAction({ next: input.next }),
+    },
+  ],
+  completed: false,
+  end: { status: "failed", haltReason: input.haltReason, stops: [] },
+});
+
+const withAutoFixedI18nGate = (
+  events: ReadonlyArray<UpstreamSyncEvent>,
+): ReadonlyArray<UpstreamSyncEvent> => {
+  const fixed: UpstreamSyncEvent = {
+    _tag: "gateResult",
+    gate: I18N_OVERLAY_GATE,
+    status: "passed",
+    detail: I18N_AUTO_FIX_DETAIL,
+    action: autoAction(),
+  };
+  const index = events.findIndex(
+    (event) =>
+      event._tag === "gateResult" && event.gate === I18N_OVERLAY_GATE && event.status === "passed",
+  );
+  return index < 0 ? [...events, fixed] : events.with(index, fixed);
 };
 
 /** The latest unapplied outcome wins: a rerun re-emits outcomes, so the first match can be stale. */
@@ -191,10 +278,29 @@ const syncScriptArgs = (subcommand: "prepare" | "resolve" | "verify" | "finish",
   tag,
   "--cwd",
   ".",
-  ...(subcommand === "finish" ? [] : ["--events", "jsonl"]),
+  "--events",
+  "jsonl",
 ];
 
 const decodeSyncEvent = Schema.decodeUnknownResult(Schema.fromJsonString(UpstreamSyncEvent));
+
+/** Stops at the first line that is not an event; `invalidLine` is 1-based. */
+const decodeScriptEvents = (stdout: string) => {
+  const events: Array<UpstreamSyncEvent> = [];
+  const lines = stdout.split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  for (const [index, line] of lines.entries()) {
+    const decoded = decodeSyncEvent(line);
+    if (Result.isFailure(decoded)) return { events, invalidLine: index + 1 };
+    events.push(decorateEvent(decoded.success));
+  }
+  return { events, invalidLine: undefined };
+};
+
+const finishGateEvents = (result: ProcessRunner.ProcessResult) => {
+  const { events, invalidLine } = decodeScriptEvents(result.stdout);
+  return invalidLine === undefined ? events.filter((event) => event._tag === "gateResult") : [];
+};
 
 const applyChange = (
   run: UpstreamSyncRun,
@@ -351,27 +457,39 @@ export const make = Effect.gen(function* () {
   ): Effect.fn.Return<PhaseOutcome, ProcessRunner.ProcessSpawnError> {
     const probe = (command: string, args: ReadonlyArray<string>) =>
       runCommand(run.forkCheckoutPath, command, args);
-    const reason =
-      (yield* preflightHaltReason(probe, run.tag)) ??
+    const halt =
+      (yield* preflightHalt(probe, run.tag, run.forkCheckoutPath)) ??
       ((yield* fileSystem.exists(run.worktreePath).pipe(Effect.orElseSucceed(() => false)))
-        ? `Worktree path ${run.worktreePath} already exists. Remove it, then resume.`
+        ? {
+            reason: `Worktree path ${run.worktreePath} already exists. Remove it, then resume.`,
+            action: userAction({ next: "resume" }),
+          }
         : undefined);
-    if (reason === undefined) return { events: [], completed: true };
+    if (halt === undefined) return { events: [], completed: true };
     return {
-      events: [{ _tag: "gateResult", gate: "preflight", status: "failed", detail: reason }],
+      events: [
+        {
+          _tag: "gateResult",
+          gate: "preflight",
+          status: "failed",
+          detail: halt.reason,
+          action: halt.action,
+        },
+      ],
       completed: false,
-      end: haltedOutcome([], reason),
+      end: haltedOutcome([], halt.reason),
     };
   });
 
   const setupPhase = Effect.fn("UpstreamSyncService.setup")(function* (
     run: UpstreamSyncRun,
   ): Effect.fn.Return<PhaseOutcome, ProcessRunner.ProcessSpawnError> {
-    const failed = (step: string, result: ProcessRunner.ProcessResult): PhaseOutcome => ({
-      events: [],
-      completed: false,
-      end: { status: "failed", haltReason: `${step} failed: ${firstLine(result)}`, stops: [] },
-    });
+    const failed = (step: string, result: ProcessRunner.ProcessResult): PhaseOutcome =>
+      failedOutcome({
+        phase: "setup",
+        haltReason: `${step} failed: ${firstLine(result)}`,
+        next: "resume",
+      });
     const worktreeExists = yield* fileSystem
       .exists(run.worktreePath)
       .pipe(Effect.orElseSucceed(() => false));
@@ -416,15 +534,6 @@ export const make = Effect.gen(function* () {
     return result.exitCode === 0;
   });
 
-  const failedResolverOutcome = (
-    events: ReadonlyArray<UpstreamSyncEvent>,
-    haltReason: string,
-  ): PhaseOutcome => ({
-    events,
-    completed: false,
-    end: { status: "failed", haltReason: haltReason.slice(0, REASON_MAX_LENGTH), stops: [] },
-  });
-
   /** The script's verify exits nonzero with only a failed gate event, or none, when a gate fails. */
   const noTerminalOutcome = (
     run: UpstreamSyncRun,
@@ -436,23 +545,20 @@ export const make = Effect.gen(function* () {
   ): PhaseOutcome => {
     const { result, events } = output;
     if (subcommand === "verify" && result.exitCode !== 0) {
-      const reason = (lastFailedGateDetail(events) ?? firstLine(result)).slice(
-        0,
-        REASON_MAX_LENGTH,
-      );
-      return {
-        events,
-        completed: false,
-        end: haltedOutcome([{ stop: GATE_STOP, reason }], reason),
-      };
+      const stop = gateStop(events, firstLine(result));
+      return { events, completed: false, end: haltedOutcome([stop], stop.reason) };
     }
     const unterminated = `${subcommand} exited with code ${result.exitCode} without a terminal event: ${firstLine(result)}`;
-    return failedResolverOutcome(
+    const partialPrepare = subcommand === "resolve" && run.phase === "prepare";
+    return failedOutcome({
+      phase: run.phase,
       events,
-      subcommand === "resolve" && run.phase === "prepare"
+      haltReason: (partialPrepare
         ? `${PARTIAL_PREPARE_REASON(run.branch)} ${unterminated}`
-        : unterminated,
-    );
+        : unterminated
+      ).slice(0, REASON_MAX_LENGTH),
+      next: partialPrepare ? "discard" : "resume",
+    });
   };
 
   const resolverPhase = Effect.fn("UpstreamSyncService.resolver")(function* (
@@ -466,24 +572,29 @@ export const make = Effect.gen(function* () {
       cwd: run.worktreePath,
       stdoutRetention: "full",
     });
+    const partialPrepare = subcommand === "resolve" && run.phase === "prepare";
+    const failedResolver = (events: ReadonlyArray<UpstreamSyncEvent>, haltReason: string) =>
+      failedOutcome({
+        phase,
+        events,
+        haltReason: (partialPrepare
+          ? `${PARTIAL_PREPARE_REASON(run.branch)} ${haltReason}`
+          : haltReason
+        ).slice(0, REASON_MAX_LENGTH),
+        next: partialPrepare ? "discard" : "resume",
+      });
     if (result.stdoutTruncated) {
-      return failedResolverOutcome(
+      return failedResolver(
         [],
         `${subcommand} output exceeded ${ProcessRunner.FULL_STDOUT_LIMIT_BYTES} bytes.`,
       );
     }
-    const events: Array<UpstreamSyncEvent> = [];
-    const lines = result.stdout.split(/\r?\n/);
-    if (lines.at(-1) === "") lines.pop();
-    for (const [index, line] of lines.entries()) {
-      const decoded = decodeSyncEvent(line);
-      if (Result.isFailure(decoded)) {
-        return failedResolverOutcome(
-          events,
-          `${subcommand} emitted an invalid event on stdout line ${index + 1}.`,
-        );
-      }
-      events.push(decoded.success);
+    const { events, invalidLine } = decodeScriptEvents(result.stdout);
+    if (invalidLine !== undefined) {
+      return failedResolver(
+        events,
+        `${subcommand} emitted an invalid event on stdout line ${invalidLine}.`,
+      );
     }
 
     const terminal = events.at(-1);
@@ -531,7 +642,7 @@ export const make = Effect.gen(function* () {
         },
       };
     }
-    return failedResolverOutcome(
+    return failedResolver(
       events,
       `${subcommand} exited with code ${result.exitCode} after ${terminal._tag}: ${firstLine(result)}`,
     );
@@ -546,7 +657,15 @@ export const make = Effect.gen(function* () {
     if (branchExists || mergeInProgress) {
       const reason = PARTIAL_PREPARE_REASON(run.branch);
       return {
-        events: [{ _tag: "gateResult", gate: "prepare", status: "failed", detail: reason }],
+        events: [
+          {
+            _tag: "gateResult",
+            gate: "prepare",
+            status: "failed",
+            detail: reason,
+            action: userAction({ next: "discard" }),
+          },
+        ],
         completed: false,
         end: haltedOutcome([], reason),
       };
@@ -557,8 +676,55 @@ export const make = Effect.gen(function* () {
   const verifyPhase = Effect.fn("UpstreamSyncService.verify")(function* (
     run: UpstreamSyncRun,
   ): Effect.fn.Return<PhaseOutcome, ProcessRunner.ProcessSpawnError> {
-    return yield* resolverPhase(run, "verify", "verify");
+    const outcome = yield* resolverPhase(run, "verify", "verify");
+    const overlayFailed =
+      outcome.end?.status === "halted" &&
+      lastFailedGate(outcome.events)?.gate === I18N_OVERLAY_GATE;
+    return overlayFailed ? yield* retryVerifyAfterI18nFix(run, outcome) : outcome;
   });
+
+  /** A generator or staging failure leaves the original stop for an agent. */
+  const regenerateI18nOverlay = Effect.fn("UpstreamSyncService.regenerateI18nOverlay")(
+    function* (run: UpstreamSyncRun) {
+      const generated = yield* runCommand(run.worktreePath, "vp", I18N_GENERATE_ARGS);
+      if (generated.exitCode !== 0) return false;
+      const staged = yield* runCommand(run.worktreePath, "git", [
+        "add",
+        "--",
+        ...I18N_OVERLAY_CATALOGS,
+      ]);
+      return staged.exitCode === 0;
+    },
+    (effect) => effect.pipe(Effect.catchTags({ ProcessSpawnError: () => Effect.succeed(false) })),
+  );
+
+  /** One retry only: a second failure, whatever the gate, goes to an agent. */
+  const retryVerifyAfterI18nFix = Effect.fn("UpstreamSyncService.retryVerifyAfterI18nFix")(
+    function* (
+      run: UpstreamSyncRun,
+      failedVerify: PhaseOutcome,
+    ): Effect.fn.Return<PhaseOutcome, ProcessRunner.ProcessSpawnError> {
+      if (!(yield* regenerateI18nOverlay(run))) return failedVerify;
+      const retried = yield* resolverPhase(run, "verify", "verify");
+      if (retried.end?.status === "ready") {
+        return { ...retried, events: withAutoFixedI18nGate(retried.events) };
+      }
+      return { ...retried, events: [...failedVerify.events, ...retried.events] };
+    },
+  );
+
+  const finishFailedOutcome = (
+    passed: UpstreamSyncEvent,
+    gates: ReadonlyArray<UpstreamSyncEvent>,
+    finished: ProcessRunner.ProcessResult,
+  ): PhaseOutcome => {
+    const stop = gateStop(gates, `finish failed: ${firstLine(finished)}`);
+    return {
+      events: [passed, ...gates],
+      completed: false,
+      end: haltedOutcome([stop], stop.reason),
+    };
+  };
 
   const finishPhase = Effect.fn("UpstreamSyncService.finishPhase")(function* (
     run: UpstreamSyncRun,
@@ -566,24 +732,37 @@ export const make = Effect.gen(function* () {
     const gate = yield* runCommand(run.worktreePath, "vp", ["run", "check:changed", "HEAD"]);
     if (gate.exitCode !== 0) {
       const detail = firstLine(gate);
-      const stops = [{ stop: GATE_STOP, reason: detail }];
       return {
-        events: [{ _tag: "gateResult", gate: FINISH_GATE, status: "failed", detail }],
+        events: [
+          {
+            _tag: "gateResult",
+            gate: CHECK_CHANGED_GATE,
+            status: "failed",
+            detail,
+            action: AGENT_ACTION,
+          },
+        ],
         completed: false,
-        end: haltedOutcome(stops),
+        end: haltedOutcome([{ stop: GATE_STOP, reason: detail, action: AGENT_ACTION }]),
       };
     }
-    const passed: UpstreamSyncEvent = { _tag: "gateResult", gate: FINISH_GATE, status: "passed" };
-    const finished = yield* runCommand(run.worktreePath, "node", syncScriptArgs("finish", run.tag));
-    if (finished.exitCode !== 0) {
-      return {
-        events: [passed],
-        completed: false,
-        end: haltedOutcome([], `finish failed: ${firstLine(finished)}`),
-      };
-    }
+    const passed: UpstreamSyncEvent = {
+      _tag: "gateResult",
+      gate: CHECK_CHANGED_GATE,
+      status: "passed",
+    };
+    const finished = yield* execute({
+      command: "node",
+      args: syncScriptArgs("finish", run.tag),
+      cwd: run.worktreePath,
+      stdoutRetention: "full",
+    });
+    const gates = finishGateEvents(finished);
+    const gateFailed = lastFailedGate(gates) !== undefined;
+    if (finished.exitCode !== 0 || gateFailed) return finishFailedOutcome(passed, gates, finished);
+    // An older script exits 0 without events; its plain-text stdout is not decoded.
     return {
-      events: [passed],
+      events: [passed, ...gates],
       completed: true,
       end: {
         status: "finished",
@@ -599,7 +778,7 @@ export const make = Effect.gen(function* () {
 
   /** Emits the outcome's events in order; the last one carries the run's final status. */
   const settle = Effect.fn("UpstreamSyncService.settle")(function* (
-    run: UpstreamSyncRun,
+    runId: string,
     phase: UpstreamSyncPhase,
     outcome: PhaseOutcome,
   ) {
@@ -628,7 +807,7 @@ export const make = Effect.gen(function* () {
             }
           : {}),
       };
-      if ((yield* transition(run.runId, change)) === undefined) return false;
+      if ((yield* transition(runId, change)) === undefined) return false;
     }
     return outcome.end === undefined;
   });
@@ -659,28 +838,30 @@ export const make = Effect.gen(function* () {
       });
       if (started === undefined) return false;
       const outcome = yield* runPhase(started, phase);
-      return yield* settle(started, phase, outcome);
+      return yield* settle(runId, phase, outcome);
     },
     (effect, runId, phase) =>
       effect.pipe(
         Effect.catchTags({
           ProcessSpawnError: (error) =>
-            transition(runId, {
-              requireStatus: ["running"],
-              status: "failed",
-              haltReason: spawnFailureReason(error),
-              event: { _tag: "phaseChanged", phase, status: "failed" },
-            }).pipe(Effect.as(false)),
+            settle(
+              runId,
+              phase,
+              failedOutcome({ phase, haltReason: spawnFailureReason(error), next: "resume" }),
+            ).pipe(Effect.as(false)),
         }),
         Effect.catchCause((cause) =>
           Effect.logError("Upstream sync phase failed", cause).pipe(
             Effect.andThen(
-              transition(runId, {
-                requireStatus: ["running"],
-                status: "failed",
-                haltReason: `The ${phase} phase failed unexpectedly. See the server logs.`,
-                event: { _tag: "phaseChanged", phase, status: "failed" },
-              }),
+              settle(
+                runId,
+                phase,
+                failedOutcome({
+                  phase,
+                  haltReason: `The ${phase} phase failed unexpectedly. See the server logs.`,
+                  next: "resume",
+                }),
+              ),
             ),
             Effect.as(false),
           ),
@@ -968,13 +1149,14 @@ export const make = Effect.gen(function* () {
 
   const handoffPrompt = Effect.fn("UpstreamSyncService.handoffPrompt")(function* (runId: string) {
     const run = yield* getRun(runId);
-    if (run.status !== "halted" || run.stops.length === 0) {
+    const agentStops = run.stops.filter((stop) => isAgentAction(actionForStop(stop)));
+    if (run.status !== "halted" || agentStops.length === 0) {
       return yield* failure(
         "invalid_state",
-        "Only a halted sync with stops can hand off to an agent.",
+        "Only a halted sync with agent-routed stops can be handed off.",
       );
     }
-    const stops = run.stops.map((stop) => {
+    const stops = agentStops.map((stop) => {
       const seamId = seamIdForStop(run, stop);
       return seamId === undefined ? stop : { ...stop, seamId };
     });

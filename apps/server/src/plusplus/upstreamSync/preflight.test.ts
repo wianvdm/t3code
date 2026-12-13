@@ -1,7 +1,14 @@
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { originIsFork, parseGitHubRepository, preflightHaltReason } from "./preflight.ts";
+import {
+  deleteBranchCommand,
+  gitRemoteAddOriginCommand,
+  gitRemoteSetUrlOriginCommand,
+  originIsFork,
+  parseGitHubRepository,
+  preflightHalt,
+} from "./preflight.ts";
 import type { ProcessResult } from "./processRunner.ts";
 import type { PreflightProbe } from "./preflight.ts";
 
@@ -24,8 +31,14 @@ const probeOf =
   (command, args) =>
     Effect.succeed(answers[[command, ...args].join(" ")] ?? failed);
 
+const FORK_CHECKOUT = "/srv/my repo/t3code";
+const FORK_URL = "https://github.com/WianVDM/t3code.git";
+
+const haltFor = (answers: Record<string, ProcessResult>) =>
+  preflightHalt(probeOf({ ...healthy, ...answers }), "v1.2.3", FORK_CHECKOUT);
+
 const reasonFor = (answers: Record<string, ProcessResult>) =>
-  preflightHaltReason(probeOf({ ...healthy, ...answers }), "v1.2.3");
+  haltFor(answers).pipe(Effect.map((halt) => halt?.reason));
 
 it("reads the repository out of every GitHub remote form", () => {
   for (const remote of [
@@ -53,7 +66,7 @@ it.effect("passes when the checkout has no upstream remote", () =>
       probed.push([command, ...args].join(" "));
       return probeOf({ ...healthy, "git remote get-url upstream": failed })(command, args);
     };
-    expect(yield* preflightHaltReason(probe, "v1.2.3")).toBeUndefined();
+    expect(yield* preflightHalt(probe, "v1.2.3", FORK_CHECKOUT)).toBeUndefined();
     expect(probed).not.toContain("git remote get-url upstream");
   }),
 );
@@ -121,7 +134,7 @@ it.effect("checks the tag before the branch, so a bad tag halts without a branch
         args,
       );
     };
-    yield* preflightHaltReason(probe, "v1.2.3");
+    yield* preflightHalt(probe, "v1.2.3", FORK_CHECKOUT);
     expect(probed.some((key) => key.startsWith("git rev-parse"))).toBe(false);
   }),
 );
@@ -132,7 +145,7 @@ it.effect("halts when node is not on PATH, whether it fails or cannot start", ()
       "node is not on PATH. Install Node.js or add it to PATH for the server, then resume.";
     expect(yield* reasonFor({ "node --version": failed })).toBe(reason);
     const unstartable: PreflightProbe = () => Effect.fail({} as never);
-    expect(yield* preflightHaltReason(unstartable, "v1.2.3")).toBe(reason);
+    expect((yield* preflightHalt(unstartable, "v1.2.3", FORK_CHECKOUT))?.reason).toBe(reason);
   }),
 );
 
@@ -143,7 +156,7 @@ it.effect("halts when vp cannot start, whether it fails or has no runnable execu
     expect(yield* reasonFor({ "vp --version": failed })).toBe(reason);
     const unstartableVp: PreflightProbe = (command, args) =>
       command === "vp" ? Effect.fail({} as never) : probeOf(healthy)(command, args);
-    expect(yield* preflightHaltReason(unstartableVp, "v1.2.3")).toBe(reason);
+    expect((yield* preflightHalt(unstartableVp, "v1.2.3", FORK_CHECKOUT))?.reason).toBe(reason);
   }),
 );
 
@@ -166,3 +179,72 @@ it.effect("tells whether origin is the fork", () =>
     ).toBe(false);
   }),
 );
+
+it.effect("returns no halt when every check passes", () =>
+  Effect.gen(function* () {
+    expect(yield* haltFor({})).toBeUndefined();
+  }),
+);
+
+it.effect("routes a missing node or vp to the user, who resumes with no commands", () =>
+  Effect.gen(function* () {
+    const resume = { kind: "user", next: "resume", commands: [] };
+    expect((yield* haltFor({ "node --version": failed }))?.action).toEqual(resume);
+    expect((yield* haltFor({ "vp --version": failed }))?.action).toEqual(resume);
+  }),
+);
+
+it.effect("hands a missing or wrong origin to the user with the remote command and cwd", () =>
+  Effect.gen(function* () {
+    expect((yield* haltFor({ "git remote get-url origin": failed }))?.action).toEqual({
+      kind: "user",
+      next: "resume",
+      commands: [`git remote add origin ${FORK_URL}`],
+      cwd: FORK_CHECKOUT,
+    });
+    expect(
+      (yield* haltFor({
+        "git remote get-url origin": ok("https://github.com/pingdotgg/t3code.git"),
+      }))?.action,
+    ).toEqual({
+      kind: "user",
+      next: "resume",
+      commands: [`git remote set-url origin ${FORK_URL}`],
+      cwd: FORK_CHECKOUT,
+    });
+  }),
+);
+
+it.effect("discards a run whose upstream tag is missing, and resumes after a lookup failure", () =>
+  Effect.gen(function* () {
+    expect(
+      (yield* haltFor({ [TAG_PROBE_KEY]: { exitCode: 2, stdout: "", stderr: "" } }))?.action,
+    ).toEqual({ kind: "user", next: "discard", commands: [] });
+    expect(
+      (yield* haltFor({ [TAG_PROBE_KEY]: { exitCode: 128, stdout: "", stderr: "offline" } }))
+        ?.action,
+    ).toEqual({ kind: "user", next: "resume", commands: [] });
+  }),
+);
+
+it.effect("hands an existing sync branch to the user with the delete command and cwd", () =>
+  Effect.gen(function* () {
+    expect(
+      (yield* haltFor({ "git rev-parse --verify --quiet refs/heads/sync/upstream-v1.2.3": ok() }))
+        ?.action,
+    ).toEqual({
+      kind: "user",
+      next: "resume",
+      commands: ["git branch -D sync/upstream-v1.2.3"],
+      cwd: FORK_CHECKOUT,
+    });
+  }),
+);
+
+it("shell-quotes the command builders", () => {
+  expect(gitRemoteAddOriginCommand("https://x/a b.git")).toBe(
+    "git remote add origin 'https://x/a b.git'",
+  );
+  expect(gitRemoteSetUrlOriginCommand("u'v")).toBe(`git remote set-url origin 'u'\\''v'`);
+  expect(deleteBranchCommand("sync/a b")).toBe("git branch -D 'sync/a b'");
+});

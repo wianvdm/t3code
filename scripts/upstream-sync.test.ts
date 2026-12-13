@@ -930,6 +930,105 @@ it.live("finish rejects staged drift after verify until the new resolution is re
   ).pipe(Effect.provide(NodeServices.layer)),
 );
 
+describe("finish gate results", () => {
+  const finishGates = (lines: ReadonlyArray<string>) => lines.map((line) => decodeSyncEvent(line));
+
+  it.live(
+    "emits finish-state and finish-commit passed on success, and nothing without --events",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = yield* makeRepositoryFixture({ variant: "clean" });
+          const spawner = yield* localFetchSpawner(fixture);
+          const options = { tag: TAG, cwd: fixture.cwd };
+          yield* withSpawner(spawner)(prepareUpstreamSync(options));
+          yield* withSpawner(spawner)(verifyUpstreamSync(options));
+
+          const { lines } = yield* captureStdout(
+            withSpawner(spawner)(finishUpstreamSync({ ...options, events: "jsonl" })),
+          );
+          assert.deepStrictEqual(finishGates(lines), [
+            { _tag: "gateResult", gate: "finish-state", status: "passed" },
+            { _tag: "gateResult", gate: "finish-commit", status: "passed" },
+          ]);
+
+          const second = yield* makeRepositoryFixture({ variant: "clean" });
+          const secondSpawner = yield* localFetchSpawner(second);
+          const secondOptions = { tag: TAG, cwd: second.cwd };
+          yield* withSpawner(secondSpawner)(prepareUpstreamSync(secondOptions));
+          yield* withSpawner(secondSpawner)(verifyUpstreamSync(secondOptions));
+          const human = yield* captureStdout(
+            withSpawner(secondSpawner)(finishUpstreamSync(secondOptions)),
+          );
+          assert.notMatch(human.lines.join("\n"), /Gate finish-/);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("emits finish-state failed with the drift message when the staged tree moved", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({ variant: "clean" });
+        const spawner = yield* localFetchSpawner(fixture);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const options = { tag: TAG, cwd: fixture.cwd };
+        yield* withSpawner(spawner)(prepareUpstreamSync(options));
+        yield* withSpawner(spawner)(verifyUpstreamSync(options));
+        yield* fs.writeFileString(path.join(fixture.cwd, "fork.txt"), "fork\nrevised resolution\n");
+        yield* fixture.git(["add", "fork.txt"]);
+
+        const { value: error, lines } = yield* captureStdout(
+          Effect.flip(withSpawner(spawner)(finishUpstreamSync({ ...options, events: "jsonl" }))),
+        );
+        assert.deepStrictEqual(finishGates(lines), [
+          { _tag: "gateResult", gate: "finish-state", status: "failed", detail: error.message },
+        ]);
+        assert.include(error.message, "staged tree changed");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("emits finish-commit failed with the mismatch message when a hook moves the tree", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({ variant: "clean" });
+        const spawner = yield* localFetchSpawner(fixture);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const options = { tag: TAG, cwd: fixture.cwd };
+        yield* withSpawner(spawner)(prepareUpstreamSync(options));
+        yield* withSpawner(spawner)(verifyUpstreamSync(options));
+        const gitDir = (yield* fixture.git(["rev-parse", "--absolute-git-dir"])).trim();
+        yield* fs.makeDirectory(path.join(gitDir, "hooks"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(gitDir, "hooks", "pre-commit"),
+          "#!/bin/sh\necho hooked > hook.txt\ngit add hook.txt\n",
+        );
+        yield* fs.chmod(path.join(gitDir, "hooks", "pre-commit"), 0o755);
+
+        const { value: error, lines } = yield* captureStdout(
+          Effect.flip(withSpawner(spawner)(finishUpstreamSync({ ...options, events: "jsonl" }))),
+        );
+        const events = finishGates(lines);
+        assert.deepStrictEqual(events[0], {
+          _tag: "gateResult",
+          gate: "finish-state",
+          status: "passed",
+        });
+        assert.deepStrictEqual(events[1], {
+          _tag: "gateResult",
+          gate: "finish-commit",
+          status: "failed",
+          detail: error.message,
+        });
+        assert.match(error.message, /is not the verified merge of v1\.2\.3/);
+        assert.lengthOf(events, 2);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
 it.live("a non-ignored untracked file blocks verify and finish until it is removed", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1333,6 +1432,141 @@ describe("workflow gate", () => {
         assert.include(halted.message, "cannot read workflow state");
         assert.include(halted.message, "Authenticate gh (gh auth login, or set GH_TOKEN)");
         assert.include(halted.message, "gh api exited with code 4");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("workflow gate user actions", () => {
+  const triggered = "on:\n  push:\njobs: {}\n";
+
+  const gateResults = (lines: ReadonlyArray<string>) =>
+    lines.flatMap((line) => {
+      const event = decodeSyncEvent(line);
+      return event._tag === "gateResult" ? [event] : [];
+    });
+
+  const verifyGate = (
+    options: Parameters<typeof verifyUpstreamSync>[0],
+    spawner: Parameters<typeof withSpawner>[0],
+    gate: string,
+  ) =>
+    captureStdout(
+      Effect.flip(withSpawner(spawner)(verifyUpstreamSync({ ...options, events: "jsonl" }))),
+    ).pipe(Effect.map(({ lines }) => gateResults(lines).find((event) => event.gate === gate)));
+
+  it.live("verify's workflow gate lists every file with its instruction and a user action", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({
+          variant: "clean",
+          extraUpstreamFiles: {
+            ".github/workflows/alpha.yml": triggered,
+            ".github/workflows/beta.yml": triggered,
+          },
+          workflows: { disabled: [], allowed: [] },
+        });
+        const spawner = yield* localFetchSpawner(fixture);
+        const options = { tag: TAG, cwd: fixture.cwd };
+        yield* Effect.flip(withSpawner(spawner)(prepareUpstreamSync(options)));
+
+        const result = yield* verifyGate(options, spawner, "workflow");
+        assert.equal(result?.status, "failed");
+        assert.include(result?.detail, "new workflow alpha.yml");
+        assert.include(result?.detail, "new workflow beta.yml");
+        assert.include(result?.detail, "Clear each in");
+        assert.include(
+          result?.detail,
+          `gh workflow disable alpha.yml -R ${EXPECTED_REMOTES.origin}`,
+        );
+        assert.include(
+          result?.detail,
+          `gh workflow disable beta.yml -R ${EXPECTED_REMOTES.origin}`,
+        );
+        assert.deepStrictEqual(result?.action, { kind: "user", commands: [] });
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("prepare's workflow stops carry a user action with no commands", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({
+          variant: "clean",
+          extraUpstreamFiles: { ".github/workflows/new.yml": triggered },
+          workflows: { disabled: [], allowed: [] },
+        });
+        const spawner = yield* localFetchSpawner(fixture);
+        const { lines } = yield* captureStdout(
+          Effect.flip(
+            withSpawner(spawner)(
+              prepareUpstreamSync({ tag: TAG, cwd: fixture.cwd, events: "jsonl" }),
+            ),
+          ),
+        );
+        const halted = lines
+          .map((line) => decodeSyncEvent(line))
+          .flatMap((event) => (event._tag === "syncHalted" ? event.stops : []));
+        assert.deepStrictEqual(
+          halted.map((stop) => [stop.path, stop.action]),
+          [[".github/workflows/new.yml", { kind: "user", commands: [] }]],
+        );
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("verify routes an unreadable forge to gh auth commands run in the checkout", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({
+          variant: "clean",
+          forge: { stdout: "", stderr: "run: gh auth login\n", exitCode: 4 },
+        });
+        const spawner = yield* localFetchSpawner(fixture);
+        const path = yield* Path.Path;
+        const options = { tag: TAG, cwd: fixture.cwd };
+        yield* withSpawner(spawner)(prepareUpstreamSync(options));
+
+        const result = yield* verifyGate(options, spawner, "workflow-forge");
+        assert.equal(result?.status, "failed");
+        assert.include(result?.detail, "or set GH_TOKEN");
+        assert.deepStrictEqual(result?.action, {
+          kind: "user",
+          commands: ["gh auth login", "gh auth status"],
+          cwd: path.resolve(fixture.cwd),
+        });
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("verify routes every active disabled workflow to its own gh disable command", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({
+          variant: "clean",
+          workflows: { disabled: ["publish.yml", "release.yml"], allowed: [] },
+          forge: {
+            stdout:
+              ".github/workflows/release.yml\tactive\n.github/workflows/publish.yml\tactive\n",
+            stderr: "",
+            exitCode: 0,
+          },
+        });
+        const spawner = yield* localFetchSpawner(fixture);
+        const path = yield* Path.Path;
+        const options = { tag: TAG, cwd: fixture.cwd };
+        yield* withSpawner(spawner)(prepareUpstreamSync(options));
+
+        const result = yield* verifyGate(options, spawner, "workflow-forge");
+        assert.equal(result?.status, "failed");
+        assert.deepStrictEqual(result?.action, {
+          kind: "user",
+          commands: [
+            `gh workflow disable publish.yml -R ${EXPECTED_REMOTES.origin}`,
+            `gh workflow disable release.yml -R ${EXPECTED_REMOTES.origin}`,
+          ],
+          cwd: path.resolve(fixture.cwd),
+        });
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
