@@ -33,7 +33,7 @@ import { originIsFork, preflightHaltReason, syncBranchName } from "./preflight.t
 import * as ProcessRunner from "./processRunner.ts";
 import { readRunStates, runStateDirectory, writeRunState } from "./runState.ts";
 
-const AUTO_PHASES = ["preflight", "setup", "prepare", "verify"] as const;
+const AUTO_PHASES = ["preflight", "setup", "prepare", "resolve", "verify"] as const;
 type AutoPhase = (typeof AUTO_PHASES)[number];
 
 const RESUMABLE_STATUSES: ReadonlyArray<UpstreamSyncRunStatus> = [
@@ -52,7 +52,7 @@ const DISCARDABLE_STATUSES: ReadonlyArray<UpstreamSyncRunStatus> = [
   "ready",
   "finished",
 ];
-const MERGE_PREPARED_PHASES: ReadonlyArray<UpstreamSyncPhase> = ["prepare", "verify"];
+const MERGE_PREPARED_PHASES: ReadonlyArray<UpstreamSyncPhase> = ["prepare", "resolve", "verify"];
 
 const SYNC_SCRIPT = "scripts/upstream-sync.ts";
 const BASE_REF = "origin/main";
@@ -123,8 +123,6 @@ interface PhaseOutcome {
   /** Emitted before the phase's own completed or failed event. */
   readonly events: ReadonlyArray<UpstreamSyncEvent>;
   readonly completed: boolean;
-  /** False for the resolve step of a rerun: verify still has to run, so a restart must not skip it and no phase-completed or ready event is emitted. */
-  readonly recordsCompletion?: false;
   readonly end?: {
     readonly status: UpstreamSyncRunStatus;
     readonly haltReason?: string;
@@ -460,7 +458,7 @@ export const make = Effect.gen(function* () {
   const resolverPhase = Effect.fn("UpstreamSyncService.resolver")(function* (
     run: UpstreamSyncRun,
     subcommand: "prepare" | "resolve" | "verify",
-    phase: "prepare" | "verify",
+    phase: "prepare" | "resolve" | "verify",
   ): Effect.fn.Return<PhaseOutcome, ProcessRunner.ProcessSpawnError> {
     const result = yield* execute({
       command: "node",
@@ -508,9 +506,8 @@ export const make = Effect.gen(function* () {
     }
     if (terminal._tag === "syncReady" && result.exitCode === 0) {
       if (subcommand !== "verify") {
-        return phase === "verify"
-          ? { events: preceding, completed: true, recordsCompletion: false }
-          : { events, completed: true };
+        // Only verify's syncReady ends a run as ready, so resolve drops its own.
+        return { events: phase === "resolve" ? preceding : events, completed: true };
       }
       return {
         events: preceding,
@@ -613,7 +610,7 @@ export const make = Effect.gen(function* () {
     };
     const events = [
       ...outcome.events,
-      ...(outcome.recordsCompletion === false ? [] : [phaseEvent]),
+      phaseEvent,
       ...(outcome.end?.closing === undefined ? [] : [outcome.end.closing]),
     ];
     const lastIndex = events.length - 1;
@@ -636,7 +633,7 @@ export const make = Effect.gen(function* () {
     return outcome.end === undefined;
   });
 
-  const runPhase = (run: UpstreamSyncRun, phase: UpstreamSyncPhase, subcommand?: "resolve") => {
+  const runPhase = (run: UpstreamSyncRun, phase: UpstreamSyncPhase) => {
     switch (phase) {
       case "preflight":
         return preflightPhase(run);
@@ -644,24 +641,24 @@ export const make = Effect.gen(function* () {
         return setupPhase(run);
       case "prepare":
         return preparePhase(run);
+      case "resolve":
+        return resolverPhase(run, "resolve", "resolve");
       case "verify":
-        return subcommand === "resolve"
-          ? resolverPhase(run, "resolve", "verify")
-          : verifyPhase(run);
+        return verifyPhase(run);
       case "finish":
         return finishPhase(run);
     }
   };
 
   const drivePhase = Effect.fn("UpstreamSyncService.drivePhase")(
-    function* (runId: string, phase: UpstreamSyncPhase, subcommand: "resolve" | undefined) {
+    function* (runId: string, phase: UpstreamSyncPhase) {
       const started = yield* transition(runId, {
         requireStatus: ["running"],
         phase,
         event: { _tag: "phaseChanged", phase, status: "started" },
       });
       if (started === undefined) return false;
-      const outcome = yield* runPhase(started, phase, subcommand);
+      const outcome = yield* runPhase(started, phase);
       return yield* settle(started, phase, outcome);
     },
     (effect, runId, phase) =>
@@ -691,14 +688,9 @@ export const make = Effect.gen(function* () {
       ),
   );
 
-  const driveRerun = Effect.fn("UpstreamSyncService.driveRerun")(function* (runId: string) {
-    if (!(yield* drivePhase(runId, "verify", "resolve"))) return;
-    yield* drivePhase(runId, "verify", undefined);
-  });
-
   const drive = Effect.fn("UpstreamSyncService.drive")(function* (runId: string, from: AutoPhase) {
     for (const phase of AUTO_PHASES.slice(AUTO_PHASES.indexOf(from))) {
-      if (!(yield* drivePhase(runId, phase, undefined))) return;
+      if (!(yield* drivePhase(runId, phase))) return;
     }
   });
 
@@ -870,7 +862,8 @@ export const make = Effect.gen(function* () {
       ? yield* transition(runId, {
           requireStatus: RERUNNABLE_STATUSES,
           status: "running",
-          phase: "verify",
+          phase: "resolve",
+          // A cancelled or halted resolve must resume at resolve, not skip to ready.
           lastCompletedPhase: "prepare",
           haltReason: null,
           handoffThreadId: null,
@@ -883,7 +876,7 @@ export const make = Effect.gen(function* () {
         "Only a halted or ready sync with a prepared merge can rerun.",
       );
     }
-    yield* launch(runId, driveRerun(runId));
+    yield* launch(runId, drive(runId, "resolve"));
     return restarted;
   });
 
@@ -899,7 +892,7 @@ export const make = Effect.gen(function* () {
     if (finishing === undefined) {
       return yield* failure("invalid_state", "Only a ready sync can finish.");
     }
-    yield* launch(runId, drivePhase(runId, "finish", undefined).pipe(Effect.asVoid));
+    yield* launch(runId, drivePhase(runId, "finish").pipe(Effect.asVoid));
     return finishing;
   });
 

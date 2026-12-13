@@ -351,8 +351,9 @@ Run `baseline` before and after a resolver change and quote both in the PR.
 #### Button flow
 
 The release toast or the sidebar pill opens the merge progress dialog. The server runs preflight,
-setup, prepare and verify in its own worktree on `sync/upstream-<tag>`, so your checkout stays
-untouched. Confirm the strict tag against the newest dry-run report first.
+setup, prepare, resolve and verify in its own worktree on `sync/upstream-<tag>`, so your checkout stays
+untouched. Prepare already applies the resolver, so resolve is a no-op after a clean prepare and
+matters on resume and re-run. Confirm the strict tag against the newest dry-run report first.
 
 - **No stops.** The resolver decided every path. Review the result and click finish.
 - **Stops.** The run halts on paths no rule can decide. The handoff panel offers a new
@@ -361,9 +362,9 @@ untouched. Confirm the strict tag against the newest dry-run report first.
   the worktree and a `git diff` command per path. Its fixed rules: touch only the listed paths,
   record seam changes in `plusplus/seams.json`, never finish, push, tag or open a PR. The run links
   the thread.
-- **Re-run.** After the agent reports, click re-run. The server re-runs `verify` only and
-  lists every halted path as a conflict, because a halted path stays unmerged in the index. The
-  sync service does not call `resolve` or read `--events jsonl` yet.
+- **Re-run.** After the agent reports, click re-run. The server runs `resolve`, then `verify`,
+  and never prepares again. A halt in `resolve` leaves `prepare` as the last completed phase, so
+  Resume returns to `resolve` before `verify`.
 - **Finish.** Finish stays a user action behind a confirmation. It commits the merge. Push and open
   the sync PR yourself (step 4 below); the app never pushes.
 

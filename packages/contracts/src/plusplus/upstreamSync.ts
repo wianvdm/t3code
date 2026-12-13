@@ -25,6 +25,7 @@ export const UpstreamSyncPhase = Schema.Literals([
   "preflight",
   "setup",
   "prepare",
+  "resolve",
   "verify",
   "finish",
 ]);
