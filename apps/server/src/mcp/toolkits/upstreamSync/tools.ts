@@ -22,14 +22,14 @@ const shared = {
 
 const runIdParameters = Schema.Struct({
   runId: UpstreamSyncRunId.annotate({
-    description: "From `t3_upstream_sync_current`.",
+    description: "The run's `runId` from `t3_upstream_sync_current` or `t3_upstream_sync_start`.",
   }),
 });
 
 const UpstreamSyncStartTool = Tool.make("t3_upstream_sync_start", {
   ...shared,
   description:
-    "Start the fork's merge of an upstream release tag in a project, in its own worktree. Use when the user asks to sync or merge upstream. Runs in the background: follow it with `t3_upstream_sync_status`. Fork maintainers only. Never finishes the sync.",
+    "Start the fork's upstream release merge in its own worktree when asked to sync. Runs in background: follow with `t3_upstream_sync_status`. Fork maintainers only; never finishes the sync.",
   parameters: Schema.Struct({
     projectId: ProjectId.annotate({ description: "The project that is the fork checkout." }),
     tag: Schema.String.annotate({ description: "Upstream release tag, such as `v0.1.13`." }),
@@ -42,8 +42,7 @@ const UpstreamSyncStartTool = Tool.make("t3_upstream_sync_start", {
 
 const UpstreamSyncCurrentTool = Tool.make("t3_upstream_sync_current", {
   ...shared,
-  description:
-    "Find the project's active upstream sync run, or null when there is none. Use to get a `runId` before checking status.",
+  description: "Find the project's active upstream sync run, or null.",
   parameters: Schema.Struct({ projectId: ProjectId }),
   success: Schema.NullOr(UpstreamSyncRun),
 })
@@ -53,7 +52,7 @@ const UpstreamSyncCurrentTool = Tool.make("t3_upstream_sync_current", {
 const UpstreamSyncStatusTool = Tool.make("t3_upstream_sync_status", {
   ...shared,
   description:
-    "Report an upstream sync run: phase, status, events, numbered stops and gate results, each with its `action`. User actions: the user runs its commands on the server host in its cwd, then `next` (resume, rerun or discard). Agent actions: hand it off.",
+    "Report phase, status, events, current numbered stops and gate results with their current `action`. User actions: the user runs commands on the server host in the given cwd, then `next` (resume, rerun or discard). Agent actions: hand off.",
   parameters: runIdParameters,
   success: UpstreamSyncRun,
 })
@@ -85,7 +84,7 @@ const UpstreamSyncRerunTool = Tool.make("t3_upstream_sync_rerun", {
 const UpstreamSyncHandoffPromptTool = Tool.make("t3_upstream_sync_handoff_prompt", {
   ...shared,
   description:
-    "Return the prompt that hands a halted run's agent-action stops to an agent, to resolve conflicted paths in the run's worktree. Fails when no agent stop remains: never hand off a user-only halt.",
+    "Return an agent prompt to resolve a halted run's agent-action stops in its worktree. Fails when none remain: never hand off a user-only halt.",
   parameters: runIdParameters,
   success: Schema.Struct({ prompt: Schema.String }),
 })
