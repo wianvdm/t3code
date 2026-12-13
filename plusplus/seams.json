@@ -2071,7 +2071,7 @@
       ]
     },
     "apps/desktop/package.json": {
-      "delta": [2, 1],
+      "delta": [3, 2],
       "seams": [
         {
           "id": "branding.desktop-product-name",
@@ -2104,6 +2104,23 @@
           },
           "reason": "The desktop ++ identity module reads @t3tools/plusplus/forkIdentity.",
           "fingerprint": "sha256:c65f64072cd2153d"
+        },
+        {
+          "id": "release.desktop-version",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "setKey",
+            "path": "version",
+            "value": "0.1.12"
+          },
+          "anchor": {
+            "key": "version"
+          },
+          "reason": "The fork ships v0.1.12-plusplus.1 before upstream's manifests on its v0.1.12 tag move past 0.1.11.",
+          "issue": 186,
+          "expires": "2027-03-31",
+          "fingerprint": "sha256:28038cba2d9ec115"
         }
       ]
     },
@@ -3650,7 +3667,7 @@
       ]
     },
     "apps/server/package.json": {
-      "delta": [2, 0],
+      "delta": [3, 1],
       "seams": [
         {
           "id": "plusplus-workspace.server-dependency",
@@ -3681,6 +3698,23 @@
           },
           "reason": "Server usage reporting imports the ++ extensions package.",
           "fingerprint": "sha256:6a576e5c7a66b969"
+        },
+        {
+          "id": "release.server-version",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "setKey",
+            "path": "version",
+            "value": "0.1.12"
+          },
+          "anchor": {
+            "key": "version"
+          },
+          "reason": "The fork ships v0.1.12-plusplus.1 before upstream's manifests on its v0.1.12 tag move past 0.1.11.",
+          "issue": 186,
+          "expires": "2027-03-31",
+          "fingerprint": "sha256:28038cba2d9ec115"
         }
       ]
     },
@@ -6236,7 +6270,7 @@
       ]
     },
     "apps/web/package.json": {
-      "delta": [1, 0],
+      "delta": [2, 1],
       "seams": [
         {
           "id": "usage-limits.web-dependency",
@@ -6252,6 +6286,23 @@
           },
           "reason": "Web and mobile import the ++ usage wrappers from the extensions package.",
           "fingerprint": "sha256:5b2d2cfb4b03147d"
+        },
+        {
+          "id": "release.web-version",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "setKey",
+            "path": "version",
+            "value": "0.1.12"
+          },
+          "anchor": {
+            "key": "version"
+          },
+          "reason": "The fork ships v0.1.12-plusplus.1 before upstream's manifests on its v0.1.12 tag move past 0.1.11.",
+          "issue": 186,
+          "expires": "2027-03-31",
+          "fingerprint": "sha256:28038cba2d9ec115"
         }
       ]
     },
@@ -8791,7 +8842,7 @@
       ]
     },
     "packages/contracts/package.json": {
-      "delta": [8, 0],
+      "delta": [9, 1],
       "seams": [
         {
           "id": "token-efficiency.contracts-subpath",
@@ -8828,6 +8879,23 @@
           },
           "reason": "Server and clients import the upstream sync schemas through a narrow contracts subpath.",
           "fingerprint": "sha256:d0ee87b0c1e5701e"
+        },
+        {
+          "id": "release.contracts-version",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "setKey",
+            "path": "version",
+            "value": "0.1.12"
+          },
+          "anchor": {
+            "key": "version"
+          },
+          "reason": "The fork ships v0.1.12-plusplus.1 before upstream's manifests on its v0.1.12 tag move past 0.1.11.",
+          "issue": 186,
+          "expires": "2027-03-31",
+          "fingerprint": "sha256:28038cba2d9ec115"
         }
       ]
     },
