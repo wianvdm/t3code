@@ -74,8 +74,9 @@ import {
 
 export const EXPECTED_REMOTES = {
   origin: "WianVDM/t3code",
-  upstream: "pingdotgg/t3code",
 } as const;
+// Tags are read by URL: no `upstream` remote, no git config write.
+export const UPSTREAM_URL = "https://github.com/pingdotgg/t3code.git";
 
 const TAG_REF_PREFIX = "refs/tags/";
 // Namespaced so a same-named fork tag is never clobbered by the upstream release.
@@ -977,13 +978,11 @@ const readVerifiedMergeRecord = Effect.fn("upstream-sync.readVerifiedMergeRecord
 const requireExpectedRemotes = Effect.fn("upstream-sync.requireExpectedRemotes")(function* (
   cwd: string,
 ) {
-  for (const [remote, expected] of Object.entries(EXPECTED_REMOTES)) {
-    const url = (yield* git(cwd, ["remote", "get-url", remote])).trim();
-    if (parseGitHubRepository(url) !== expected.toLowerCase()) {
-      return yield* new UpstreamSyncError({
-        message: `Wrong ${remote} remote "${url}". Expected ${expected}.`,
-      });
-    }
+  const url = (yield* git(cwd, ["remote", "get-url", "origin"])).trim();
+  if (parseGitHubRepository(url) !== EXPECTED_REMOTES.origin.toLowerCase()) {
+    return yield* new UpstreamSyncError({
+      message: `Wrong origin remote "${url}". Expected ${EXPECTED_REMOTES.origin}.`,
+    });
   }
 });
 
@@ -2295,13 +2294,12 @@ export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* 
   const releaseRef = upstreamReleaseRef(tag);
   // --no-tags everywhere: auto-followed tags, not just the explicit refspec, are what clobber a fork tag.
   yield* git(cwd, ["fetch", "--no-recurse-submodules", "--no-tags", "origin"]);
-  yield* git(cwd, ["fetch", "--no-recurse-submodules", "--no-tags", "upstream"]);
   // Explicit refspec into our namespace: proves the tag exists upstream without touching refs/tags.
   yield* git(cwd, [
     "fetch",
     "--no-recurse-submodules",
     "--no-tags",
-    "upstream",
+    UPSTREAM_URL,
     `+${TAG_REF_PREFIX}${tag}:${releaseRef}`,
   ]);
   yield* git(cwd, ["rev-parse", "--verify", `${releaseRef}^{commit}`]);
@@ -2911,7 +2909,7 @@ const fetchUpstreamTagNamespaced = Effect.fn("upstream-sync.fetchUpstreamTagName
     "fetch",
     "--no-recurse-submodules",
     "--no-tags",
-    "upstream",
+    UPSTREAM_URL,
     `+${TAG_REF_PREFIX}${tag}:${releaseRef}`,
   ]);
   return (yield* git(cwd, ["rev-parse", "--verify", `${releaseRef}^{commit}`])).trim();
@@ -3846,7 +3844,7 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
   let tag = options.tag;
   if (tag === LATEST_TAG_KEYWORD) {
     const remoteTags = parseLsRemoteTags(
-      yield* git(cwd, ["ls-remote", "--tags", "--refs", "upstream", "refs/tags/v*"]),
+      yield* git(cwd, ["ls-remote", "--tags", "--refs", UPSTREAM_URL, "refs/tags/v*"]),
     );
     const latest = selectLatestUpstreamTag(remoteTags);
     if (latest === undefined) {
