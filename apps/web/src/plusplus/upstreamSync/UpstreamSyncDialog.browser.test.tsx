@@ -57,7 +57,13 @@ vi.mock(import("../state/upstreamRelease"), () => ({
   useUpstreamMergeEligible: () => true,
   useUpstreamRelease: () => server.release as never,
 }));
-vi.mock(import("./UpstreamSyncHandoffPanel"), () => ({ UpstreamSyncHandoffPanel: () => null }));
+vi.mock(import("./UpstreamSyncHandoffPanel"), async () => {
+  const { offersAgentHandoff } = await import("./upstreamSync.logic");
+  return {
+    UpstreamSyncHandoffPanel: ({ run }: { readonly run: UpstreamSyncRun }) =>
+      offersAgentHandoff(run) ? <section aria-label="Agent handoff">agent panel</section> : null,
+  };
+});
 vi.mock(import("../upstreamRelease.logic"), async (original) => ({
   ...(await original()),
   pickForkProject: () => ({ environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID }),
@@ -97,6 +103,15 @@ vi.mock(import("./upstreamSyncState"), async (original) => {
       setRun(next());
       return { _tag: "Success" };
     });
+  const restarted = (): UpstreamSyncRun => {
+    const { haltReason: _haltReason, ...rest } = currentRun();
+    return {
+      ...rest,
+      status: "running",
+      stops: [],
+      events: [...rest.events, { _tag: "phaseChanged", phase: "preflight", status: "started" }],
+    };
+  };
   const failDiscard = () => {
     const stored = server.run;
     setRun(null);
@@ -118,8 +133,8 @@ vi.mock(import("./upstreamSyncState"), async (original) => {
     upstreamSyncCommands: {
       start: fakeCommand("start", () => ({ _tag: "Success" })),
       cancel: succeed("cancel", () => ({ ...currentRun(), status: "cancelled" })),
-      resume: succeed("resume", () => ({ ...currentRun(), status: "running" })),
-      rerun: succeed("rerun", () => ({ ...currentRun(), status: "running", stops: [] })),
+      resume: succeed("resume", restarted),
+      rerun: succeed("rerun", restarted),
       finish: succeed("finish", () => ({ ...currentRun(), status: "running" })),
       discard: fakeCommand("discard", () =>
         server.discardFails ? failDiscard() : (setRun(null), { _tag: "Success" }),
@@ -432,4 +447,204 @@ it("reads the current run once and keeps no polling timer", async () => {
     server.queryOptions.every((options) => !("refreshIntervalMs" in (options as object))),
   ).toBe(true);
   intervals.mockRestore();
+});
+
+const SERVER_CWD = "/work/fork-sync";
+const DISABLE_COMMAND = "gh workflow disable ci.yml -R WianVDM/t3code";
+const writeText = vi.fn(async (_text: string) => undefined);
+
+const userAction = (
+  next: "resume" | "rerun" | "discard",
+  extra: { readonly commands?: ReadonlyArray<string>; readonly cwd?: string } = {},
+) => ({ kind: "user" as const, next, commands: extra.commands ?? [], ...extra });
+
+const preflightHalt = (reason: string, next: "resume" | "rerun" | "discard") =>
+  makeRun({
+    status: "halted",
+    phase: "preflight",
+    haltReason: reason,
+    events: [
+      { _tag: "phaseChanged", phase: "preflight", status: "started" },
+      {
+        _tag: "gateResult",
+        gate: "preflight",
+        status: "failed",
+        detail: reason,
+        action: userAction(next),
+      },
+      { _tag: "phaseChanged", phase: "preflight", status: "failed" },
+    ],
+  });
+
+const userStop = {
+  stop: 4,
+  reason: "workflows listed in workflows.disabled are active",
+  action: userAction("rerun", { commands: [DISABLE_COMMAND], cwd: SERVER_CWD }),
+};
+
+const userStopRun = () =>
+  makeRun({
+    status: "halted",
+    events: [startedEvent, prepareCompleted],
+    stops: [userStop],
+  });
+
+it("shows a user-only halt with a copyable server-host command and the next action", async () => {
+  setup();
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  writeText.mockClear();
+  setRun(userStopRun());
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await expect.element(page.getByText("Needs your action")).toBeVisible();
+  await expect.element(page.getByText(userStop.reason)).toBeVisible();
+  await expect.element(page.getByText("Run on the server host")).toBeVisible();
+  await expect.element(page.getByText(SERVER_CWD)).toBeVisible();
+  await expect.element(page.getByText("Needs inference")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "Agent handoff" })).not.toBeInTheDocument();
+
+  await click(`Copy ${DISABLE_COMMAND}`);
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(DISABLE_COMMAND);
+
+  await click("Re-run");
+  expect(server.calls).toEqual(["rerun"]);
+});
+
+it("offers only Discard for a tag that was not found upstream", async () => {
+  setup();
+  setRun(preflightHalt("Upstream tag v0.1.13 was not found. Discard this run.", "discard"));
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await expect.element(page.getByText(/was not found\. Discard this run/)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Re-run" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Resume" })).not.toBeInTheDocument();
+  await click("Discard");
+  expect(server.calls).toEqual(["discard"]);
+});
+
+it("offers Discard for a partial prepare and fails the prepare lane", async () => {
+  setup();
+  const reason = "The earlier prepare stopped before it finished. Discard this run.";
+  setRun(
+    makeRun({
+      status: "halted",
+      phase: "prepare",
+      haltReason: reason,
+      events: [
+        startedEvent,
+        { _tag: "phaseChanged", phase: "prepare", status: "completed" },
+        { _tag: "phaseChanged", phase: "resolve", status: "started" },
+        {
+          _tag: "gateResult",
+          gate: "prepare",
+          status: "failed",
+          detail: reason,
+          action: userAction("discard"),
+        },
+        { _tag: "phaseChanged", phase: "resolve", status: "failed" },
+      ],
+    }),
+  );
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await expect.element(page.getByText(reason)).toBeVisible();
+  const lane = (name: string) => page.getByRole("listitem").filter({ hasText: name }).first();
+  await expect.element(lane("Prepare")).toHaveTextContent("Prepare Failed");
+  await expect.element(lane("Resolve")).toHaveTextContent("Resolve Waiting");
+  await expect.element(page.getByRole("button", { name: "Re-run" })).not.toBeInTheDocument();
+  await click("Discard");
+  expect(server.calls).toEqual(["discard"]);
+});
+
+it("resumes after a tag lookup failure and clears the halt once the run restarts", async () => {
+  setup();
+  const reason = "Could not check upstream tag v0.1.13. Check the network, then resume.";
+  setRun(preflightHalt(reason, "resume"));
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await expect.element(page.getByText(reason)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Re-run" })).not.toBeInTheDocument();
+  await click("Resume");
+  expect(server.calls).toEqual(["resume"]);
+  await expect.element(page.getByText("Running")).toBeVisible();
+  await expect.element(page.getByText(reason)).not.toBeInTheDocument();
+  await expect.element(page.getByText("Needs your action")).not.toBeInTheDocument();
+});
+
+it("re-runs after finish-state drift", async () => {
+  setup();
+  const reason = "The pending merge no longer matches the verified resolution.";
+  setRun(
+    makeRun({
+      status: "halted",
+      events: [
+        startedEvent,
+        prepareCompleted,
+        {
+          _tag: "gateResult",
+          gate: "finish-state",
+          status: "failed",
+          detail: reason,
+          action: userAction("rerun"),
+        },
+      ],
+      stops: [{ stop: 4, reason, action: userAction("rerun") }],
+    }),
+  );
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await expect.element(page.getByText(reason)).toBeVisible();
+  expect(document.body.textContent?.split(reason).length).toBe(2);
+  await click("Re-run");
+  expect(server.calls).toEqual(["rerun"]);
+});
+
+it("shows what the service fixed on its own", async () => {
+  setup();
+  setRun(
+    makeRun({
+      status: "ready",
+      events: [
+        startedEvent,
+        prepareCompleted,
+        {
+          _tag: "gateResult",
+          gate: "i18n-overlay",
+          status: "passed",
+          detail: "Regenerated the ++ overlay catalogs and staged them.",
+          action: { kind: "auto", commands: [] },
+        },
+        { _tag: "syncReady" },
+      ],
+    }),
+  );
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await expect.element(page.getByText("Fixed automatically")).toBeVisible();
+  await expect.element(page.getByText(/Regenerated the \+\+ overlay catalogs/)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Finish merge" })).toBeVisible();
+});
+
+it("lists user actions and offers a handoff for the agent stops of a mixed halt", async () => {
+  setup();
+  setRun(
+    makeRun({
+      status: "halted",
+      events: [startedEvent, prepareCompleted],
+      stops: [userStop, { stop: 2, path: "apps/web/src/a.ts", reason: "genuine overlap" }],
+    }),
+  );
+  await using _screen = await renderDialog();
+  await openDialog();
+
+  await expect.element(page.getByText(userStop.reason)).toBeVisible();
+  await expect.element(page.getByText("② Stop 2")).toBeVisible();
+  await expect.element(page.getByText("④ Stop 4")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "Agent handoff" })).toBeVisible();
 });

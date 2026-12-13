@@ -335,6 +335,7 @@ describe("upstreamSyncActions", () => {
       retry: "rerun",
       discard: true,
       finish: false,
+      primary: null,
     });
   });
 
@@ -383,6 +384,186 @@ describe("offersAgentHandoff", () => {
     expect(offersAgentHandoff(makeRun({ status: "halted", stops }))).toBe(true);
     expect(offersAgentHandoff(makeRun({ status: "halted" }))).toBe(false);
     expect(offersAgentHandoff(makeRun({ status: "running", stops }))).toBe(false);
+  });
+});
+
+const GH_AUTH_COMMAND = "gh auth login";
+const userGateAction = {
+  kind: "user",
+  next: "rerun",
+  commands: [GH_AUTH_COMMAND, "gh auth status"],
+  cwd: "/work/fork-sync",
+} as const;
+const started = (phase: "preflight" | "setup" | "prepare" | "resolve" | "verify" | "finish") =>
+  ({ _tag: "phaseChanged", phase, status: "started" }) as const;
+
+describe("routing by structured action", () => {
+  const userStop = {
+    stop: 4,
+    reason: "cannot read workflow state. Authenticate gh",
+    action: userGateAction,
+  };
+  const userStopRun = makeRun({
+    status: "halted",
+    stops: [userStop],
+    events: [
+      started("verify"),
+      {
+        _tag: "gateResult",
+        gate: "workflow",
+        status: "failed",
+        detail: userStop.reason,
+        action: userGateAction,
+      },
+    ],
+  });
+
+  it("shows a user-only halt with its exact command and no handoff", () => {
+    const view = deriveUpstreamSyncView(userStopRun);
+    expect(view.userActions).toEqual([
+      {
+        key: expect.any(String),
+        path: undefined,
+        instruction: userStop.reason,
+        commands: [GH_AUTH_COMMAND, "gh auth status"],
+        cwd: "/work/fork-sync",
+        next: "rerun",
+      },
+    ]);
+    expect(view.stopGroups).toEqual([]);
+    expect(view.gates).toEqual([]);
+    expect(offersAgentHandoff(userStopRun)).toBe(false);
+    expect(upstreamSyncActions(userStopRun)).toMatchObject({ retry: "rerun", primary: "rerun" });
+  });
+
+  it("keeps the agent handoff for a mixed halt and lists only agent stops as inference", () => {
+    const agentStop = { stop: 2, path: "a.ts", reason: "overlap" };
+    const run = makeRun({ ...userStopRun, stops: [userStop, agentStop] });
+    const view = deriveUpstreamSyncView(run);
+    expect(view.userActions.map((action) => action.instruction)).toEqual([userStop.reason]);
+    expect(view.stopGroups.map((group) => group.stop)).toEqual([2]);
+    expect(offersAgentHandoff(run)).toBe(true);
+  });
+
+  it("treats a stop without an action and an agent action as agent stops", () => {
+    const stops = [
+      { stop: 1, path: "a.ts", reason: "anchor lost" },
+      { stop: 2, path: "b.ts", reason: "overlap", action: { kind: "agent", commands: [] } },
+    ] as const;
+    const run = makeRun({ status: "halted", stops: [...stops] });
+    expect(deriveUpstreamSyncView(run).userActions).toEqual([]);
+    expect(offersAgentHandoff(run)).toBe(true);
+  });
+
+  it("follows the next action of a halt that raised no stop", () => {
+    const discard = makeRun({
+      status: "halted",
+      events: [
+        started("preflight"),
+        {
+          _tag: "gateResult",
+          gate: "preflight",
+          status: "failed",
+          detail: "Upstream tag v9.9.9 was not found",
+          action: { kind: "user", next: "discard", commands: [] },
+        },
+      ],
+      haltReason: "Upstream tag v9.9.9 was not found",
+    });
+    const view = deriveUpstreamSyncView(discard);
+    expect(view.userActions.map((action) => action.next)).toEqual(["discard"]);
+    expect(view.haltReason).toBeUndefined();
+    expect(upstreamSyncActions(discard)).toMatchObject({
+      retry: null,
+      discard: true,
+      primary: "discard",
+    });
+    expect(offersAgentHandoff(discard)).toBe(false);
+  });
+
+  it("resumes a failed run whose phase gate names resume", () => {
+    const failed = makeRun({
+      status: "failed",
+      events: [
+        started("setup"),
+        {
+          _tag: "gateResult",
+          gate: "setup",
+          status: "failed",
+          detail: "git fetch failed",
+          action: { kind: "user", next: "resume", commands: [] },
+        },
+        { _tag: "phaseChanged", phase: "setup", status: "failed" },
+      ],
+    });
+    expect(upstreamSyncActions(failed)).toMatchObject({ retry: "resume", primary: "resume" });
+    expect(deriveUpstreamSyncView(failed).userActions).toHaveLength(1);
+  });
+
+  it("reports an automatic fix from a passed gate and keeps it out of the gate list", () => {
+    const run = makeRun({
+      status: "ready",
+      events: [
+        {
+          _tag: "gateResult",
+          gate: "i18n-overlay",
+          status: "passed",
+          detail: "Regenerated the overlay catalogs",
+          action: { kind: "auto", commands: [] },
+        },
+        { _tag: "gateResult", gate: "lockfile", status: "passed" },
+      ],
+    });
+    const view = deriveUpstreamSyncView(run);
+    expect(view.autoFixes).toEqual([
+      { gate: "i18n-overlay", detail: "Regenerated the overlay catalogs" },
+    ]);
+    expect(view.gates.map((gate) => gate.gate)).toEqual(["lockfile"]);
+  });
+
+  it("drops a failure from before the latest phase start", () => {
+    const run = makeRun({
+      status: "running",
+      events: [
+        started("preflight"),
+        {
+          _tag: "gateResult",
+          gate: "preflight",
+          status: "failed",
+          detail: "Could not check upstream tag",
+          action: { kind: "user", next: "resume", commands: [] },
+        },
+        { _tag: "phaseChanged", phase: "preflight", status: "failed" },
+        started("preflight"),
+      ],
+    });
+    const view = deriveUpstreamSyncView(run);
+    expect(view.gates).toEqual([]);
+    expect(view.userActions).toEqual([]);
+    expect(view.phases.find((row) => row.phase === "preflight")?.state).toBe("active");
+  });
+
+  it("fails the lane a failed phase gate names", () => {
+    const run = makeRun({
+      status: "halted",
+      events: [
+        started("prepare"),
+        phaseCompleted("prepare"),
+        started("resolve"),
+        {
+          _tag: "gateResult",
+          gate: "prepare",
+          status: "failed",
+          detail: "The earlier prepare stopped before it finished.",
+          action: { kind: "user", next: "discard", commands: [] },
+        },
+        { _tag: "phaseChanged", phase: "resolve", status: "failed" },
+      ],
+    });
+    const states = Object.fromEntries(
+      deriveUpstreamSyncView(run).phases.map((row) => [row.phase, row.state]),
+    );
+    expect(states).toMatchObject({ prepare: "failed", resolve: "pending" });
   });
 });
 
