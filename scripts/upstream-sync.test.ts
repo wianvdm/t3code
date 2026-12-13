@@ -15,6 +15,7 @@ import * as NodeURL from "node:url";
 import { UpstreamSyncEvent } from "@t3tools/contracts/plusplus/upstreamSync";
 
 import {
+  addedConflictMarkerFiles,
   buildImpactReport,
   changedLockfileEntries,
   computeSyncStats,
@@ -49,6 +50,7 @@ import {
   requireI18nOverlay,
   resolveDryRunOutcome,
   resolveUpstreamSync,
+  seamProblemPath,
   selectLatestUpstreamTag,
   UPSTREAM_URL,
   UpstreamSyncError,
@@ -574,6 +576,26 @@ describe("upstream-sync helpers", () => {
     );
   });
 
+  it("extracts a path from every seam-refresh problem form that carries one", () => {
+    const problems = [
+      ["unregistered fork delta: src/unregistered.ts", "src/unregistered.ts"],
+      ["registry entry without a fork delta: src/dropped.ts", "src/dropped.ts"],
+      [
+        'demo.hook (src/hook.ts) {"text":"export function foo() {"}: anchor is missing',
+        "src/hook.ts",
+      ],
+      ["demo.hook (src/stale.ts): stored fingerprint sha256:old is stale", "src/stale.ts"],
+      ["sibling src/sibling.ts: file is absent at the upstream ref", "src/sibling.ts"],
+      [
+        "sibling src/stale-sibling.ts: stored fingerprint sha256:old is stale",
+        "src/stale-sibling.ts",
+      ],
+    ] as const;
+    for (const [problem, path] of problems) {
+      assert.equal(seamProblemPath(problem), path, problem);
+    }
+  });
+
   it("finds only conflict markers added by a patch", () => {
     const patch = [
       "diff --cc conflict.txt",
@@ -594,6 +616,20 @@ describe("upstream-sync helpers", () => {
       "=======",
       ">>>>>>> v1.2.3",
       "||||||| base",
+    ]);
+  });
+
+  it("keeps conflict markers under their file after added content starting with ++", () => {
+    const patch = [
+      "diff --git a/docs/marker.md b/docs/marker.md",
+      "--- a/docs/marker.md",
+      "+++ b/docs/marker.md",
+      "@@ -0,0 +1,2 @@",
+      "+++ literal content",
+      "+<<<<<<< HEAD",
+    ].join("\n");
+    assert.deepStrictEqual(addedConflictMarkerFiles(patch), [
+      { path: "docs/marker.md", markers: ["<<<<<<< HEAD"] },
     ]);
   });
 });
@@ -758,6 +794,85 @@ it.live("verify refuses to refresh the registry past a lost anchor or an unregis
       yield* fixture.git(["checkout", fixture.upstreamHead, "--", "README.md"]);
       const verified = yield* withSpawner(spawner)(verifyUpstreamSync(options));
       assert.equal(verified.mergeHead, fixture.upstreamHead);
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("verify emits conflict-marker details as terminal stops", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeRepositoryFixture({
+        variant: "clean",
+        extraUpstreamFiles: {
+          "docs/marker.md": "<<<<<<< HEAD\nours\n=======\n",
+          "docs/other.md": ">>>>>>> v1.2.3\n",
+        },
+      });
+      const spawner = yield* localFetchSpawner(fixture);
+      const options = { tag: TAG, cwd: fixture.cwd, events: "jsonl" as const };
+      yield* withSpawner(spawner)(prepareUpstreamSync(options));
+
+      const result = yield* captureStdout(
+        Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options))),
+      );
+      const expected = [
+        {
+          stop: 4,
+          path: "docs/marker.md",
+          reason:
+            "docs/marker.md: <<<<<<< HEAD; =======. Remove the conflict markers and stage the fix, then Re-run.",
+        },
+        {
+          stop: 4,
+          path: "docs/other.md",
+          reason:
+            "docs/other.md: >>>>>>> v1.2.3. Remove the conflict markers and stage the fix, then Re-run.",
+        },
+      ];
+      assert.isTrue(expected.every((stop) => stop.reason.length <= 300));
+      assert.deepStrictEqual(
+        result.lines.map((line) => decodeSyncEvent(line)),
+        [{ _tag: "syncHalted", stops: expected }],
+      );
+      assert.instanceOf(result.value, UpstreamSyncError);
+      assert.deepStrictEqual(result.value.stops, expected);
+      assert.equal(result.value.detail, result.value.message);
+      assert.include(result.value.detail, "docs/marker.md: <<<<<<< HEAD; =======");
+      assert.include(result.value.detail, "docs/other.md: >>>>>>> v1.2.3");
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("verify emits each seam-refresh problem as a terminal stop", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeRepositoryFixture({
+        variant: "clean",
+        baseFiles: { "x.ts": LIB_BASE, "y.ts": LIB_BASE },
+        forkFiles: { "x.ts": LIB_FORK, "y.ts": LIB_FORK },
+      });
+      const spawner = yield* localFetchSpawner(fixture);
+      const options = { tag: TAG, cwd: fixture.cwd, events: "jsonl" as const };
+      yield* withSpawner(spawner)(prepareUpstreamSync(options));
+
+      const result = yield* captureStdout(
+        Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options))),
+      );
+      const expected = ["x.ts", "y.ts"].map((path) => ({
+        stop: 4,
+        path,
+        reason: `unregistered fork delta: ${path}. Fix the anchor, or register the fork delta in ${SEAM_REGISTRY_PATH}; stage the edit, then Re-run.`,
+      }));
+      assert.isTrue(expected.every((stop) => stop.reason.length <= 300));
+      assert.deepStrictEqual(
+        result.lines.map((line) => decodeSyncEvent(line)),
+        [{ _tag: "syncHalted", stops: expected }],
+      );
+      assert.instanceOf(result.value, UpstreamSyncError);
+      assert.deepStrictEqual(result.value.stops, expected);
+      assert.equal(result.value.detail, result.value.message);
+      assert.include(result.value.detail, "unregistered fork delta: x.ts");
+      assert.include(result.value.detail, "unregistered fork delta: y.ts");
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -1488,12 +1603,12 @@ describe("workflow gate user actions", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.live("prepare's workflow stops carry a user action with no commands", () =>
+  it.live("prepare and resolve workflow stops carry staging instructions and no commands", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fixture = yield* makeRepositoryFixture({
           variant: "clean",
-          extraUpstreamFiles: { ".github/workflows/new.yml": triggered },
+          extraUpstreamFiles: { ".github/workflows/mobile-nitro-cd.yml": triggered },
           workflows: { disabled: [], allowed: [] },
         });
         const spawner = yield* localFetchSpawner(fixture);
@@ -1507,9 +1622,33 @@ describe("workflow gate user actions", () => {
         const halted = lines
           .map((line) => decodeSyncEvent(line))
           .flatMap((event) => (event._tag === "syncHalted" ? event.stops : []));
+        const reason = `new workflow mobile-nitro-cd.yml. Stage the workflows.allowed or workflows.disabled edit in ${SEAM_REGISTRY_PATH}, then Re-run. For a newly disabled workflow, disable it on GitHub after the first push.`;
+        assert.isTrue(reason.length <= 300);
+        const expected = [
+          [
+            ".github/workflows/mobile-nitro-cd.yml",
+            reason,
+            { kind: "user", commands: [] } as const,
+          ],
+        ];
         assert.deepStrictEqual(
-          halted.map((stop) => [stop.path, stop.action]),
-          [[".github/workflows/new.yml", { kind: "user", commands: [] }]],
+          halted.map((stop) => [stop.path, stop.reason, stop.action]),
+          expected,
+        );
+
+        const resolved = yield* captureStdout(
+          Effect.flip(
+            withSpawner(spawner)(
+              resolveUpstreamSync({ tag: TAG, cwd: fixture.cwd, events: "jsonl" }),
+            ),
+          ),
+        );
+        const resolveHalted = resolved.lines
+          .map((line) => decodeSyncEvent(line))
+          .flatMap((event) => (event._tag === "syncHalted" ? event.stops : []));
+        assert.deepStrictEqual(
+          resolveHalted.map((stop) => [stop.path, stop.reason, stop.action]),
+          expected,
         );
       }),
     ).pipe(Effect.provide(NodeServices.layer)),

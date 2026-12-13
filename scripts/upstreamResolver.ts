@@ -474,7 +474,9 @@ export function lockfileStops(input: {
       : [`install changed packages outside ++ scope: ${input.breaches.join(", ")}`]),
     ...(input.missingFromStore.length === 0
       ? []
-      : [`packages missing from the local store: ${input.missingFromStore.join(", ")}`]),
+      : [
+          `packages missing from the local store: ${input.missingFromStore.join(", ")}. Make the named packages available in pnpm's offline store, then Re-run.`,
+        ]),
   ];
   return reasons.map((reason) => ({ stop: 4, path: input.path, reason }));
 }
