@@ -1,6 +1,11 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect, it } from "vite-plus/test";
 
 import { fingerprintOf, type Seam, type SeamAnchor, type SeamOp } from "./seamRegistry.ts";
+import { mergeRoutedStops, regenerateLockfile } from "./upstream-sync.ts";
 import {
   haltOrReadyEvent,
   lockfileScopeBreaches,
@@ -398,6 +403,55 @@ describe("stops", () => {
       [],
     );
   });
+});
+
+describe("lockfile regeneration routing", () => {
+  const FAKE_PNPM_SCRIPT =
+    "process.stderr.write(process.env.FAKE_PNPM_STDERR);process.exitCode = 1;";
+
+  const regenerateWithPnpmFailure = (stderr: string) =>
+    Effect.gen(function* () {
+      const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawner = ChildProcessSpawner.make((command) =>
+        native.spawn(
+          ChildProcess.isStandardCommand(command) && command.command === "pnpm"
+            ? ChildProcess.make(process.execPath, ["-e", FAKE_PNPM_SCRIPT], {
+                stdin: "ignore",
+                env: { FAKE_PNPM_STDERR: stderr },
+                extendEnv: true,
+              })
+            : command,
+        ),
+      );
+      const stops = yield* regenerateLockfile(process.cwd(), { targetRef: "HEAD" }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      return mergeRoutedStops(stops);
+    }).pipe(Effect.provide(NodeServices.layer));
+
+  effectIt.live("routes packages missing from the offline store to a user instruction", () =>
+    Effect.gen(function* () {
+      const stops = yield* regenerateWithPnpmFailure(
+        "ERR_PNPM_NO_OFFLINE_TARBALL  Could not find zod@4.0.0 in the store\n",
+      );
+      expect(stops).toEqual([
+        {
+          stop: 4,
+          path: "pnpm-lock.yaml",
+          reason: "packages missing from the local store: zod@4.0.0",
+          action: { kind: "user", commands: [] },
+        },
+      ]);
+    }),
+  );
+
+  effectIt.live("leaves any other pnpm failure for an agent", () =>
+    Effect.gen(function* () {
+      const stops = yield* regenerateWithPnpmFailure("ERR_PNPM_BROKEN_LOCKFILE  bad lockfile\n");
+      expect(stops).toHaveLength(1);
+      expect(stops[0]).not.toHaveProperty("action");
+    }),
+  );
 });
 
 describe("events", () => {

@@ -14,7 +14,11 @@ import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { UpstreamSyncEvent, UpstreamSyncStop } from "@t3tools/contracts/plusplus/upstreamSync";
+import {
+  UpstreamSyncAction,
+  UpstreamSyncEvent,
+  UpstreamSyncStop,
+} from "@t3tools/contracts/plusplus/upstreamSync";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import {
@@ -226,8 +230,22 @@ const canonicalJson = (value: unknown): string =>
 
 export class UpstreamSyncError extends Schema.TaggedError<UpstreamSyncError>()(
   "UpstreamSyncError",
-  { message: Schema.String, stops: Schema.optionalKey(Schema.Array(UpstreamSyncStop)) },
+  {
+    message: Schema.String,
+    stops: Schema.optionalKey(Schema.Array(UpstreamSyncStop)),
+    // A gate's event carries these in place of the message's truncated first line.
+    detail: Schema.optionalKey(Schema.String),
+    action: Schema.optionalKey(UpstreamSyncAction),
+  },
 ) {}
+
+// A stop only the user can clear, whose steps are in the stop's own text.
+const USER_ACTION_WITHOUT_COMMANDS: UpstreamSyncAction = { kind: "user", commands: [] };
+
+const SHELL_SAFE_WORD = /^[\w./:@%+=,-]+$/;
+
+const shellQuote = (word: string): string =>
+  SHELL_SAFE_WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 
 export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitCommandError", {
   args: Schema.Array(Schema.String),
@@ -1249,7 +1267,12 @@ const requireWorkflowGate = Effect.fn("upstream-sync.requireWorkflowGate")(funct
   issues: ReadonlyArray<WorkflowGateIssue>,
 ) {
   if (issues.length === 0) return;
-  return yield* new UpstreamSyncError({ message: renderWorkflowGateHalt(tag, issues) });
+  const message = renderWorkflowGateHalt(tag, issues);
+  return yield* new UpstreamSyncError({
+    message,
+    detail: message,
+    action: USER_ACTION_WITHOUT_COMMANDS,
+  });
 });
 
 const requireIdentityGate = Effect.fn("upstream-sync.requireIdentityGate")(function* (input: {
@@ -1361,10 +1384,16 @@ export const requireI18nOverlay = Effect.fn("upstream-sync.requireI18nOverlay")(
 const FORGE_WORKFLOW_STATES_JQ = '.workflows[] | "\\(.path)\\t\\(.state)"';
 const ACTIVE_WORKFLOW_STATE = "active";
 
-const forgeReadError = (detail: string) =>
-  new UpstreamSyncError({
-    message: `Workflow gate (halt ④): cannot read workflow state for ${EXPECTED_REMOTES.origin} from GitHub, so no disabled workflow can be proven off. Authenticate gh (gh auth login, or set GH_TOKEN) and run verify again.\n${detail}`,
+const GH_AUTH_COMMANDS = ["gh auth login", "gh auth status"];
+
+const forgeReadError = (cwd: string, detail: string) => {
+  const message = `Workflow gate (halt ④): cannot read workflow state for ${EXPECTED_REMOTES.origin} from GitHub, so no disabled workflow can be proven off. Authenticate gh (gh auth login, or set GH_TOKEN) and run verify again.\n${detail}`;
+  return new UpstreamSyncError({
+    message,
+    detail: message,
+    action: { kind: "user", commands: GH_AUTH_COMMANDS, cwd },
   });
+};
 
 // The forge read is an external input: any failure halts, it never passes.
 const readForgeWorkflowStates = Effect.fn("upstream-sync.readForgeWorkflowStates")(function* (
@@ -1380,7 +1409,7 @@ const readForgeWorkflowStates = Effect.fn("upstream-sync.readForgeWorkflowStates
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner
     .spawn(ChildProcess.make("gh", args, { cwd, stdin: "ignore", extendEnv: true }))
-    .pipe(Effect.mapError((cause) => forgeReadError(`Failed to start gh: ${String(cause)}`)));
+    .pipe(Effect.mapError((cause) => forgeReadError(cwd, `Failed to start gh: ${String(cause)}`)));
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [
       collectStreamAsString(child.stdout),
@@ -1388,9 +1417,11 @@ const readForgeWorkflowStates = Effect.fn("upstream-sync.readForgeWorkflowStates
       child.exitCode.pipe(Effect.map(Number)),
     ],
     { concurrency: "unbounded" },
-  ).pipe(Effect.mapError((cause) => forgeReadError(`Failed while reading gh: ${String(cause)}`)));
+  ).pipe(
+    Effect.mapError((cause) => forgeReadError(cwd, `Failed while reading gh: ${String(cause)}`)),
+  );
   if (exitCode !== 0) {
-    return yield* forgeReadError(`gh api exited with code ${exitCode}: ${stderr.trim()}`);
+    return yield* forgeReadError(cwd, `gh api exited with code ${exitCode}: ${stderr.trim()}`);
   }
   return new Map(
     parseLines(stdout).map((line) => {
@@ -1418,8 +1449,11 @@ export function findUnknownDisabledWorkflows(
   return disabled.filter((file) => !states.has(`${WORKFLOWS_DIRECTORY}/${file}`));
 }
 
+const disableCommandsOf = (files: ReadonlyArray<string>): Array<string> =>
+  files.map((file) => `gh workflow disable ${shellQuote(file)} -R ${EXPECTED_REMOTES.origin}`);
+
 const disableCommands = (files: ReadonlyArray<string>): string =>
-  indentLines(files.map((file) => `gh workflow disable ${file} -R ${EXPECTED_REMOTES.origin}`));
+  indentLines(disableCommandsOf(files));
 
 export const requireForgeWorkflowsDisabled = Effect.fn(
   "upstream-sync.requireForgeWorkflowsDisabled",
@@ -1431,8 +1465,11 @@ export const requireForgeWorkflowsDisabled = Effect.fn(
   const states = yield* readForgeWorkflowStates(cwd);
   const active = findActiveDisabledWorkflows(states, workflows.disabled);
   if (active.length > 0) {
+    const message = `Workflow gate (halt ④): workflows listed in workflows.disabled are active on ${EXPECTED_REMOTES.origin}. Disable them, then run verify again:\n${disableCommands(active)}`;
     return yield* new UpstreamSyncError({
-      message: `Workflow gate (halt ④): workflows listed in workflows.disabled are active on ${EXPECTED_REMOTES.origin}. Disable them, then run verify again:\n${disableCommands(active)}`,
+      message,
+      detail: message,
+      action: { kind: "user", commands: disableCommandsOf(active), cwd },
     });
   }
   const unknown = findUnknownDisabledWorkflows(states, workflows.disabled);
@@ -1548,7 +1585,15 @@ const emitEvents = Effect.fn("upstream-sync.emitEvents")(function* (
 });
 
 // Runs a gate, emitting its result whether it passes or halts.
-const runGate = <A, E extends { readonly message: string }, R>(
+const runGate = <
+  A,
+  E extends {
+    readonly message: string;
+    readonly detail?: string;
+    readonly action?: UpstreamSyncAction;
+  },
+  R,
+>(
   options: { readonly events?: "jsonl" | undefined },
   gate: string,
   check: Effect.Effect<A, E, R>,
@@ -1561,7 +1606,8 @@ const runGate = <A, E extends { readonly message: string }, R>(
           _tag: "gateResult",
           gate,
           status: "failed",
-          detail: shortReason(error.message.split("\n")[0] ?? ""),
+          detail: error.detail ?? shortReason(error.message.split("\n")[0] ?? ""),
+          ...(error.action === undefined ? {} : { action: error.action }),
         },
       ]),
     ),
@@ -1806,6 +1852,23 @@ const lockfileScopeBreachesOf = Effect.fn("upstream-sync.lockfileScopeBreaches")
   });
 });
 
+// A resolver stop that already names who acts. mergeStops would fold it into its path's other
+// reasons and drop the action, so mergeRoutedStops keeps it as its own stop.
+export type RoutedStop = ResolverStop & { readonly action?: UpstreamSyncAction };
+
+export function mergeRoutedStops(stops: ReadonlyArray<RoutedStop>): Array<UpstreamSyncStop> {
+  const routed = stops.filter((entry) => entry.action !== undefined);
+  return [
+    ...mergeStops(stops.filter((entry) => entry.action === undefined)),
+    ...routed.map(({ stop, path, reason, action }): UpstreamSyncStop => ({
+      stop,
+      path,
+      reason,
+      ...(action === undefined ? {} : { action }),
+    })),
+  ];
+}
+
 // Upstream's lockfile plus an offline, non-frozen install: the diff may only add what the ++
 // workspace packages need. Anything else, or a package the local store lacks, is halt ④.
 export const regenerateLockfile = Effect.fn("upstream-sync.regenerateLockfile")(function* (
@@ -1818,10 +1881,15 @@ export const regenerateLockfile = Effect.fn("upstream-sync.regenerateLockfile")(
   if (install.exitCode !== 0) {
     const missing = missingPackagesOf(install.stderr);
     if (missing.length > 0) {
-      return lockfileStops({ path: LOCKFILE_PATH, breaches: [], missingFromStore: missing });
+      // Only the user can fetch what the offline store lacks.
+      return lockfileStops({
+        path: LOCKFILE_PATH,
+        breaches: [],
+        missingFromStore: missing,
+      }).map((entry): RoutedStop => ({ ...entry, action: USER_ACTION_WITHOUT_COMMANDS }));
     }
     const reason = `pnpm install exited with code ${install.exitCode}: ${shortReason(install.stderr)}`;
-    return [{ stop: GATE_FAILED_STOP, path: LOCKFILE_PATH, reason } satisfies ResolverStop];
+    return [{ stop: GATE_FAILED_STOP, path: LOCKFILE_PATH, reason } satisfies RoutedStop];
   }
   const lockfile = yield* fs
     .readFileString(nodePath.join(cwd, LOCKFILE_PATH))
@@ -2116,11 +2184,11 @@ const resolutionStops = Effect.fn("upstream-sync.resolutionStops")(function* (
   cwd: string,
   input: {
     readonly decisions: ReadonlyArray<PathDecision>;
-    readonly regenerationStops: ReadonlyArray<ResolverStop>;
+    readonly regenerationStops: ReadonlyArray<RoutedStop>;
   },
 ) {
   const strays = yield* strayConflictStops(cwd, haltedPathsOf(input.decisions));
-  return mergeStops([
+  return mergeRoutedStops([
     ...input.decisions.flatMap((entry) => entry.stops),
     ...input.regenerationStops,
     ...strays,
@@ -2246,6 +2314,7 @@ const workflowStops = (issues: ReadonlyArray<WorkflowGateIssue>): Array<Upstream
     stop: GATE_FAILED_STOP,
     path: `${WORKFLOWS_DIRECTORY}/${issue.file}`,
     reason: issue.reason,
+    action: USER_ACTION_WITHOUT_COMMANDS,
   }));
 
 const haltedError = (stops: ReadonlyArray<UpstreamSyncStop>, extra: ReadonlyArray<string>) =>
@@ -2457,7 +2526,7 @@ export const resolveUpstreamSync = Effect.fn("upstream-sync.resolve")(function* 
     registry.workflows,
   );
   const stops = [
-    ...mergeStops([
+    ...mergeRoutedStops([
       ...waiting.retry.flatMap((entry) => entry.stops),
       ...regenerationStops,
       ...strays,
@@ -2609,6 +2678,30 @@ export const verifyUpstreamSync = Effect.fn("upstream-sync.verify")(function* (
   return { mergeHead: state.mergeHead };
 });
 
+// finish prints no gate lines, so only the machine reader gets gate results.
+const finishGate = <A, E extends { readonly message: string; readonly detail?: string }, R>(
+  options: UpstreamSyncOptions,
+  gate: string,
+  check: Effect.Effect<A, E, R>,
+) => (options.events === "jsonl" ? runGate(options, gate, check) : check);
+
+const requireVerifiedState = Effect.fn("upstream-sync.requireVerifiedState")(function* (input: {
+  readonly tag: string;
+  readonly record: Pick<VerifiedMergeRecord, "head" | "mergeHead" | "tree">;
+  readonly state: Pick<VerifiedMergeRecord, "head" | "mergeHead" | "tree">;
+}) {
+  const { tag, record, state } = input;
+  const drift: string[] = [];
+  if (record.head !== state.head) drift.push(`HEAD moved from ${record.head} to ${state.head}`);
+  if (record.mergeHead !== state.mergeHead)
+    drift.push(`MERGE_HEAD changed from ${record.mergeHead} to ${state.mergeHead}`);
+  if (record.tree !== state.tree)
+    drift.push(`the staged tree changed from ${record.tree} to ${state.tree}`);
+  if (drift.length === 0) return;
+  const message = `The pending merge no longer matches the verified resolution: ${drift.join("; ")}. Run verify --tag ${tag} again before finish.`;
+  return yield* new UpstreamSyncError({ message, detail: message });
+});
+
 export const finishUpstreamSync = Effect.fn("upstream-sync.finish")(function* (
   options: UpstreamSyncOptions,
 ) {
@@ -2617,17 +2710,7 @@ export const finishUpstreamSync = Effect.fn("upstream-sync.finish")(function* (
   yield* requireSeamRefresh(tag, state.seamProblems);
   const record = yield* readVerifiedMergeRecord(cwd, tag);
 
-  const drift: string[] = [];
-  if (record.head !== state.head) drift.push(`HEAD moved from ${record.head} to ${state.head}`);
-  if (record.mergeHead !== state.mergeHead)
-    drift.push(`MERGE_HEAD changed from ${record.mergeHead} to ${state.mergeHead}`);
-  if (record.tree !== state.tree)
-    drift.push(`the staged tree changed from ${record.tree} to ${state.tree}`);
-  if (drift.length > 0) {
-    return yield* new UpstreamSyncError({
-      message: `The pending merge no longer matches the verified resolution: ${drift.join("; ")}. Run verify --tag ${tag} again before finish.`,
-    });
-  }
+  yield* finishGate(options, "finish-state", requireVerifiedState({ tag, record, state }));
 
   yield* requireReplayIdentity({ cwd, tag, registry: yield* readStagedRegistry(cwd) });
   const commitOutput = yield* git(cwd, ["commit", "--no-edit"]);
@@ -2637,16 +2720,16 @@ export const finishUpstreamSync = Effect.fn("upstream-sync.finish")(function* (
   const parentsLine = (yield* git(cwd, ["rev-list", "--parents", "-n", "1", "HEAD"])).trim();
   const [commitHead, ...commitParents] = parentsLine.split(/\s+/);
   const commitTree = (yield* git(cwd, ["rev-parse", "--verify", "HEAD^{tree}"])).trim();
-  if (
-    commitParents.length !== 2 ||
-    commitParents[0] !== record.head ||
-    commitParents[1] !== record.mergeHead ||
-    commitTree !== record.tree
-  ) {
-    return yield* new UpstreamSyncError({
-      message: `The commit ${commitHead} is not the verified merge of ${tag} (expected parents ${record.head} and ${record.mergeHead} with tree ${record.tree}). Inspect the repository before retrying.`,
-    });
-  }
+  const isVerifiedCommit =
+    commitParents.length === 2 &&
+    commitParents[0] === record.head &&
+    commitParents[1] === record.mergeHead &&
+    commitTree === record.tree;
+  const mismatchMessage = `The commit ${commitHead} is not the verified merge of ${tag} (expected parents ${record.head} and ${record.mergeHead} with tree ${record.tree}). Inspect the repository before retrying.`;
+  const commitMismatch = isVerifiedCommit
+    ? Effect.void
+    : Effect.fail(new UpstreamSyncError({ message: mismatchMessage, detail: mismatchMessage }));
+  yield* finishGate(options, "finish-commit", commitMismatch);
 
   yield* clearVerifiedMergeRecord(cwd);
   yield* clearResolverRecord(cwd);
