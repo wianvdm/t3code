@@ -72,6 +72,8 @@ function phaseLabel(phase: UpstreamSyncPhaseRow["phase"], gt: Translate): string
       return gt("Setup");
     case "prepare":
       return gt("Prepare");
+    case "resolve":
+      return gt("Resolve", { $context: "verb, resolves merge conflicts" });
     case "verify":
       return gt("Verify");
     case "finish":
