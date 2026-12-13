@@ -301,50 +301,84 @@ const awaitStatus = (
     Effect.andThen(service.status(runId)),
   );
 
+/** Fails fast with the run's actual status when a run settles somewhere other than the expected one. */
+const awaitSettled = (service: UpstreamSyncService.UpstreamSyncService["Service"], runId: string) =>
+  service.subscribe(runId).pipe(
+    Stream.filter(
+      (item) => (item._tag === "snapshot" ? item.run.status : item.status) !== "running",
+    ),
+    Stream.runHead,
+    Effect.andThen(service.status(runId)),
+  );
+
 const callsOf = (calls: ReadonlyArray<ProcessRunner.ProcessCommand>, key: string) =>
   calls.filter((command) => keyOf(command) === key);
 
-it.effect("runs preflight, setup, prepare and verify in a worktree beside the checkout", () =>
-  harness({}, ({ service, fake, checkout, worktree, stateDirectory }) =>
-    Effect.gen(function* () {
-      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
-      expect(started.worktreePath).toBe(worktree);
-      expect(started.branch).toBe(BRANCH);
-      const ready = yield* awaitStatus(service, started.runId, "ready");
+const phaseEventsOf = (run: UpstreamSyncRun) =>
+  run.events.flatMap((event) =>
+    event._tag === "phaseChanged" ? [`${event.phase}:${event.status}`] : [],
+  );
 
-      expect(ready.lastCompletedPhase).toBe("verify");
-      expect(ready.events.map((event) => event._tag)).toContain("syncStarted");
-      expect(ready.events[0]).toEqual({
-        _tag: "phaseChanged",
-        phase: "preflight",
-        status: "started",
-      });
-      expect(ready.events.find((event) => event._tag === "syncStarted")).toEqual({
-        _tag: "syncStarted",
-        tag: TAG,
-        upstreamRef: `refs/upstream-sync/${TAG}`,
-        pathCount: 3,
-      });
-      expect(ready.events.at(-1)).toEqual({ _tag: "syncReady" });
+it.effect(
+  "runs preflight, setup, prepare, resolve and verify in a worktree beside the checkout",
+  () =>
+    harness({}, ({ service, fake, checkout, worktree, stateDirectory }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        expect(started.worktreePath).toBe(worktree);
+        expect(started.branch).toBe(BRANCH);
+        const ready = yield* awaitStatus(service, started.runId, "ready");
 
-      const calls = yield* Ref.get(fake.calls);
-      const fetchIndex = calls.findIndex((command) => keyOf(command) === FETCH_KEY);
-      const addIndex = calls.findIndex((command) => command.args[0] === "worktree");
-      expect(fetchIndex).toBeGreaterThanOrEqual(0);
-      expect(fetchIndex).toBeLessThan(addIndex);
-      expect(calls[fetchIndex]?.cwd).toBe(checkout);
-      expect(calls.find((command) => command.args[0] === "worktree")).toEqual({
-        command: "git",
-        args: ["worktree", "add", "--detach", worktree, "origin/main"],
-        cwd: checkout,
-      });
-      expect(callsOf(calls, INSTALL_KEY).map((command) => command.cwd)).toEqual([worktree]);
-      expect(callsOf(calls, REBUILD_KEY).map((command) => command.cwd)).toEqual([worktree]);
-      expect(callsOf(calls, TAG_PROBE_KEY).map((command) => command.cwd)).toEqual([checkout]);
-      expect(callsOf(calls, syncKey("prepare")).map((command) => command.cwd)).toEqual([worktree]);
-      expect(yield* readRunStates(stateDirectory)).toEqual([ready]);
-    }),
-  ),
+        expect(ready.lastCompletedPhase).toBe("verify");
+        expect(phaseEventsOf(ready)).toEqual([
+          "preflight:started",
+          "preflight:completed",
+          "setup:started",
+          "setup:completed",
+          "prepare:started",
+          "prepare:completed",
+          "resolve:started",
+          "resolve:completed",
+          "verify:started",
+          "verify:completed",
+        ]);
+        expect(ready.events.map((event) => event._tag)).toContain("syncStarted");
+        expect(ready.events[0]).toEqual({
+          _tag: "phaseChanged",
+          phase: "preflight",
+          status: "started",
+        });
+        expect(ready.events.find((event) => event._tag === "syncStarted")).toEqual({
+          _tag: "syncStarted",
+          tag: TAG,
+          upstreamRef: `refs/upstream-sync/${TAG}`,
+          pathCount: 3,
+        });
+        expect(ready.events.at(-1)).toEqual({ _tag: "syncReady" });
+
+        const calls = yield* Ref.get(fake.calls);
+        const fetchIndex = calls.findIndex((command) => keyOf(command) === FETCH_KEY);
+        const addIndex = calls.findIndex((command) => command.args[0] === "worktree");
+        expect(fetchIndex).toBeGreaterThanOrEqual(0);
+        expect(fetchIndex).toBeLessThan(addIndex);
+        expect(calls[fetchIndex]?.cwd).toBe(checkout);
+        expect(calls.find((command) => command.args[0] === "worktree")).toEqual({
+          command: "git",
+          args: ["worktree", "add", "--detach", worktree, "origin/main"],
+          cwd: checkout,
+        });
+        expect(callsOf(calls, INSTALL_KEY).map((command) => command.cwd)).toEqual([worktree]);
+        expect(callsOf(calls, REBUILD_KEY).map((command) => command.cwd)).toEqual([worktree]);
+        expect(callsOf(calls, TAG_PROBE_KEY).map((command) => command.cwd)).toEqual([checkout]);
+        expect(callsOf(calls, syncKey("prepare")).map((command) => command.cwd)).toEqual([
+          worktree,
+        ]);
+        expect(callsOf(calls, syncKey("resolve")).map((command) => command.cwd)).toEqual([
+          worktree,
+        ]);
+        expect(yield* readRunStates(stateDirectory)).toEqual([ready]);
+      }),
+    ),
 );
 
 it.effect("rejects a tag that is not a stable vX.Y.Z", () =>
@@ -777,12 +811,65 @@ it.effect("halts at stop 4 when verify reports a failed gate without a terminal 
         const halted = yield* awaitStatus(service, started.runId, "halted");
         expect(halted.stops).toEqual([{ stop: 4, reason: "lint broke" }]);
         expect(halted.haltReason).toBe("lint broke");
-        expect(halted.lastCompletedPhase).toBe("prepare");
+        expect(halted.lastCompletedPhase).toBe("resolve");
         expect(halted.events.at(-1)).toEqual({ _tag: "syncHalted", stops: halted.stops });
 
         yield* Ref.set(overrides, {});
         yield* service.rerun(started.runId);
         expect((yield* awaitStatus(service, started.runId, "ready")).stops).toEqual([]);
+      }),
+  ),
+);
+
+it.effect("reruns from resolve after verify halts", () =>
+  harness(
+    { overrides: { [syncKey("verify")]: verifyGateFailed("lint broke") } },
+    ({ service, fake, overrides }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitSettled(service, started.runId);
+        expect(halted.status).toBe("halted");
+        expect(halted.lastCompletedPhase).toBe("resolve");
+
+        yield* Ref.set(overrides, {});
+        const restarted = yield* service.rerun(started.runId);
+        expect(restarted.phase).toBe("resolve");
+        expect(restarted.lastCompletedPhase).toBe("prepare");
+        const ready = yield* awaitSettled(service, started.runId);
+
+        expect(ready.status).toBe("ready");
+        expect(ready.lastCompletedPhase).toBe("verify");
+        expect(phaseEventsOf(ready).slice(-4)).toEqual([
+          "resolve:started",
+          "resolve:completed",
+          "verify:started",
+          "verify:completed",
+        ]);
+        expect(yield* fake.countOf(syncKey("prepare"))).toBe(1);
+        expect(yield* fake.countOf(syncKey("resolve"))).toBe(2);
+        expect(yield* fake.countOf(syncKey("verify"))).toBe(2);
+      }),
+  ),
+);
+
+it.effect("keeps prepare as the last completed phase when resolve halts", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("resolve")]: syncHalted([{ stop: 3, path: "src/a.ts", reason: "Merge conflict" }]),
+      },
+    },
+    ({ service, fake }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitSettled(service, started.runId);
+
+        expect(halted.status).toBe("halted");
+        expect(halted.phase).toBe("resolve");
+        expect(halted.lastCompletedPhase).toBe("prepare");
+        expect(halted.stops).toEqual([{ stop: 3, path: "src/a.ts", reason: "Merge conflict" }]);
+        expect(phaseEventsOf(halted).slice(-2)).toEqual(["resolve:started", "resolve:failed"]);
+        expect(yield* fake.countOf(syncKey("verify"))).toBe(0);
       }),
   ),
 );
@@ -800,7 +887,7 @@ it.effect("halts at stop 4 with the first stderr line when verify exits without 
   ),
 );
 
-it.effect("verifies again when a rerun is cancelled after its resolve step", () =>
+it.effect("verifies again when a rerun is cancelled during verify after resolve completes", () =>
   harness({ overrides: CONFLICT_OVERRIDES }, ({ service, fake, overrides }) =>
     Effect.gen(function* () {
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
@@ -810,12 +897,13 @@ it.effect("verifies again when a rerun is cancelled after its resolve step", () 
       yield* service.rerun(started.runId);
       yield* Queue.take(fake.blockedPids);
       const cancelled = yield* service.cancel(started.runId);
-      expect(cancelled.lastCompletedPhase).toBe("prepare");
+      expect(cancelled.lastCompletedPhase).toBe("resolve");
 
       yield* Ref.set(overrides, {});
       const resumed = yield* service.resume(started.runId);
       expect(resumed.phase).toBe("verify");
       yield* awaitStatus(service, started.runId, "ready");
+      expect(yield* fake.countOf(syncKey("resolve"))).toBe(1);
       expect(yield* fake.countOf(syncKey("verify"))).toBe(2);
     }),
   ),
@@ -831,12 +919,67 @@ it.effect("verifies again when a ready run's rerun is cancelled during verify", 
       yield* service.rerun(started.runId);
       yield* Queue.take(fake.blockedPids);
       const cancelled = yield* service.cancel(started.runId);
-      expect(cancelled.lastCompletedPhase).toBe("prepare");
+      expect(cancelled.lastCompletedPhase).toBe("resolve");
 
       yield* Ref.set(overrides, {});
       yield* service.resume(started.runId);
       yield* awaitStatus(service, started.runId, "ready");
+      expect(yield* fake.countOf(syncKey("resolve"))).toBe(2);
       expect(yield* fake.countOf(syncKey("verify"))).toBe(3);
+    }),
+  ),
+);
+
+it.effect("resumes at resolve when a ready run's rerun is cancelled during resolve", () =>
+  harness({}, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+
+      yield* Ref.set(overrides, { [syncKey("resolve")]: "block" });
+      yield* service.rerun(started.runId);
+      yield* Queue.take(fake.blockedPids);
+      const cancelled = yield* service.cancel(started.runId);
+      expect(cancelled.lastCompletedPhase).toBe("prepare");
+
+      yield* Ref.set(overrides, {});
+      const resumed = yield* service.resume(started.runId);
+      expect(resumed.phase).toBe("resolve");
+      const ready = yield* awaitSettled(service, started.runId);
+
+      expect(ready.status).toBe("ready");
+      expect(yield* fake.countOf(syncKey("prepare"))).toBe(1);
+      expect(yield* fake.countOf(syncKey("resolve"))).toBe(3);
+      expect(yield* fake.countOf(syncKey("verify"))).toBe(2);
+    }),
+  ),
+);
+
+it.effect("a rerun that halts in resolve cannot resume to ready", () =>
+  harness({}, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+
+      const resolveHalted = {
+        [syncKey("resolve")]: syncHalted([{ stop: 3, path: "src/a.ts", reason: "Merge conflict" }]),
+      };
+      yield* Ref.set(overrides, resolveHalted);
+      yield* service.rerun(started.runId);
+      const halted = yield* awaitSettled(service, started.runId);
+      expect(halted.status).toBe("halted");
+      expect(halted.lastCompletedPhase).toBe("prepare");
+
+      const stillHalting = yield* service.resume(started.runId);
+      expect(stillHalting.phase).toBe("resolve");
+      expect((yield* awaitSettled(service, started.runId)).status).toBe("halted");
+      expect(yield* fake.countOf(syncKey("verify"))).toBe(1);
+
+      yield* Ref.set(overrides, {});
+      yield* service.resume(started.runId);
+      const ready = yield* awaitSettled(service, started.runId);
+      expect(ready.status).toBe("ready");
+      expect(yield* fake.countOf(syncKey("verify"))).toBe(2);
     }),
   ),
 );
@@ -958,6 +1101,33 @@ it.effect("resumes a cancelled run from its last completed phase", () =>
       expect(
         (yield* Ref.get(fake.calls)).filter((call) => call.args[0] === "worktree"),
       ).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("resumes a halted prepare through resolve before verify", () =>
+  harness({ overrides: CONFLICT_OVERRIDES }, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      const halted = yield* awaitStatus(service, started.runId, "halted");
+      expect(halted.lastCompletedPhase).toBe("prepare");
+
+      yield* Ref.set(overrides, {});
+      const resumed = yield* service.resume(started.runId);
+      expect(resumed.phase).toBe("resolve");
+      const ready = yield* awaitSettled(service, started.runId);
+
+      expect(ready.status).toBe("ready");
+      expect(ready.lastCompletedPhase).toBe("verify");
+      expect(phaseEventsOf(ready).slice(-4)).toEqual([
+        "resolve:started",
+        "resolve:completed",
+        "verify:started",
+        "verify:completed",
+      ]);
+      expect(yield* fake.countOf(syncKey("prepare"))).toBe(1);
+      expect(yield* fake.countOf(syncKey("resolve"))).toBe(1);
+      expect(yield* fake.countOf(syncKey("verify"))).toBe(1);
     }),
   ),
 );
@@ -1096,14 +1266,14 @@ it.effect("reruns resolve then verify without preparing again", () =>
         );
         expect(rerunCommands.map(keyOf).slice(-2)).toEqual([syncKey("resolve"), syncKey("verify")]);
         expect(ready.events.filter((event) => event._tag === "syncReady")).toHaveLength(1);
-        expect(
-          ready.events.filter(
-            (event) =>
-              event._tag === "phaseChanged" &&
-              event.phase === "verify" &&
-              event.status === "completed",
-          ),
-        ).toHaveLength(1);
+        expect(phaseEventsOf(ready).slice(-6)).toEqual([
+          "resolve:started",
+          "resolve:failed",
+          "resolve:started",
+          "resolve:completed",
+          "verify:started",
+          "verify:completed",
+        ]);
       }),
   ),
 );

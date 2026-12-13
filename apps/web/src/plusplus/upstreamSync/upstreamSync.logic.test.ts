@@ -47,7 +47,7 @@ function makeRun(overrides: Partial<UpstreamSyncRun> = {}): UpstreamSyncRun {
 }
 
 const phaseCompleted = (
-  phase: "preflight" | "setup" | "prepare" | "verify" | "finish",
+  phase: "preflight" | "setup" | "prepare" | "resolve" | "verify" | "finish",
 ): UpstreamSyncEvent => ({ _tag: "phaseChanged", phase, status: "completed" });
 
 const eventItem = (
@@ -127,9 +127,15 @@ describe("deriveUpstreamSyncView", () => {
       "pending",
       "pending",
       "pending",
+      "pending",
     ]);
     const cancelled = deriveUpstreamSyncView(makeRun({ events, status: "cancelled" })).phases;
     expect(cancelled[1]?.state).toBe("stopped");
+  });
+
+  it("includes resolve between prepare and verify", () => {
+    const phases = deriveUpstreamSyncView(makeRun()).phases.map((row) => row.phase);
+    expect(phases).toEqual(["preflight", "setup", "prepare", "resolve", "verify", "finish"]);
   });
 
   it("keeps the latest result per gate after a re-run", () => {

@@ -251,6 +251,7 @@ it("walks a sync from running through a halt and a re-run to a confirmed finish"
 
   await expect.element(page.getByText("Merge upstream v0.1.13")).toBeVisible();
   await expect.element(page.getByText("Running")).toBeVisible();
+  await expect.element(page.getByText("Resolve", { exact: true })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Cancel sync" })).toBeVisible();
 
   await act(async () => setRun(haltedRun));

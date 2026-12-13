@@ -63,7 +63,7 @@ const UpstreamSyncStatusTool = Tool.make("t3_upstream_sync_status", {
 const UpstreamSyncResumeTool = Tool.make("t3_upstream_sync_resume", {
   ...shared,
   description:
-    "Continue an interrupted, cancelled, failed or halted run from the phase after its last completed one. Use after the cause is fixed.",
+    "Continue an interrupted, cancelled, failed or halted run once the cause is fixed. After prepare it runs resolve, followed by verify.",
   parameters: runIdParameters,
   success: UpstreamSyncRun,
 })
@@ -74,7 +74,7 @@ const UpstreamSyncResumeTool = Tool.make("t3_upstream_sync_resume", {
 const UpstreamSyncRerunTool = Tool.make("t3_upstream_sync_rerun", {
   ...shared,
   description:
-    "Rerun the verify gates of a halted or ready run whose merge is prepared. Use after resolving its stops in the run's worktree.",
+    "Rerun resolve, then verify, on a halted or ready run with a prepared merge, after its stops are fixed in the run's worktree.",
   parameters: runIdParameters,
   success: UpstreamSyncRun,
 })

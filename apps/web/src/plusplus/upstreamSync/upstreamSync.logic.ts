@@ -28,6 +28,7 @@ const UPSTREAM_SYNC_PHASES: ReadonlyArray<UpstreamSyncPhase> = [
   "preflight",
   "setup",
   "prepare",
+  "resolve",
   "verify",
   "finish",
 ];
