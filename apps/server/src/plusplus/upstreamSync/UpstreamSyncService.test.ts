@@ -28,6 +28,7 @@ import * as ServerConfig from "../../config.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as UpstreamMergeAccess from "../UpstreamMergeAccess.ts";
+import { AGENT_ACTION, userAction } from "./actions.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import { readRunStates, runStateDirectory, writeRunState } from "./runState.ts";
 import * as UpstreamSyncService from "./UpstreamSyncService.ts";
@@ -39,7 +40,13 @@ const BRANCH = `sync/upstream-${TAG}`;
 const SYNC_SCRIPT = "scripts/upstream-sync.ts";
 const KILLED_RESPONSE = { exitCode: 1, stdout: "", stderr: "killed" } as const;
 
-type Response = ProcessRunner.ProcessResult | "block" | "spawn-error";
+/** An array answers each call in turn, then keeps repeating its last entry. */
+type Response =
+  | ProcessRunner.ProcessResult
+  | "block"
+  | "spawn-error"
+  | "die"
+  | Array<ProcessRunner.ProcessResult>;
 type Overrides = Record<string, Response>;
 
 const ok = (stdout = ""): ProcessRunner.ProcessResult => ({ exitCode: 0, stdout, stderr: "" });
@@ -52,7 +59,7 @@ const failed = (stderr: string): ProcessRunner.ProcessResult => ({
 const keyOf = (command: Pick<ProcessRunner.ProcessCommand, "command" | "args">) =>
   [command.command, ...command.args].join(" ");
 const syncKey = (subcommand: "prepare" | "resolve" | "verify" | "finish") =>
-  `node ${SYNC_SCRIPT} ${subcommand} --tag ${TAG} --cwd .${subcommand === "finish" ? "" : " --events jsonl"}`;
+  `node ${SYNC_SCRIPT} ${subcommand} --tag ${TAG} --cwd . --events jsonl`;
 const BRANCH_KEY = `git rev-parse --verify --quiet refs/heads/${BRANCH}`;
 const MERGE_HEAD_KEY = "git rev-parse --verify --quiet MERGE_HEAD";
 const UPSTREAM_URL = "https://github.com/pingdotgg/t3code.git";
@@ -62,6 +69,12 @@ const REBUILD_KEY = "vp pm rebuild esbuild node-pty sharp";
 const ORIGIN_KEY = "git remote get-url origin";
 const GATE_KEY = "vp run check:changed HEAD";
 const FETCH_KEY = "git fetch --no-tags origin";
+const OVERLAY_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "sv", "zh"];
+const OVERLAY_CATALOGS = ["apps/web", "apps/mobile"].flatMap((app) =>
+  OVERLAY_LOCALES.map((locale) => `${app}/src/plusplus/i18n/translations/${locale}.json`),
+);
+const I18N_GENERATE_KEY = "vp run i18n:plusplus:generate";
+const I18N_STAGE_KEY = `git add -- ${OVERLAY_CATALOGS.join(" ")}`;
 
 const encodeSyncEvent = Schema.encodeSync(Schema.fromJsonString(UpstreamSyncEvent));
 const syncOutput = (events: ReadonlyArray<UpstreamSyncEvent>) =>
@@ -121,6 +134,8 @@ const healthyResponses: Overrides = {
   [syncKey("verify")]: syncSucceeded(),
   [syncKey("finish")]: ok(),
   [GATE_KEY]: ok(),
+  [I18N_GENERATE_KEY]: ok(),
+  [I18N_STAGE_KEY]: ok(),
   [`git branch -D ${BRANCH}`]: ok(),
 };
 
@@ -150,10 +165,15 @@ const makeFakeRunner = (overrides: Ref.Ref<Overrides>) =>
       }
       const key = keyOf(command);
       const scripted = (yield* Ref.get(overrides))[key];
-      if (command.command === "git" && subcommand === "worktree" && action === "remove")
-        return scripted ?? ok();
-      const response = scripted ?? healthyResponses[key];
-      return response ?? failed(`unscripted command: ${key}`);
+      const removesWorktree =
+        command.command === "git" && subcommand === "worktree" && action === "remove";
+      const response = scripted ?? (removesWorktree ? ok() : healthyResponses[key]);
+      if (response === undefined) return failed(`unscripted command: ${key}`);
+      if (!Array.isArray(response)) return response;
+      const priorCalls = (yield* Ref.get(calls)).filter((call) => keyOf(call) === key).length - 1;
+      return (
+        response[Math.min(priorCalls, response.length - 1)] ?? failed(`empty sequence: ${key}`)
+      );
     });
 
     const runner = ProcessRunner.ProcessRunner.of({
@@ -161,6 +181,7 @@ const makeFakeRunner = (overrides: Ref.Ref<Overrides>) =>
         yield* Ref.update(calls, (current) => [...current, command]);
         const pid = yield* Ref.updateAndGet(lastPid, (current) => current + 1);
         const response = yield* respond(command);
+        if (response === "die") return yield* Effect.die(new Error("unexpected defect"));
         if (response === "spawn-error") {
           return yield* new ProcessRunner.ProcessSpawnError({
             command: command.command,
@@ -310,6 +331,18 @@ const awaitSettled = (service: UpstreamSyncService.UpstreamSyncService["Service"
     Stream.runHead,
     Effect.andThen(service.status(runId)),
   );
+
+const failedPhaseGate = (
+  gate: string,
+  detail: string | undefined,
+  next: "resume" | "discard" = "resume",
+): UpstreamSyncEvent => ({
+  _tag: "gateResult",
+  gate,
+  status: "failed",
+  ...(detail === undefined ? {} : { detail }),
+  action: userAction({ next }),
+});
 
 const callsOf = (calls: ReadonlyArray<ProcessRunner.ProcessCommand>, key: string) =>
   calls.filter((command) => keyOf(command) === key);
@@ -491,6 +524,7 @@ it.effect("fails the setup phase without adding a worktree when the fetch fails"
         const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
         const failedRun = yield* awaitStatus(service, started.runId, "failed");
         expect(failedRun.haltReason).toBe("git fetch failed: fatal: unable to access origin");
+        expect(failedRun.events).toContainEqual(failedPhaseGate("setup", failedRun.haltReason));
         expect((yield* Ref.get(fake.calls)).some((call) => call.args[0] === "worktree")).toBe(
           false,
         );
@@ -504,11 +538,10 @@ it.effect("fails the setup phase with a named reason when vp cannot start", () =
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
       const failedRun = yield* awaitStatus(service, started.runId, "failed");
       expect(failedRun.haltReason).toBe("Failed to start vp. spawn ENOENT");
-      expect(failedRun.events.at(-1)).toEqual({
-        _tag: "phaseChanged",
-        phase: "setup",
-        status: "failed",
-      });
+      expect(failedRun.events.slice(-2)).toEqual([
+        failedPhaseGate("setup", failedRun.haltReason),
+        { _tag: "phaseChanged", phase: "setup", status: "failed" },
+      ]);
     }),
   ),
 );
@@ -548,6 +581,7 @@ it.effect("halts on a missing upstream tag before creating the worktree", () =>
           gate: "preflight",
           status: "failed",
           detail: halted.haltReason,
+          action: userAction({ next: "discard" }),
         });
         const calls = yield* Ref.get(fake.calls);
         expect(calls.filter((call) => call.args[0] === "worktree")).toEqual([]);
@@ -579,6 +613,7 @@ it.effect("halts on a failed tag lookup, then resumes into setup once the networ
         expect(halted.haltReason).toBe(
           `Could not check upstream tag ${TAG} at ${UPSTREAM_URL}: fatal: Could not resolve host: github.com. Check the network connection and GitHub access, then resume.`,
         );
+        expect(halted.events).toContainEqual(failedPhaseGate("preflight", halted.haltReason));
         expect((yield* Ref.get(fake.calls)).filter((call) => call.args[0] === "worktree")).toEqual(
           [],
         );
@@ -611,18 +646,30 @@ it.effect("fails the setup phase with a named reason when the native rebuild fai
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
       const failedRun = yield* awaitStatus(service, started.runId, "failed");
       expect(failedRun.haltReason).toBe("vp pm rebuild failed: sharp: build failed");
+      expect(failedRun.events).toContainEqual(failedPhaseGate("setup", failedRun.haltReason));
     }),
   ),
 );
 
 it.effect("halts preflight when the sync branch already exists", () =>
-  harness({ overrides: { [BRANCH_KEY]: ok() } }, ({ service }) =>
+  harness({ overrides: { [BRANCH_KEY]: ok() } }, ({ service, checkout }) =>
     Effect.gen(function* () {
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
       const halted = yield* awaitStatus(service, started.runId, "halted");
       expect(halted.haltReason).toBe(
         `Branch ${BRANCH} already exists. Run: git branch -D ${BRANCH}`,
       );
+      expect(halted.events).toContainEqual({
+        _tag: "gateResult",
+        gate: "preflight",
+        status: "failed",
+        detail: halted.haltReason,
+        action: userAction({
+          next: "resume",
+          commands: [`git branch -D ${BRANCH}`],
+          cwd: checkout,
+        }),
+      });
     }),
   ),
 );
@@ -682,6 +729,7 @@ it.effect("records resolver path classes, seam outcomes, gates, and stops 1 thro
         const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
         const halted = yield* awaitStatus(service, started.runId, "halted");
         expect(halted.stops.map((stop) => stop.stop)).toEqual([1, 2, 3, 4]);
+        expect(halted.stops.map((stop) => stop.action)).toEqual(Array(4).fill(AGENT_ACTION));
         expect(
           halted.events.flatMap((event) =>
             event._tag === "pathResolved" ? (event.flags ?? []) : [],
@@ -693,6 +741,7 @@ it.effect("records resolver path classes, seam outcomes, gates, and stops 1 thro
           gate: "lockfile-scope",
           status: "failed",
           detail: "lockfile gate failed",
+          action: AGENT_ACTION,
         });
         expect(halted.events.filter((event) => event._tag !== "phaseChanged")).toEqual([
           {
@@ -728,6 +777,7 @@ it.effect("records resolver path classes, seam outcomes, gates, and stops 1 thro
             gate: "lockfile-scope",
             status: "failed",
             detail: "lockfile gate failed",
+            action: AGENT_ACTION,
           },
           { _tag: "syncHalted", stops: halted.stops },
         ]);
@@ -768,11 +818,10 @@ it.effect("fails the run when a resolver stdout line does not decode", () =>
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
       const failedRun = yield* awaitStatus(service, started.runId, "failed");
       expect(failedRun.haltReason).toBe("prepare emitted an invalid event on stdout line 1.");
-      expect(failedRun.events.at(-1)).toEqual({
-        _tag: "phaseChanged",
-        phase: "prepare",
-        status: "failed",
-      });
+      expect(failedRun.events.slice(-2)).toEqual([
+        failedPhaseGate("prepare", failedRun.haltReason),
+        { _tag: "phaseChanged", phase: "prepare", status: "failed" },
+      ]);
     }),
   ),
 );
@@ -798,6 +847,7 @@ it.effect("fails the run when a resolver exits without a terminal event", () =>
         const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
         const failedRun = yield* awaitStatus(service, started.runId, "failed");
         expect(failedRun.haltReason).toContain("without a terminal event");
+        expect(failedRun.events).toContainEqual(failedPhaseGate("prepare", failedRun.haltReason));
       }),
   ),
 );
@@ -809,7 +859,7 @@ it.effect("halts at stop 4 when verify reports a failed gate without a terminal 
       Effect.gen(function* () {
         const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
         const halted = yield* awaitStatus(service, started.runId, "halted");
-        expect(halted.stops).toEqual([{ stop: 4, reason: "lint broke" }]);
+        expect(halted.stops).toEqual([{ stop: 4, reason: "lint broke", action: AGENT_ACTION }]);
         expect(halted.haltReason).toBe("lint broke");
         expect(halted.lastCompletedPhase).toBe("resolve");
         expect(halted.events.at(-1)).toEqual({ _tag: "syncHalted", stops: halted.stops });
@@ -867,7 +917,9 @@ it.effect("keeps prepare as the last completed phase when resolve halts", () =>
         expect(halted.status).toBe("halted");
         expect(halted.phase).toBe("resolve");
         expect(halted.lastCompletedPhase).toBe("prepare");
-        expect(halted.stops).toEqual([{ stop: 3, path: "src/a.ts", reason: "Merge conflict" }]);
+        expect(halted.stops).toEqual([
+          { stop: 3, path: "src/a.ts", reason: "Merge conflict", action: AGENT_ACTION },
+        ]);
         expect(phaseEventsOf(halted).slice(-2)).toEqual(["resolve:started", "resolve:failed"]);
         expect(yield* fake.countOf(syncKey("verify"))).toBe(0);
       }),
@@ -881,7 +933,9 @@ it.effect("halts at stop 4 with the first stderr line when verify exits without 
       Effect.gen(function* () {
         const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
         const halted = yield* awaitStatus(service, started.runId, "halted");
-        expect(halted.stops).toEqual([{ stop: 4, reason: "merge state is dirty" }]);
+        expect(halted.stops).toEqual([
+          { stop: 4, reason: "merge state is dirty", action: AGENT_ACTION },
+        ]);
         expect(halted.haltReason).toBe("merge state is dirty");
       }),
   ),
@@ -998,6 +1052,7 @@ it.effect("fails a phase whose resolver output passes the retention cap", () =>
         expect(failedRun.haltReason).toBe(
           `prepare output exceeded ${ProcessRunner.FULL_STDOUT_LIMIT_BYTES} bytes.`,
         );
+        expect(failedRun.events).toContainEqual(failedPhaseGate("prepare", failedRun.haltReason));
       }),
   ),
 );
@@ -1020,6 +1075,9 @@ it.effect("tells the user to discard when a resumed prepare cannot resolve its m
       expect(failedRun.haltReason).toContain("Discard this run");
       expect(failedRun.haltReason).toContain(BRANCH);
       expect(failedRun.haltReason).toContain("no recorded resolution");
+      expect(failedRun.events).toContainEqual(
+        failedPhaseGate("prepare", failedRun.haltReason, "discard"),
+      );
     }),
   ),
 );
@@ -1147,7 +1205,9 @@ it.effect("resolves an existing merge instead of preparing it again", () =>
       yield* service.resume(started.runId);
       const halted = yield* awaitStatus(service, started.runId, "halted");
 
-      expect(halted.stops).toEqual([{ stop: 3, path: "src/a.ts", reason: "Merge conflict" }]);
+      expect(halted.stops).toEqual([
+        { stop: 3, path: "src/a.ts", reason: "Merge conflict", action: AGENT_ACTION },
+      ]);
       expect(halted.lastCompletedPhase).toBe("prepare");
       expect(yield* fake.countOf(syncKey("prepare"))).toBe(1);
       expect(yield* fake.countOf(syncKey("resolve"))).toBe(1);
@@ -1169,6 +1229,9 @@ it.effect("halts a resumed prepare that left a branch or merge behind without th
       expect(halted.haltReason).toContain("Discard this run");
       expect(halted.haltReason).toContain(BRANCH);
       expect(halted.lastCompletedPhase).toBe("setup");
+      expect(halted.events).toContainEqual(
+        failedPhaseGate("prepare", halted.haltReason, "discard"),
+      );
       expect(yield* fake.countOf(syncKey("prepare"))).toBe(1);
     }),
   ),
@@ -1477,28 +1540,35 @@ it.effect("finishes only a ready run, after the check:changed gate passes", () =
   ),
 );
 
-it.effect("returns a failed gate to halted with stop 4, and lets the user rerun", () =>
-  harness({ overrides: { [GATE_KEY]: failed("lint failed") } }, ({ service, fake, overrides }) =>
-    Effect.gen(function* () {
-      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
-      yield* awaitStatus(service, started.runId, "ready");
-      yield* service.finish(started.runId);
-      const halted = yield* awaitStatus(service, started.runId, "halted");
+it.effect(
+  "keeps a check:changed failure agent-routed, runs no fix command, and lets the user rerun",
+  () =>
+    harness({ overrides: { [GATE_KEY]: failed("lint failed") } }, ({ service, fake, overrides }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        yield* awaitStatus(service, started.runId, "ready");
+        yield* service.finish(started.runId);
+        const halted = yield* awaitStatus(service, started.runId, "halted");
 
-      expect(halted.stops).toEqual([{ stop: 4, reason: "lint failed" }]);
-      expect(halted.events).toContainEqual({
-        _tag: "gateResult",
-        gate: "check:changed",
-        status: "failed",
-        detail: "lint failed",
-      });
-      expect(yield* fake.countOf(syncKey("finish"))).toBe(0);
+        expect(halted.stops).toEqual([{ stop: 4, reason: "lint failed", action: AGENT_ACTION }]);
+        expect(halted.events).toContainEqual({
+          _tag: "gateResult",
+          gate: "check:changed",
+          status: "failed",
+          detail: "lint failed",
+          action: AGENT_ACTION,
+        });
+        expect(yield* fake.countOf(syncKey("finish"))).toBe(0);
+        expect(
+          (yield* Ref.get(fake.calls)).filter((call) => call.command === "vp").map(keyOf),
+        ).toEqual(["vp --version", INSTALL_KEY, REBUILD_KEY, GATE_KEY]);
+        expect(yield* fake.countOf(I18N_GENERATE_KEY)).toBe(0);
 
-      yield* Ref.set(overrides, {});
-      yield* service.rerun(started.runId);
-      expect((yield* awaitStatus(service, started.runId, "ready")).stops).toEqual([]);
-    }),
-  ),
+        yield* Ref.set(overrides, {});
+        yield* service.rerun(started.runId);
+        expect((yield* awaitStatus(service, started.runId, "ready")).stops).toEqual([]);
+      }),
+    ),
 );
 
 it.effect("discards the worktree and branch, and then reports no current run", () =>
@@ -1635,5 +1705,578 @@ it.effect("carries the halt reason on the event that ends the run", () =>
         haltReason: "lint broke",
       });
     }),
+  ),
+);
+
+const i18nOverlayFailed = (detail: string): ProcessRunner.ProcessResult => ({
+  exitCode: 1,
+  stdout: syncOutput([{ _tag: "gateResult", gate: "i18n-overlay", status: "failed", detail }]),
+  stderr: "",
+});
+
+const gateFailed = (
+  gate: string,
+  action?: Extract<UpstreamSyncEvent, { _tag: "gateResult" }>["action"],
+): ProcessRunner.ProcessResult => ({
+  exitCode: 1,
+  stdout: syncOutput([
+    {
+      _tag: "gateResult",
+      gate,
+      status: "failed",
+      detail: gate + " failed",
+      ...(action ? { action } : {}),
+    },
+  ]),
+  stderr: "",
+});
+
+const finishOutput = (
+  events: ReadonlyArray<UpstreamSyncEvent>,
+  exitCode: number,
+): ProcessRunner.ProcessResult => ({ exitCode, stdout: syncOutput(events), stderr: "" });
+
+it.effect("auto-fixes the i18n overlay, stages only its catalogs, and re-verifies once", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("verify")]: [
+          i18nOverlayFailed("overlay en.json is stale"),
+          syncSucceeded([{ _tag: "gateResult", gate: "i18n-overlay", status: "passed" }]),
+        ],
+      },
+    },
+    ({ service, fake, worktree }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const ready = yield* awaitStatus(service, started.runId, "ready");
+
+        const calls = yield* Ref.get(fake.calls);
+        const keys = calls.map(keyOf);
+        expect(keys.filter((key) => key === syncKey("verify"))).toHaveLength(2);
+        expect(callsOf(calls, I18N_GENERATE_KEY).map((call) => call.cwd)).toEqual([worktree]);
+        expect(callsOf(calls, I18N_STAGE_KEY)).toEqual([
+          {
+            command: "git",
+            args: ["add", "--", ...OVERLAY_CATALOGS],
+            cwd: worktree,
+          },
+        ]);
+        const verifyIndexes = keys.flatMap((key, index) =>
+          key === syncKey("verify") ? [index] : [],
+        );
+        expect(keys.indexOf(I18N_GENERATE_KEY)).toBeGreaterThan(verifyIndexes[0] ?? Infinity);
+        expect(keys.indexOf(I18N_STAGE_KEY)).toBeGreaterThan(keys.indexOf(I18N_GENERATE_KEY));
+        expect(keys.indexOf(I18N_STAGE_KEY)).toBeLessThan(verifyIndexes[1] ?? -1);
+
+        expect(ready.events).toContainEqual({
+          _tag: "gateResult",
+          gate: "i18n-overlay",
+          status: "passed",
+          detail: expect.stringContaining("Regenerated"),
+          action: { kind: "auto", commands: [] },
+        });
+        expect(
+          ready.events.some((event) => event._tag === "gateResult" && event.status === "failed"),
+        ).toBe(false);
+        expect(ready.stops).toEqual([]);
+        expect(ready.events.some((event) => event._tag === "syncHalted")).toBe(false);
+        expect((yield* Effect.flip(service.handoffPrompt(started.runId))).code).toBe(
+          "invalid_state",
+        );
+      }),
+  ),
+);
+
+it.effect("routes an i18n failure to an agent when the generator fails, without a retry", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("verify")]: i18nOverlayFailed("overlay en.json is stale"),
+        [I18N_GENERATE_KEY]: failed("gt generate failed"),
+      },
+    },
+    ({ service, fake }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        expect(halted.stops).toEqual([
+          { stop: 4, reason: "overlay en.json is stale", action: AGENT_ACTION },
+        ]);
+        expect(yield* fake.countOf(syncKey("verify"))).toBe(1);
+        expect(yield* fake.countOf(I18N_GENERATE_KEY)).toBe(1);
+        expect(yield* fake.countOf(I18N_STAGE_KEY)).toBe(0);
+        expect(typeof (yield* service.handoffPrompt(started.runId))).toBe("string");
+      }),
+  ),
+);
+
+it.effect("routes an i18n failure to an agent when the retry still fails, without looping", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("verify")]: [
+          i18nOverlayFailed("overlay en.json is stale"),
+          i18nOverlayFailed("overlay de.json has k untranslated"),
+        ],
+      },
+    },
+    ({ service, fake }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        expect(halted.stops).toEqual([
+          { stop: 4, reason: "overlay de.json has k untranslated", action: AGENT_ACTION },
+        ]);
+        expect(yield* fake.countOf(syncKey("verify"))).toBe(2);
+        expect(yield* fake.countOf(I18N_GENERATE_KEY)).toBe(1);
+        const failedOverlayDetails = halted.events.flatMap((event) =>
+          event._tag === "gateResult" && event.gate === "i18n-overlay" && event.status === "failed"
+            ? [[event.detail, event.action]]
+            : [],
+        );
+        expect(failedOverlayDetails).toEqual([
+          ["overlay en.json is stale", AGENT_ACTION],
+          ["overlay de.json has k untranslated", AGENT_ACTION],
+        ]);
+        expect(
+          halted.events.some(
+            (event) => event._tag === "gateResult" && event.action?.kind === "auto",
+          ),
+        ).toBe(false);
+        expect(typeof (yield* service.handoffPrompt(started.runId))).toBe("string");
+      }),
+  ),
+);
+
+it.effect("never executes a command a script action lists", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("verify")]: gateFailed(
+          "identity-scan",
+          userAction({ next: "resume", commands: ["rm -rf /tmp/never"], cwd: "/tmp" }),
+        ),
+      },
+    },
+    ({ service, fake }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        expect(halted.stops[0]?.action).toEqual(
+          userAction({ next: "resume", commands: ["rm -rf /tmp/never"], cwd: "/tmp" }),
+        );
+        const keys = (yield* Ref.get(fake.calls)).map(keyOf);
+        expect(keys.some((key) => key.includes("rm -rf"))).toBe(false);
+      }),
+  ),
+);
+
+it.effect("decorates a script user action that lacks next with rerun", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("verify")]: gateFailed("workflow", { kind: "user", commands: ["git status"] }),
+      },
+    },
+    ({ service }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        const expected = { kind: "user", next: "rerun", commands: ["git status"] };
+        expect(halted.stops).toEqual([{ stop: 4, reason: "workflow failed", action: expected }]);
+        expect(halted.events).toContainEqual({
+          _tag: "gateResult",
+          gate: "workflow",
+          status: "failed",
+          detail: "workflow failed",
+          action: expected,
+        });
+      }),
+  ),
+);
+
+it.effect.each(
+  [
+    "identity-scan",
+    "replay-identity",
+    "projection-table-set",
+    "lockfile-scope",
+    "workflow",
+    "workflow-forge",
+    "merge-state",
+  ].map((gate) => ({ gate })),
+)("routes a failed $gate gate to an agent without an i18n retry", ({ gate }) =>
+  harness({ overrides: { [syncKey("verify")]: gateFailed(gate) } }, ({ service, fake }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      const halted = yield* awaitStatus(service, started.runId, "halted");
+      expect(halted.stops).toEqual([{ stop: 4, reason: gate + " failed", action: AGENT_ACTION }]);
+      expect(halted.events).toContainEqual({
+        _tag: "gateResult",
+        gate,
+        status: "failed",
+        detail: gate + " failed",
+        action: AGENT_ACTION,
+      });
+      expect(yield* fake.countOf(I18N_GENERATE_KEY)).toBe(0);
+      expect(typeof (yield* service.handoffPrompt(started.runId))).toBe("string");
+    }),
+  ),
+);
+
+it.effect("routes resolver stops 1, 2, 3, 5 and 6 to an agent", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("prepare")]: syncHalted(
+          [1, 2, 3, 5, 6].map((stop) => ({
+            stop,
+            path: "src/" + stop + ".ts",
+            reason: "stop " + stop,
+          })),
+        ),
+      },
+    },
+    ({ service }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        expect(halted.stops.map((stop) => [stop.stop, stop.action])).toEqual(
+          [1, 2, 3, 5, 6].map((stop) => [stop, AGENT_ACTION]),
+        );
+        expect(halted.events.at(-1)).toEqual({ _tag: "syncHalted", stops: halted.stops });
+        expect(typeof (yield* service.handoffPrompt(started.runId))).toBe("string");
+      }),
+  ),
+);
+
+it.effect("halts preflight with resume and no command when the worktree path exists", () =>
+  harness({}, ({ service, worktree }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      yield* fileSystem.makeDirectory(worktree);
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      const halted = yield* awaitStatus(service, started.runId, "halted");
+      expect(halted.events).toContainEqual({
+        _tag: "gateResult",
+        gate: "preflight",
+        status: "failed",
+        detail: halted.haltReason,
+        action: { kind: "user", next: "resume", commands: [] },
+      });
+    }),
+  ),
+);
+
+it.effect(
+  "hands off only agent stops: a user-only halt is refused, a mixed halt keeps the agent ones",
+  () =>
+    harness(
+      {
+        overrides: {
+          [syncKey("prepare")]: syncHalted([
+            {
+              stop: 3,
+              path: "docs/user-only.md",
+              reason: "user",
+              action: userAction({ next: "rerun" }),
+            },
+            { stop: 3, path: "src/agent-only.ts", reason: "agent" },
+          ]),
+        },
+      },
+      ({ service, overrides }) =>
+        Effect.gen(function* () {
+          const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+          yield* awaitStatus(service, started.runId, "halted");
+          const prompt = yield* service.handoffPrompt(started.runId);
+          expect(prompt).toContain("src/agent-only.ts");
+          expect(prompt).not.toContain("docs/user-only.md");
+
+          yield* service.discard(started.runId);
+          yield* Ref.set(overrides, {
+            [syncKey("prepare")]: syncHalted([
+              {
+                stop: 3,
+                path: "docs/user-only.md",
+                reason: "user",
+                action: userAction({ next: "rerun" }),
+              },
+            ]),
+          });
+          const second = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+          yield* awaitStatus(service, second.runId, "halted");
+          expect((yield* Effect.flip(service.handoffPrompt(second.runId))).code).toBe(
+            "invalid_state",
+          );
+        }),
+    ),
+);
+
+it.effect(
+  "passes --events jsonl to finish and routes a drifted checkout to the user to rerun",
+  () =>
+    harness(
+      {
+        overrides: {
+          [syncKey("finish")]: finishOutput(
+            [{ _tag: "gateResult", gate: "finish-state", status: "failed", detail: "HEAD moved" }],
+            1,
+          ),
+        },
+      },
+      ({ service, fake, worktree }) =>
+        Effect.gen(function* () {
+          const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+          yield* awaitStatus(service, started.runId, "ready");
+          yield* service.finish(started.runId);
+          const halted = yield* awaitStatus(service, started.runId, "halted");
+
+          const finishCalls = callsOf(yield* Ref.get(fake.calls), syncKey("finish"));
+          expect(finishCalls.map((call) => [call.cwd, call.args.slice(-2)])).toEqual([
+            [worktree, ["--events", "jsonl"]],
+          ]);
+          const rerunAction = { kind: "user", next: "rerun", commands: [] };
+          expect(halted.stops).toEqual([{ stop: 4, reason: "HEAD moved", action: rerunAction }]);
+          expect(halted.events).toContainEqual({
+            _tag: "gateResult",
+            gate: "finish-state",
+            status: "failed",
+            detail: "HEAD moved",
+            action: rerunAction,
+          });
+          expect((yield* Effect.flip(service.handoffPrompt(started.runId))).code).toBe(
+            "invalid_state",
+          );
+        }),
+    ),
+);
+
+it.effect("routes a finish commit mismatch to an agent stop 4", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("finish")]: finishOutput(
+          [
+            {
+              _tag: "gateResult",
+              gate: "finish-commit",
+              status: "failed",
+              detail: "tree mismatch",
+            },
+          ],
+          1,
+        ),
+      },
+    },
+    ({ service }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        yield* awaitStatus(service, started.runId, "ready");
+        yield* service.finish(started.runId);
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        expect(halted.stops).toEqual([{ stop: 4, reason: "tree mismatch", action: AGENT_ACTION }]);
+        expect(typeof (yield* service.handoffPrompt(started.runId))).toBe("string");
+      }),
+  ),
+);
+
+it.effect("falls back to an agent stop when finish exits nonzero without an event", () =>
+  harness({ overrides: { [syncKey("finish")]: failed("boom") } }, ({ service }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      yield* service.finish(started.runId);
+      const halted = yield* awaitStatus(service, started.runId, "halted");
+      expect(halted.stops).toEqual([
+        { stop: 4, reason: "finish failed: boom", action: AGENT_ACTION },
+      ]);
+      expect(halted.haltReason).toBe("finish failed: boom");
+      expect(typeof (yield* service.handoffPrompt(started.runId))).toBe("string");
+    }),
+  ),
+);
+
+it.effect("finishes when an old finish script exits 0 without events", () =>
+  harness({ overrides: { [syncKey("finish")]: ok("Finished the merge.\n") } }, ({ service }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      yield* service.finish(started.runId);
+      const finished = yield* awaitStatus(service, started.runId, "finished");
+      expect(finished.events.slice(-3)).toEqual([
+        { _tag: "gateResult", gate: "check:changed", status: "passed" },
+        { _tag: "phaseChanged", phase: "finish", status: "completed" },
+        { _tag: "syncFinished", branch: BRANCH, pushCommands: [`git push origin ${BRANCH}`] },
+      ]);
+    }),
+  ),
+);
+
+it.effect.each([
+  { name: "malformed output", resolveResponse: ok("not an event\n") },
+  {
+    name: "output past the retention cap",
+    resolveResponse: { exitCode: 0, stdout: "", stderr: "", stdoutTruncated: true as const },
+  },
+  {
+    name: "a terminal event with a failing exit",
+    resolveResponse: { ...syncSucceeded(), exitCode: 1 },
+  },
+])(
+  "tells the user to discard when a resumed prepare's resolve fails on $name",
+  ({ resolveResponse }) =>
+    harness({ overrides: { [syncKey("prepare")]: "block" } }, ({ service, fake, overrides }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        yield* Queue.take(fake.blockedPids);
+        yield* service.cancel(started.runId);
+
+        yield* Ref.set(overrides, {
+          [BRANCH_KEY]: ok(),
+          [MERGE_HEAD_KEY]: ok(),
+          [syncKey("resolve")]: resolveResponse,
+        });
+        yield* service.resume(started.runId);
+        const failedRun = yield* awaitStatus(service, started.runId, "failed");
+
+        expect(failedRun.haltReason).toContain("Discard this run");
+        expect(failedRun.events).toContainEqual(
+          failedPhaseGate("prepare", failedRun.haltReason, "discard"),
+        );
+      }),
+    ),
+);
+
+it.effect("resumes a failed resolve phase on protocol failure outside a partial prepare", () =>
+  harness({ overrides: { [syncKey("resolve")]: ok("not an event\n") } }, ({ service }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      const failedRun = yield* awaitStatus(service, started.runId, "failed");
+      expect(failedRun.events).toContainEqual(
+        failedPhaseGate("resolve", failedRun.haltReason, "resume"),
+      );
+    }),
+  ),
+);
+
+it.effect("halts at stop 4 when finish exits 0 after a failed finish-state gate", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("finish")]: finishOutput(
+          [{ _tag: "gateResult", gate: "finish-state", status: "failed", detail: "HEAD moved" }],
+          0,
+        ),
+      },
+    },
+    ({ service }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        yield* awaitStatus(service, started.runId, "ready");
+        yield* service.finish(started.runId);
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        expect(halted.stops).toEqual([
+          { stop: 4, reason: "HEAD moved", action: userAction({ next: "rerun" }) },
+        ]);
+        expect(halted.events.some((event) => event._tag === "syncFinished")).toBe(false);
+      }),
+  ),
+);
+
+it.effect(
+  "halts at stop 4 for an agent when finish exits 0 after a failed finish-commit gate",
+  () =>
+    harness(
+      {
+        overrides: {
+          [syncKey("finish")]: finishOutput(
+            [
+              {
+                _tag: "gateResult",
+                gate: "finish-commit",
+                status: "failed",
+                detail: "tree mismatch",
+              },
+            ],
+            0,
+          ),
+        },
+      },
+      ({ service }) =>
+        Effect.gen(function* () {
+          const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+          yield* awaitStatus(service, started.runId, "ready");
+          yield* service.finish(started.runId);
+          const halted = yield* awaitStatus(service, started.runId, "halted");
+          expect(halted.stops).toEqual([
+            { stop: 4, reason: "tree mismatch", action: AGENT_ACTION },
+          ]);
+          expect(halted.events.some((event) => event._tag === "syncFinished")).toBe(false);
+          expect(typeof (yield* service.handoffPrompt(started.runId))).toBe("string");
+        }),
+    ),
+);
+
+it.effect("names the generated overlay catalogs after the configs that produce them", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = path.resolve(import.meta.dirname, "../../../../..");
+    const fromConfigs = yield* Effect.forEach(["apps/web", "apps/mobile"], (app) =>
+      fileSystem.readFileString(path.join(root, app, "gt.plusplus.config.json")).pipe(
+        Effect.map((text) => {
+          const config = JSON.parse(text) as {
+            defaultLocale: string;
+            locales: ReadonlyArray<string>;
+            files: { gt: { output: string } };
+          };
+          return [config.defaultLocale, ...config.locales]
+            .toSorted()
+            .map((locale) => `${app}/${config.files.gt.output.replace("[locale]", locale)}`);
+        }),
+      ),
+    );
+    expect(fromConfigs.flat().toSorted()).toEqual(OVERLAY_CATALOGS.toSorted());
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("fails the phase for the user to resume when it fails unexpectedly", () =>
+  harness({ overrides: { [INSTALL_KEY]: "die" } }, ({ service }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      const failedRun = yield* awaitStatus(service, started.runId, "failed");
+      expect(failedRun.haltReason).toBe(
+        "The setup phase failed unexpectedly. See the server logs.",
+      );
+      expect(failedRun.events).toContainEqual(
+        failedPhaseGate("setup", failedRun.haltReason, "resume"),
+      );
+      expect(failedRun.stops).toEqual([]);
+    }),
+  ),
+);
+
+it.effect("routes an i18n failure to an agent when staging fails after the generator", () =>
+  harness(
+    {
+      overrides: {
+        [syncKey("verify")]: i18nOverlayFailed("overlay en.json is stale"),
+        [I18N_STAGE_KEY]: failed("index.lock exists"),
+      },
+    },
+    ({ service, fake }) =>
+      Effect.gen(function* () {
+        const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+        const halted = yield* awaitStatus(service, started.runId, "halted");
+        expect(halted.stops).toEqual([
+          { stop: 4, reason: "overlay en.json is stale", action: AGENT_ACTION },
+        ]);
+        expect(yield* fake.countOf(I18N_GENERATE_KEY)).toBe(1);
+        expect(yield* fake.countOf(I18N_STAGE_KEY)).toBe(1);
+        expect(yield* fake.countOf(syncKey("verify"))).toBe(1);
+        expect(typeof (yield* service.handoffPrompt(started.runId))).toBe("string");
+      }),
   ),
 );

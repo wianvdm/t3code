@@ -152,7 +152,3 @@ export const preflightHalt = Effect.fn("UpstreamSyncPreflight.check")(function* 
     }),
   };
 });
-
-/** Reason only; the checkout path is irrelevant to the text. */
-export const preflightHaltReason = (probe: PreflightProbe, tag: string) =>
-  preflightHalt(probe, tag, "").pipe(Effect.map((halt) => halt?.reason));
