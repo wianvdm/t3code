@@ -374,8 +374,8 @@ matters on resume and re-run. Confirm the strict tag against the newest dry-run 
   A halt with only your stops offers no handoff. A mixed halt hands off only the agent's stops;
   clear yours yourself.
 
-- **Re-run.** After the agent reports, or after you ran your commands, click re-run. The server
-  runs `resolve`, then `verify`, and never prepares again. A halt in `resolve` leaves `prepare` as
+- **Re-run.** After the agent reports, click re-run; after your commands, click the button the
+  action names. Re-run runs `resolve`, then `verify`, and never prepares again. A halt in `resolve` leaves `prepare` as
   the last completed phase, so Resume returns to `resolve` before `verify`.
 - **Finish.** Finish stays a user action behind a confirmation. It commits the merge. Push and open
   the sync PR yourself (step 4 below); the app never pushes.
