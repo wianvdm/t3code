@@ -1043,12 +1043,19 @@ const resolveContext = Effect.fn("upstream-sync.resolveContext")(function* (
 const requireNoLeftoverPaths = Effect.fn("upstream-sync.requireNoLeftoverPaths")(function* (
   cwd: string,
   args: ReadonlyArray<string>,
-  message: string,
+  options: { readonly message: string; readonly instruction: string },
 ) {
   const paths = parseNullSeparated(yield* git(cwd, args));
   if (paths.length > 0) {
+    const message = `${options.message}:\n${indentLines(paths)}`;
     return yield* new UpstreamSyncError({
-      message: `${message}:\n${indentLines(paths)}`,
+      message,
+      detail: message,
+      stops: paths.map((path) => ({
+        stop: GATE_FAILED_STOP,
+        path,
+        reason: `${options.instruction}, then Re-run: ${path}`,
+      })),
     });
   }
 });
@@ -1102,25 +1109,24 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
 ) {
   const mergeHead = yield* requirePendingMerge(cwd, tag);
 
-  yield* requireNoLeftoverPaths(
-    cwd,
-    ["diff", "--name-only", "--diff-filter=U", "-z", "--"],
-    "Unmerged paths remain. Resolve and stage them before continuing",
-  );
+  yield* requireNoLeftoverPaths(cwd, ["diff", "--name-only", "--diff-filter=U", "-z", "--"], {
+    message: "Unmerged paths remain. Resolve and stage them before continuing",
+    instruction: "Resolve and stage this path",
+  });
 
   const seamProblems = yield* stageSeamRefresh(cwd, tag, mergeHead);
 
-  yield* requireNoLeftoverPaths(
-    cwd,
-    ["diff", "--name-only", "-z", "--"],
-    "Tracked working-tree changes are not staged for the merge. Stage or revert these paths so the commit matches the verified tree",
-  );
+  yield* requireNoLeftoverPaths(cwd, ["diff", "--name-only", "-z", "--"], {
+    message:
+      "Tracked working-tree changes are not staged for the merge. Stage or revert these paths so the commit matches the verified tree",
+    instruction: "Stage or revert this path",
+  });
 
-  yield* requireNoLeftoverPaths(
-    cwd,
-    ["ls-files", "--others", "--exclude-standard", "-z", "--"],
-    "Untracked files would not be part of the merge commit. Remove, stage, or ignore these paths so the working tree matches the verified tree",
-  );
+  yield* requireNoLeftoverPaths(cwd, ["ls-files", "--others", "--exclude-standard", "-z", "--"], {
+    message:
+      "Untracked files would not be part of the merge commit. Remove, stage, or ignore these paths so the working tree matches the verified tree",
+    instruction: "Remove, stage, or ignore this path",
+  });
 
   for (const target of [
     { label: "staged merge", diffArgs: ["--cached"] },
@@ -1131,6 +1137,8 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
       "--no-color",
       "--no-ext-diff",
       "--no-textconv",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
       "--unified=0",
       ...target.diffArgs,
       "HEAD",
@@ -1148,7 +1156,7 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
         stops: markerFiles.map(({ path, detail }) => ({
           stop: GATE_FAILED_STOP,
           ...(path === undefined ? {} : { path }),
-          reason: `${detail}. Remove the conflict markers and stage the fix, then Re-run.`,
+          reason: `Remove the conflict markers and stage the fix, then Re-run: ${detail}`,
         })),
       });
     }
@@ -1157,9 +1165,25 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
     const diffCheckArgs = ["diff", "--no-color", "--check", ...target.diffArgs, mergeHead, "--"];
     const diffCheck = yield* runGit(cwd, diffCheckArgs);
     if (diffCheck.exitCode !== 0) {
-      return yield* new GitCommandError({
-        args: diffCheckArgs,
-        ...diffCheck,
+      const output = [diffCheck.stdout, diffCheck.stderr]
+        .filter((text) => text.length > 0)
+        .join("\n");
+      const problems = parseLines(output).flatMap((detail) => {
+        const match = /^(.*?):(\d+): .+$/.exec(detail);
+        return match === null ? [] : [{ path: match[1]!, detail }];
+      });
+      if (problems.length === 0) {
+        return yield* new GitCommandError({ args: diffCheckArgs, ...diffCheck });
+      }
+      const message = `Whitespace errors remain in the ${target.label}. Fix them and stage the fixes:\n${indentLines(problems.map((problem) => problem.detail))}`;
+      return yield* new UpstreamSyncError({
+        message,
+        detail: message,
+        stops: problems.map(({ path, detail }) => ({
+          stop: GATE_FAILED_STOP,
+          path,
+          reason: `Fix the whitespace error and stage the fix, then Re-run: ${detail}`,
+        })),
       });
     }
   }
@@ -1195,7 +1219,7 @@ const requireSeamRefresh = Effect.fn("upstream-sync.requireSeamRefresh")(functio
       return {
         stop: GATE_FAILED_STOP,
         ...(path === undefined ? {} : { path }),
-        reason: `${problem}. Fix the anchor, or register the fork delta in ${SEAM_REGISTRY_PATH}; stage the edit, then Re-run.`,
+        reason: `Fix the anchor, or register the fork delta in ${SEAM_REGISTRY_PATH}; stage the edit, then Re-run: ${problem}`,
       };
     }),
   });
@@ -3951,7 +3975,11 @@ const stageSeamRefresh = Effect.fn("upstream-sync.stageSeamRefresh")(function* (
     yield* requireNoLeftoverPaths(
       cwd,
       [...listing, "-z", "--", SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH, SYNC_STATS_PATH],
-      "The seam registry refresh would overwrite unstaged edits. Stage or revert these paths",
+      {
+        message:
+          "The seam registry refresh would overwrite unstaged edits. Stage or revert these paths",
+        instruction: "Stage or revert this path",
+      },
     );
   }
 

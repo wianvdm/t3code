@@ -811,6 +811,7 @@ it.live("verify emits conflict-marker details as terminal stops", () =>
       const spawner = yield* localFetchSpawner(fixture);
       const options = { tag: TAG, cwd: fixture.cwd, events: "jsonl" as const };
       yield* withSpawner(spawner)(prepareUpstreamSync(options));
+      yield* fixture.git(["config", "diff.mnemonicPrefix", "true"]);
 
       const result = yield* captureStdout(
         Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options))),
@@ -820,13 +821,13 @@ it.live("verify emits conflict-marker details as terminal stops", () =>
           stop: 4,
           path: "docs/marker.md",
           reason:
-            "docs/marker.md: <<<<<<< HEAD; =======. Remove the conflict markers and stage the fix, then Re-run.",
+            "Remove the conflict markers and stage the fix, then Re-run: docs/marker.md: <<<<<<< HEAD; =======",
         },
         {
           stop: 4,
           path: "docs/other.md",
           reason:
-            "docs/other.md: >>>>>>> v1.2.3. Remove the conflict markers and stage the fix, then Re-run.",
+            "Remove the conflict markers and stage the fix, then Re-run: docs/other.md: >>>>>>> v1.2.3",
         },
       ];
       assert.isTrue(expected.every((stop) => stop.reason.length <= 300));
@@ -861,7 +862,7 @@ it.live("verify emits each seam-refresh problem as a terminal stop", () =>
       const expected = ["x.ts", "y.ts"].map((path) => ({
         stop: 4,
         path,
-        reason: `unregistered fork delta: ${path}. Fix the anchor, or register the fork delta in ${SEAM_REGISTRY_PATH}; stage the edit, then Re-run.`,
+        reason: `Fix the anchor, or register the fork delta in ${SEAM_REGISTRY_PATH}; stage the edit, then Re-run: unregistered fork delta: ${path}`,
       }));
       assert.isTrue(expected.every((stop) => stop.reason.length <= 300));
       assert.deepStrictEqual(
@@ -873,6 +874,89 @@ it.live("verify emits each seam-refresh problem as a terminal stop", () =>
       assert.equal(result.value.detail, result.value.message);
       assert.include(result.value.detail, "unregistered fork delta: x.ts");
       assert.include(result.value.detail, "unregistered fork delta: y.ts");
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("verify keeps the seam-refresh instruction ahead of a long anchor", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeRepositoryFixture({
+        variant: "clean",
+        extraUpstreamFiles: {
+          "app.ts": APP_BASE.replace("function hooked", "function hookedRenamed"),
+        },
+        registryFiles: {
+          "app.ts": {
+            delta: [1, 1],
+            seams: [
+              {
+                id: "demo.hook",
+                feature: "demo",
+                mechanism: "hook",
+                anchor: { symbol: "hookedMissing".repeat(40) },
+                fingerprint: PLACEHOLDER_FINGERPRINT,
+              },
+            ],
+          },
+        },
+      });
+      const spawner = yield* localFetchSpawner(fixture);
+      const options = { tag: TAG, cwd: fixture.cwd, events: "jsonl" as const };
+      yield* Effect.flip(withSpawner(spawner)(prepareUpstreamSync(options)));
+      yield* fixture.git(["add", "app.ts"]);
+
+      const result = yield* captureStdout(
+        Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options))),
+      );
+      assert.instanceOf(result.value, UpstreamSyncError);
+      assert.include(result.value.message, "anchor is missing");
+      const event = result.lines.map((line) => decodeSyncEvent(line)).at(-1);
+      assert.equal(event?._tag, "syncHalted");
+      if (event?._tag !== "syncHalted") return;
+      const reason = event.stops[0]?.reason ?? "";
+      assert.equal(reason.length, 300);
+      assert.isTrue(
+        reason.startsWith(
+          `Fix the anchor, or register the fork delta in ${SEAM_REGISTRY_PATH}; stage the edit, then Re-run:`,
+        ),
+      );
+      assert.equal(event.stops[0]?.path, "app.ts");
+      assert.include(result.value.detail, "anchor is missing");
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("verify emits each whitespace error as a terminal stop", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeRepositoryFixture({ variant: "clean" });
+      const spawner = yield* localFetchSpawner(fixture);
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const options = { tag: TAG, cwd: fixture.cwd, events: "jsonl" as const };
+      yield* withSpawner(spawner)(prepareUpstreamSync(options));
+      yield* fs.writeFileString(path.join(fixture.cwd, "fork.txt"), "fork \n");
+      yield* fixture.git(["add", "fork.txt"]);
+
+      const result = yield* captureStdout(
+        Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options))),
+      );
+      const expected = [
+        {
+          stop: 4,
+          path: "fork.txt",
+          reason:
+            "Fix the whitespace error and stage the fix, then Re-run: fork.txt:1: trailing whitespace.",
+        },
+      ];
+      assert.deepStrictEqual(
+        result.lines.map((line) => decodeSyncEvent(line)),
+        [{ _tag: "syncHalted", stops: expected }],
+      );
+      assert.instanceOf(result.value, UpstreamSyncError);
+      assert.deepStrictEqual(result.value.stops, expected);
+      assert.include(result.value.detail, "fork.txt:1: trailing whitespace.");
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -985,9 +1069,35 @@ it.live("verify and finish reject unstaged tracked edits until they are staged",
         const error = yield* Effect.flip(withSpawner(spawner)(operation(options)));
         assert.instanceOf(error, UpstreamSyncError);
         assert.match(error.message, /Tracked working-tree changes are not staged[\s\S]*fork\.txt/);
+        assert.deepStrictEqual(error.stops, [
+          {
+            stop: 4,
+            path: "fork.txt",
+            reason: "Stage or revert this path, then Re-run: fork.txt",
+          },
+        ]);
         assert.equal((yield* git(["rev-parse", "HEAD"])).trim(), fixture.forkHead);
         assert.equal((yield* git(["rev-parse", "MERGE_HEAD"])).trim(), fixture.upstreamHead);
       }
+
+      const emitted = yield* captureStdout(
+        Effect.flip(withSpawner(spawner)(verifyUpstreamSync({ ...options, events: "jsonl" }))),
+      );
+      assert.deepStrictEqual(
+        emitted.lines.map((line) => decodeSyncEvent(line)),
+        [
+          {
+            _tag: "syncHalted",
+            stops: [
+              {
+                stop: 4,
+                path: "fork.txt",
+                reason: "Stage or revert this path, then Re-run: fork.txt",
+              },
+            ],
+          },
+        ],
+      );
 
       yield* git(["add", "fork.txt"]);
       const verified = yield* withSpawner(spawner)(verifyUpstreamSync(options));
@@ -1164,9 +1274,35 @@ it.live("a non-ignored untracked file blocks verify and finish until it is remov
           error.message,
           /Untracked files would not be part of the merge commit[\s\S]*scratch\.txt/,
         );
+        assert.deepStrictEqual(error.stops, [
+          {
+            stop: 4,
+            path: "scratch.txt",
+            reason: "Remove, stage, or ignore this path, then Re-run: scratch.txt",
+          },
+        ]);
         assert.equal((yield* git(["rev-parse", "HEAD"])).trim(), fixture.forkHead);
         assert.equal((yield* git(["rev-parse", "MERGE_HEAD"])).trim(), fixture.upstreamHead);
       }
+
+      const emitted = yield* captureStdout(
+        Effect.flip(withSpawner(spawner)(verifyUpstreamSync({ ...options, events: "jsonl" }))),
+      );
+      assert.deepStrictEqual(
+        emitted.lines.map((line) => decodeSyncEvent(line)),
+        [
+          {
+            _tag: "syncHalted",
+            stops: [
+              {
+                stop: 4,
+                path: "scratch.txt",
+                reason: "Remove, stage, or ignore this path, then Re-run: scratch.txt",
+              },
+            ],
+          },
+        ],
+      );
 
       yield* fs.remove(path.join(fixture.cwd, "scratch.txt"));
       yield* withSpawner(spawner)(verifyUpstreamSync(options));
@@ -1262,6 +1398,26 @@ it.live("prepare reports a real conflict and leaves it unresolved", () =>
       assert.isTrue(conflictText.includes("<<<<<<< HEAD\n"));
       assert.isTrue(conflictText.includes("\nfork\n=======\nupstream\n"));
       assert.isTrue(conflictText.includes(`>>>>>>> refs/upstream-sync/${TAG}`));
+
+      const result = yield* captureStdout(
+        Effect.flip(
+          withSpawner(spawner)(verifyUpstreamSync({ tag: TAG, cwd: fixture.cwd, events: "jsonl" })),
+        ),
+      );
+      const expected = [
+        {
+          stop: 4,
+          path: "conflict.txt",
+          reason: "Resolve and stage this path, then Re-run: conflict.txt",
+        },
+      ];
+      assert.deepStrictEqual(
+        result.lines.map((line) => decodeSyncEvent(line)),
+        [{ _tag: "syncHalted", stops: expected }],
+      );
+      assert.instanceOf(result.value, UpstreamSyncError);
+      assert.deepStrictEqual(result.value.stops, expected);
+      assert.include(result.value.detail, "conflict.txt");
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );

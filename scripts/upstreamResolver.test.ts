@@ -438,8 +438,7 @@ describe("lockfile regeneration routing", () => {
         {
           stop: 4,
           path: "pnpm-lock.yaml",
-          reason:
-            "packages missing from the local store: zod@4.0.0. Make the named packages available in pnpm's offline store, then Re-run.",
+          reason: "Make these packages available in pnpm's offline store, then Re-run: zod@4.0.0",
           action: { kind: "user", commands: [] },
         },
       ]);
@@ -460,7 +459,7 @@ describe("lockfile regeneration routing", () => {
           stop: 4,
           path: "pnpm-lock.yaml",
           reason:
-            "packages missing from the local store: rimraf, @scope/pkg, @scope/pkg@1.0.0. Make the named packages available in pnpm's offline store, then Re-run.",
+            "Make these packages available in pnpm's offline store, then Re-run: rimraf, @scope/pkg, @scope/pkg@1.0.0",
           action: { kind: "user", commands: [] },
         },
       ]);
