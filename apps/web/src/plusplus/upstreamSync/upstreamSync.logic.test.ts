@@ -436,6 +436,35 @@ describe("routing by structured action", () => {
     expect(upstreamSyncActions(userStopRun)).toMatchObject({ retry: "rerun", primary: "rerun" });
   });
 
+  it("shows a failed gate's full detail where its stop's reason was truncated", () => {
+    const files = ["alpha.yml", "bravo.yml", "charlie.yml", "delta.yml", "echo.yml", "zulu.yml"];
+    const detail = files
+      .map((file) => `.github/workflows/${file}: restore the upstream trigger block before sync`)
+      .join("\n");
+    const truncatedReason = detail.slice(0, 300);
+    expect(detail.length).toBeGreaterThan(300);
+    const run = makeRun({
+      status: "halted",
+      stops: [{ stop: 4, reason: truncatedReason, action: userGateAction }],
+      events: [
+        started("verify"),
+        {
+          _tag: "gateResult",
+          gate: "workflow",
+          status: "failed",
+          detail,
+          action: userGateAction,
+        },
+      ],
+      haltReason: truncatedReason,
+    });
+    const view = deriveUpstreamSyncView(run);
+    expect(view.userActions).toHaveLength(1);
+    expect(view.userActions[0]?.instruction).toBe(detail);
+    for (const file of files) expect(view.userActions[0]?.instruction).toContain(file);
+    expect(view.haltReason).toBeUndefined();
+  });
+
   it("keeps the agent handoff for a mixed halt and lists only agent stops as inference", () => {
     const agentStop = { stop: 2, path: "a.ts", reason: "overlap" };
     const run = makeRun({ ...userStopRun, stops: [userStop, agentStop] });

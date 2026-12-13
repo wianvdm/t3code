@@ -235,6 +235,11 @@ function deriveUserActions(run: UpstreamSyncRun): ReadonlyArray<UpstreamSyncUser
   const userStops = run.stops.filter(
     (stop) => isUserAction(stop.action) && !FLAG_STOP_NUMBERS.includes(stop.stop),
   );
+  const failedUserGates = latestGateEvents(run.events).filter(isFailedUserGate);
+  // The server truncates a gate's detail into its stop's reason, so match by prefix to list a gate
+  // once, and show the gate's full detail where the stop's copy was cut.
+  const stopCoversGate = (stop: UpstreamSyncStop, gate: GateResultEvent) =>
+    stop.reason !== "" && gate.detail?.startsWith(stop.reason) === true;
   const fromStops = userStops.flatMap((stop) =>
     stop.action === undefined
       ? []
@@ -242,16 +247,14 @@ function deriveUserActions(run: UpstreamSyncRun): ReadonlyArray<UpstreamSyncUser
           userActionRow({
             origin: `stop${stop.stop}`,
             path: stop.path,
-            instruction: stop.reason,
+            instruction:
+              failedUserGates.find((gate) => stopCoversGate(stop, gate))?.detail ?? stop.reason,
             action: stop.action,
           }),
         ],
   );
-  // The server truncates a gate's detail into its stop's reason, so match by prefix to list a gate once.
-  const coveredByStop = (gate: GateResultEvent) =>
-    userStops.some((stop) => stop.reason !== "" && gate.detail?.startsWith(stop.reason));
-  const fromGates = latestGateEvents(run.events)
-    .filter((gate) => isFailedUserGate(gate) && !coveredByStop(gate))
+  const fromGates = failedUserGates
+    .filter((gate) => !userStops.some((stop) => stopCoversGate(stop, gate)))
     .flatMap((gate) =>
       gate.action === undefined
         ? []
@@ -431,7 +434,9 @@ export function deriveUpstreamSyncView(run: UpstreamSyncRun): UpstreamSyncView {
   const userActions = deriveUserActions(run);
   const haltReasonShownByGate =
     gates.some((gate) => gate.detail === run.haltReason) ||
-    userActions.some((action) => action.instruction === run.haltReason);
+    userActions.some(
+      (action) => run.haltReason !== undefined && action.instruction.startsWith(run.haltReason),
+    );
   const agentRows = withUniqueKeys(
     run.stops.filter(isAgentStop).map((stop) => stopRow(stop, seams)),
   ).filter((row) => !FLAG_STOP_NUMBERS.includes(row.stop));
