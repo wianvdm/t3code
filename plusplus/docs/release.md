@@ -356,20 +356,33 @@ untouched. Prepare already applies the resolver, so resolve is a no-op after a c
 matters on resume and re-run. Confirm the strict tag against the newest dry-run report first.
 
 - **No stops.** The resolver decided every path. Review the result and click finish.
-- **Stops.** The run halts on paths no rule can decide. The handoff panel offers a new
-  thread (created in the sync worktree, no setup script) or an existing fork thread. Pick the
-  provider and model, edit the generated prompt, and send it. The prompt lists the stopped paths,
-  the worktree and a `git diff` command per path. Its fixed rules: touch only the listed paths,
-  record seam changes in `plusplus/seams.json`, never finish, push, tag or open a PR. The run links
-  the thread.
-- **Re-run.** After the agent reports, click re-run. The server runs `resolve`, then `verify`,
-  and never prepares again. A halt in `resolve` leaves `prepare` as the last completed phase, so
-  Resume returns to `resolve` before `verify`.
+- **Stops.** The run halts on a stop or failed gate, and each one is routed to whoever can clear it:
+  - **Service.** When verify fails the i18n overlay gate, the server regenerates the ++ overlay
+    catalogs, stages them and re-verifies once. The dialog lists the fix as applied. A gate that
+    still fails goes to an agent.
+  - **You.** Problems an agent cannot fix: a missing forge sign-in, active or new GitHub
+    workflows, a package the offline store lacks, an existing worktree or partial sync branch, a
+    drifted checkout at finish. The dialog shows the commands to run on the server host in the stated
+    directory, then the button the stop names: Resume, Re-run or Discard.
+  - **Agent.** Paths no rule can decide, and gate failures that need a code fix. The handoff panel
+    offers a new thread (created in the sync worktree, no setup script) or an existing fork
+    thread. Pick the provider and model, edit the generated prompt, and send it. The prompt lists the
+    stopped paths, the worktree and a `git diff` command per path. Its fixed rules: touch only the
+    listed paths, record seam changes in `plusplus/seams.json`, never finish, push, tag or open a
+    PR. The run links the thread.
+
+  A halt with only your stops offers no handoff. A mixed halt hands off only the agent's stops;
+  clear yours yourself.
+
+- **Re-run.** After the agent reports, or after you ran your commands, click re-run. The server
+  runs `resolve`, then `verify`, and never prepares again. A halt in `resolve` leaves `prepare` as
+  the last completed phase, so Resume returns to `resolve` before `verify`.
 - **Finish.** Finish stays a user action behind a confirmation. It commits the merge. Push and open
   the sync PR yourself (step 4 below); the app never pushes.
 
-Agents and scheduled tasks fetch the same prompt with the `t3_upstream_sync_handoff_prompt` MCP
-tool.
+Agents and scheduled tasks read each stop's action from `t3_upstream_sync_status` and fetch the
+same prompt with the `t3_upstream_sync_handoff_prompt` MCP tool, which fails when no agent stop
+remains.
 
 #### Manual fallback
 
