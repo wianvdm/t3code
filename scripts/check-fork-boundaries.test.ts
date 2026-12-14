@@ -846,13 +846,16 @@ function boundaryFixture(
 
 const LOCAL_SYNC_TAG = "v9.9.9";
 
-// Leaves the fixture mid-merge with a new upstream tag, as the sync's prepare does:
-// MERGE_HEAD is the tag and the working-tree registry names it.
+const releaseRef = (tag: string) => `refs/upstream-sync/${tag}`;
+
+// Leaves the fixture mid-merge with a new upstream release, as the sync's prepare does: it
+// fetches the release into refs/upstream-sync/<tag> with --no-tags, so no plain tag exists.
+// MERGE_HEAD is the release and the working-tree registry names it.
 function startLocalSync(project: ReturnType<typeof boundaryFixture>) {
   project.git("checkout", "--quiet", "--detach", project.upstreamRef);
   project.write("docs/guide.md", "# guide v2\n");
   const target = project.commit("upstream v2");
-  project.git("tag", LOCAL_SYNC_TAG, target);
+  project.git("update-ref", releaseRef(LOCAL_SYNC_TAG), target);
   project.git("checkout", "--quiet", "--detach", project.base);
   project.git("merge", "--no-commit", "--no-ff", "--quiet", target);
   project.writeRegistry({}, { upstreamRef: target });
@@ -2096,10 +2099,10 @@ describe("checkForkBoundaries", () => {
         assert.deepStrictEqual(synced.findings, []);
         assert.include(
           renderReport(synced),
-          `local sync of ${LOCAL_SYNC_TAG} (MERGE_HEAD ${target})`,
+          `local sync of \`${LOCAL_SYNC_TAG}\` (MERGE_HEAD ${target})`,
         );
 
-        project.git("tag", "v0.0.1", project.upstreamRef);
+        project.git("update-ref", releaseRef("v0.0.1"), project.upstreamRef);
         const otherTag = yield* runCheck(project.root, project.base, { localSyncTag: "v0.0.1" });
         assert.strictEqual(otherTag.mode, "checked");
         assert.deepStrictEqual(verdictsByPath(otherTag.findings), {
@@ -2119,6 +2122,25 @@ describe("checkForkBoundaries", () => {
         assert.deepStrictEqual(verdictsByPath(otherRef.findings), {
           [SEAM_REGISTRY_PATH]: ["UPSTREAM_REF_MOVED"],
         });
+      }),
+    ),
+  );
+
+  it.live("a plain tag of the release name never designates a local sync", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        const target = startLocalSync(project);
+        project.git("tag", LOCAL_SYNC_TAG, target);
+        project.git("update-ref", "-d", releaseRef(LOCAL_SYNC_TAG));
+        const forged = yield* runCheck(project.root, project.base, {
+          localSyncTag: LOCAL_SYNC_TAG,
+        });
+        assert.strictEqual(forged.mode, "checked");
+        assert.deepStrictEqual(verdictsByPath(forged.findings), {
+          [SEAM_REGISTRY_PATH]: ["UPSTREAM_REF_MOVED"],
+        });
+        assert.include(forged.findings[0]?.detail, "unresolved");
       }),
     ),
   );

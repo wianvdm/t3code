@@ -774,7 +774,7 @@ export function renderReport(run: BoundaryRun): string {
   const mode = {
     checked: "checked",
     exempt: `exempt (designated upstream-sync PR, #${SYNC_DESIGNATION_ISSUE} designation)`,
-    "local-sync": `local sync of ${run.localSync?.tag} (MERGE_HEAD ${run.localSync?.mergeHead})`,
+    "local-sync": `local sync of ${codeSpan(run.localSync?.tag ?? "")} (MERGE_HEAD ${run.localSync?.mergeHead})`,
   }[run.mode];
   const lines = [
     "## Fork boundaries",
@@ -930,6 +930,10 @@ export interface LocalSync {
   readonly mergeHead: string;
 }
 
+// Where the sync's prepare fetches a release (scripts/upstream-sync.ts). A plain tag of the
+// same name is fork-controlled, so only this namespace can designate a sync.
+const UPSTREAM_RELEASE_REF_PREFIX = "refs/upstream-sync/";
+
 // The uncommitted counterpart of syncParentProblems: the merge in progress must have exactly
 // one MERGE_HEAD, the tag's commit, and the head registry must name it. Returns a refusal
 // reason, or the proven sync.
@@ -951,7 +955,7 @@ const proveLocalSync = Effect.fn("forkBoundaries.proveLocalSync")(function* (
     return `MERGE_HEAD has ${entries.length} entries, not exactly one`;
   }
   const mergeHead = entries[0]!;
-  const tagCommit = yield* resolveCommit(cwd, tag);
+  const tagCommit = yield* resolveCommit(cwd, `${UPSTREAM_RELEASE_REF_PREFIX}${tag}`);
   if (tagCommit !== mergeHead) {
     return `MERGE_HEAD ${mergeHead} is not ${tag} (${tagCommit ?? "unresolved"})`;
   }

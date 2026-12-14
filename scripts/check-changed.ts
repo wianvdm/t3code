@@ -108,6 +108,17 @@ const COMMAND_LINE_BUDGET = 24_000;
 const commandLineLength = (args: ReadonlyArray<string>) =>
   args.reduce((sum, arg) => sum + arg.length + 3, 0);
 
+const runEach = <R>(
+  batches: ReadonlyArray<ReadonlyArray<string>>,
+  run: (args: ReadonlyArray<string>) => Step<R>["run"],
+): Step<R>["run"] =>
+  Effect.forEach(batches, (batch) => run(batch)).pipe(
+    Effect.map((results) => ({
+      ok: results.every((result) => result.ok),
+      output: results.map((result) => result.output).join("\n"),
+    })),
+  );
+
 export const runInBatches = <R>(
   args: ReadonlyArray<string>,
   isFile: (arg: string) => boolean,
@@ -125,13 +136,54 @@ export const runInBatches = <R>(
       batches.push([file]);
     }
   }
-  return Effect.forEach(batches, (batch) => run([...prefix, ...batch])).pipe(
-    Effect.map((results) => ({
-      ok: results.every((result) => result.ok),
-      output: results.map((result) => result.output).join("\n"),
-    })),
+  return runEach(
+    batches.map((batch) => [...prefix, ...batch]),
+    run,
   );
 };
+
+// The react-compiler step carries its files inside one `-t` pattern, which runInBatches cannot
+// split, so the alternatives are batched here. A lone pattern over the budget still runs: a
+// file name cannot approach the limit by itself.
+export const runInPatternBatches = <R>(
+  prefix: ReadonlyArray<string>,
+  patterns: ReadonlyArray<string>,
+  run: (args: ReadonlyArray<string>) => Step<R>["run"],
+): Step<R>["run"] => {
+  const batches: Array<Array<string>> = [];
+  for (const pattern of patterns) {
+    const batch = batches.at(-1);
+    if (
+      batch &&
+      commandLineLength([...prefix, "-t", [...batch, pattern].join("|")]) <= COMMAND_LINE_BUDGET
+    ) {
+      batch.push(pattern);
+    } else {
+      batches.push([pattern]);
+    }
+  }
+  return runEach(
+    batches.map((batch) => [...prefix, "-t", batch.join("|")]),
+    run,
+  );
+};
+
+// A sync's Finish runs the fork-boundary step with this tag and an open merge, which changes
+// its verdict, so a result cached under them must not replay for a run without them.
+const syncFinishState = Effect.fn("checkChanged.syncFinishState")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const mergeHeadPath = path.resolve(
+    root,
+    (yield* git(root, ["rev-parse", "--git-path", "MERGE_HEAD"])).toString().trim(),
+  );
+  const mergeHead = yield* fs.readFileString(mergeHeadPath).pipe(Effect.orElseSucceed(() => ""));
+  const tag = Option.getOrElse(
+    yield* Config.option(Config.String("UPSTREAM_SYNC_FINISH_TAG")),
+    () => "",
+  );
+  return `${tag}\0${mergeHead}`;
+});
 
 const CacheEntry = Schema.fromJsonString(
   Schema.Struct({ key: Schema.String, summary: Schema.Array(Schema.String) }),
@@ -352,7 +404,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const inputKey = Effect.gen(function* () {
     const hash = NodeCrypto.createHash("sha256");
     // CI changes test behavior (vite.config.ts rejects .only under CI).
-    hash.update(`${process.version}\0${base}\0${ci}\0`);
+    hash.update(`${process.version}\0${base}\0${ci}\0${yield* syncFinishState(root)}\0`);
     hash.update(
       yield* git(root, [
         "diff",
@@ -562,6 +614,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       (batch) => vp(batch),
     ),
   });
+  const patternCommand = (
+    name: string,
+    prefix: ReadonlyArray<string>,
+    patterns: ReadonlyArray<string>,
+  ) => ({ name, run: runInPatternBatches(prefix, patterns, (batch) => vp(batch)) });
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
   const steps: Array<Step<never>> = [
@@ -629,13 +686,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(compilerApps.length > 0
       ? [
           {
-            ...command(`react compiler (${compilerFiles} files)`, [
-              "test",
-              "run",
-              ...compilerApps.map((app) => app.test),
-              "-t",
-              compilerApps.flatMap((app) => app.pattern).join("|"),
-            ]),
+            ...patternCommand(
+              `react compiler (${compilerFiles} files)`,
+              ["test", "run", ...compilerApps.map((app) => app.test)],
+              compilerApps.flatMap((app) => app.pattern),
+            ),
             serial: true,
           },
         ]
