@@ -16,6 +16,7 @@ import { UpstreamSyncEvent } from "@t3tools/contracts/plusplus/upstreamSync";
 
 import {
   addedConflictMarkerFiles,
+  allowedLockfileEntries,
   buildImpactReport,
   changedLockfileEntries,
   computeSyncStats,
@@ -574,6 +575,179 @@ describe("upstream-sync helpers", () => {
       drifted.filter((entry) => !allowed.has(entry)),
       "packages/left-pad@1.0.0",
     );
+  });
+
+  describe("lockfile scope with ++ workspace links", () => {
+    const EXTENSIONS = "@t3tools/plusplus-extensions";
+    const linkSeam = (key: string, index: number): Seam => ({
+      id: `demo.link-${index}`,
+      feature: "demo",
+      mechanism: "config",
+      op: { kind: "setKey", path: key, value: "workspace:*" },
+      anchor: { key: key.split(".")[0]! },
+      fingerprint: "sha256:0000000000000000",
+    });
+    const seamRegistry = (files: Record<string, readonly [string, ...Array<string>]>) =>
+      ({
+        version: 2,
+        upstreamRef: "0".repeat(40),
+        features: { demo: { title: "Demo" } },
+        files: Object.fromEntries(
+          Object.entries(files).map(([path, [first, ...rest]]) => [
+            path,
+            { delta: [1, 0], seams: [linkSeam(first, 0), ...rest.map(linkSeam)] },
+          ]),
+        ),
+        siblings: [],
+      }) satisfies SeamRegistry;
+    const registry = seamRegistry({
+      "apps/web/package.json": [`dependencies.${EXTENSIONS}`],
+      "apps/server/package.json": [`dependencies.${EXTENSIONS}`, `devDependencies.${EXTENSIONS}`],
+    });
+    const link = (name: string) => [
+      `      '${name}':`,
+      "        specifier: workspace:*",
+      `        version: link:../../packages/${name.split("/")[1]}`,
+    ];
+    const registered = (name: string, version: string) => [
+      `      ${name}:`,
+      `        specifier: ^${version}`,
+      `        version: ${version}`,
+    ];
+    const importer = (dir: string, sections: Record<string, ReadonlyArray<string>>) => [
+      `  ${dir}:`,
+      ...Object.entries(sections).flatMap(([section, lines]) => [`    ${section}:`, ...lines]),
+      "",
+    ];
+    const lockfile = (importers: ReadonlyArray<ReadonlyArray<string>>) =>
+      ["lockfileVersion: '9.0'", "", "importers:", "", ...importers.flat(), "packages:", ""].join(
+        "\n",
+      );
+    const plusplusImporter = importer("packages/plusplus-extensions", {
+      dependencies: registered("zod", "4.0.0"),
+    });
+    const breachesOf = (before: string, after: string) => {
+      const allowed = allowedLockfileEntries({
+        before,
+        after,
+        registry,
+        plusplusImporters: ["packages/plusplus-extensions"],
+      });
+      return changedLockfileEntries({ before, after }).filter((entry) => !allowed.has(entry));
+    };
+    const upstreamBefore = lockfile([
+      importer("apps/web", { dependencies: registered("react", "19.0.0") }),
+      importer("apps/server", {
+        dependencies: registered("effect", "4.0.0"),
+        devDependencies: registered("vitest", "4.0.0"),
+      }),
+    ]);
+    const linkedAfter = lockfile([
+      importer("apps/web", {
+        dependencies: [...registered("react", "19.0.0"), ...link(EXTENSIONS)],
+      }),
+      importer("apps/server", {
+        dependencies: [...registered("effect", "4.0.0"), ...link(EXTENSIONS)],
+        devDependencies: [...registered("vitest", "4.0.0"), ...link(EXTENSIONS)],
+      }),
+      plusplusImporter,
+    ]);
+
+    it("explains upstream importers whose only change is seam-added workspace links", () => {
+      assert.deepStrictEqual(breachesOf(upstreamBefore, linkedAfter), []);
+    });
+
+    it("explains a section the links created from nothing", () => {
+      const before = lockfile([
+        importer("apps/web", { dependencies: registered("react", "19.0.0") }),
+      ]);
+      const after = lockfile([
+        importer("apps/web", {
+          dependencies: registered("react", "19.0.0"),
+          devDependencies: link(EXTENSIONS),
+        }),
+        plusplusImporter,
+      ]);
+      const devRegistry = seamRegistry({
+        "apps/web/package.json": [`devDependencies.${EXTENSIONS}`],
+      });
+      const allowed = allowedLockfileEntries({
+        before,
+        after,
+        registry: devRegistry,
+        plusplusImporters: ["packages/plusplus-extensions"],
+      });
+      assert.isTrue(allowed.has("importers/apps/web"));
+    });
+
+    it("still breaches on an unexplained dependency beside the links", () => {
+      const after = lockfile([
+        importer("apps/web", {
+          dependencies: [
+            ...registered("react", "19.0.0"),
+            ...link(EXTENSIONS),
+            ...registered("left-pad", "1.0.0"),
+          ],
+        }),
+        importer("apps/server", {
+          dependencies: [...registered("effect", "4.0.0"), ...link(EXTENSIONS)],
+          devDependencies: [...registered("vitest", "4.0.0"), ...link(EXTENSIONS)],
+        }),
+        plusplusImporter,
+      ]);
+      assert.deepStrictEqual(breachesOf(upstreamBefore, after), ["importers/apps/web"]);
+    });
+
+    it("still breaches when a seam dependency resolves to a registry version", () => {
+      const after = lockfile([
+        importer("apps/web", {
+          dependencies: [...registered("react", "19.0.0"), ...registered(EXTENSIONS, "1.0.0")],
+        }),
+        importer("apps/server", {
+          dependencies: [...registered("effect", "4.0.0"), ...link(EXTENSIONS)],
+          devDependencies: [...registered("vitest", "4.0.0"), ...link(EXTENSIONS)],
+        }),
+        plusplusImporter,
+      ]);
+      assert.deepStrictEqual(breachesOf(upstreamBefore, after), ["importers/apps/web"]);
+    });
+
+    it("still breaches when a seam dependency changes version beside its link", () => {
+      const after = lockfile([
+        importer("apps/web", {
+          dependencies: [...registered("react", "19.1.0"), ...link(EXTENSIONS)],
+        }),
+        importer("apps/server", {
+          dependencies: [...registered("effect", "4.0.0"), ...link(EXTENSIONS)],
+          devDependencies: [...registered("vitest", "4.0.0"), ...link(EXTENSIONS)],
+        }),
+        plusplusImporter,
+      ]);
+      assert.deepStrictEqual(breachesOf(upstreamBefore, after), ["importers/apps/web"]);
+    });
+
+    it("still breaches on a changed upstream importer that no seam links", () => {
+      const after = lockfile([
+        importer("apps/web", {
+          dependencies: [...registered("react", "19.0.0"), ...link(EXTENSIONS)],
+        }),
+        importer("apps/server", {
+          dependencies: [...registered("effect", "4.0.0"), ...link(EXTENSIONS)],
+          devDependencies: [...registered("vitest", "4.0.0"), ...link(EXTENSIONS)],
+        }),
+        importer("apps/desktop", { dependencies: link(EXTENSIONS) }),
+        plusplusImporter,
+      ]);
+      const before = lockfile([
+        importer("apps/web", { dependencies: registered("react", "19.0.0") }),
+        importer("apps/server", {
+          dependencies: registered("effect", "4.0.0"),
+          devDependencies: registered("vitest", "4.0.0"),
+        }),
+        importer("apps/desktop", { dependencies: registered("electron", "40.0.0") }),
+      ]);
+      assert.deepStrictEqual(breachesOf(before, after), ["importers/apps/desktop"]);
+    });
   });
 
   it("extracts a path from every seam-refresh problem form that carries one", () => {
