@@ -5,8 +5,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect } from "vite-plus/test";
 import { afterAll, assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
-import { checkJobResults, ciOnlyJobs } from "./check-changed.ts";
+import { checkJobResults, ciOnlyJobs, runInBatches } from "./check-changed.ts";
 
 describe("check:changed", () => {
   it("lists the CI-only jobs the remaining gates keep, in summary order", () => {
@@ -308,4 +309,89 @@ it("propagates a failing fork boundaries step", () => {
   expect(
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
+});
+
+describe("runInBatches", () => {
+  // CreateProcess's limit; quoting adds at most two characters and a space per argument.
+  const WINDOWS_COMMAND_LINE_LIMIT = 32_767;
+  const commandLineLength = (args: ReadonlyArray<string>) =>
+    args.reduce((sum, arg) => sum + arg.length + 3, 0);
+  const prefix = ["fmt", "--check", "--no-error-on-unmatched-pattern"];
+  const files = Array.from(
+    { length: 1152 },
+    (_, index) => `apps/web/src/components/some/deeply/nested/file-${index}.tsx`,
+  );
+
+  it.effect(
+    "splits an overlong file list under the Windows limit, keeping every file in order",
+    () =>
+      Effect.gen(function* () {
+        assert.isAbove(commandLineLength([...prefix, ...files]), WINDOWS_COMMAND_LINE_LIMIT);
+        const calls: Array<ReadonlyArray<string>> = [];
+        const result = yield* runInBatches([...prefix, ...files], (args) =>
+          Effect.sync(() => {
+            calls.push(args);
+            return { ok: true, output: `batch ${calls.length}` };
+          }),
+        );
+        assert.isAbove(calls.length, 1);
+        for (const call of calls) {
+          assert.deepStrictEqual(call.slice(0, prefix.length), prefix);
+          assert.isBelow(commandLineLength(call), WINDOWS_COMMAND_LINE_LIMIT);
+        }
+        assert.deepStrictEqual(
+          calls.flatMap((call) => call.slice(prefix.length)),
+          files,
+        );
+        assert.deepStrictEqual(result, {
+          ok: true,
+          output: calls.map((_, index) => `batch ${index + 1}`).join("\n"),
+        });
+      }),
+  );
+
+  it.effect("fails the step when any batch fails and keeps every batch's output", () =>
+    Effect.gen(function* () {
+      let call = 0;
+      const result = yield* runInBatches([...prefix, ...files], () =>
+        Effect.sync(() => {
+          call++;
+          return { ok: call !== 2, output: `batch ${call}` };
+        }),
+      );
+      assert.isFalse(result.ok);
+      assert.include(result.output, "batch 2");
+      assert.include(result.output, `batch ${call}`);
+    }),
+  );
+
+  it.effect("runs an overlong command with nothing after its last option once", () =>
+    Effect.gen(function* () {
+      const args = ["test", "run", ...files, "-t", "pattern"];
+      const calls: Array<ReadonlyArray<string>> = [];
+      const result = yield* runInBatches(args, (batch) =>
+        Effect.sync(() => {
+          calls.push(batch);
+          return { ok: false, output: "failed" };
+        }),
+      );
+      assert.deepStrictEqual(calls, [args]);
+      assert.isFalse(result.ok);
+    }),
+  );
+
+  it.effect("runs a command under the budget once, unchanged", () =>
+    Effect.gen(function* () {
+      const args = ["test", "run", "a.test.ts", "-t", "pattern"];
+      const calls: Array<ReadonlyArray<string>> = [];
+      const result = yield* runInBatches(args, (batch) =>
+        Effect.sync(() => {
+          calls.push(batch);
+          return { ok: false, output: "failed" };
+        }),
+      );
+      assert.deepStrictEqual(calls, [args]);
+      assert.deepStrictEqual(result, { ok: false, output: "failed" });
+    }),
+  );
 });

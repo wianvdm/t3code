@@ -770,7 +770,14 @@ export const make = Effect.gen(function* () {
   const finishPhase = Effect.fn("UpstreamSyncService.finishPhase")(function* (
     run: UpstreamSyncRun,
   ): Effect.fn.Return<PhaseOutcome, ProcessRunner.ProcessSpawnError> {
-    const gate = yield* runCommand(run.worktreePath, "vp", ["run", "check:changed", "HEAD"]);
+    // The tag designates this merge as the local sync whose upstreamRef move the
+    // fork-boundaries step accepts once MERGE_HEAD proves it (check-fork-boundaries.ts).
+    const gate = yield* execute({
+      command: "vp",
+      args: ["run", "check:changed", "HEAD"],
+      cwd: run.worktreePath,
+      env: { UPSTREAM_SYNC_FINISH_TAG: run.tag },
+    });
     if (gate.exitCode !== 0) {
       const detail = firstLine(gate);
       return {

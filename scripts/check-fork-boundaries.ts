@@ -742,12 +742,22 @@ export const isExemptRun = (
   env: Readonly<Record<string, string | undefined>>,
 ): boolean => headSha !== undefined && isDesignatedSyncPr(designationFromEnv(env));
 
+// The sync's Finish sets UPSTREAM_SYNC_FINISH_TAG before the sync commit exists. Only a
+// working-tree run reads it, so CI (always --head) never does; the run still has to prove
+// the move with MERGE_HEAD (proveLocalSync).
+export const localSyncTagFromEnv = (
+  headSha: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined =>
+  headSha === undefined ? env["UPSTREAM_SYNC_FINISH_TAG"] || undefined : undefined;
+
 export interface BoundaryRun {
   readonly base: string;
   readonly head: string;
   readonly forkPoint: string;
   readonly upstreamRef: string;
-  readonly mode: "checked" | "exempt";
+  readonly mode: "checked" | "exempt" | "local-sync";
+  readonly localSync?: LocalSync;
   readonly zeroDelta:
     | { readonly base: ZeroDeltaTotals; readonly head: ZeroDeltaTotals }
     | undefined;
@@ -761,10 +771,11 @@ const codeSpan = (text: string): string => `\`${text.replace(/[`|\r\n]/g, " ")}\
 export function renderReport(run: BoundaryRun): string {
   const violations = run.findings.filter(isViolation);
   const allowed = run.findings.filter((finding) => !isViolation(finding));
-  const mode =
-    run.mode === "exempt"
-      ? `exempt (designated upstream-sync PR, #${SYNC_DESIGNATION_ISSUE} designation)`
-      : "checked";
+  const mode = {
+    checked: "checked",
+    exempt: `exempt (designated upstream-sync PR, #${SYNC_DESIGNATION_ISSUE} designation)`,
+    "local-sync": `local sync of ${run.localSync?.tag} (MERGE_HEAD ${run.localSync?.mergeHead})`,
+  }[run.mode];
   const lines = [
     "## Fork boundaries",
     "",
@@ -801,7 +812,13 @@ export function renderReport(run: BoundaryRun): string {
     "",
   );
   if (run.registryChanges.length === 0) {
-    lines.push(run.mode === "exempt" ? "(skipped for a designated sync PR)" : "(none)");
+    lines.push(
+      {
+        checked: "(none)",
+        exempt: "(skipped for a designated sync PR)",
+        "local-sync": "(skipped for a local sync)",
+      }[run.mode],
+    );
   } else {
     lines.push("| Change | Path | Detail |", "| :-- | :-- | :-- |");
     for (const { kind, path, detail } of run.registryChanges) {
@@ -906,6 +923,42 @@ const syncParentProblems = Effect.fn("forkBoundaries.syncParentProblems")(functi
   return parent === registry.upstreamRef
     ? []
     : [`upstreamRef ${registry.upstreamRef} is not the merge's upstream parent ${parent}`];
+});
+
+export interface LocalSync {
+  readonly tag: string;
+  readonly mergeHead: string;
+}
+
+// The uncommitted counterpart of syncParentProblems: the merge in progress must have exactly
+// one MERGE_HEAD, the tag's commit, and the head registry must name it. Returns a refusal
+// reason, or the proven sync.
+const proveLocalSync = Effect.fn("forkBoundaries.proveLocalSync")(function* (
+  cwd: string,
+  tag: string,
+  upstreamRef: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const mergeHeadPath = path.resolve(
+    cwd,
+    (yield* git(cwd, ["rev-parse", "--git-path", "MERGE_HEAD"])).trim(),
+  );
+  const entries = (yield* fs.readFileString(mergeHeadPath).pipe(Effect.orElseSucceed(() => "")))
+    .split(/\r?\n/)
+    .filter((line) => line !== "");
+  if (entries.length !== 1) {
+    return `MERGE_HEAD has ${entries.length} entries, not exactly one`;
+  }
+  const mergeHead = entries[0]!;
+  const tagCommit = yield* resolveCommit(cwd, tag);
+  if (tagCommit !== mergeHead) {
+    return `MERGE_HEAD ${mergeHead} is not ${tag} (${tagCommit ?? "unresolved"})`;
+  }
+  if (upstreamRef !== mergeHead) {
+    return `the registry's upstreamRef ${upstreamRef} is not MERGE_HEAD ${mergeHead}`;
+  }
+  return { tag, mergeHead } satisfies LocalSync;
 });
 
 // Check 6: a changed file, or a file whose allow-list entry the PR removes, may not point at
@@ -1160,13 +1213,15 @@ export interface CheckOptions {
   readonly baseRef: string;
   readonly headSha: string | undefined;
   readonly exempt: boolean;
+  // Ignored with headSha: only a working-tree run can be a local sync.
+  readonly localSyncTag: string | undefined;
 }
 
 export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
   cwd: string,
   options: CheckOptions,
 ) {
-  const { baseRef, headSha, exempt } = options;
+  const { baseRef, headSha, exempt, localSyncTag } = options;
   const base = yield* resolveCommit(cwd, baseRef);
   if (base === undefined) {
     return yield* Effect.fail(
@@ -1222,7 +1277,13 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
     ),
   } as const;
 
-  if (exempt) {
+  const localSyncProof =
+    localSyncTag === undefined || headSha !== undefined
+      ? undefined
+      : yield* proveLocalSync(cwd, localSyncTag, headRegistry.upstreamRef);
+  const localSync = typeof localSyncProof === "object" ? localSyncProof : undefined;
+
+  if (exempt || localSync !== undefined) {
     const deltas = yield* forkDeltas(cwd, headRegistry.upstreamRef, headTree).pipe(
       Effect.mapError(registryError),
     );
@@ -1239,7 +1300,10 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
       upstream: upstreamPaths,
     });
     const problems = [
-      ...(yield* syncParentProblems(cwd, headSha ?? "HEAD", headRegistry)),
+      // proveLocalSync already tied MERGE_HEAD to the registry.
+      ...(localSync === undefined
+        ? yield* syncParentProblems(cwd, headSha ?? "HEAD", headRegistry)
+        : []),
       ...(yield* registryProblems({ cwd, registry: headRegistry, forkTree: headTree }).pipe(
         Effect.mapError(registryError),
       )),
@@ -1272,6 +1336,7 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
         : [];
     return {
       ...checkedRun,
+      ...(localSync === undefined ? {} : { mode: "local-sync" as const, localSync }),
       registryChanges: identity.additions,
       findings: sortFindings([
         ...inconsistent,
@@ -1294,10 +1359,15 @@ export const checkForkBoundaries = Effect.fn("forkBoundaries.check")(function* (
 
   if (headRegistry.upstreamRef !== baseRegistry.upstreamRef) {
     const forkPointRef = (yield* registryAt(cwd, forkPoint))?.upstreamRef;
+    const refusal =
+      typeof localSyncProof === "string"
+        ? `; local sync of ${localSyncTag} refused: ${localSyncProof}`
+        : "";
     const detail =
-      forkPointRef === headRegistry.upstreamRef
+      (forkPointRef === headRegistry.upstreamRef
         ? `the base moved upstreamRef ${forkPointRef} -> ${baseRegistry.upstreamRef} after this branch forked; rebase onto the base`
-        : `upstreamRef moves ${baseRegistry.upstreamRef} -> ${headRegistry.upstreamRef}; only a designated sync PR may move it`;
+        : `upstreamRef moves ${baseRegistry.upstreamRef} -> ${headRegistry.upstreamRef}; only a designated sync PR may move it`) +
+      refusal;
     return {
       ...checkedRun,
       findings: [
@@ -1398,6 +1468,7 @@ if (import.meta.main) {
       baseRef: parsed.baseRef,
       headSha: parsed.headSha,
       exempt: isExemptRun(parsed.headSha, process.env),
+      localSyncTag: localSyncTagFromEnv(parsed.headSha, process.env),
     });
     const report = renderReport(run);
     yield* Console.log(report);

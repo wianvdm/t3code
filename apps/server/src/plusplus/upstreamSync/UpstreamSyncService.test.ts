@@ -1552,8 +1552,12 @@ it.effect("finishes only a ready run, after the check:changed gate passes", () =
         { _tag: "phaseChanged", phase: "finish", status: "completed" },
         { _tag: "syncFinished", branch: BRANCH, pushCommands: [`git push origin ${BRANCH}`] },
       ]);
-      const gate = callsOf(yield* Ref.get(fake.calls), GATE_KEY);
+      const calls = yield* Ref.get(fake.calls);
+      const gate = callsOf(calls, GATE_KEY);
       expect(gate.map((command) => command.cwd)).toEqual([worktree]);
+      // Only the Finish gate designates the local sync to the fork-boundaries check.
+      expect(gate.map((command) => command.env)).toEqual([{ UPSTREAM_SYNC_FINISH_TAG: TAG }]);
+      expect(calls.filter((command) => command.env !== undefined)).toHaveLength(1);
     }),
   ),
 );
