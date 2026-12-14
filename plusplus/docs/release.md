@@ -351,24 +351,40 @@ Run `baseline` before and after a resolver change and quote both in the PR.
 #### Button flow
 
 The release toast or the sidebar pill opens the merge progress dialog. The server runs preflight,
-setup, prepare and verify in its own worktree on `sync/upstream-<tag>`, so your checkout stays
-untouched. Confirm the strict tag against the newest dry-run report first.
+setup, prepare, resolve and verify in its own worktree on `sync/upstream-<tag>`, so your checkout stays
+untouched. Prepare already applies the resolver, so resolve is a no-op after a clean prepare and
+matters on resume and re-run. Confirm the strict tag against the newest dry-run report first.
 
 - **No stops.** The resolver decided every path. Review the result and click finish.
-- **Stops.** The run halts on paths no rule can decide. The handoff panel offers a new
-  thread (created in the sync worktree, no setup script) or an existing fork thread. Pick the
-  provider and model, edit the generated prompt, and send it. The prompt lists the stopped paths,
-  the worktree and a `git diff` command per path. Its fixed rules: touch only the listed paths,
-  record seam changes in `plusplus/seams.json`, never finish, push, tag or open a PR. The run links
-  the thread.
-- **Re-run.** After the agent reports, click re-run. The server re-runs `verify` only and
-  lists every halted path as a conflict, because a halted path stays unmerged in the index. The
-  sync service does not call `resolve` or read `--events jsonl` yet.
-- **Finish.** Finish stays a user action behind a confirmation. It commits the merge. Push and open
-  the sync PR yourself (step 4 below); the app never pushes.
+- **Stops.** The run halts on a stop or failed gate, and each one is routed to whoever can clear it:
+  - **Service.** When verify fails the i18n overlay gate, the server regenerates the ++ overlay
+    catalogs, stages them and re-verifies once. The dialog lists the fix as applied. A gate that
+    still fails goes to an agent.
+  - **You.** Problems an agent cannot fix: a missing forge sign-in, active or new GitHub
+    workflows, a package the offline store lacks, an existing worktree or partial sync branch, a
+    drifted checkout at finish. The dialog shows the commands to run on the server host in the stated
+    directory, then the button the stop names: Resume, Re-run or Discard.
+  - **Agent.** Paths no rule can decide, and gate failures that need a code fix. The handoff panel
+    offers a new thread (created in the sync worktree, no setup script) or an existing fork
+    thread. Pick the provider and model, edit the generated prompt, and send it. The prompt lists the
+    stopped paths, the worktree and a `git diff` command per path. Its fixed rules: touch only the
+    listed paths, record seam changes in `plusplus/seams.json`, never finish, push, tag or open a
+    PR. The run links the thread.
 
-Agents and scheduled tasks fetch the same prompt with the `t3_upstream_sync_handoff_prompt` MCP
-tool.
+  A halt with only your stops offers no handoff. A mixed halt hands off only the agent's stops;
+  clear yours yourself.
+
+- **Re-run.** After the agent reports, click re-run; after your commands, click the button the
+  action names. Re-run runs `resolve`, then `verify`, and never prepares again. A halt in `resolve` leaves `prepare` as
+  the last completed phase, so Resume returns to `resolve` before `verify`.
+- **Finish.** Finish stays a user action behind a confirmation. It reinstalls dependencies, runs the
+  fast checks (format check, lint, fork boundaries, typecheck) and stops at the first failure, naming
+  it with its first error lines. It then commits the merge. CI on the sync PR runs the tests. Push and
+  open the sync PR yourself (step 4 below); the app never pushes.
+
+Agents and scheduled tasks read each stop's action from `t3_upstream_sync_status` and fetch the
+same prompt with the `t3_upstream_sync_handoff_prompt` MCP tool, which fails when no agent stop
+remains.
 
 #### Manual fallback
 
@@ -381,16 +397,17 @@ to run when the state the previous phase owes it is missing.
 - Review upstream's `release.yml` and `release-desktop.yml` changes since the last sync and port what
   applies into the ++ release workflows.
 - Use a dedicated worktree on a detached or throwaway checkout of `origin/main`, never the checkout
-  you develop in. The script requires a clean working tree and the exact remotes (`origin` =
-  `WianVDM/t3code`, `upstream` = `pingdotgg/t3code`) and fails otherwise.
+  you develop in. The script requires a clean working tree and an `origin` remote of
+  `WianVDM/t3code`, and fails otherwise. No `upstream` remote is needed: tags are read from
+  `UPSTREAM_URL` (`https://github.com/pingdotgg/t3code.git`) in `scripts/upstream-sync.ts`.
 - Run:
 
   ```sh
   node scripts/upstream-sync.ts prepare --tag vX.Y.Z
   ```
 
-  This creates `sync/upstream-vX.Y.Z` from `origin/main`, fetches the tag into the namespaced
-  `refs/upstream-sync/vX.Y.Z` ref, stages the merge without committing, and resolves every
+  This creates `sync/upstream-vX.Y.Z` from `origin/main`, fetches the tag from `UPSTREAM_URL` into
+  the namespaced `refs/upstream-sync/vX.Y.Z` ref, stages the merge without committing, and resolves every
   upstream-touched path by rule. It stops only where no rule decides: ① ② a seam cannot replay,
   ③ unregistered fork changes, ④ an unsafe generated or renamed file. Flags ⑤ (add/add rename) and
   ⑥ (sibling source changed) ask for review but do not stop. The dry-run report prints three
@@ -422,7 +439,7 @@ to run when the state the previous phase owes it is missing.
 
 ```sh
 node scripts/upstream-sync.ts verify --tag vX.Y.Z
-vp run check:changed HEAD
+UPSTREAM_SYNC_FINISH_TAG=vX.Y.Z vp run check:changed HEAD
 node scripts/upstream-sync.ts finish --tag vX.Y.Z
 ```
 
@@ -437,7 +454,8 @@ node scripts/upstream-sync.ts finish --tag vX.Y.Z
   new commit has exactly two parents (verified HEAD first, tag commit second) and the verified tree.
 - A clean merge, or a rerere replay, is not semantic verification. Add focused behavior tests for
   the fork behavior the merge touches, and run the release-note, persistence, and desktop checks
-  the change affects. `check:changed HEAD` covers the fast lane; CI covers the rest.
+  the change affects. By hand, `check:changed HEAD` (with the tag set, so the fork-boundaries step accepts
+  the merge) covers the fast lane. The app's Finish runs only its own fast checks, and CI covers the rest.
 
 ##### 4. The sync PR
 

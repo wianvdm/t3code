@@ -29,7 +29,7 @@ const stopLabel = (stop: number): string => {
 
 const resolutionLine = (stop: UpstreamSyncHandoffStop) => {
   if (stop.stop === GATE_STOP) {
-    return "  Resolve: fix the failing gate in code, not in plusplus/seams.json.";
+    return "  Resolve: fix the failing gate in code; edit plusplus/seams.json only when the stop's reason says to fix an anchor or register a fork delta.";
   }
   if (stop.seamId !== undefined) {
     return "  Resolve: adapt the seam's op to replay against the new upstream, or drop the seam if upstream now ships the behaviour; record either change in plusplus/seams.json.";
@@ -59,7 +59,9 @@ export const buildUpstreamSyncHandoffPrompt = (input: UpstreamSyncHandoffInput):
     `Worktree: ${input.worktreePath}`,
     "",
     "Stops:",
-    ...input.stops.flatMap((stop) => stopLines(input.worktreePath, stop)),
+    ...input.stops
+      .filter((stop) => stop.action?.kind !== "user")
+      .flatMap((stop) => stopLines(input.worktreePath, stop)),
     "",
     "Rules:",
     "- Work only in the worktree above.",

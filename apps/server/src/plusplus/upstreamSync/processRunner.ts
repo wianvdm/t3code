@@ -17,6 +17,8 @@ export interface ProcessCommand {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly cwd: string;
+  /** Added over the inherited environment. */
+  readonly env?: Readonly<Record<string, string>>;
   readonly stdoutRetention?: "full";
 }
 
@@ -140,7 +142,7 @@ const make = Effect.gen(function* () {
     new Promise<NodeChildProcess.ChildProcess & { readonly pid: number }>((resolve, reject) => {
       const child = NodeChildProcess.spawn(command.command, [...command.args], {
         cwd: command.cwd,
-        env: { ...environment, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+        env: { ...environment, ...command.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
         stdio: ["ignore", "pipe", "pipe"],
         shell: false,
         // A POSIX process group lets the kill reach git's own children; Windows uses taskkill /T.
@@ -160,7 +162,11 @@ const make = Effect.gen(function* () {
     const running = yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: async () => {
-          const child = await startChild({ ...resolved, cwd: command.cwd });
+          const child = await startChild({
+            ...resolved,
+            cwd: command.cwd,
+            ...(command.env === undefined ? {} : { env: command.env }),
+          });
           const tracked = {
             child,
             result: collectResult(child, command.stdoutRetention),

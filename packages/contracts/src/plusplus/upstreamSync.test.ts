@@ -107,6 +107,54 @@ describe("upstream sync contract", () => {
     expect(decode(halted)).toEqual(halted);
   });
 
+  it("round-trips the action on stops and on a passed gateResult", () => {
+    const codec = Schema.fromJsonString(UpstreamSyncEvent);
+    const roundTrip = (event: unknown) =>
+      Schema.decodeSync(codec)(Schema.encodeSync(codec)(decodeEvent(event)));
+    const passedGate = {
+      _tag: "gateResult",
+      gate: "vp i",
+      status: "passed",
+      action: { kind: "auto", commands: ["vp i"] },
+    };
+    const halted = {
+      _tag: "syncHalted",
+      stops: [
+        {
+          stop: 4,
+          reason: "Gate failed",
+          action: {
+            kind: "user",
+            next: "resume",
+            commands: ["vp run fix 'a b'"],
+            cwd: "/repos/t3code-upstream-sync-v1.2.3",
+          },
+        },
+        { stop: 2, path: "src/a.ts", reason: "Overlap", action: { kind: "agent", commands: [] } },
+      ],
+    };
+    expect(roundTrip(passedGate)).toEqual(passedGate);
+    expect(roundTrip(halted)).toEqual(halted);
+  });
+
+  it("decodes stops, gate results and a run saved without an action", () => {
+    const legacyStop = { stop: 3, path: "src/a.ts", reason: "Merge conflict" };
+    const legacyGate = { _tag: "gateResult", gate: "check:changed", status: "failed" };
+    expect(decodeEvent(legacyGate)).toEqual(legacyGate);
+    const run = decodeRun({ ...encodedRun, stops: [legacyStop] });
+    expect(run.stops).toEqual([legacyStop]);
+    expect(run.stops[0]).not.toHaveProperty("action");
+    expect(decodeRun(encodedRun).events).toEqual(events);
+  });
+
+  it("rejects an unknown action kind or next", () => {
+    const stop = { stop: 4, reason: "x" };
+    const decodeStopEvent = (action: unknown) =>
+      decodeEvent({ _tag: "syncHalted", stops: [{ ...stop, action }] });
+    expect(() => decodeStopEvent({ kind: "robot", commands: [] })).toThrow();
+    expect(() => decodeStopEvent({ kind: "user", next: "retry", commands: [] })).toThrow();
+  });
+
   it("names every method under plusplus.upstreamSync and scopes each exactly once", () => {
     const methods = Object.values(UPSTREAM_SYNC_WS_METHODS);
     expect(methods.every((method) => method.startsWith("plusplus.upstreamSync."))).toBe(true);

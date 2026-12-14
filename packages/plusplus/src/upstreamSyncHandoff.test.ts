@@ -38,10 +38,44 @@ it("escapes embedded single quotes so a path cannot break out of its quotes", ()
   expect(quoted).toContain(`git -C '/work/it'\\''s' diff -- 'a'\\''; rm -rf x; '\\''.ts'`);
 });
 
-it("lists a gate stop with its code-only resolution and no diff command", () => {
+it("lists a gate stop with its resolution and no diff command", () => {
   expect(prompt).toContain("- stop ④ (4, gate failed): check:changed failed");
-  expect(prompt).toContain("Resolve: fix the failing gate in code, not in plusplus/seams.json.");
+  expect(prompt).toContain(
+    "Resolve: fix the failing gate in code; edit plusplus/seams.json only when the stop's reason says to fix an anchor or register a fork delta.",
+  );
+  expect(prompt).not.toContain("not in plusplus/seams.json");
   expect(prompt.match(/diff --/g)).toHaveLength(2);
+});
+
+it("excludes user stops and keeps class-C gate wording", () => {
+  const mixed = buildUpstreamSyncHandoffPrompt({
+    tag: "v1.2.3",
+    worktreePath: WORKTREE,
+    stops: [
+      {
+        stop: 3,
+        path: "src/user.ts",
+        reason: "user reason",
+        action: { kind: "user", commands: [] },
+      },
+      {
+        stop: 2,
+        path: "src/agent.ts",
+        reason: "agent reason",
+        action: { kind: "agent", commands: [] },
+      },
+      { stop: 3, path: "src/plain.ts", reason: "plain reason" },
+      { stop: 4, reason: "gate reason" },
+    ],
+  });
+  expect(mixed).not.toContain("src/user.ts");
+  expect(mixed).not.toContain("user reason");
+  expect(mixed).toContain("- src/agent.ts: stop ② (2, genuine overlap); agent reason");
+  expect(mixed).toContain("- src/plain.ts: stop ③ (3, no ops to replay); plain reason");
+  expect(mixed).toContain("- stop ④ (4, gate failed): gate reason");
+  expect(mixed).toContain(
+    "Resolve: fix the failing gate in code; edit plusplus/seams.json only when the stop's reason says to fix an anchor or register a fork delta.",
+  );
 });
 
 it("carries the fixed instructions", () => {

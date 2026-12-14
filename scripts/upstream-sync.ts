@@ -14,7 +14,11 @@ import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { UpstreamSyncEvent, UpstreamSyncStop } from "@t3tools/contracts/plusplus/upstreamSync";
+import {
+  UpstreamSyncAction,
+  UpstreamSyncEvent,
+  UpstreamSyncStop,
+} from "@t3tools/contracts/plusplus/upstreamSync";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import {
@@ -35,6 +39,7 @@ import {
   collectStreamAsString,
   compareText,
   fingerprintOf,
+  keyPathSegments,
   locateRegion,
   normalizeRegion,
   parseSeamRegistry,
@@ -74,8 +79,9 @@ import {
 
 export const EXPECTED_REMOTES = {
   origin: "WianVDM/t3code",
-  upstream: "pingdotgg/t3code",
 } as const;
+// Tags are read by URL: no `upstream` remote, no git config write.
+export const UPSTREAM_URL = "https://github.com/pingdotgg/t3code.git";
 
 const TAG_REF_PREFIX = "refs/tags/";
 // Namespaced so a same-named fork tag is never clobbered by the upstream release.
@@ -225,8 +231,22 @@ const canonicalJson = (value: unknown): string =>
 
 export class UpstreamSyncError extends Schema.TaggedError<UpstreamSyncError>()(
   "UpstreamSyncError",
-  { message: Schema.String, stops: Schema.optionalKey(Schema.Array(UpstreamSyncStop)) },
+  {
+    message: Schema.String,
+    stops: Schema.optionalKey(Schema.Array(UpstreamSyncStop)),
+    // A gate's event carries these in place of the message's truncated first line.
+    detail: Schema.optionalKey(Schema.String),
+    action: Schema.optionalKey(UpstreamSyncAction),
+  },
 ) {}
+
+// A stop only the user can clear, whose steps are in the stop's own text.
+const USER_ACTION_WITHOUT_COMMANDS: UpstreamSyncAction = { kind: "user", commands: [] };
+
+const SHELL_SAFE_WORD = /^[\w./:@%+=,-]+$/;
+
+const shellQuote = (word: string): string =>
+  SHELL_SAFE_WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 
 export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitCommandError", {
   args: Schema.Array(Schema.String),
@@ -327,11 +347,69 @@ export function findConflictMarkers(text: string): string[] {
   return text.split(/\r?\n/).filter((line) => CONFLICT_MARKER_PATTERN.test(line));
 }
 
-export function findAddedConflictMarkers(patch: string): string[] {
-  return patch.split(/\r?\n/).flatMap((line) => {
-    if (!line.startsWith("+") || line.startsWith("+++")) return [];
-    return findConflictMarkers(line.slice(1));
+// One entry per diff section, so a path git quoted (path undefined) never shares an entry with another file.
+export const addedConflictMarkerFiles = (patch: string) => {
+  const sections: Array<{ path: string | undefined; markers: Array<string> }> = [];
+  let section: (typeof sections)[number] | undefined;
+  let inFileHeader = false;
+  for (const line of patch.split(/\r?\n/)) {
+    if (line.startsWith("diff ")) {
+      section = { path: undefined, markers: [] };
+      sections.push(section);
+      inFileHeader = true;
+      continue;
+    }
+    if (inFileHeader && line.startsWith("+++ ")) {
+      const header = line.slice(4);
+      if (section !== undefined)
+        section.path = header.startsWith("b/") ? header.slice(2) : undefined;
+      inFileHeader = false;
+      continue;
+    }
+    if (line.startsWith("@@")) inFileHeader = false;
+    if (!line.startsWith("+") || line.startsWith("+++")) continue;
+    const markers = findConflictMarkers(line.slice(1));
+    if (markers.length === 0) continue;
+    if (section === undefined) {
+      section = { path: undefined, markers: [] };
+      sections.push(section);
+    }
+    section.markers.push(...markers);
+  }
+  return sections.filter((entry) => entry.markers.length > 0);
+};
+
+// Same shapes as CONFLICT_MARKER_PATTERN, in git's order.
+const MARKER_SEQUENCE = [/^<{7,}(?:[\t ]|$)/, /^={7,}(?:[\t ]|$)/, /^>{7,}(?:[\t ]|$)/] as const;
+
+const hasFullMarkerSet = (markers: ReadonlyArray<string>) => {
+  let next = 0;
+  for (const marker of markers) {
+    if (MARKER_SEQUENCE[next]!.test(marker)) next += 1;
+    if (next === MARKER_SEQUENCE.length) return true;
+  }
+  return false;
+};
+
+// A full ordered marker set halts whichever parent supplied it. Any other marker line is
+// ordinary text (a license rule line) unless it is new against the merge head as well.
+// A path git quoted cannot be matched across diffs, so its markers always halt.
+export const haltingConflictMarkerFiles = (headPatch: string, mergeHeadPatch: string) => {
+  const againstMergeHead = new Map<string, Set<string>>();
+  for (const { path, markers } of addedConflictMarkerFiles(mergeHeadPatch)) {
+    if (path === undefined) continue;
+    againstMergeHead.set(path, new Set([...(againstMergeHead.get(path) ?? []), ...markers]));
+  }
+  return addedConflictMarkerFiles(headPatch).flatMap(({ path, markers }) => {
+    if (path === undefined || hasFullMarkerSet(markers)) return [{ path, markers }];
+    const known = againstMergeHead.get(path);
+    const halting = markers.filter((marker) => known?.has(marker) === true);
+    return halting.length > 0 ? [{ path, markers: halting }] : [];
   });
+};
+
+export function findAddedConflictMarkers(patch: string): string[] {
+  return addedConflictMarkerFiles(patch).flatMap((file) => file.markers);
 }
 
 const compareVersionParts = (a: ReadonlyArray<bigint>, b: ReadonlyArray<bigint>): number => {
@@ -977,13 +1055,11 @@ const readVerifiedMergeRecord = Effect.fn("upstream-sync.readVerifiedMergeRecord
 const requireExpectedRemotes = Effect.fn("upstream-sync.requireExpectedRemotes")(function* (
   cwd: string,
 ) {
-  for (const [remote, expected] of Object.entries(EXPECTED_REMOTES)) {
-    const url = (yield* git(cwd, ["remote", "get-url", remote])).trim();
-    if (parseGitHubRepository(url) !== expected.toLowerCase()) {
-      return yield* new UpstreamSyncError({
-        message: `Wrong ${remote} remote "${url}". Expected ${expected}.`,
-      });
-    }
+  const url = (yield* git(cwd, ["remote", "get-url", "origin"])).trim();
+  if (parseGitHubRepository(url) !== EXPECTED_REMOTES.origin.toLowerCase()) {
+    return yield* new UpstreamSyncError({
+      message: `Wrong origin remote "${url}". Expected ${EXPECTED_REMOTES.origin}.`,
+    });
   }
 });
 
@@ -1005,12 +1081,19 @@ const resolveContext = Effect.fn("upstream-sync.resolveContext")(function* (
 const requireNoLeftoverPaths = Effect.fn("upstream-sync.requireNoLeftoverPaths")(function* (
   cwd: string,
   args: ReadonlyArray<string>,
-  message: string,
+  options: { readonly message: string; readonly instruction: string },
 ) {
   const paths = parseNullSeparated(yield* git(cwd, args));
   if (paths.length > 0) {
+    const message = `${options.message}:\n${indentLines(paths)}`;
     return yield* new UpstreamSyncError({
-      message: `${message}:\n${indentLines(paths)}`,
+      message,
+      detail: message,
+      stops: paths.map((path) => ({
+        stop: GATE_FAILED_STOP,
+        path,
+        reason: `${options.instruction}, then Re-run: ${path}`,
+      })),
     });
   }
 });
@@ -1064,44 +1147,62 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
 ) {
   const mergeHead = yield* requirePendingMerge(cwd, tag);
 
-  yield* requireNoLeftoverPaths(
-    cwd,
-    ["diff", "--name-only", "--diff-filter=U", "-z", "--"],
-    "Unmerged paths remain. Resolve and stage them before continuing",
-  );
+  yield* requireNoLeftoverPaths(cwd, ["diff", "--name-only", "--diff-filter=U", "-z", "--"], {
+    message: "Unmerged paths remain. Resolve and stage them before continuing",
+    instruction: "Resolve and stage this path",
+  });
 
   const seamProblems = yield* stageSeamRefresh(cwd, tag, mergeHead);
 
-  yield* requireNoLeftoverPaths(
-    cwd,
-    ["diff", "--name-only", "-z", "--"],
-    "Tracked working-tree changes are not staged for the merge. Stage or revert these paths so the commit matches the verified tree",
-  );
+  yield* requireNoLeftoverPaths(cwd, ["diff", "--name-only", "-z", "--"], {
+    message:
+      "Tracked working-tree changes are not staged for the merge. Stage or revert these paths so the commit matches the verified tree",
+    instruction: "Stage or revert this path",
+  });
 
-  yield* requireNoLeftoverPaths(
-    cwd,
-    ["ls-files", "--others", "--exclude-standard", "-z", "--"],
-    "Untracked files would not be part of the merge commit. Remove, stage, or ignore these paths so the working tree matches the verified tree",
-  );
+  yield* requireNoLeftoverPaths(cwd, ["ls-files", "--others", "--exclude-standard", "-z", "--"], {
+    message:
+      "Untracked files would not be part of the merge commit. Remove, stage, or ignore these paths so the working tree matches the verified tree",
+    instruction: "Remove, stage, or ignore this path",
+  });
 
   for (const target of [
     { label: "staged merge", diffArgs: ["--cached"] },
     { label: "working tree", diffArgs: [] },
   ] as const) {
-    const patch = yield* git(cwd, [
-      "diff",
-      "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--unified=0",
-      ...target.diffArgs,
-      "HEAD",
-      "--",
-    ]);
-    const markers = findAddedConflictMarkers(patch);
-    if (markers.length > 0) {
+    const diffAgainst = (parent: string) =>
+      git(cwd, [
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--unified=0",
+        ...target.diffArgs,
+        parent,
+        "--",
+      ]);
+    const patch = yield* diffAgainst("HEAD");
+    const mergeHeadPatch = yield* diffAgainst(mergeHead);
+    const markerFiles = haltingConflictMarkerFiles(patch, mergeHeadPatch).map(
+      ({ path, markers }) => ({
+        path,
+        detail: `${path === undefined ? "" : `${path}: `}${markers.join("; ")}`,
+      }),
+    );
+    if (markerFiles.length > 0) {
+      const message = `Conflict markers remain in the ${target.label}. Remove them and stage the fixes:\n${indentLines(markerFiles.map((file) => file.detail))}`;
       return yield* new UpstreamSyncError({
-        message: `Conflict markers remain in the ${target.label}. Remove them and stage the fixes:\n${indentLines(markers)}`,
+        message,
+        detail: message,
+        stops: markerFiles.map(({ path, detail }) => ({
+          stop: GATE_FAILED_STOP,
+          ...(path === undefined ? {} : { path }),
+          reason: `Remove the conflict markers and stage the fix, then Re-run: ${detail}`,
+        })),
       });
     }
 
@@ -1109,9 +1210,25 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
     const diffCheckArgs = ["diff", "--no-color", "--check", ...target.diffArgs, mergeHead, "--"];
     const diffCheck = yield* runGit(cwd, diffCheckArgs);
     if (diffCheck.exitCode !== 0) {
-      return yield* new GitCommandError({
-        args: diffCheckArgs,
-        ...diffCheck,
+      const output = [diffCheck.stdout, diffCheck.stderr]
+        .filter((text) => text.length > 0)
+        .join("\n");
+      const problems = parseLines(output).flatMap((detail) => {
+        const match = /^(.*?):(\d+): .+$/.exec(detail);
+        return match === null ? [] : [{ path: match[1]!, detail }];
+      });
+      if (problems.length === 0) {
+        return yield* new GitCommandError({ args: diffCheckArgs, ...diffCheck });
+      }
+      const message = `Whitespace errors remain in the ${target.label}. Fix them and stage the fixes:\n${indentLines(problems.map((problem) => problem.detail))}`;
+      return yield* new UpstreamSyncError({
+        message,
+        detail: message,
+        stops: problems.map(({ path, detail }) => ({
+          stop: GATE_FAILED_STOP,
+          path,
+          reason: `Fix the whitespace error and stage the fix, then Re-run: ${detail}`,
+        })),
       });
     }
   }
@@ -1121,13 +1238,35 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
   return { head, mergeHead, tree, seamProblems };
 });
 
+export const seamProblemPath = (problem: string): string | undefined => {
+  for (const prefix of ["unregistered fork delta: ", "registry entry without a fork delta: "]) {
+    if (problem.startsWith(prefix)) return problem.slice(prefix.length);
+  }
+  const sibling =
+    /^sibling (.*?): (?:file is absent at the upstream ref|stored fingerprint \S+ is stale)$/.exec(
+      problem,
+    );
+  if (sibling !== null) return sibling[1];
+  return /^[^ ]+ \((.*?)\)(?: \{|:)/.exec(problem)?.[1];
+};
+
 const requireSeamRefresh = Effect.fn("upstream-sync.requireSeamRefresh")(function* (
   tag: string,
   seamProblems: ReadonlyArray<string>,
 ) {
   if (seamProblems.length === 0) return;
+  const message = `The seam registry cannot be refreshed for ${tag}. Fix each anchor, or register each fork delta, then run verify again:\n${indentLines(seamProblems)}`;
   return yield* new UpstreamSyncError({
-    message: `The seam registry cannot be refreshed for ${tag}. Fix each anchor, or register each fork delta, then run verify again:\n${indentLines(seamProblems)}`,
+    message,
+    detail: message,
+    stops: seamProblems.map((problem) => {
+      const path = seamProblemPath(problem);
+      return {
+        stop: GATE_FAILED_STOP,
+        ...(path === undefined ? {} : { path }),
+        reason: `Fix the anchor, or register the fork delta in ${SEAM_REGISTRY_PATH}; stage the edit, then Re-run: ${problem}`,
+      };
+    }),
   });
 });
 
@@ -1250,7 +1389,12 @@ const requireWorkflowGate = Effect.fn("upstream-sync.requireWorkflowGate")(funct
   issues: ReadonlyArray<WorkflowGateIssue>,
 ) {
   if (issues.length === 0) return;
-  return yield* new UpstreamSyncError({ message: renderWorkflowGateHalt(tag, issues) });
+  const message = renderWorkflowGateHalt(tag, issues);
+  return yield* new UpstreamSyncError({
+    message,
+    detail: message,
+    action: USER_ACTION_WITHOUT_COMMANDS,
+  });
 });
 
 const requireIdentityGate = Effect.fn("upstream-sync.requireIdentityGate")(function* (input: {
@@ -1362,10 +1506,16 @@ export const requireI18nOverlay = Effect.fn("upstream-sync.requireI18nOverlay")(
 const FORGE_WORKFLOW_STATES_JQ = '.workflows[] | "\\(.path)\\t\\(.state)"';
 const ACTIVE_WORKFLOW_STATE = "active";
 
-const forgeReadError = (detail: string) =>
-  new UpstreamSyncError({
-    message: `Workflow gate (halt ④): cannot read workflow state for ${EXPECTED_REMOTES.origin} from GitHub, so no disabled workflow can be proven off. Authenticate gh (gh auth login, or set GH_TOKEN) and run verify again.\n${detail}`,
+const GH_AUTH_COMMANDS = ["gh auth login", "gh auth status"];
+
+const forgeReadError = (cwd: string, detail: string) => {
+  const message = `Workflow gate (halt ④): cannot read workflow state for ${EXPECTED_REMOTES.origin} from GitHub, so no disabled workflow can be proven off. Authenticate gh (gh auth login, or set GH_TOKEN) and run verify again.\n${detail}`;
+  return new UpstreamSyncError({
+    message,
+    detail: message,
+    action: { kind: "user", commands: GH_AUTH_COMMANDS, cwd },
   });
+};
 
 // The forge read is an external input: any failure halts, it never passes.
 const readForgeWorkflowStates = Effect.fn("upstream-sync.readForgeWorkflowStates")(function* (
@@ -1381,7 +1531,7 @@ const readForgeWorkflowStates = Effect.fn("upstream-sync.readForgeWorkflowStates
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner
     .spawn(ChildProcess.make("gh", args, { cwd, stdin: "ignore", extendEnv: true }))
-    .pipe(Effect.mapError((cause) => forgeReadError(`Failed to start gh: ${String(cause)}`)));
+    .pipe(Effect.mapError((cause) => forgeReadError(cwd, `Failed to start gh: ${String(cause)}`)));
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [
       collectStreamAsString(child.stdout),
@@ -1389,9 +1539,11 @@ const readForgeWorkflowStates = Effect.fn("upstream-sync.readForgeWorkflowStates
       child.exitCode.pipe(Effect.map(Number)),
     ],
     { concurrency: "unbounded" },
-  ).pipe(Effect.mapError((cause) => forgeReadError(`Failed while reading gh: ${String(cause)}`)));
+  ).pipe(
+    Effect.mapError((cause) => forgeReadError(cwd, `Failed while reading gh: ${String(cause)}`)),
+  );
   if (exitCode !== 0) {
-    return yield* forgeReadError(`gh api exited with code ${exitCode}: ${stderr.trim()}`);
+    return yield* forgeReadError(cwd, `gh api exited with code ${exitCode}: ${stderr.trim()}`);
   }
   return new Map(
     parseLines(stdout).map((line) => {
@@ -1419,8 +1571,11 @@ export function findUnknownDisabledWorkflows(
   return disabled.filter((file) => !states.has(`${WORKFLOWS_DIRECTORY}/${file}`));
 }
 
+const disableCommandsOf = (files: ReadonlyArray<string>): Array<string> =>
+  files.map((file) => `gh workflow disable ${shellQuote(file)} -R ${EXPECTED_REMOTES.origin}`);
+
 const disableCommands = (files: ReadonlyArray<string>): string =>
-  indentLines(files.map((file) => `gh workflow disable ${file} -R ${EXPECTED_REMOTES.origin}`));
+  indentLines(disableCommandsOf(files));
 
 export const requireForgeWorkflowsDisabled = Effect.fn(
   "upstream-sync.requireForgeWorkflowsDisabled",
@@ -1432,8 +1587,11 @@ export const requireForgeWorkflowsDisabled = Effect.fn(
   const states = yield* readForgeWorkflowStates(cwd);
   const active = findActiveDisabledWorkflows(states, workflows.disabled);
   if (active.length > 0) {
+    const message = `Workflow gate (halt ④): workflows listed in workflows.disabled are active on ${EXPECTED_REMOTES.origin}. Disable them, then run verify again:\n${disableCommands(active)}`;
     return yield* new UpstreamSyncError({
-      message: `Workflow gate (halt ④): workflows listed in workflows.disabled are active on ${EXPECTED_REMOTES.origin}. Disable them, then run verify again:\n${disableCommands(active)}`,
+      message,
+      detail: message,
+      action: { kind: "user", commands: disableCommandsOf(active), cwd },
     });
   }
   const unknown = findUnknownDisabledWorkflows(states, workflows.disabled);
@@ -1549,7 +1707,15 @@ const emitEvents = Effect.fn("upstream-sync.emitEvents")(function* (
 });
 
 // Runs a gate, emitting its result whether it passes or halts.
-const runGate = <A, E extends { readonly message: string }, R>(
+const runGate = <
+  A,
+  E extends {
+    readonly message: string;
+    readonly detail?: string;
+    readonly action?: UpstreamSyncAction;
+  },
+  R,
+>(
   options: { readonly events?: "jsonl" | undefined },
   gate: string,
   check: Effect.Effect<A, E, R>,
@@ -1562,7 +1728,8 @@ const runGate = <A, E extends { readonly message: string }, R>(
           _tag: "gateResult",
           gate,
           status: "failed",
-          detail: shortReason(error.message.split("\n")[0] ?? ""),
+          detail: error.detail ?? shortReason(error.message.split("\n")[0] ?? ""),
+          ...(error.action === undefined ? {} : { action: error.action }),
         },
       ]),
     ),
@@ -1686,7 +1853,16 @@ const NULL_SHA = "0".repeat(40);
 const LOCKFILE_REGENERATION_ARGS = ["install", "--offline", "--lockfile-only"] as const;
 const LOCKFILE_ENTRY_KEY = /^ {2}(\S.*?):(?:\s.*)?$/;
 const LOCKFILE_DEPENDENCY_NAME = /^ {6}'?([^'\s]+?)'?:/;
-const MISSING_PACKAGE_ERROR = /ERR_PNPM_NO_OFFLINE_(?:TARBALL|META)\b.*?(\S+@[^\s,)]+)/g;
+const LOCKFILE_DEPENDENCY_SECTION = /^ {4}(\S+):$/;
+const LOCKFILE_WORKSPACE_SPECIFIER = /^ {8}specifier: workspace:\*$/;
+const LOCKFILE_LINK_VERSION = /^ {8}version: link:(.*)$/;
+const LOCKFILE_DEPENDENCY_INDENT = " ".repeat(6);
+const LOCKFILE_PROPERTY_INDENT = " ".repeat(8);
+const LOCKFILE_LINK_BLOCK_PROPERTIES = 2;
+const SEAM_WORKSPACE_LINK_VALUE = "workspace:*";
+const MISSING_PACKAGE_ERROR = /ERR_PNPM_NO_OFFLINE_(?:TARBALL|META)\b/;
+const MISSING_PACKAGE_NAME =
+  /Failed to resolve ((?!dependency(?:\s|$))[^\s,)]+)|ERR_PNPM_NO_OFFLINE_TARBALL\b[^\r\n]*?(\S+@[^\s,)]+)/g;
 const SECTION_HEADER = /^(\S[^:]*):/;
 const LOCKFILE_SECTIONS_WITH_PACKAGES = ["packages", "snapshots"] as const;
 
@@ -1779,9 +1955,12 @@ export function plusplusLockfileEntries(input: {
   ]);
 }
 
-const missingPackagesOf = (stderr: string): Array<string> => [
-  ...new Set([...stderr.matchAll(MISSING_PACKAGE_ERROR)].map((match) => match[1]!)),
-];
+const missingPackagesOf = (stderr: string): Array<string> => {
+  if (!MISSING_PACKAGE_ERROR.test(stderr)) return [];
+  return [
+    ...new Set([...stderr.matchAll(MISSING_PACKAGE_NAME)].map((match) => match[1] ?? match[2]!)),
+  ];
+};
 
 const lockfileImporters = (lockfile: string): Array<string> =>
   [...lockfileEntries(lockfile).keys()]
@@ -1792,20 +1971,153 @@ const lockfileImporters = (lockfile: string): Array<string> =>
 const plusplusImportersOf = (lockfile: string, targetBlobs: ReadonlyMap<string, string>) =>
   lockfileImporters(lockfile).filter((dir) => !targetBlobs.has(`${dir}/package.json`));
 
+const seamWorkspaceLinksOf = (registry: SeamRegistry, importerDir: string) => {
+  const row = registry.files[importerDir === "." ? "package.json" : `${importerDir}/package.json`];
+  if (row === undefined || "legacy" in row) return [];
+  return row.seams.flatMap(({ op }) => {
+    if (op?.kind !== "setKey" || op.value !== SEAM_WORKSPACE_LINK_VALUE) return [];
+    const [section, name, ...rest] = keyPathSegments(op.path);
+    return section === undefined || name === undefined || rest.length > 0
+      ? []
+      : [{ section, name }];
+  });
+};
+
+const workspaceLinkTarget = (lines: ReadonlyArray<string>, at: number): string | undefined => {
+  const isLinkBlock =
+    LOCKFILE_WORKSPACE_SPECIFIER.test(lines[at + 1] ?? "") &&
+    !(lines[at + 3] ?? "").startsWith(LOCKFILE_PROPERTY_INDENT);
+  return isLinkBlock ? LOCKFILE_LINK_VERSION.exec(lines[at + 2] ?? "")?.[1] : undefined;
+};
+
+// Undefined when the target climbs out of the workspace.
+const resolveWorkspaceLink = (importerDir: string, target: string): string | undefined => {
+  const resolved: Array<string> = [];
+  for (const segment of [...importerDir.split("/"), ...target.split("/")]) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") resolved.push(segment);
+    else if (resolved.pop() === undefined) return undefined;
+  }
+  return resolved.join("/");
+};
+
+// An importer body minus the link blocks of the given dependencies that point at a ++ importer.
+// A section the stripping emptied loses its header too, as pnpm writes none for an empty section.
+const withoutWorkspaceLinks = (
+  body: string,
+  links: ReadonlyArray<{ readonly section: string; readonly name: string }>,
+  isPlusplusTarget: (target: string) => boolean,
+): string => {
+  const lines = body.split("\n");
+  const kept: Array<string> = [];
+  const emptiedSections = new Set<string>();
+  let section = "";
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at]!;
+    section = LOCKFILE_DEPENDENCY_SECTION.exec(line)?.[1] ?? section;
+    const name = LOCKFILE_DEPENDENCY_NAME.exec(line)?.[1];
+    const target = name === undefined ? undefined : workspaceLinkTarget(lines, at);
+    const isSeamLink =
+      target !== undefined &&
+      isPlusplusTarget(target) &&
+      links.some((link) => link.section === section && link.name === name);
+    if (!isSeamLink) {
+      kept.push(line);
+      continue;
+    }
+    emptiedSections.add(section);
+    at += LOCKFILE_LINK_BLOCK_PROPERTIES;
+  }
+  return kept
+    .filter((line, at) => {
+      const header = LOCKFILE_DEPENDENCY_SECTION.exec(line)?.[1];
+      const isEmptied =
+        header !== undefined &&
+        emptiedSections.has(header) &&
+        !(kept[at + 1] ?? "").startsWith(LOCKFILE_DEPENDENCY_INDENT);
+      return !isEmptied;
+    })
+    .join("\n");
+};
+
+// Upstream importers whose only change is the workspace links the ++ package.json seams add.
+function seamLinkedImporterEntries(input: {
+  readonly before: string;
+  readonly after: string;
+  readonly registry: SeamRegistry;
+  readonly plusplusImporters: ReadonlyArray<string>;
+}): Array<string> {
+  const before = lockfileEntries(input.before);
+  const after = lockfileEntries(input.after);
+  return lockfileImporters(input.after).flatMap((dir) => {
+    const entry = `importers/${dir}`;
+    const links = seamWorkspaceLinksOf(input.registry, dir);
+    const beforeBody = before.get(entry);
+    const afterBody = after.get(entry);
+    if (links.length === 0 || beforeBody === undefined || afterBody === undefined) return [];
+    const isPlusplusTarget = (target: string) => {
+      const resolved = resolveWorkspaceLink(dir, target);
+      return resolved !== undefined && input.plusplusImporters.includes(resolved);
+    };
+    const isExplained =
+      withoutWorkspaceLinks(beforeBody, links, isPlusplusTarget) ===
+      withoutWorkspaceLinks(afterBody, links, isPlusplusTarget);
+    return isExplained ? [entry] : [];
+  });
+}
+
+export function allowedLockfileEntries(input: {
+  readonly before: string;
+  readonly after: string;
+  readonly registry: SeamRegistry;
+  readonly plusplusImporters: ReadonlyArray<string>;
+}): Set<string> {
+  return new Set([
+    ...plusplusLockfileEntries({
+      lockfile: input.after,
+      plusplusImporters: input.plusplusImporters,
+    }),
+    ...seamLinkedImporterEntries(input),
+  ]);
+}
+
 const lockfileScopeBreachesOf = Effect.fn("upstream-sync.lockfileScopeBreaches")(function* (
   cwd: string,
-  input: { readonly targetRef: string; readonly lockfile: string },
+  input: {
+    readonly targetRef: string;
+    readonly lockfile: string;
+    readonly registry: SeamRegistry;
+  },
 ) {
   const before = yield* git(cwd, ["show", `${input.targetRef}:${LOCKFILE_PATH}`]);
   const targetBlobs = yield* treeBlobs(cwd, input.targetRef);
   return lockfileScopeBreaches({
     changedEntries: changedLockfileEntries({ before, after: input.lockfile }),
-    allowedEntries: plusplusLockfileEntries({
-      lockfile: input.lockfile,
+    allowedEntries: allowedLockfileEntries({
+      before,
+      after: input.lockfile,
+      registry: input.registry,
       plusplusImporters: plusplusImportersOf(input.lockfile, targetBlobs),
     }),
   });
 });
+
+// A resolver stop that already names who acts. mergeStops would fold it into its path's other
+// reasons and drop the action, so mergeRoutedStops keeps it as its own stop.
+export type RoutedStop = ResolverStop & { readonly action?: UpstreamSyncAction };
+
+export function mergeRoutedStops(stops: ReadonlyArray<RoutedStop>): Array<UpstreamSyncStop> {
+  const routed = stops.filter((entry) => entry.action !== undefined);
+  return [
+    ...mergeStops(stops.filter((entry) => entry.action === undefined)),
+    ...routed.map(({ stop, path, reason, action }): UpstreamSyncStop => ({
+      stop,
+      path,
+      reason,
+      ...(action === undefined ? {} : { action }),
+    })),
+  ];
+}
 
 // Upstream's lockfile plus an offline, non-frozen install: the diff may only add what the ++
 // workspace packages need. Anything else, or a package the local store lacks, is halt ④.
@@ -1819,15 +2131,25 @@ export const regenerateLockfile = Effect.fn("upstream-sync.regenerateLockfile")(
   if (install.exitCode !== 0) {
     const missing = missingPackagesOf(install.stderr);
     if (missing.length > 0) {
-      return lockfileStops({ path: LOCKFILE_PATH, breaches: [], missingFromStore: missing });
+      // Only the user can fetch what the offline store lacks.
+      return lockfileStops({
+        path: LOCKFILE_PATH,
+        breaches: [],
+        missingFromStore: missing,
+      }).map((entry): RoutedStop => ({ ...entry, action: USER_ACTION_WITHOUT_COMMANDS }));
     }
     const reason = `pnpm install exited with code ${install.exitCode}: ${shortReason(install.stderr)}`;
-    return [{ stop: GATE_FAILED_STOP, path: LOCKFILE_PATH, reason } satisfies ResolverStop];
+    return [{ stop: GATE_FAILED_STOP, path: LOCKFILE_PATH, reason } satisfies RoutedStop];
   }
   const lockfile = yield* fs
     .readFileString(nodePath.join(cwd, LOCKFILE_PATH))
     .pipe(Effect.mapError(asSyncError));
-  const breaches = yield* lockfileScopeBreachesOf(cwd, { targetRef: input.targetRef, lockfile });
+  const registry = yield* readStagedRegistry(cwd);
+  const breaches = yield* lockfileScopeBreachesOf(cwd, {
+    targetRef: input.targetRef,
+    lockfile,
+    registry,
+  });
   yield* gitPaths(cwd, ["add"], [LOCKFILE_PATH]);
   return lockfileStops({ path: LOCKFILE_PATH, breaches, missingFromStore: [] });
 });
@@ -2117,11 +2439,11 @@ const resolutionStops = Effect.fn("upstream-sync.resolutionStops")(function* (
   cwd: string,
   input: {
     readonly decisions: ReadonlyArray<PathDecision>;
-    readonly regenerationStops: ReadonlyArray<ResolverStop>;
+    readonly regenerationStops: ReadonlyArray<RoutedStop>;
   },
 ) {
   const strays = yield* strayConflictStops(cwd, haltedPathsOf(input.decisions));
-  return mergeStops([
+  return mergeRoutedStops([
     ...input.decisions.flatMap((entry) => entry.stops),
     ...input.regenerationStops,
     ...strays,
@@ -2242,11 +2564,17 @@ const recordResolution = Effect.fn("upstream-sync.recordResolution")(function* (
 const recordedEntries = (decisions: ReadonlyArray<PathDecision>) =>
   decisions.map((entry) => ({ path: entry.path, halted: entry.action._tag === "Stop" }));
 
+const workflowStopReason = (issue: WorkflowGateIssue) =>
+  issue.reason === `new workflow ${issue.file}`
+    ? `${issue.reason}. Stage the workflows.allowed or workflows.disabled edit in ${SEAM_REGISTRY_PATH}, then Re-run. For a newly disabled workflow, disable it on GitHub after the first push.`
+    : issue.reason;
+
 const workflowStops = (issues: ReadonlyArray<WorkflowGateIssue>): Array<UpstreamSyncStop> =>
   issues.map((issue) => ({
     stop: GATE_FAILED_STOP,
     path: `${WORKFLOWS_DIRECTORY}/${issue.file}`,
-    reason: issue.reason,
+    reason: workflowStopReason(issue),
+    action: USER_ACTION_WITHOUT_COMMANDS,
   }));
 
 const haltedError = (stops: ReadonlyArray<UpstreamSyncStop>, extra: ReadonlyArray<string>) =>
@@ -2295,13 +2623,12 @@ export const prepareUpstreamSync = Effect.fn("upstream-sync.prepare")(function* 
   const releaseRef = upstreamReleaseRef(tag);
   // --no-tags everywhere: auto-followed tags, not just the explicit refspec, are what clobber a fork tag.
   yield* git(cwd, ["fetch", "--no-recurse-submodules", "--no-tags", "origin"]);
-  yield* git(cwd, ["fetch", "--no-recurse-submodules", "--no-tags", "upstream"]);
   // Explicit refspec into our namespace: proves the tag exists upstream without touching refs/tags.
   yield* git(cwd, [
     "fetch",
     "--no-recurse-submodules",
     "--no-tags",
-    "upstream",
+    UPSTREAM_URL,
     `+${TAG_REF_PREFIX}${tag}:${releaseRef}`,
   ]);
   yield* git(cwd, ["rev-parse", "--verify", `${releaseRef}^{commit}`]);
@@ -2459,7 +2786,7 @@ export const resolveUpstreamSync = Effect.fn("upstream-sync.resolve")(function* 
     registry.workflows,
   );
   const stops = [
-    ...mergeStops([
+    ...mergeRoutedStops([
       ...waiting.retry.flatMap((entry) => entry.stops),
       ...regenerationStops,
       ...strays,
@@ -2555,6 +2882,7 @@ const requireLockfileScope = Effect.fn("upstream-sync.requireLockfileScope")(fun
   const breaches = yield* lockfileScopeBreachesOf(input.cwd, {
     targetRef: input.targetRef,
     lockfile,
+    registry: input.registry,
   });
   if (breaches.length === 0) return;
   return yield* new UpstreamSyncError({
@@ -2569,8 +2897,20 @@ export const verifyUpstreamSync = Effect.fn("upstream-sync.verify")(function* (
   options: UpstreamSyncOptions,
 ) {
   const { cwd, tag } = yield* resolveContext(options);
-  const state = yield* verifyMergeState(cwd, tag);
-  yield* requireSeamRefresh(tag, state.seamProblems);
+  const state = yield* Effect.gen(function* () {
+    const mergeState = yield* verifyMergeState(cwd, tag);
+    yield* requireSeamRefresh(tag, mergeState.seamProblems);
+    return mergeState;
+  }).pipe(
+    Effect.catchTags({
+      UpstreamSyncError: (error) => {
+        if (error.stops === undefined || options.events === undefined) return Effect.fail(error);
+        return emitEvents(options, [haltOrReadyEvent(error.stops)]).pipe(
+          Effect.flatMap(() => Effect.fail(error)),
+        );
+      },
+    }),
+  );
   yield* runGate(options, "projection-table-set", requireProjectionTableSet({ cwd, tag }));
   // The base registry pins the diff; the staged one carries the maintainer's clearing.
   const baseRegistry = yield* readRegistryAt(cwd, "HEAD");
@@ -2611,6 +2951,30 @@ export const verifyUpstreamSync = Effect.fn("upstream-sync.verify")(function* (
   return { mergeHead: state.mergeHead };
 });
 
+// finish prints no gate lines, so only the machine reader gets gate results.
+const finishGate = <A, E extends { readonly message: string; readonly detail?: string }, R>(
+  options: UpstreamSyncOptions,
+  gate: string,
+  check: Effect.Effect<A, E, R>,
+) => (options.events === "jsonl" ? runGate(options, gate, check) : check);
+
+const requireVerifiedState = Effect.fn("upstream-sync.requireVerifiedState")(function* (input: {
+  readonly tag: string;
+  readonly record: Pick<VerifiedMergeRecord, "head" | "mergeHead" | "tree">;
+  readonly state: Pick<VerifiedMergeRecord, "head" | "mergeHead" | "tree">;
+}) {
+  const { tag, record, state } = input;
+  const drift: string[] = [];
+  if (record.head !== state.head) drift.push(`HEAD moved from ${record.head} to ${state.head}`);
+  if (record.mergeHead !== state.mergeHead)
+    drift.push(`MERGE_HEAD changed from ${record.mergeHead} to ${state.mergeHead}`);
+  if (record.tree !== state.tree)
+    drift.push(`the staged tree changed from ${record.tree} to ${state.tree}`);
+  if (drift.length === 0) return;
+  const message = `The pending merge no longer matches the verified resolution: ${drift.join("; ")}. Run verify --tag ${tag} again before finish.`;
+  return yield* new UpstreamSyncError({ message, detail: message });
+});
+
 export const finishUpstreamSync = Effect.fn("upstream-sync.finish")(function* (
   options: UpstreamSyncOptions,
 ) {
@@ -2619,36 +2983,27 @@ export const finishUpstreamSync = Effect.fn("upstream-sync.finish")(function* (
   yield* requireSeamRefresh(tag, state.seamProblems);
   const record = yield* readVerifiedMergeRecord(cwd, tag);
 
-  const drift: string[] = [];
-  if (record.head !== state.head) drift.push(`HEAD moved from ${record.head} to ${state.head}`);
-  if (record.mergeHead !== state.mergeHead)
-    drift.push(`MERGE_HEAD changed from ${record.mergeHead} to ${state.mergeHead}`);
-  if (record.tree !== state.tree)
-    drift.push(`the staged tree changed from ${record.tree} to ${state.tree}`);
-  if (drift.length > 0) {
-    return yield* new UpstreamSyncError({
-      message: `The pending merge no longer matches the verified resolution: ${drift.join("; ")}. Run verify --tag ${tag} again before finish.`,
-    });
-  }
+  yield* finishGate(options, "finish-state", requireVerifiedState({ tag, record, state }));
 
   yield* requireReplayIdentity({ cwd, tag, registry: yield* readStagedRegistry(cwd) });
-  const commitOutput = yield* git(cwd, ["commit", "--no-edit"]);
+  // Hooks off through an empty hooksPath: the commit must be the verified merge, not what a clone's hooks make of it.
+  const commitOutput = yield* git(cwd, ["-c", "core.hooksPath=", "commit", "--no-edit"]);
 
   // On mismatch the record stays, so a later finish cannot hide the drift. rev-list lists every
   // parent, rejecting octopus merges that a HEAD^1/HEAD^2-only check would pass.
   const parentsLine = (yield* git(cwd, ["rev-list", "--parents", "-n", "1", "HEAD"])).trim();
   const [commitHead, ...commitParents] = parentsLine.split(/\s+/);
   const commitTree = (yield* git(cwd, ["rev-parse", "--verify", "HEAD^{tree}"])).trim();
-  if (
-    commitParents.length !== 2 ||
-    commitParents[0] !== record.head ||
-    commitParents[1] !== record.mergeHead ||
-    commitTree !== record.tree
-  ) {
-    return yield* new UpstreamSyncError({
-      message: `The commit ${commitHead} is not the verified merge of ${tag} (expected parents ${record.head} and ${record.mergeHead} with tree ${record.tree}). Inspect the repository before retrying.`,
-    });
-  }
+  const isVerifiedCommit =
+    commitParents.length === 2 &&
+    commitParents[0] === record.head &&
+    commitParents[1] === record.mergeHead &&
+    commitTree === record.tree;
+  const mismatchMessage = `The commit ${commitHead} is not the verified merge of ${tag} (expected parents ${record.head} and ${record.mergeHead} with tree ${record.tree}). Inspect the repository before retrying.`;
+  const commitMismatch = isVerifiedCommit
+    ? Effect.void
+    : Effect.fail(new UpstreamSyncError({ message: mismatchMessage, detail: mismatchMessage }));
+  yield* finishGate(options, "finish-commit", commitMismatch);
 
   yield* clearVerifiedMergeRecord(cwd);
   yield* clearResolverRecord(cwd);
@@ -2911,7 +3266,7 @@ const fetchUpstreamTagNamespaced = Effect.fn("upstream-sync.fetchUpstreamTagName
     "fetch",
     "--no-recurse-submodules",
     "--no-tags",
-    "upstream",
+    UPSTREAM_URL,
     `+${TAG_REF_PREFIX}${tag}:${releaseRef}`,
   ]);
   return (yield* git(cwd, ["rev-parse", "--verify", `${releaseRef}^{commit}`])).trim();
@@ -3567,10 +3922,10 @@ const syncStatsEntryOf = Effect.fn("upstream-sync.syncStatsEntryOf")(function* (
         if (paths.length === 0) return [{ stop: stop.stop, reason: stop.reason }];
         return paths.map((path) => ({ stop: stop.stop, path, reason: stop.reason }));
       }),
-      ...workflowStops(workflowIssues).map((stop) => ({
-        stop: stop.stop,
-        ...(stop.path === undefined ? {} : { path: stop.path }),
-        reason: stop.reason,
+      ...workflowIssues.map((issue) => ({
+        stop: GATE_FAILED_STOP,
+        path: `${WORKFLOWS_DIRECTORY}/${issue.file}`,
+        reason: issue.reason,
       })),
     ],
     gateHalts: stats.gateHalts,
@@ -3799,7 +4154,11 @@ const stageSeamRefresh = Effect.fn("upstream-sync.stageSeamRefresh")(function* (
     yield* requireNoLeftoverPaths(
       cwd,
       [...listing, "-z", "--", SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH, SYNC_STATS_PATH],
-      "The seam registry refresh would overwrite unstaged edits. Stage or revert these paths",
+      {
+        message:
+          "The seam registry refresh would overwrite unstaged edits. Stage or revert these paths",
+        instruction: "Stage or revert this path",
+      },
     );
   }
 
@@ -3846,7 +4205,7 @@ const performDryRun = Effect.fn("upstream-sync.performDryRun")(function* (
   let tag = options.tag;
   if (tag === LATEST_TAG_KEYWORD) {
     const remoteTags = parseLsRemoteTags(
-      yield* git(cwd, ["ls-remote", "--tags", "--refs", "upstream", "refs/tags/v*"]),
+      yield* git(cwd, ["ls-remote", "--tags", "--refs", UPSTREAM_URL, "refs/tags/v*"]),
     );
     const latest = selectLatestUpstreamTag(remoteTags);
     if (latest === undefined) {

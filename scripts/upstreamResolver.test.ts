@@ -1,6 +1,11 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect, it } from "vite-plus/test";
 
 import { fingerprintOf, type Seam, type SeamAnchor, type SeamOp } from "./seamRegistry.ts";
+import { mergeRoutedStops, regenerateLockfile } from "./upstream-sync.ts";
 import {
   haltOrReadyEvent,
   lockfileScopeBreaches,
@@ -398,6 +403,101 @@ describe("stops", () => {
       [],
     );
   });
+});
+
+describe("lockfile regeneration routing", () => {
+  const FAKE_PNPM_SCRIPT =
+    "process.stderr.write(process.env.FAKE_PNPM_STDERR);process.exitCode = 1;";
+
+  const regenerateWithPnpmFailure = (stderr: string) =>
+    Effect.gen(function* () {
+      const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawner = ChildProcessSpawner.make((command) =>
+        native.spawn(
+          ChildProcess.isStandardCommand(command) && command.command === "pnpm"
+            ? ChildProcess.make(process.execPath, ["-e", FAKE_PNPM_SCRIPT], {
+                stdin: "ignore",
+                env: { FAKE_PNPM_STDERR: stderr },
+                extendEnv: true,
+              })
+            : command,
+        ),
+      );
+      const stops = yield* regenerateLockfile(process.cwd(), { targetRef: "HEAD" }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      return mergeRoutedStops(stops);
+    }).pipe(Effect.provide(NodeServices.layer));
+
+  effectIt.live("routes packages missing from the offline store to a user instruction", () =>
+    Effect.gen(function* () {
+      const stops = yield* regenerateWithPnpmFailure(
+        "ERR_PNPM_NO_OFFLINE_TARBALL  Could not find zod@4.0.0 in the store\n",
+      );
+      expect(stops).toEqual([
+        {
+          stop: 4,
+          path: "pnpm-lock.yaml",
+          reason: "Make these packages available in pnpm's offline store, then Re-run: zod@4.0.0",
+          action: { kind: "user", commands: [] },
+        },
+      ]);
+    }),
+  );
+
+  effectIt.live("routes offline metadata failures and scoped package names to the user", () =>
+    Effect.gen(function* () {
+      const stops = yield* regenerateWithPnpmFailure(
+        [
+          "ERR_PNPM_NO_OFFLINE_META: Failed to resolve rimraf in package mirror C:\\Users\\Wian\\AppData\\Local\\pnpm-cache\\v12/metadata-full\\https%3A+registry.npmjs.org\\rimraf.jsonl",
+          "ERR_PNPM_NO_OFFLINE_META: Failed to resolve @scope/pkg in package mirror C:\\cache\\metadata",
+          "ERR_PNPM_NO_OFFLINE_TARBALL Could not find @scope/pkg@1.0.0 in the store",
+        ].join("\n"),
+      );
+      expect(stops).toEqual([
+        {
+          stop: 4,
+          path: "pnpm-lock.yaml",
+          reason:
+            "Make these packages available in pnpm's offline store, then Re-run: rimraf, @scope/pkg, @scope/pkg@1.0.0",
+          action: { kind: "user", commands: [] },
+        },
+      ]);
+    }),
+  );
+
+  effectIt.live("routes pnpm 12 multi-line offline metadata failures to the user", () =>
+    Effect.gen(function* () {
+      const stops = yield* regenerateWithPnpmFailure(String.raw`Error: ERR_PNPM_NO_OFFLINE_META
+
+  × installing dependencies
+  ├─▶ Failed to resolve dependency tree: Failed to resolve vite-plus@1.8.0 in
+  │   package mirror "C:\\cache\\v12/metadata\\https%3A+registry.npmjs.org\
+  │   \vite-plus.jsonl"
+  │${"   "}
+  │   Failed to resolve vite-plus@1.8.0
+  ╰─▶ Failed to resolve vite-plus@1.8.0 in package mirror "C:\\cache\\v12/
+      metadata\\https%3A+registry.npmjs.org\\vite-plus.jsonl"
+`);
+      expect(stops).toEqual([
+        {
+          stop: 4,
+          path: "pnpm-lock.yaml",
+          reason:
+            "Make these packages available in pnpm's offline store, then Re-run: vite-plus@1.8.0",
+          action: { kind: "user", commands: [] },
+        },
+      ]);
+    }),
+  );
+
+  effectIt.live("leaves any other pnpm failure for an agent", () =>
+    Effect.gen(function* () {
+      const stops = yield* regenerateWithPnpmFailure("ERR_PNPM_BROKEN_LOCKFILE  bad lockfile\n");
+      expect(stops).toHaveLength(1);
+      expect(stops[0]).not.toHaveProperty("action");
+    }),
+  );
 });
 
 describe("events", () => {
