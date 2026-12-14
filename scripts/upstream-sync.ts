@@ -1811,7 +1811,7 @@ const LOCKFILE_ENTRY_KEY = /^ {2}(\S.*?):(?:\s.*)?$/;
 const LOCKFILE_DEPENDENCY_NAME = /^ {6}'?([^'\s]+?)'?:/;
 const LOCKFILE_DEPENDENCY_SECTION = /^ {4}(\S+):$/;
 const LOCKFILE_WORKSPACE_SPECIFIER = /^ {8}specifier: workspace:\*$/;
-const LOCKFILE_LINK_VERSION = /^ {8}version: link:/;
+const LOCKFILE_LINK_VERSION = /^ {8}version: link:(.*)$/;
 const LOCKFILE_DEPENDENCY_INDENT = " ".repeat(6);
 const LOCKFILE_PROPERTY_INDENT = " ".repeat(8);
 const LOCKFILE_LINK_BLOCK_PROPERTIES = 2;
@@ -1939,37 +1939,60 @@ const seamWorkspaceLinksOf = (registry: SeamRegistry, importerDir: string) => {
   });
 };
 
-const isWorkspaceLinkBlock = (lines: ReadonlyArray<string>, at: number): boolean =>
-  LOCKFILE_WORKSPACE_SPECIFIER.test(lines[at + 1] ?? "") &&
-  LOCKFILE_LINK_VERSION.test(lines[at + 2] ?? "") &&
-  !(lines[at + 3] ?? "").startsWith(LOCKFILE_PROPERTY_INDENT);
+const workspaceLinkTarget = (lines: ReadonlyArray<string>, at: number): string | undefined => {
+  const isLinkBlock =
+    LOCKFILE_WORKSPACE_SPECIFIER.test(lines[at + 1] ?? "") &&
+    !(lines[at + 3] ?? "").startsWith(LOCKFILE_PROPERTY_INDENT);
+  return isLinkBlock ? LOCKFILE_LINK_VERSION.exec(lines[at + 2] ?? "")?.[1] : undefined;
+};
 
-// An importer body minus the link blocks of the given dependencies. A section the links emptied
-// loses its header too, as pnpm writes none for an empty section.
+// Undefined when the target climbs out of the workspace.
+const resolveWorkspaceLink = (importerDir: string, target: string): string | undefined => {
+  const resolved: Array<string> = [];
+  for (const segment of [...importerDir.split("/"), ...target.split("/")]) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") resolved.push(segment);
+    else if (resolved.pop() === undefined) return undefined;
+  }
+  return resolved.join("/");
+};
+
+// An importer body minus the link blocks of the given dependencies that point at a ++ importer.
+// A section the stripping emptied loses its header too, as pnpm writes none for an empty section.
 const withoutWorkspaceLinks = (
   body: string,
   links: ReadonlyArray<{ readonly section: string; readonly name: string }>,
+  isPlusplusTarget: (target: string) => boolean,
 ): string => {
   const lines = body.split("\n");
   const kept: Array<string> = [];
+  const emptiedSections = new Set<string>();
   let section = "";
   for (let at = 0; at < lines.length; at++) {
     const line = lines[at]!;
     section = LOCKFILE_DEPENDENCY_SECTION.exec(line)?.[1] ?? section;
     const name = LOCKFILE_DEPENDENCY_NAME.exec(line)?.[1];
+    const target = name === undefined ? undefined : workspaceLinkTarget(lines, at);
     const isSeamLink =
-      name !== undefined &&
-      links.some((link) => link.section === section && link.name === name) &&
-      isWorkspaceLinkBlock(lines, at);
-    if (isSeamLink) at += LOCKFILE_LINK_BLOCK_PROPERTIES;
-    else kept.push(line);
+      target !== undefined &&
+      isPlusplusTarget(target) &&
+      links.some((link) => link.section === section && link.name === name);
+    if (!isSeamLink) {
+      kept.push(line);
+      continue;
+    }
+    emptiedSections.add(section);
+    at += LOCKFILE_LINK_BLOCK_PROPERTIES;
   }
   return kept
-    .filter(
-      (line, at) =>
-        !LOCKFILE_DEPENDENCY_SECTION.test(line) ||
-        (kept[at + 1] ?? "").startsWith(LOCKFILE_DEPENDENCY_INDENT),
-    )
+    .filter((line, at) => {
+      const header = LOCKFILE_DEPENDENCY_SECTION.exec(line)?.[1];
+      const isEmptied =
+        header !== undefined &&
+        emptiedSections.has(header) &&
+        !(kept[at + 1] ?? "").startsWith(LOCKFILE_DEPENDENCY_INDENT);
+      return !isEmptied;
+    })
     .join("\n");
 };
 
@@ -1978,6 +2001,7 @@ function seamLinkedImporterEntries(input: {
   readonly before: string;
   readonly after: string;
   readonly registry: SeamRegistry;
+  readonly plusplusImporters: ReadonlyArray<string>;
 }): Array<string> {
   const before = lockfileEntries(input.before);
   const after = lockfileEntries(input.after);
@@ -1987,8 +2011,13 @@ function seamLinkedImporterEntries(input: {
     const beforeBody = before.get(entry);
     const afterBody = after.get(entry);
     if (links.length === 0 || beforeBody === undefined || afterBody === undefined) return [];
+    const isPlusplusTarget = (target: string) => {
+      const resolved = resolveWorkspaceLink(dir, target);
+      return resolved !== undefined && input.plusplusImporters.includes(resolved);
+    };
     const isExplained =
-      withoutWorkspaceLinks(beforeBody, links) === withoutWorkspaceLinks(afterBody, links);
+      withoutWorkspaceLinks(beforeBody, links, isPlusplusTarget) ===
+      withoutWorkspaceLinks(afterBody, links, isPlusplusTarget);
     return isExplained ? [entry] : [];
   });
 }

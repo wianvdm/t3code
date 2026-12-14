@@ -604,10 +604,10 @@ describe("upstream-sync helpers", () => {
       "apps/web/package.json": [`dependencies.${EXTENSIONS}`],
       "apps/server/package.json": [`dependencies.${EXTENSIONS}`, `devDependencies.${EXTENSIONS}`],
     });
-    const link = (name: string) => [
+    const link = (name: string, target = "../../packages/plusplus-extensions") => [
       `      '${name}':`,
       "        specifier: workspace:*",
-      `        version: link:../../packages/${name.split("/")[1]}`,
+      `        version: link:${target}`,
     ];
     const registered = (name: string, version: string) => [
       `      ${name}:`,
@@ -723,6 +723,47 @@ describe("upstream-sync helpers", () => {
         }),
         plusplusImporter,
       ]);
+      assert.deepStrictEqual(breachesOf(upstreamBefore, after), ["importers/apps/web"]);
+    });
+
+    const afterWithWeb = (web: Record<string, ReadonlyArray<string>>) =>
+      lockfile([
+        importer("apps/web", web),
+        importer("apps/server", {
+          dependencies: [...registered("effect", "4.0.0"), ...link(EXTENSIONS)],
+          devDependencies: [...registered("vitest", "4.0.0"), ...link(EXTENSIONS)],
+        }),
+        plusplusImporter,
+      ]);
+
+    it("still breaches when a seam dependency links an upstream importer", () => {
+      const after = afterWithWeb({
+        dependencies: [
+          ...registered("react", "19.0.0"),
+          ...link(EXTENSIONS, "../../packages/contracts"),
+        ],
+      });
+      assert.deepStrictEqual(breachesOf(upstreamBefore, after), ["importers/apps/web"]);
+    });
+
+    it("still breaches when a seam dependency links outside the workspace or nowhere", () => {
+      for (const target of ["../../../outside", ""]) {
+        const after = afterWithWeb({
+          dependencies: [...registered("react", "19.0.0"), ...link(EXTENSIONS, target)],
+        });
+        assert.deepStrictEqual(
+          breachesOf(upstreamBefore, after),
+          ["importers/apps/web"],
+          `link:${target}`,
+        );
+      }
+    });
+
+    it("still breaches on an unrelated empty section beside a valid link", () => {
+      const after = afterWithWeb({
+        dependencies: [...registered("react", "19.0.0"), ...link(EXTENSIONS)],
+        optionalDependencies: [],
+      });
       assert.deepStrictEqual(breachesOf(upstreamBefore, after), ["importers/apps/web"]);
     });
 
