@@ -74,10 +74,29 @@ const BASE_REF = "origin/main";
  */
 const NATIVE_DEPENDENCIES = ["esbuild", "node-pty", "sharp"];
 /**
- * A full sync's check:changed runs about 33 minutes, and its test step alone passes the 900 s default
- * step timeout. An hour leaves headroom; a step that still runs past it fails the gate with TIMEOUT.
+ * Finish runs the fast local checks only; CI on the sync PR runs the tests. Whole-tree repo scripts
+ * keep the commands upstream's own and clear of the argv limit a ~1000-file diff hits. Cheapest first.
+ * The tag designates this merge as the local sync whose upstreamRef move the fork-boundaries step
+ * accepts once MERGE_HEAD proves it (check-fork-boundaries.ts); HEAD is the pre-merge base.
  */
-const FINISH_CHECK_TIMEOUT_SECONDS = 3600;
+interface FinishCheck {
+  readonly name: string;
+  readonly args: ReadonlyArray<string>;
+  readonly env?: Readonly<Record<string, string>>;
+}
+const finishChecks = (tag: string): ReadonlyArray<FinishCheck> => [
+  { name: "format check", args: ["run", "fmt:check"] },
+  { name: "lint", args: ["run", "lint"] },
+  {
+    name: "fork boundaries",
+    args: ["exec", "node", "scripts/check-fork-boundaries.ts", "HEAD"],
+    env: { UPSTREAM_SYNC_FINISH_TAG: tag },
+  },
+  { name: "typecheck", args: ["run", "typecheck"] },
+];
+const FINISH_CHECK_DETAIL_LINES = 10;
+const FINISH_CHECK_DETAIL_MAX_LENGTH = 1500;
+const ERROR_LINE_PATTERN = /\berror\b/i;
 const GATE_STOP = 4;
 const I18N_GENERATE_ARGS = ["run", "i18n:plusplus:generate"];
 /**
@@ -183,6 +202,20 @@ const firstLine = (result: ProcessRunner.ProcessResult): string => {
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
   return (lines[0] ?? `Exited with code ${result.exitCode}.`).slice(0, REASON_MAX_LENGTH);
+};
+
+/** Error lines when the output has any, so a typecheck's per-package noise cannot hide them; otherwise the first lines. */
+const failureLines = (result: ProcessRunner.ProcessResult): string => {
+  const lines = `${result.stderr}\n${result.stdout}`
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const errors = lines.filter((line) => ERROR_LINE_PATTERN.test(line));
+  const picked = (errors.length > 0 ? errors : lines).slice(0, FINISH_CHECK_DETAIL_LINES);
+  return (picked.join("\n") || `Exited with code ${result.exitCode}.`).slice(
+    0,
+    FINISH_CHECK_DETAIL_MAX_LENGTH,
+  );
 };
 
 /** Preflight refuses an existing worktree path or branch, so what exists after a phase started is this run's. */
@@ -788,19 +821,16 @@ export const make = Effect.gen(function* () {
     // upstream's, and the typecheck needs them. Finish is the one place after both.
     const installFailed = yield* installDependencies(run, "finish");
     if (installFailed !== undefined) return installFailed;
-    // The tag designates this merge as the local sync whose upstreamRef move the
-    // fork-boundaries step accepts once MERGE_HEAD proves it (check-fork-boundaries.ts).
-    const gate = yield* execute({
-      command: "vp",
-      args: ["run", "check:changed", "HEAD"],
-      cwd: run.worktreePath,
-      env: {
-        UPSTREAM_SYNC_FINISH_TAG: run.tag,
-        CHECK_CHANGED_TIMEOUT: String(FINISH_CHECK_TIMEOUT_SECONDS),
-      },
-    });
-    if (gate.exitCode !== 0) {
-      const detail = firstLine(gate);
+    for (const check of finishChecks(run.tag)) {
+      const result = yield* execute({
+        command: "vp",
+        args: check.args,
+        cwd: run.worktreePath,
+        stdoutRetention: "full",
+        ...(check.env === undefined ? {} : { env: check.env }),
+      });
+      if (result.exitCode === 0) continue;
+      const detail = `${check.name} failed:\n${failureLines(result)}`;
       return {
         events: [
           {
