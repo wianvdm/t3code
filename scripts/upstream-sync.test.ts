@@ -1590,7 +1590,7 @@ describe("finish gate results", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.live("emits finish-commit failed with the mismatch message when a hook moves the tree", () =>
+  it.live("commits the merge without running any of the clone's git hooks", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fixture = yield* makeRepositoryFixture({ variant: "clean" });
@@ -1601,30 +1601,27 @@ describe("finish gate results", () => {
         yield* withSpawner(spawner)(prepareUpstreamSync(options));
         yield* withSpawner(spawner)(verifyUpstreamSync(options));
         const gitDir = (yield* fixture.git(["rev-parse", "--absolute-git-dir"])).trim();
+        const hookNames = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
         yield* fs.makeDirectory(path.join(gitDir, "hooks"), { recursive: true });
-        yield* fs.writeFileString(
-          path.join(gitDir, "hooks", "pre-commit"),
-          "#!/bin/sh\necho hooked > hook.txt\ngit add hook.txt\n",
-        );
-        yield* fs.chmod(path.join(gitDir, "hooks", "pre-commit"), 0o755);
+        for (const name of hookNames) {
+          // pre-commit would also move the tree and fail the commit.
+          const body =
+            name === "pre-commit" ? "echo hooked > hook.txt\ngit add hook.txt\nexit 1\n" : "";
+          yield* fs.writeFileString(
+            path.join(gitDir, "hooks", name),
+            `#!/bin/sh\ntouch "${gitDir.replaceAll("\\", "/")}/ran-${name}"\n${body}`,
+          );
+          yield* fs.chmod(path.join(gitDir, "hooks", name), 0o755);
+        }
 
-        const { value: error, lines } = yield* captureStdout(
-          Effect.flip(withSpawner(spawner)(finishUpstreamSync({ ...options, events: "jsonl" }))),
-        );
-        const events = finishGates(lines);
-        assert.deepStrictEqual(events[0], {
-          _tag: "gateResult",
-          gate: "finish-state",
-          status: "passed",
-        });
-        assert.deepStrictEqual(events[1], {
-          _tag: "gateResult",
-          gate: "finish-commit",
-          status: "failed",
-          detail: error.message,
-        });
-        assert.match(error.message, /is not the verified merge of v1\.2\.3/);
-        assert.lengthOf(events, 2);
+        yield* withSpawner(spawner)(finishUpstreamSync(options));
+
+        for (const name of hookNames) {
+          assert.isFalse(yield* fs.exists(path.join(gitDir, `ran-${name}`)), name);
+        }
+        const parents = yield* headParents(fixture.git);
+        assert.deepStrictEqual(parents.slice(1), [fixture.forkHead, fixture.upstreamHead]);
+        assert.equal((yield* fixture.git(["status", "--porcelain"])).trim(), "");
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );

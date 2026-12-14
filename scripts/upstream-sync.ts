@@ -2986,7 +2986,8 @@ export const finishUpstreamSync = Effect.fn("upstream-sync.finish")(function* (
   yield* finishGate(options, "finish-state", requireVerifiedState({ tag, record, state }));
 
   yield* requireReplayIdentity({ cwd, tag, registry: yield* readStagedRegistry(cwd) });
-  const commitOutput = yield* git(cwd, ["commit", "--no-edit"]);
+  // Hooks off through an empty hooksPath: the commit must be the verified merge, not what a clone's hooks make of it.
+  const commitOutput = yield* git(cwd, ["-c", "core.hooksPath=", "commit", "--no-edit"]);
 
   // On mismatch the record stays, so a later finish cannot hide the drift. rev-list lists every
   // parent, rejecting octopus merges that a HEAD^1/HEAD^2-only check would pass.
