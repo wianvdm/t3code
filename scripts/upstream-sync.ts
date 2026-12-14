@@ -39,6 +39,7 @@ import {
   collectStreamAsString,
   compareText,
   fingerprintOf,
+  keyPathSegments,
   locateRegion,
   normalizeRegion,
   parseSeamRegistry,
@@ -1852,6 +1853,13 @@ const NULL_SHA = "0".repeat(40);
 const LOCKFILE_REGENERATION_ARGS = ["install", "--offline", "--lockfile-only"] as const;
 const LOCKFILE_ENTRY_KEY = /^ {2}(\S.*?):(?:\s.*)?$/;
 const LOCKFILE_DEPENDENCY_NAME = /^ {6}'?([^'\s]+?)'?:/;
+const LOCKFILE_DEPENDENCY_SECTION = /^ {4}(\S+):$/;
+const LOCKFILE_WORKSPACE_SPECIFIER = /^ {8}specifier: workspace:\*$/;
+const LOCKFILE_LINK_VERSION = /^ {8}version: link:(.*)$/;
+const LOCKFILE_DEPENDENCY_INDENT = " ".repeat(6);
+const LOCKFILE_PROPERTY_INDENT = " ".repeat(8);
+const LOCKFILE_LINK_BLOCK_PROPERTIES = 2;
+const SEAM_WORKSPACE_LINK_VALUE = "workspace:*";
 const MISSING_PACKAGE_ERROR = /ERR_PNPM_NO_OFFLINE_(?:TARBALL|META)\b/;
 const MISSING_PACKAGE_NAME =
   /Failed to resolve ((?!dependency(?:\s|$))[^\s,)]+)|ERR_PNPM_NO_OFFLINE_TARBALL\b[^\r\n]*?(\S+@[^\s,)]+)/g;
@@ -1963,16 +1971,132 @@ const lockfileImporters = (lockfile: string): Array<string> =>
 const plusplusImportersOf = (lockfile: string, targetBlobs: ReadonlyMap<string, string>) =>
   lockfileImporters(lockfile).filter((dir) => !targetBlobs.has(`${dir}/package.json`));
 
+const seamWorkspaceLinksOf = (registry: SeamRegistry, importerDir: string) => {
+  const row = registry.files[importerDir === "." ? "package.json" : `${importerDir}/package.json`];
+  if (row === undefined || "legacy" in row) return [];
+  return row.seams.flatMap(({ op }) => {
+    if (op?.kind !== "setKey" || op.value !== SEAM_WORKSPACE_LINK_VALUE) return [];
+    const [section, name, ...rest] = keyPathSegments(op.path);
+    return section === undefined || name === undefined || rest.length > 0
+      ? []
+      : [{ section, name }];
+  });
+};
+
+const workspaceLinkTarget = (lines: ReadonlyArray<string>, at: number): string | undefined => {
+  const isLinkBlock =
+    LOCKFILE_WORKSPACE_SPECIFIER.test(lines[at + 1] ?? "") &&
+    !(lines[at + 3] ?? "").startsWith(LOCKFILE_PROPERTY_INDENT);
+  return isLinkBlock ? LOCKFILE_LINK_VERSION.exec(lines[at + 2] ?? "")?.[1] : undefined;
+};
+
+// Undefined when the target climbs out of the workspace.
+const resolveWorkspaceLink = (importerDir: string, target: string): string | undefined => {
+  const resolved: Array<string> = [];
+  for (const segment of [...importerDir.split("/"), ...target.split("/")]) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") resolved.push(segment);
+    else if (resolved.pop() === undefined) return undefined;
+  }
+  return resolved.join("/");
+};
+
+// An importer body minus the link blocks of the given dependencies that point at a ++ importer.
+// A section the stripping emptied loses its header too, as pnpm writes none for an empty section.
+const withoutWorkspaceLinks = (
+  body: string,
+  links: ReadonlyArray<{ readonly section: string; readonly name: string }>,
+  isPlusplusTarget: (target: string) => boolean,
+): string => {
+  const lines = body.split("\n");
+  const kept: Array<string> = [];
+  const emptiedSections = new Set<string>();
+  let section = "";
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at]!;
+    section = LOCKFILE_DEPENDENCY_SECTION.exec(line)?.[1] ?? section;
+    const name = LOCKFILE_DEPENDENCY_NAME.exec(line)?.[1];
+    const target = name === undefined ? undefined : workspaceLinkTarget(lines, at);
+    const isSeamLink =
+      target !== undefined &&
+      isPlusplusTarget(target) &&
+      links.some((link) => link.section === section && link.name === name);
+    if (!isSeamLink) {
+      kept.push(line);
+      continue;
+    }
+    emptiedSections.add(section);
+    at += LOCKFILE_LINK_BLOCK_PROPERTIES;
+  }
+  return kept
+    .filter((line, at) => {
+      const header = LOCKFILE_DEPENDENCY_SECTION.exec(line)?.[1];
+      const isEmptied =
+        header !== undefined &&
+        emptiedSections.has(header) &&
+        !(kept[at + 1] ?? "").startsWith(LOCKFILE_DEPENDENCY_INDENT);
+      return !isEmptied;
+    })
+    .join("\n");
+};
+
+// Upstream importers whose only change is the workspace links the ++ package.json seams add.
+function seamLinkedImporterEntries(input: {
+  readonly before: string;
+  readonly after: string;
+  readonly registry: SeamRegistry;
+  readonly plusplusImporters: ReadonlyArray<string>;
+}): Array<string> {
+  const before = lockfileEntries(input.before);
+  const after = lockfileEntries(input.after);
+  return lockfileImporters(input.after).flatMap((dir) => {
+    const entry = `importers/${dir}`;
+    const links = seamWorkspaceLinksOf(input.registry, dir);
+    const beforeBody = before.get(entry);
+    const afterBody = after.get(entry);
+    if (links.length === 0 || beforeBody === undefined || afterBody === undefined) return [];
+    const isPlusplusTarget = (target: string) => {
+      const resolved = resolveWorkspaceLink(dir, target);
+      return resolved !== undefined && input.plusplusImporters.includes(resolved);
+    };
+    const isExplained =
+      withoutWorkspaceLinks(beforeBody, links, isPlusplusTarget) ===
+      withoutWorkspaceLinks(afterBody, links, isPlusplusTarget);
+    return isExplained ? [entry] : [];
+  });
+}
+
+export function allowedLockfileEntries(input: {
+  readonly before: string;
+  readonly after: string;
+  readonly registry: SeamRegistry;
+  readonly plusplusImporters: ReadonlyArray<string>;
+}): Set<string> {
+  return new Set([
+    ...plusplusLockfileEntries({
+      lockfile: input.after,
+      plusplusImporters: input.plusplusImporters,
+    }),
+    ...seamLinkedImporterEntries(input),
+  ]);
+}
+
 const lockfileScopeBreachesOf = Effect.fn("upstream-sync.lockfileScopeBreaches")(function* (
   cwd: string,
-  input: { readonly targetRef: string; readonly lockfile: string },
+  input: {
+    readonly targetRef: string;
+    readonly lockfile: string;
+    readonly registry: SeamRegistry;
+  },
 ) {
   const before = yield* git(cwd, ["show", `${input.targetRef}:${LOCKFILE_PATH}`]);
   const targetBlobs = yield* treeBlobs(cwd, input.targetRef);
   return lockfileScopeBreaches({
     changedEntries: changedLockfileEntries({ before, after: input.lockfile }),
-    allowedEntries: plusplusLockfileEntries({
-      lockfile: input.lockfile,
+    allowedEntries: allowedLockfileEntries({
+      before,
+      after: input.lockfile,
+      registry: input.registry,
       plusplusImporters: plusplusImportersOf(input.lockfile, targetBlobs),
     }),
   });
@@ -2020,7 +2144,12 @@ export const regenerateLockfile = Effect.fn("upstream-sync.regenerateLockfile")(
   const lockfile = yield* fs
     .readFileString(nodePath.join(cwd, LOCKFILE_PATH))
     .pipe(Effect.mapError(asSyncError));
-  const breaches = yield* lockfileScopeBreachesOf(cwd, { targetRef: input.targetRef, lockfile });
+  const registry = yield* readStagedRegistry(cwd);
+  const breaches = yield* lockfileScopeBreachesOf(cwd, {
+    targetRef: input.targetRef,
+    lockfile,
+    registry,
+  });
   yield* gitPaths(cwd, ["add"], [LOCKFILE_PATH]);
   return lockfileStops({ path: LOCKFILE_PATH, breaches, missingFromStore: [] });
 });
@@ -2753,6 +2882,7 @@ const requireLockfileScope = Effect.fn("upstream-sync.requireLockfileScope")(fun
   const breaches = yield* lockfileScopeBreachesOf(input.cwd, {
     targetRef: input.targetRef,
     lockfile,
+    registry: input.registry,
   });
   if (breaches.length === 0) return;
   return yield* new UpstreamSyncError({
