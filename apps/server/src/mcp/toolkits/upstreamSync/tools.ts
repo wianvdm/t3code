@@ -22,7 +22,7 @@ const shared = {
 
 const runIdParameters = Schema.Struct({
   runId: UpstreamSyncRunId.annotate({
-    description: "From `t3_upstream_sync_current`.",
+    description: "From `t3_upstream_sync_current`/`t3_upstream_sync_start`.",
   }),
 });
 
@@ -32,7 +32,7 @@ const UpstreamSyncStartTool = Tool.make("t3_upstream_sync_start", {
     "Start the fork's merge of an upstream release tag in a project, in its own worktree. Use when the user asks to sync or merge upstream. Runs in the background: follow it with `t3_upstream_sync_status`. Fork maintainers only. Never finishes the sync.",
   parameters: Schema.Struct({
     projectId: ProjectId.annotate({ description: "The project that is the fork checkout." }),
-    tag: Schema.String.annotate({ description: "Upstream release tag, such as `v0.1.13`." }),
+    tag: Schema.String.annotate({ description: "Release tag, e.g. `v0.1.13`." }),
   }),
   success: UpstreamSyncRun,
 })
@@ -53,7 +53,7 @@ const UpstreamSyncCurrentTool = Tool.make("t3_upstream_sync_current", {
 const UpstreamSyncStatusTool = Tool.make("t3_upstream_sync_status", {
   ...shared,
   description:
-    "Report an upstream sync run: phase, status, events, numbered stops and gate results, each with its `action`. User actions: the user runs its commands on the server host in its cwd, then `next` (resume, rerun or discard). Agent actions: hand it off.",
+    "Report phase/status/events, numbered stops/gate results with current `action`. User-action: run commands on server host in cwd, then `next` (resume/rerun/discard). Agent-action: hand off.",
   parameters: runIdParameters,
   success: UpstreamSyncRun,
 })
@@ -63,7 +63,7 @@ const UpstreamSyncStatusTool = Tool.make("t3_upstream_sync_status", {
 const UpstreamSyncResumeTool = Tool.make("t3_upstream_sync_resume", {
   ...shared,
   description:
-    "Continue an interrupted, cancelled, failed or halted run once the cause is fixed. After prepare it runs resolve, followed by verify.",
+    "Continue an interrupted, cancelled, failed or halted run after fixing its cause. After prepare: resolve then verify.",
   parameters: runIdParameters,
   success: UpstreamSyncRun,
 })
@@ -74,7 +74,7 @@ const UpstreamSyncResumeTool = Tool.make("t3_upstream_sync_resume", {
 const UpstreamSyncRerunTool = Tool.make("t3_upstream_sync_rerun", {
   ...shared,
   description:
-    "Rerun resolve, then verify, on a halted or ready run with a prepared merge, after its stops are fixed in the run's worktree.",
+    "Rerun resolve then verify for a halted or ready run with a prepared merge after fixing stops in its worktree.",
   parameters: runIdParameters,
   success: UpstreamSyncRun,
 })

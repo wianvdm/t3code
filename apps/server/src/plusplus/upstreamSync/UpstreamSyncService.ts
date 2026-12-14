@@ -188,8 +188,32 @@ const hasStartedPhase = (run: UpstreamSyncRun, phase: UpstreamSyncPhase): boolea
 
 type GateResultEvent = Extract<UpstreamSyncEvent, { _tag: "gateResult" }>;
 
+/** A failed gate or halt before the latest restart is stale; a later result supersedes a failed gate. */
+const currentEvents = (
+  events: ReadonlyArray<UpstreamSyncEvent>,
+): ReadonlyArray<UpstreamSyncEvent> => {
+  const lastRestart = events.findLastIndex(
+    (event) =>
+      event._tag === "syncReady" || (event._tag === "phaseChanged" && event.status === "started"),
+  );
+  const latestGateIndexes = new Map<string, number>();
+  for (const [index, event] of events.entries()) {
+    if (event._tag === "gateResult") latestGateIndexes.set(event.gate, index);
+  }
+  return events.flatMap<UpstreamSyncEvent>((event, index) => {
+    if (event._tag === "syncHalted") return index < lastRestart ? [] : [event];
+    if (event._tag !== "gateResult" || event.status !== "failed") return [event];
+    return index < lastRestart || latestGateIndexes.get(event.gate) !== index ? [] : [event];
+  });
+};
+
+export const projectUpstreamSyncRun = (run: UpstreamSyncRun): UpstreamSyncRun => {
+  const events = currentEvents(run.events);
+  return events.length === run.events.length ? run : { ...run, events };
+};
+
 const lastFailedGate = (events: ReadonlyArray<UpstreamSyncEvent>): GateResultEvent | undefined => {
-  const failedGate = events.findLast(
+  const failedGate = currentEvents(events).findLast(
     (event) => event._tag === "gateResult" && event.status === "failed",
   );
   return failedGate?._tag === "gateResult" ? failedGate : undefined;
@@ -327,16 +351,21 @@ const applyChange = (
   };
 };
 
-const streamItemFor = (run: UpstreamSyncRun, change: RunChange): UpstreamSyncStreamItem =>
-  change.event === undefined
-    ? { _tag: "snapshot", run }
-    : {
-        _tag: "event",
-        event: change.event,
-        phase: run.phase,
-        status: run.status,
-        ...(run.haltReason === undefined ? {} : { haltReason: run.haltReason }),
-      };
+const streamItemFor = (run: UpstreamSyncRun, change: RunChange): UpstreamSyncStreamItem => {
+  const projected = projectUpstreamSyncRun(run);
+  if (change.event === undefined) return { _tag: "snapshot", run: projected };
+  const previous = projectUpstreamSyncRun({ ...run, events: run.events.slice(0, -1) });
+  if (projected.events.length !== previous.events.length + 1) {
+    return { _tag: "snapshot", run: projected };
+  }
+  return {
+    _tag: "event",
+    event: change.event,
+    phase: projected.phase,
+    status: projected.status,
+    ...(projected.haltReason === undefined ? {} : { haltReason: projected.haltReason }),
+  };
+};
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -396,6 +425,10 @@ export const make = Effect.gen(function* () {
     if (run === undefined)
       return yield* failure("run_not_found", "No upstream sync run has that id.");
     return run;
+  });
+
+  const status = Effect.fn("UpstreamSyncService.status")(function* (runId: string) {
+    return projectUpstreamSyncRun(yield* getRun(runId));
   });
 
   const requireAccess = Effect.fn("UpstreamSyncService.requireAccess")(function* () {
@@ -706,10 +739,18 @@ export const make = Effect.gen(function* () {
     ): Effect.fn.Return<PhaseOutcome, ProcessRunner.ProcessSpawnError> {
       if (!(yield* regenerateI18nOverlay(run))) return failedVerify;
       const retried = yield* resolverPhase(run, "verify", "verify");
-      if (retried.end?.status === "ready") {
-        return { ...retried, events: withAutoFixedI18nGate(retried.events) };
-      }
-      return { ...retried, events: [...failedVerify.events, ...retried.events] };
+      const overlayPassed = retried.events.some(
+        (event) =>
+          event._tag === "gateResult" &&
+          event.gate === I18N_OVERLAY_GATE &&
+          event.status === "passed",
+      );
+      const retriedEvents =
+        retried.end?.status === "ready" || overlayPassed
+          ? withAutoFixedI18nGate(retried.events)
+          : retried.events;
+      if (retried.end?.status === "ready") return { ...retried, events: retriedEvents };
+      return { ...retried, events: [...failedVerify.events, ...retriedEvents] };
     },
   );
 
@@ -831,11 +872,20 @@ export const make = Effect.gen(function* () {
 
   const drivePhase = Effect.fn("UpstreamSyncService.drivePhase")(
     function* (runId: string, phase: UpstreamSyncPhase) {
-      const started = yield* transition(runId, {
-        requireStatus: ["running"],
-        phase,
-        event: { _tag: "phaseChanged", phase, status: "started" },
-      });
+      const latest = yield* getRun(runId);
+      const lastEvent = latest.events.at(-1);
+      const startAlreadyRecorded =
+        latest.status === "running" &&
+        lastEvent?._tag === "phaseChanged" &&
+        lastEvent.phase === phase &&
+        lastEvent.status === "started";
+      const started = startAlreadyRecorded
+        ? latest
+        : yield* transition(runId, {
+            requireStatus: ["running"],
+            phase,
+            event: { _tag: "phaseChanged", phase, status: "started" },
+          });
       if (started === undefined) return false;
       const outcome = yield* runPhase(started, phase);
       return yield* settle(runId, phase, outcome);
@@ -963,7 +1013,7 @@ export const make = Effect.gen(function* () {
       );
     });
     if (isNew) yield* launch(runId, drive(runId, "preflight"));
-    return run;
+    return projectUpstreamSyncRun(run);
   });
 
   const current = Effect.fn("UpstreamSyncService.current")(function* (input: {
@@ -974,7 +1024,7 @@ export const make = Effect.gen(function* () {
     const latest = [...all.values()]
       .filter((run) => run.forkCheckoutPath === forkCheckoutPath && run.status !== "discarded")
       .sort((a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt));
-    return latest[0] ?? null;
+    return latest[0] === undefined ? null : projectUpstreamSyncRun(latest[0]);
   });
 
   const subscribe: UpstreamSyncService["Service"]["subscribe"] = (runId) =>
@@ -982,7 +1032,7 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(changes);
         const initial = yield* getRun(runId);
-        Queue.offerUnsafe(mailbox, { _tag: "snapshot", run: initial });
+        Queue.offerUnsafe(mailbox, { _tag: "snapshot", run: projectUpstreamSyncRun(initial) });
         yield* Stream.fromSubscription(subscription).pipe(
           Stream.runForEach((update) =>
             Effect.sync(() => {
@@ -1008,7 +1058,7 @@ export const make = Effect.gen(function* () {
     if (cancelled === undefined) {
       return yield* failure("invalid_state", "Only a running sync can be cancelled.");
     }
-    return cancelled;
+    return projectUpstreamSyncRun(cancelled);
   });
 
   const resume = Effect.fn("UpstreamSyncService.resume")(function* (runId: string) {
@@ -1021,6 +1071,10 @@ export const make = Effect.gen(function* () {
       haltReason: null,
       handoffThreadId: null,
       stops: [],
+      event:
+        next === undefined
+          ? { _tag: "syncReady" }
+          : { _tag: "phaseChanged", phase: next, status: "started" },
       ...(next === undefined ? {} : { phase: next }),
     });
     if (resumed === undefined) {
@@ -1030,7 +1084,7 @@ export const make = Effect.gen(function* () {
       );
     }
     if (next !== undefined) yield* launch(runId, drive(runId, next));
-    return resumed;
+    return projectUpstreamSyncRun(resumed);
   });
 
   const rerun = Effect.fn("UpstreamSyncService.rerun")(function* (runId: string) {
@@ -1049,6 +1103,7 @@ export const make = Effect.gen(function* () {
           haltReason: null,
           handoffThreadId: null,
           stops: [],
+          event: { _tag: "phaseChanged", phase: "resolve", status: "started" },
         })
       : undefined;
     if (restarted === undefined) {
@@ -1058,7 +1113,7 @@ export const make = Effect.gen(function* () {
       );
     }
     yield* launch(runId, drive(runId, "resolve"));
-    return restarted;
+    return projectUpstreamSyncRun(restarted);
   });
 
   const finish = Effect.fn("UpstreamSyncService.finish")(function* (runId: string) {
@@ -1074,7 +1129,7 @@ export const make = Effect.gen(function* () {
       return yield* failure("invalid_state", "Only a ready sync can finish.");
     }
     yield* launch(runId, drivePhase(runId, "finish").pipe(Effect.asVoid));
-    return finishing;
+    return projectUpstreamSyncRun(finishing);
   });
 
   const runGit = (run: UpstreamSyncRun, args: ReadonlyArray<string>) =>
@@ -1113,7 +1168,7 @@ export const make = Effect.gen(function* () {
   const discard = Effect.fn("UpstreamSyncService.discard")(function* (runId: string) {
     yield* requireAccess();
     const run = yield* getRun(runId);
-    if (run.status === "discarded") return run;
+    if (run.status === "discarded") return projectUpstreamSyncRun(run);
     if (run.status === "running") {
       return yield* failure("invalid_state", "Cancel the running sync before discarding it.");
     }
@@ -1144,7 +1199,7 @@ export const make = Effect.gen(function* () {
         }),
       ),
     );
-    return claimed;
+    return projectUpstreamSyncRun(claimed);
   });
 
   const handoffPrompt = Effect.fn("UpstreamSyncService.handoffPrompt")(function* (runId: string) {
@@ -1180,13 +1235,13 @@ export const make = Effect.gen(function* () {
     if (recorded === undefined) {
       return yield* failure("invalid_state", "Only a halted sync can record a handoff thread.");
     }
-    return recorded;
+    return projectUpstreamSyncRun(recorded);
   });
 
   return UpstreamSyncService.of({
     start,
     current,
-    status: getRun,
+    status,
     subscribe,
     cancel,
     resume,

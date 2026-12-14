@@ -346,11 +346,32 @@ export function findConflictMarkers(text: string): string[] {
   return text.split(/\r?\n/).filter((line) => CONFLICT_MARKER_PATTERN.test(line));
 }
 
+export const addedConflictMarkerFiles = (patch: string) => {
+  const files = new Map<string | undefined, Array<string>>();
+  let path: string | undefined;
+  let inFileHeader = false;
+  for (const line of patch.split(/\r?\n/)) {
+    if (line.startsWith("diff ")) {
+      path = undefined;
+      inFileHeader = true;
+      continue;
+    }
+    if (inFileHeader && line.startsWith("+++ ")) {
+      const header = line.slice(4);
+      path = header.startsWith("b/") ? header.slice(2) : undefined;
+      inFileHeader = false;
+      continue;
+    }
+    if (line.startsWith("@@")) inFileHeader = false;
+    if (!line.startsWith("+") || line.startsWith("+++")) continue;
+    const markers = findConflictMarkers(line.slice(1));
+    if (markers.length > 0) files.set(path, [...(files.get(path) ?? []), ...markers]);
+  }
+  return [...files].map(([path, markers]) => ({ path, markers }));
+};
+
 export function findAddedConflictMarkers(patch: string): string[] {
-  return patch.split(/\r?\n/).flatMap((line) => {
-    if (!line.startsWith("+") || line.startsWith("+++")) return [];
-    return findConflictMarkers(line.slice(1));
-  });
+  return addedConflictMarkerFiles(patch).flatMap((file) => file.markers);
 }
 
 const compareVersionParts = (a: ReadonlyArray<bigint>, b: ReadonlyArray<bigint>): number => {
@@ -1022,12 +1043,19 @@ const resolveContext = Effect.fn("upstream-sync.resolveContext")(function* (
 const requireNoLeftoverPaths = Effect.fn("upstream-sync.requireNoLeftoverPaths")(function* (
   cwd: string,
   args: ReadonlyArray<string>,
-  message: string,
+  options: { readonly message: string; readonly instruction: string },
 ) {
   const paths = parseNullSeparated(yield* git(cwd, args));
   if (paths.length > 0) {
+    const message = `${options.message}:\n${indentLines(paths)}`;
     return yield* new UpstreamSyncError({
-      message: `${message}:\n${indentLines(paths)}`,
+      message,
+      detail: message,
+      stops: paths.map((path) => ({
+        stop: GATE_FAILED_STOP,
+        path,
+        reason: `${options.instruction}, then Re-run: ${path}`,
+      })),
     });
   }
 });
@@ -1081,25 +1109,24 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
 ) {
   const mergeHead = yield* requirePendingMerge(cwd, tag);
 
-  yield* requireNoLeftoverPaths(
-    cwd,
-    ["diff", "--name-only", "--diff-filter=U", "-z", "--"],
-    "Unmerged paths remain. Resolve and stage them before continuing",
-  );
+  yield* requireNoLeftoverPaths(cwd, ["diff", "--name-only", "--diff-filter=U", "-z", "--"], {
+    message: "Unmerged paths remain. Resolve and stage them before continuing",
+    instruction: "Resolve and stage this path",
+  });
 
   const seamProblems = yield* stageSeamRefresh(cwd, tag, mergeHead);
 
-  yield* requireNoLeftoverPaths(
-    cwd,
-    ["diff", "--name-only", "-z", "--"],
-    "Tracked working-tree changes are not staged for the merge. Stage or revert these paths so the commit matches the verified tree",
-  );
+  yield* requireNoLeftoverPaths(cwd, ["diff", "--name-only", "-z", "--"], {
+    message:
+      "Tracked working-tree changes are not staged for the merge. Stage or revert these paths so the commit matches the verified tree",
+    instruction: "Stage or revert this path",
+  });
 
-  yield* requireNoLeftoverPaths(
-    cwd,
-    ["ls-files", "--others", "--exclude-standard", "-z", "--"],
-    "Untracked files would not be part of the merge commit. Remove, stage, or ignore these paths so the working tree matches the verified tree",
-  );
+  yield* requireNoLeftoverPaths(cwd, ["ls-files", "--others", "--exclude-standard", "-z", "--"], {
+    message:
+      "Untracked files would not be part of the merge commit. Remove, stage, or ignore these paths so the working tree matches the verified tree",
+    instruction: "Remove, stage, or ignore this path",
+  });
 
   for (const target of [
     { label: "staged merge", diffArgs: ["--cached"] },
@@ -1110,15 +1137,27 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
       "--no-color",
       "--no-ext-diff",
       "--no-textconv",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
       "--unified=0",
       ...target.diffArgs,
       "HEAD",
       "--",
     ]);
-    const markers = findAddedConflictMarkers(patch);
-    if (markers.length > 0) {
+    const markerFiles = addedConflictMarkerFiles(patch).map(({ path, markers }) => ({
+      path,
+      detail: `${path === undefined ? "" : `${path}: `}${markers.join("; ")}`,
+    }));
+    if (markerFiles.length > 0) {
+      const message = `Conflict markers remain in the ${target.label}. Remove them and stage the fixes:\n${indentLines(markerFiles.map((file) => file.detail))}`;
       return yield* new UpstreamSyncError({
-        message: `Conflict markers remain in the ${target.label}. Remove them and stage the fixes:\n${indentLines(markers)}`,
+        message,
+        detail: message,
+        stops: markerFiles.map(({ path, detail }) => ({
+          stop: GATE_FAILED_STOP,
+          ...(path === undefined ? {} : { path }),
+          reason: `Remove the conflict markers and stage the fix, then Re-run: ${detail}`,
+        })),
       });
     }
 
@@ -1126,9 +1165,25 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
     const diffCheckArgs = ["diff", "--no-color", "--check", ...target.diffArgs, mergeHead, "--"];
     const diffCheck = yield* runGit(cwd, diffCheckArgs);
     if (diffCheck.exitCode !== 0) {
-      return yield* new GitCommandError({
-        args: diffCheckArgs,
-        ...diffCheck,
+      const output = [diffCheck.stdout, diffCheck.stderr]
+        .filter((text) => text.length > 0)
+        .join("\n");
+      const problems = parseLines(output).flatMap((detail) => {
+        const match = /^(.*?):(\d+): .+$/.exec(detail);
+        return match === null ? [] : [{ path: match[1]!, detail }];
+      });
+      if (problems.length === 0) {
+        return yield* new GitCommandError({ args: diffCheckArgs, ...diffCheck });
+      }
+      const message = `Whitespace errors remain in the ${target.label}. Fix them and stage the fixes:\n${indentLines(problems.map((problem) => problem.detail))}`;
+      return yield* new UpstreamSyncError({
+        message,
+        detail: message,
+        stops: problems.map(({ path, detail }) => ({
+          stop: GATE_FAILED_STOP,
+          path,
+          reason: `Fix the whitespace error and stage the fix, then Re-run: ${detail}`,
+        })),
       });
     }
   }
@@ -1138,13 +1193,35 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
   return { head, mergeHead, tree, seamProblems };
 });
 
+export const seamProblemPath = (problem: string): string | undefined => {
+  for (const prefix of ["unregistered fork delta: ", "registry entry without a fork delta: "]) {
+    if (problem.startsWith(prefix)) return problem.slice(prefix.length);
+  }
+  const sibling =
+    /^sibling (.*?): (?:file is absent at the upstream ref|stored fingerprint \S+ is stale)$/.exec(
+      problem,
+    );
+  if (sibling !== null) return sibling[1];
+  return /^[^ ]+ \((.*?)\)(?: \{|:)/.exec(problem)?.[1];
+};
+
 const requireSeamRefresh = Effect.fn("upstream-sync.requireSeamRefresh")(function* (
   tag: string,
   seamProblems: ReadonlyArray<string>,
 ) {
   if (seamProblems.length === 0) return;
+  const message = `The seam registry cannot be refreshed for ${tag}. Fix each anchor, or register each fork delta, then run verify again:\n${indentLines(seamProblems)}`;
   return yield* new UpstreamSyncError({
-    message: `The seam registry cannot be refreshed for ${tag}. Fix each anchor, or register each fork delta, then run verify again:\n${indentLines(seamProblems)}`,
+    message,
+    detail: message,
+    stops: seamProblems.map((problem) => {
+      const path = seamProblemPath(problem);
+      return {
+        stop: GATE_FAILED_STOP,
+        ...(path === undefined ? {} : { path }),
+        reason: `Fix the anchor, or register the fork delta in ${SEAM_REGISTRY_PATH}; stage the edit, then Re-run: ${problem}`,
+      };
+    }),
   });
 });
 
@@ -1731,7 +1808,8 @@ const NULL_SHA = "0".repeat(40);
 const LOCKFILE_REGENERATION_ARGS = ["install", "--offline", "--lockfile-only"] as const;
 const LOCKFILE_ENTRY_KEY = /^ {2}(\S.*?):(?:\s.*)?$/;
 const LOCKFILE_DEPENDENCY_NAME = /^ {6}'?([^'\s]+?)'?:/;
-const MISSING_PACKAGE_ERROR = /ERR_PNPM_NO_OFFLINE_(?:TARBALL|META)\b.*?(\S+@[^\s,)]+)/g;
+const MISSING_PACKAGE_ERROR =
+  /ERR_PNPM_NO_OFFLINE_(?:TARBALL|META)\b.*?(?:Failed to resolve ([^\s,)]+)|(\S+@[^\s,)]+))/g;
 const SECTION_HEADER = /^(\S[^:]*):/;
 const LOCKFILE_SECTIONS_WITH_PACKAGES = ["packages", "snapshots"] as const;
 
@@ -1825,7 +1903,7 @@ export function plusplusLockfileEntries(input: {
 }
 
 const missingPackagesOf = (stderr: string): Array<string> => [
-  ...new Set([...stderr.matchAll(MISSING_PACKAGE_ERROR)].map((match) => match[1]!)),
+  ...new Set([...stderr.matchAll(MISSING_PACKAGE_ERROR)].map((match) => match[1] ?? match[2]!)),
 ];
 
 const lockfileImporters = (lockfile: string): Array<string> =>
@@ -2309,11 +2387,16 @@ const recordResolution = Effect.fn("upstream-sync.recordResolution")(function* (
 const recordedEntries = (decisions: ReadonlyArray<PathDecision>) =>
   decisions.map((entry) => ({ path: entry.path, halted: entry.action._tag === "Stop" }));
 
+const workflowStopReason = (issue: WorkflowGateIssue) =>
+  issue.reason === `new workflow ${issue.file}`
+    ? `${issue.reason}. Stage the workflows.allowed or workflows.disabled edit in ${SEAM_REGISTRY_PATH}, then Re-run. For a newly disabled workflow, disable it on GitHub after the first push.`
+    : issue.reason;
+
 const workflowStops = (issues: ReadonlyArray<WorkflowGateIssue>): Array<UpstreamSyncStop> =>
   issues.map((issue) => ({
     stop: GATE_FAILED_STOP,
     path: `${WORKFLOWS_DIRECTORY}/${issue.file}`,
-    reason: issue.reason,
+    reason: workflowStopReason(issue),
     action: USER_ACTION_WITHOUT_COMMANDS,
   }));
 
@@ -2636,8 +2719,20 @@ export const verifyUpstreamSync = Effect.fn("upstream-sync.verify")(function* (
   options: UpstreamSyncOptions,
 ) {
   const { cwd, tag } = yield* resolveContext(options);
-  const state = yield* verifyMergeState(cwd, tag);
-  yield* requireSeamRefresh(tag, state.seamProblems);
+  const state = yield* Effect.gen(function* () {
+    const mergeState = yield* verifyMergeState(cwd, tag);
+    yield* requireSeamRefresh(tag, mergeState.seamProblems);
+    return mergeState;
+  }).pipe(
+    Effect.catchTags({
+      UpstreamSyncError: (error) => {
+        if (error.stops === undefined || options.events === undefined) return Effect.fail(error);
+        return emitEvents(options, [haltOrReadyEvent(error.stops)]).pipe(
+          Effect.flatMap(() => Effect.fail(error)),
+        );
+      },
+    }),
+  );
   yield* runGate(options, "projection-table-set", requireProjectionTableSet({ cwd, tag }));
   // The base registry pins the diff; the staged one carries the maintainer's clearing.
   const baseRegistry = yield* readRegistryAt(cwd, "HEAD");
@@ -3648,10 +3743,10 @@ const syncStatsEntryOf = Effect.fn("upstream-sync.syncStatsEntryOf")(function* (
         if (paths.length === 0) return [{ stop: stop.stop, reason: stop.reason }];
         return paths.map((path) => ({ stop: stop.stop, path, reason: stop.reason }));
       }),
-      ...workflowStops(workflowIssues).map((stop) => ({
-        stop: stop.stop,
-        ...(stop.path === undefined ? {} : { path: stop.path }),
-        reason: stop.reason,
+      ...workflowIssues.map((issue) => ({
+        stop: GATE_FAILED_STOP,
+        path: `${WORKFLOWS_DIRECTORY}/${issue.file}`,
+        reason: issue.reason,
       })),
     ],
     gateHalts: stats.gateHalts,
@@ -3880,7 +3975,11 @@ const stageSeamRefresh = Effect.fn("upstream-sync.stageSeamRefresh")(function* (
     yield* requireNoLeftoverPaths(
       cwd,
       [...listing, "-z", "--", SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH, SYNC_STATS_PATH],
-      "The seam registry refresh would overwrite unstaged edits. Stage or revert these paths",
+      {
+        message:
+          "The seam registry refresh would overwrite unstaged edits. Stage or revert these paths",
+        instruction: "Stage or revert this path",
+      },
     );
   }
 

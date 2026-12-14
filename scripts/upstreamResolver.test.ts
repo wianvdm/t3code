@@ -438,7 +438,28 @@ describe("lockfile regeneration routing", () => {
         {
           stop: 4,
           path: "pnpm-lock.yaml",
-          reason: "packages missing from the local store: zod@4.0.0",
+          reason: "Make these packages available in pnpm's offline store, then Re-run: zod@4.0.0",
+          action: { kind: "user", commands: [] },
+        },
+      ]);
+    }),
+  );
+
+  effectIt.live("routes offline metadata failures and scoped package names to the user", () =>
+    Effect.gen(function* () {
+      const stops = yield* regenerateWithPnpmFailure(
+        [
+          "ERR_PNPM_NO_OFFLINE_META: Failed to resolve rimraf in package mirror C:\\Users\\Wian\\AppData\\Local\\pnpm-cache\\v12/metadata-full\\https%3A+registry.npmjs.org\\rimraf.jsonl",
+          "ERR_PNPM_NO_OFFLINE_META: Failed to resolve @scope/pkg in package mirror C:\\cache\\metadata",
+          "ERR_PNPM_NO_OFFLINE_TARBALL Could not find @scope/pkg@1.0.0 in the store",
+        ].join("\n"),
+      );
+      expect(stops).toEqual([
+        {
+          stop: 4,
+          path: "pnpm-lock.yaml",
+          reason:
+            "Make these packages available in pnpm's offline store, then Re-run: rimraf, @scope/pkg, @scope/pkg@1.0.0",
           action: { kind: "user", commands: [] },
         },
       ]);
