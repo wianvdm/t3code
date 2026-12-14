@@ -73,6 +73,11 @@ const BASE_REF = "origin/main";
  * react-native-enriched-markdown is left out: its mobile-only postinstall downloads native assets.
  */
 const NATIVE_DEPENDENCIES = ["esbuild", "node-pty", "sharp"];
+/**
+ * A full sync's check:changed runs about 33 minutes, and its test step alone passes the 900 s default
+ * step timeout. An hour leaves headroom; a step that still runs past it fails the gate with TIMEOUT.
+ */
+const FINISH_CHECK_TIMEOUT_SECONDS = 3600;
 const GATE_STOP = 4;
 const I18N_GENERATE_ARGS = ["run", "i18n:plusplus:generate"];
 /**
@@ -514,6 +519,23 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  /** The failed outcome when an install step fails, otherwise undefined. */
+  const installDependencies = Effect.fn("UpstreamSyncService.installDependencies")(function* (
+    run: UpstreamSyncRun,
+    phase: UpstreamSyncPhase,
+  ): Effect.fn.Return<PhaseOutcome | undefined, ProcessRunner.ProcessSpawnError> {
+    const failed = (step: string, result: ProcessRunner.ProcessResult): PhaseOutcome =>
+      failedOutcome({ phase, haltReason: `${step} failed: ${firstLine(result)}`, next: "resume" });
+    const installed = yield* runCommand(run.worktreePath, "vp", ["i", "--ignore-scripts"]);
+    if (installed.exitCode !== 0) return failed("vp i", installed);
+    const rebuilt = yield* runCommand(run.worktreePath, "vp", [
+      "pm",
+      "rebuild",
+      ...NATIVE_DEPENDENCIES,
+    ]);
+    return rebuilt.exitCode === 0 ? undefined : failed("vp pm rebuild", rebuilt);
+  });
+
   const setupPhase = Effect.fn("UpstreamSyncService.setup")(function* (
     run: UpstreamSyncRun,
   ): Effect.fn.Return<PhaseOutcome, ProcessRunner.ProcessSpawnError> {
@@ -542,16 +564,8 @@ export const make = Effect.gen(function* () {
       ]);
       if (added.exitCode !== 0) return failed("git worktree add", added);
     }
-    const installed = yield* runCommand(run.worktreePath, "vp", ["i", "--ignore-scripts"]);
-    if (installed.exitCode !== 0) return failed("vp i", installed);
-    const rebuilt = yield* runCommand(run.worktreePath, "vp", [
-      "pm",
-      "rebuild",
-      ...NATIVE_DEPENDENCIES,
-    ]);
-    return rebuilt.exitCode === 0
-      ? { events: [], completed: true }
-      : failed("vp pm rebuild", rebuilt);
+    const installFailed = yield* installDependencies(run, "setup");
+    return installFailed ?? { events: [], completed: true };
   });
 
   const refExists = Effect.fn("UpstreamSyncService.refExists")(function* (
@@ -770,13 +784,20 @@ export const make = Effect.gen(function* () {
   const finishPhase = Effect.fn("UpstreamSyncService.finishPhase")(function* (
     run: UpstreamSyncRun,
   ): Effect.fn.Return<PhaseOutcome, ProcessRunner.ProcessSpawnError> {
+    // Setup installed the fork base's dependencies; the merge, and a resolution's edits, can add
+    // upstream's, and the typecheck needs them. Finish is the one place after both.
+    const installFailed = yield* installDependencies(run, "finish");
+    if (installFailed !== undefined) return installFailed;
     // The tag designates this merge as the local sync whose upstreamRef move the
     // fork-boundaries step accepts once MERGE_HEAD proves it (check-fork-boundaries.ts).
     const gate = yield* execute({
       command: "vp",
       args: ["run", "check:changed", "HEAD"],
       cwd: run.worktreePath,
-      env: { UPSTREAM_SYNC_FINISH_TAG: run.tag },
+      env: {
+        UPSTREAM_SYNC_FINISH_TAG: run.tag,
+        CHECK_CHANGED_TIMEOUT: String(FINISH_CHECK_TIMEOUT_SECONDS),
+      },
     });
     if (gate.exitCode !== 0) {
       const detail = firstLine(gate);

@@ -1555,9 +1555,49 @@ it.effect("finishes only a ready run, after the check:changed gate passes", () =
       const calls = yield* Ref.get(fake.calls);
       const gate = callsOf(calls, GATE_KEY);
       expect(gate.map((command) => command.cwd)).toEqual([worktree]);
-      // Only the Finish gate designates the local sync to the fork-boundaries check.
-      expect(gate.map((command) => command.env)).toEqual([{ UPSTREAM_SYNC_FINISH_TAG: TAG }]);
+      // Only the Finish gate designates the local sync to the fork-boundaries check, and a full
+      // sync's test step needs more than the 900 s default step timeout.
+      expect(gate.map((command) => command.env)).toEqual([
+        { UPSTREAM_SYNC_FINISH_TAG: TAG, CHECK_CHANGED_TIMEOUT: "3600" },
+      ]);
       expect(calls.filter((command) => command.env !== undefined)).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("installs the merged dependencies after setup's install and before the gate", () =>
+  harness({}, ({ service, fake, worktree }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      yield* service.finish(started.runId);
+      yield* awaitStatus(service, started.runId, "finished");
+      const vpCalls = (yield* Ref.get(fake.calls)).filter((call) => call.command === "vp");
+      expect(vpCalls.map(keyOf)).toEqual([
+        "vp --version",
+        INSTALL_KEY,
+        REBUILD_KEY,
+        INSTALL_KEY,
+        REBUILD_KEY,
+        GATE_KEY,
+      ]);
+      expect(vpCalls.slice(3).map((call) => call.cwd)).toEqual([worktree, worktree, worktree]);
+    }),
+  ),
+);
+
+it.effect("halts Finish without running the gate when the install fails", () =>
+  harness({}, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      yield* Ref.set(overrides, { [INSTALL_KEY]: failed("ERR_PNPM_FETCH_404") });
+      yield* service.finish(started.runId);
+      const failedRun = yield* awaitStatus(service, started.runId, "failed");
+
+      expect(failedRun.haltReason).toBe("vp i failed: ERR_PNPM_FETCH_404");
+      expect(yield* fake.countOf(GATE_KEY)).toBe(0);
+      expect(yield* fake.countOf(syncKey("finish"))).toBe(0);
     }),
   ),
 );
@@ -1584,7 +1624,7 @@ it.effect(
         expect(yield* fake.countOf(syncKey("finish"))).toBe(0);
         expect(
           (yield* Ref.get(fake.calls)).filter((call) => call.command === "vp").map(keyOf),
-        ).toEqual(["vp --version", INSTALL_KEY, REBUILD_KEY, GATE_KEY]);
+        ).toEqual(["vp --version", INSTALL_KEY, REBUILD_KEY, INSTALL_KEY, REBUILD_KEY, GATE_KEY]);
         expect(yield* fake.countOf(I18N_GENERATE_KEY)).toBe(0);
 
         yield* Ref.set(overrides, {});
