@@ -58,12 +58,12 @@ it.live("adds a command's env over the inherited environment", () =>
           command: NODE,
           args: [
             "-e",
-            "console.log(process.env.RUNNER_ENV_PROBE, Boolean(process.env.PATH ?? process.env.Path))",
+            "process.stdout.write(`${process.env.RUNNER_ENV_PROBE} ${Boolean(process.env.PATH ?? process.env.Path)}`)",
           ],
           cwd: process.cwd(),
           env: { RUNNER_ENV_PROBE: "set" },
         });
-        expect((yield* child.result).stdout).toBe("set true\n");
+        expect((yield* child.result).stdout).toBe("set true");
       }),
     ),
   ),
