@@ -1808,8 +1808,9 @@ const NULL_SHA = "0".repeat(40);
 const LOCKFILE_REGENERATION_ARGS = ["install", "--offline", "--lockfile-only"] as const;
 const LOCKFILE_ENTRY_KEY = /^ {2}(\S.*?):(?:\s.*)?$/;
 const LOCKFILE_DEPENDENCY_NAME = /^ {6}'?([^'\s]+?)'?:/;
-const MISSING_PACKAGE_ERROR =
-  /ERR_PNPM_NO_OFFLINE_(?:TARBALL|META)\b.*?(?:Failed to resolve ([^\s,)]+)|(\S+@[^\s,)]+))/g;
+const MISSING_PACKAGE_ERROR = /ERR_PNPM_NO_OFFLINE_(?:TARBALL|META)\b/;
+const MISSING_PACKAGE_NAME =
+  /Failed to resolve ((?!dependency(?:\s|$))[^\s,)]+)|ERR_PNPM_NO_OFFLINE_TARBALL\b[^\r\n]*?(\S+@[^\s,)]+)/g;
 const SECTION_HEADER = /^(\S[^:]*):/;
 const LOCKFILE_SECTIONS_WITH_PACKAGES = ["packages", "snapshots"] as const;
 
@@ -1902,9 +1903,12 @@ export function plusplusLockfileEntries(input: {
   ]);
 }
 
-const missingPackagesOf = (stderr: string): Array<string> => [
-  ...new Set([...stderr.matchAll(MISSING_PACKAGE_ERROR)].map((match) => match[1] ?? match[2]!)),
-];
+const missingPackagesOf = (stderr: string): Array<string> => {
+  if (!MISSING_PACKAGE_ERROR.test(stderr)) return [];
+  return [
+    ...new Set([...stderr.matchAll(MISSING_PACKAGE_NAME)].map((match) => match[1] ?? match[2]!)),
+  ];
+};
 
 const lockfileImporters = (lockfile: string): Array<string> =>
   [...lockfileEntries(lockfile).keys()]
