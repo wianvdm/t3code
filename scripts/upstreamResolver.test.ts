@@ -466,6 +466,31 @@ describe("lockfile regeneration routing", () => {
     }),
   );
 
+  effectIt.live("routes pnpm 12 multi-line offline metadata failures to the user", () =>
+    Effect.gen(function* () {
+      const stops = yield* regenerateWithPnpmFailure(String.raw`Error: ERR_PNPM_NO_OFFLINE_META
+
+  × installing dependencies
+  ├─▶ Failed to resolve dependency tree: Failed to resolve vite-plus@1.8.0 in
+  │   package mirror "C:\\cache\\v12/metadata\\https%3A+registry.npmjs.org\
+  │   \vite-plus.jsonl"
+  │${"   "}
+  │   Failed to resolve vite-plus@1.8.0
+  ╰─▶ Failed to resolve vite-plus@1.8.0 in package mirror "C:\\cache\\v12/
+      metadata\\https%3A+registry.npmjs.org\\vite-plus.jsonl"
+`);
+      expect(stops).toEqual([
+        {
+          stop: 4,
+          path: "pnpm-lock.yaml",
+          reason:
+            "Make these packages available in pnpm's offline store, then Re-run: vite-plus@1.8.0",
+          action: { kind: "user", commands: [] },
+        },
+      ]);
+    }),
+  );
+
   effectIt.live("leaves any other pnpm failure for an agent", () =>
     Effect.gen(function* () {
       const stops = yield* regenerateWithPnpmFailure("ERR_PNPM_BROKEN_LOCKFILE  bad lockfile\n");
