@@ -346,28 +346,65 @@ export function findConflictMarkers(text: string): string[] {
   return text.split(/\r?\n/).filter((line) => CONFLICT_MARKER_PATTERN.test(line));
 }
 
+// One entry per diff section, so a path git quoted (path undefined) never shares an entry with another file.
 export const addedConflictMarkerFiles = (patch: string) => {
-  const files = new Map<string | undefined, Array<string>>();
-  let path: string | undefined;
+  const sections: Array<{ path: string | undefined; markers: Array<string> }> = [];
+  let section: (typeof sections)[number] | undefined;
   let inFileHeader = false;
   for (const line of patch.split(/\r?\n/)) {
     if (line.startsWith("diff ")) {
-      path = undefined;
+      section = { path: undefined, markers: [] };
+      sections.push(section);
       inFileHeader = true;
       continue;
     }
     if (inFileHeader && line.startsWith("+++ ")) {
       const header = line.slice(4);
-      path = header.startsWith("b/") ? header.slice(2) : undefined;
+      if (section !== undefined)
+        section.path = header.startsWith("b/") ? header.slice(2) : undefined;
       inFileHeader = false;
       continue;
     }
     if (line.startsWith("@@")) inFileHeader = false;
     if (!line.startsWith("+") || line.startsWith("+++")) continue;
     const markers = findConflictMarkers(line.slice(1));
-    if (markers.length > 0) files.set(path, [...(files.get(path) ?? []), ...markers]);
+    if (markers.length === 0) continue;
+    if (section === undefined) {
+      section = { path: undefined, markers: [] };
+      sections.push(section);
+    }
+    section.markers.push(...markers);
   }
-  return [...files].map(([path, markers]) => ({ path, markers }));
+  return sections.filter((entry) => entry.markers.length > 0);
+};
+
+// Same shapes as CONFLICT_MARKER_PATTERN, in git's order.
+const MARKER_SEQUENCE = [/^<{7,}(?:[\t ]|$)/, /^={7,}(?:[\t ]|$)/, /^>{7,}(?:[\t ]|$)/] as const;
+
+const hasFullMarkerSet = (markers: ReadonlyArray<string>) => {
+  let next = 0;
+  for (const marker of markers) {
+    if (MARKER_SEQUENCE[next]!.test(marker)) next += 1;
+    if (next === MARKER_SEQUENCE.length) return true;
+  }
+  return false;
+};
+
+// A full ordered marker set halts whichever parent supplied it. Any other marker line is
+// ordinary text (a license rule line) unless it is new against the merge head as well.
+// A path git quoted cannot be matched across diffs, so its markers always halt.
+export const haltingConflictMarkerFiles = (headPatch: string, mergeHeadPatch: string) => {
+  const againstMergeHead = new Map<string, Set<string>>();
+  for (const { path, markers } of addedConflictMarkerFiles(mergeHeadPatch)) {
+    if (path === undefined) continue;
+    againstMergeHead.set(path, new Set([...(againstMergeHead.get(path) ?? []), ...markers]));
+  }
+  return addedConflictMarkerFiles(headPatch).flatMap(({ path, markers }) => {
+    if (path === undefined || hasFullMarkerSet(markers)) return [{ path, markers }];
+    const known = againstMergeHead.get(path);
+    const halting = markers.filter((marker) => known?.has(marker) === true);
+    return halting.length > 0 ? [{ path, markers: halting }] : [];
+  });
 };
 
 export function findAddedConflictMarkers(patch: string): string[] {
@@ -1132,22 +1169,29 @@ const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(function* (
     { label: "staged merge", diffArgs: ["--cached"] },
     { label: "working tree", diffArgs: [] },
   ] as const) {
-    const patch = yield* git(cwd, [
-      "diff",
-      "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--src-prefix=a/",
-      "--dst-prefix=b/",
-      "--unified=0",
-      ...target.diffArgs,
-      "HEAD",
-      "--",
-    ]);
-    const markerFiles = addedConflictMarkerFiles(patch).map(({ path, markers }) => ({
-      path,
-      detail: `${path === undefined ? "" : `${path}: `}${markers.join("; ")}`,
-    }));
+    const diffAgainst = (parent: string) =>
+      git(cwd, [
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--unified=0",
+        ...target.diffArgs,
+        parent,
+        "--",
+      ]);
+    const patch = yield* diffAgainst("HEAD");
+    const mergeHeadPatch = yield* diffAgainst(mergeHead);
+    const markerFiles = haltingConflictMarkerFiles(patch, mergeHeadPatch).map(
+      ({ path, markers }) => ({
+        path,
+        detail: `${path === undefined ? "" : `${path}: `}${markers.join("; ")}`,
+      }),
+    );
     if (markerFiles.length > 0) {
       const message = `Conflict markers remain in the ${target.label}. Remove them and stage the fixes:\n${indentLines(markerFiles.map((file) => file.detail))}`;
       return yield* new UpstreamSyncError({

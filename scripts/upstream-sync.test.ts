@@ -28,6 +28,7 @@ import {
   findActiveDisabledWorkflows,
   findUnknownDisabledWorkflows,
   findAddedConflictMarkers,
+  haltingConflictMarkerFiles,
   findWorkflowGateIssues,
   finishUpstreamSync,
   generateHotspotReport,
@@ -632,6 +633,84 @@ describe("upstream-sync helpers", () => {
       { path: "docs/marker.md", markers: ["<<<<<<< HEAD"] },
     ]);
   });
+
+  it("halts a bare separator only when it is new against both parents", () => {
+    const patchFor = (path: string, ...added: string[]) =>
+      [
+        `diff --git a/${path} b/${path}`,
+        `--- a/${path}`,
+        `+++ b/${path}`,
+        "@@ -0,0 +1 @@",
+        ...added.map((line) => `+${line}`),
+      ].join("\n");
+    const separator = "=".repeat(78);
+    const upstreamOnly = patchFor("licenses.txt", separator, "LLVM Release License", separator);
+    assert.deepStrictEqual(haltingConflictMarkerFiles(upstreamOnly, ""), []);
+    assert.deepStrictEqual(haltingConflictMarkerFiles(upstreamOnly, upstreamOnly), [
+      { path: "licenses.txt", markers: [separator, separator] },
+    ]);
+    assert.deepStrictEqual(
+      haltingConflictMarkerFiles(upstreamOnly, patchFor("other.txt", separator)),
+      [],
+    );
+  });
+
+  it("halts a full marker set whichever parent supplied it", () => {
+    const patch = [
+      "diff --git a/x.md b/x.md",
+      "--- a/x.md",
+      "+++ b/x.md",
+      "@@ -0,0 +1,3 @@",
+      "+<<<<<<< HEAD",
+      "+=======",
+      "+>>>>>>> v1.2.3",
+    ].join("\n");
+    assert.deepStrictEqual(haltingConflictMarkerFiles(patch, ""), [
+      { path: "x.md", markers: ["<<<<<<< HEAD", "=======", ">>>>>>> v1.2.3"] },
+    ]);
+    const lines = patch.split("\n");
+    const outOfOrder = [...lines.slice(0, 4), ...lines.slice(4).reverse()].join("\n");
+    assert.deepStrictEqual(haltingConflictMarkerFiles(outOfOrder, ""), []);
+  });
+
+  it.each([
+    ["space suffix", ["<<<<<<< HEAD", "======= x", ">>>>>>> v1.2.3"]],
+    ["tab suffix", ["<<<<<<<\tHEAD", "=======\tx", ">>>>>>>\tv1.2.3"]],
+    ["bare", ["<<<<<<<", "=======", ">>>>>>>"]],
+    ["8+ length", ["<<<<<<<<", "========", ">>>>>>>>>"]],
+  ])("halts an upstream-only full marker set with %s shapes", (_shape, markers) => {
+    const patch = [
+      "diff --git a/x.md b/x.md",
+      "--- a/x.md",
+      "+++ b/x.md",
+      "@@ -0,0 +1,3 @@",
+      ...markers.map((marker) => `+${marker}`),
+    ].join("\n");
+    assert.deepStrictEqual(haltingConflictMarkerFiles(patch, ""), [{ path: "x.md", markers }]);
+  });
+
+  it("keeps quoted paths in separate entries and halts on their markers", () => {
+    const quoted = (name: string, marker: string) =>
+      [
+        `diff --git "a/${name}" "b/${name}"`,
+        `--- "a/${name}"`,
+        `+++ "b/${name}"`,
+        "@@ -0,0 +1 @@",
+        `+${marker}`,
+      ].join("\n");
+    const patch = [
+      quoted("\\303\\251.md", "<<<<<<< HEAD"),
+      quoted("\\303\\250.md", ">>>>>>> v1"),
+    ].join("\n");
+    assert.deepStrictEqual(addedConflictMarkerFiles(patch), [
+      { path: undefined, markers: ["<<<<<<< HEAD"] },
+      { path: undefined, markers: [">>>>>>> v1"] },
+    ]);
+    assert.deepStrictEqual(haltingConflictMarkerFiles(patch, ""), [
+      { path: undefined, markers: ["<<<<<<< HEAD"] },
+      { path: undefined, markers: [">>>>>>> v1"] },
+    ]);
+  });
 });
 
 it.live("prepare, verify, and finish create a real two-parent merge", () =>
@@ -801,16 +880,20 @@ it.live("verify refuses to refresh the registry past a lost anchor or an unregis
 it.live("verify emits conflict-marker details as terminal stops", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const fixture = yield* makeRepositoryFixture({
-        variant: "clean",
-        extraUpstreamFiles: {
-          "docs/marker.md": "<<<<<<< HEAD\nours\n=======\n",
-          "docs/other.md": ">>>>>>> v1.2.3\n",
-        },
-      });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const fixture = yield* makeRepositoryFixture({ variant: "clean" });
       const spawner = yield* localFetchSpawner(fixture);
       const options = { tag: TAG, cwd: fixture.cwd, events: "jsonl" as const };
       yield* withSpawner(spawner)(prepareUpstreamSync(options));
+      // Partial sets from upstream no longer halt, so the leftovers come from the resolution.
+      yield* fs.makeDirectory(path.join(fixture.cwd, "docs"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(fixture.cwd, "docs/marker.md"),
+        "<<<<<<< HEAD\nours\n=======\n",
+      );
+      yield* fs.writeFileString(path.join(fixture.cwd, "docs/other.md"), ">>>>>>> v1.2.3\n");
+      yield* fixture.git(["add", "docs/marker.md", "docs/other.md"]);
       yield* fixture.git(["config", "diff.mnemonicPrefix", "true"]);
 
       const result = yield* captureStdout(
@@ -840,6 +923,84 @@ it.live("verify emits conflict-marker details as terminal stops", () =>
       assert.equal(result.value.detail, result.value.message);
       assert.include(result.value.detail, "docs/marker.md: <<<<<<< HEAD; =======");
       assert.include(result.value.detail, "docs/other.md: >>>>>>> v1.2.3");
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("verify ignores bare separator lines in upstream-only text", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const separator = "=".repeat(78);
+      const fixture = yield* makeRepositoryFixture({
+        variant: "clean",
+        extraUpstreamFiles: {
+          "third-party-licenses/onnxruntime-node-1.31.1.txt": [
+            "The LLVM Compiler Infrastructure",
+            "",
+            separator,
+            "LLVM Release License",
+            separator,
+            "University of Illinois/NCSA",
+            "",
+          ].join("\n"),
+        },
+      });
+      const spawner = yield* localFetchSpawner(fixture);
+      const options = { tag: TAG, cwd: fixture.cwd };
+      yield* withSpawner(spawner)(prepareUpstreamSync(options));
+      const verified = yield* withSpawner(spawner)(verifyUpstreamSync(options));
+      assert.equal(verified.mergeHead, fixture.upstreamHead);
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("verify names a non-ASCII path whose upstream-only text holds a full marker set", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const separator = "=".repeat(78);
+      const fixture = yield* makeRepositoryFixture({
+        variant: "clean",
+        extraUpstreamFiles: {
+          "docs/é-license.txt": `${separator}\nLLVM\n${separator}\n`,
+          "docs/é-marker.md": "<<<<<<< HEAD\n======= x\n>>>>>>> v1.2.3\n",
+        },
+      });
+      const spawner = yield* localFetchSpawner(fixture);
+      const options = { tag: TAG, cwd: fixture.cwd };
+      yield* withSpawner(spawner)(prepareUpstreamSync(options));
+      const error = yield* Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options)));
+      assert.instanceOf(error, UpstreamSyncError);
+      assert.include(error.message, "docs/é-marker.md: <<<<<<< HEAD; ======= x");
+      assert.notInclude(error.message, "é-license");
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("verify halts on half-resolved markers added by the resolution", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const fixture = yield* makeRepositoryFixture({ variant: "clean" });
+      const spawner = yield* localFetchSpawner(fixture);
+      const options = { tag: TAG, cwd: fixture.cwd };
+      yield* withSpawner(spawner)(prepareUpstreamSync(options));
+
+      const leftovers = [
+        { file: "docs/open.md", text: "ours\n<<<<<<< HEAD\n", marker: "<<<<<<< HEAD" },
+        { file: "docs/tail.md", text: "ours\n=======\n>>>>>>> v1.2.3\n", marker: ">>>>>>> v1.2.3" },
+      ];
+      for (const leftover of leftovers) {
+        yield* fs.makeDirectory(path.join(fixture.cwd, "docs"), { recursive: true });
+        yield* fs.writeFileString(path.join(fixture.cwd, leftover.file), leftover.text);
+        yield* fixture.git(["add", leftover.file]);
+        const error = yield* Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options)));
+        assert.instanceOf(error, UpstreamSyncError);
+        assert.include(error.message, `${leftover.file}: `);
+        assert.include(error.message, leftover.marker);
+        yield* fixture.git(["rm", "-f", "--cached", leftover.file]);
+        yield* fs.remove(path.join(fixture.cwd, leftover.file));
+      }
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -1681,6 +1842,43 @@ describe("workflow gate", () => {
         );
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("verify passes when a workflow that is active on the forge is listed as allowed", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeRepositoryFixture({
+          variant: "clean",
+          workflows: { disabled: [], allowed: ["plusplus-release.yml"] },
+          forge: {
+            stdout: ".github/workflows/plusplus-release.yml\tactive\n",
+            stderr: "",
+            exitCode: 0,
+          },
+        });
+        const spawner = yield* localFetchSpawner(fixture);
+        const options = { tag: TAG, cwd: fixture.cwd };
+
+        yield* withSpawner(spawner)(prepareUpstreamSync(options));
+        const verified = yield* withSpawner(spawner)(verifyUpstreamSync(options));
+        assert.equal(verified.mergeHead, fixture.upstreamHead);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("the fork's release workflow is allowed so enabling it does not halt verify", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const registryPath = NodeURL.fileURLToPath(
+        new URL("../plusplus/seams.json", import.meta.url),
+      );
+      const { workflows } = JSON.parse(yield* fs.readFileString(registryPath)) as {
+        workflows: { disabled: ReadonlyArray<string>; allowed: ReadonlyArray<string> };
+      };
+      const active = new Map([[".github/workflows/plusplus-release.yml", "active"]]);
+      assert.deepStrictEqual(findActiveDisabledWorkflows(active, workflows.disabled), []);
+      assert.include(workflows.allowed, "plusplus-release.yml");
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live("verify halts with a clear message when gh has no token", () =>
