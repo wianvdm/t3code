@@ -12828,7 +12828,7 @@
       ]
     },
     "scripts/check-changed.ts": {
-      "delta": [129, 17],
+      "delta": [151, 17],
       "seams": [
         {
           "id": "github-meta.check-changed-result-policy-import",
@@ -12916,7 +12916,7 @@
           "mechanism": "override",
           "op": {
             "kind": "insertStatement",
-            "text": "\n// Windows caps a command line at 32767 characters, and a sync's thousand-file diff\n// passes it. Over the budget, the trailing file arguments run in batches.\nconst COMMAND_LINE_BUDGET = 24_000;\nconst commandLineLength = (args: ReadonlyArray<string>) =>\n  args.reduce((sum, arg) => sum + arg.length + 3, 0);\n\nconst runEach = <R>(\n  batches: ReadonlyArray<ReadonlyArray<string>>,\n  run: (args: ReadonlyArray<string>) => Step<R>[\"run\"],\n): Step<R>[\"run\"] =>\n  Effect.forEach(batches, (batch) => run(batch)).pipe(\n    Effect.map((results) => ({\n      ok: results.every((result) => result.ok),\n      output: results.map((result) => result.output).join(\"\\n\"),\n    })),\n  );\n\nexport const runInBatches = <R>(\n  args: ReadonlyArray<string>,\n  isFile: (arg: string) => boolean,\n  run: (args: ReadonlyArray<string>) => Step<R>[\"run\"],\n): Step<R>[\"run\"] => {\n  if (commandLineLength(args) <= COMMAND_LINE_BUDGET) return run(args);\n  const prefix = args.slice(0, args.findLastIndex((arg) => !isFile(arg)) + 1);\n  if (prefix.length === args.length) return run(args);\n  const batches: Array<Array<string>> = [];\n  for (const file of args.slice(prefix.length)) {\n    const batch = batches.at(-1);\n    if (batch && commandLineLength([...prefix, ...batch, file]) <= COMMAND_LINE_BUDGET) {\n      batch.push(file);\n    } else {\n      batches.push([file]);\n    }\n  }\n  return runEach(\n    batches.map((batch) => [...prefix, ...batch]),\n    run,\n  );\n};\n\n// The react-compiler step carries its files inside one `-t` pattern, which runInBatches cannot\n// split, so the alternatives are batched here. A lone pattern over the budget still runs: a\n// file name cannot approach the limit by itself.\nexport const runInPatternBatches = <R>(\n  prefix: ReadonlyArray<string>,\n  patterns: ReadonlyArray<string>,\n  run: (args: ReadonlyArray<string>) => Step<R>[\"run\"],\n): Step<R>[\"run\"] => {\n  const batches: Array<Array<string>> = [];\n  for (const pattern of patterns) {\n    const batch = batches.at(-1);\n    if (\n      batch &&\n      commandLineLength([...prefix, \"-t\", [...batch, pattern].join(\"|\")]) <= COMMAND_LINE_BUDGET\n    ) {\n      batch.push(pattern);\n    } else {\n      batches.push([pattern]);\n    }\n  }\n  return runEach(\n    batches.map((batch) => [...prefix, \"-t\", batch.join(\"|\")]),\n    run,\n  );\n};\n\n// A sync's Finish runs the fork-boundary step with this tag and an open merge, which changes\n// its verdict, so a result cached under them must not replay for a run without them.\nconst syncFinishState = Effect.fn(\"checkChanged.syncFinishState\")(function* (root: string) {\n  const fs = yield* FileSystem.FileSystem;\n  const path = yield* Path.Path;\n  const mergeHeadPath = path.resolve(\n    root,\n    (yield* git(root, [\"rev-parse\", \"--git-path\", \"MERGE_HEAD\"])).toString().trim(),\n  );\n  const mergeHead = yield* fs.readFileString(mergeHeadPath).pipe(Effect.orElseSucceed(() => \"\"));\n  const tag = Option.getOrElse(\n    yield* Config.option(Config.String(\"UPSTREAM_SYNC_FINISH_TAG\")),\n    () => \"\",\n  );\n  return `${tag}\\0${mergeHead}`;\n});",
+            "text": "\n// Windows caps a command line at 32767 characters, and a sync's thousand-file diff\n// passes it. Over the budget, the trailing file arguments run in batches.\nconst COMMAND_LINE_BUDGET = 24_000;\nconst commandLineLength = (args: ReadonlyArray<string>) =>\n  args.reduce((sum, arg) => sum + arg.length + 3, 0);\n\nconst runEach = <R>(\n  batches: ReadonlyArray<ReadonlyArray<string>>,\n  run: (args: ReadonlyArray<string>) => Step<R>[\"run\"],\n): Step<R>[\"run\"] =>\n  Effect.forEach(batches, (batch) => run(batch)).pipe(\n    Effect.map((results) => ({\n      ok: results.every((result) => result.ok),\n      output: results.map((result) => result.output).join(\"\\n\"),\n    })),\n  );\n\nexport const runInBatches = <R>(\n  args: ReadonlyArray<string>,\n  isFile: (arg: string) => boolean,\n  run: (args: ReadonlyArray<string>) => Step<R>[\"run\"],\n): Step<R>[\"run\"] => {\n  if (commandLineLength(args) <= COMMAND_LINE_BUDGET) return run(args);\n  const prefix = args.slice(0, args.findLastIndex((arg) => !isFile(arg)) + 1);\n  if (prefix.length === args.length) return run(args);\n  const batches: Array<Array<string>> = [];\n  for (const file of args.slice(prefix.length)) {\n    const batch = batches.at(-1);\n    if (batch && commandLineLength([...prefix, ...batch, file]) <= COMMAND_LINE_BUDGET) {\n      batch.push(file);\n    } else {\n      batches.push([file]);\n    }\n  }\n  return runEach(\n    batches.map((batch) => [...prefix, ...batch]),\n    run,\n  );\n};\n\n// The react-compiler step carries its files inside one `-t` pattern, which runInBatches cannot\n// split, so the alternatives are batched here. A command that cannot fit the budget even with\n// one pattern fails the step before it spawns, since the OS would refuse it anyway.\nexport const runInPatternBatches = <R>(\n  prefix: ReadonlyArray<string>,\n  patterns: ReadonlyArray<string>,\n  run: (args: ReadonlyArray<string>) => Step<R>[\"run\"],\n): Step<R>[\"run\"] => {\n  const batches: Array<Array<string>> = [];\n  for (const pattern of patterns) {\n    const batch = batches.at(-1);\n    if (\n      batch &&\n      commandLineLength([...prefix, \"-t\", [...batch, pattern].join(\"|\")]) <= COMMAND_LINE_BUDGET\n    ) {\n      batch.push(pattern);\n    } else {\n      batches.push([pattern]);\n    }\n  }\n  const commands = batches.map((batch) => [...prefix, \"-t\", batch.join(\"|\")]);\n  const oversized = [[...prefix, \"-t\"], ...commands].find(\n    (args) => commandLineLength(args) > COMMAND_LINE_BUDGET,\n  );\n  if (oversized !== undefined) {\n    return Effect.succeed({\n      ok: false,\n      output: `check:changed: a ${commandLineLength(oversized)}-character command cannot fit the ${COMMAND_LINE_BUDGET}-character command-line budget; not spawned.`,\n    });\n  }\n  return runEach(commands, run);\n};\n\n// A sync's Finish runs the fork-boundary step with this tag and an open merge, and the step\n// designates the sync only while the tag's release ref resolves to MERGE_HEAD. Each changes the\n// verdict, so a result cached under them must not replay once any of them differs.\n// Where the sync's prepare fetches a release (scripts/upstream-sync.ts).\nconst UPSTREAM_RELEASE_REF_PREFIX = \"refs/upstream-sync/\";\nconst syncFinishState = Effect.fn(\"checkChanged.syncFinishState\")(function* (root: string) {\n  const fs = yield* FileSystem.FileSystem;\n  const path = yield* Path.Path;\n  const mergeHeadPath = path.resolve(\n    root,\n    (yield* git(root, [\"rev-parse\", \"--git-path\", \"MERGE_HEAD\"])).toString().trim(),\n  );\n  const mergeHead = yield* fs.readFileString(mergeHeadPath).pipe(Effect.orElseSucceed(() => \"\"));\n  const tag = Option.getOrElse(\n    yield* Config.option(Config.String(\"UPSTREAM_SYNC_FINISH_TAG\")),\n    () => \"\",\n  );\n  const releaseCommit =\n    tag === \"\"\n      ? \"\"\n      : yield* git(root, [\n          \"rev-parse\",\n          \"--verify\",\n          \"--quiet\",\n          `${UPSTREAM_RELEASE_REF_PREFIX}${tag}^{commit}`,\n        ]).pipe(\n          Effect.map((stdout) => stdout.toString().trim()),\n          Effect.orElseSucceed(() => \"unresolved\"),\n        );\n  return `${tag}\\0${releaseCommit}\\0${mergeHead}`;\n});",
             "position": "after"
           },
           "anchor": {
@@ -12955,8 +12955,6 @@
           "id": "windows-host-fixes.check-changed-pattern-batches",
           "feature": "windows-host-fixes",
           "mechanism": "override",
-          "issue": 182,
-          "permanent": true,
           "op": {
             "kind": "replaceNode",
             "with": "patternCommand(\n              `react compiler (${compilerFiles} files)`,\n              [\"test\", \"run\", ...compilerApps.map((app) => app.test)],\n              compilerApps.flatMap((app) => app.pattern),\n            )"
@@ -12969,14 +12967,14 @@
             }
           },
           "reason": "A sync's changed client files overflow the one -t pattern past the Windows command line.",
+          "issue": 182,
+          "permanent": true,
           "fingerprint": "sha256:667a9d1ee8776e7a"
         },
         {
           "id": "windows-host-fixes.check-changed-cache-key",
           "feature": "windows-host-fixes",
           "mechanism": "override",
-          "issue": 182,
-          "permanent": true,
           "op": {
             "kind": "replaceNode",
             "with": "hash.update(`${process.version}\\0${base}\\0${ci}\\0${yield* syncFinishState(root)}\\0`)"
@@ -12989,6 +12987,8 @@
             }
           },
           "reason": "A pass cached under a sync's Finish tag or open merge must not replay for a run without them.",
+          "issue": 182,
+          "permanent": true,
           "fingerprint": "sha256:91557d7f430901fc"
         }
       ]

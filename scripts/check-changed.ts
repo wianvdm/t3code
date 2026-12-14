@@ -143,8 +143,8 @@ export const runInBatches = <R>(
 };
 
 // The react-compiler step carries its files inside one `-t` pattern, which runInBatches cannot
-// split, so the alternatives are batched here. A lone pattern over the budget still runs: a
-// file name cannot approach the limit by itself.
+// split, so the alternatives are batched here. A command that cannot fit the budget even with
+// one pattern fails the step before it spawns, since the OS would refuse it anyway.
 export const runInPatternBatches = <R>(
   prefix: ReadonlyArray<string>,
   patterns: ReadonlyArray<string>,
@@ -162,14 +162,24 @@ export const runInPatternBatches = <R>(
       batches.push([pattern]);
     }
   }
-  return runEach(
-    batches.map((batch) => [...prefix, "-t", batch.join("|")]),
-    run,
+  const commands = batches.map((batch) => [...prefix, "-t", batch.join("|")]);
+  const oversized = [[...prefix, "-t"], ...commands].find(
+    (args) => commandLineLength(args) > COMMAND_LINE_BUDGET,
   );
+  if (oversized !== undefined) {
+    return Effect.succeed({
+      ok: false,
+      output: `check:changed: a ${commandLineLength(oversized)}-character command cannot fit the ${COMMAND_LINE_BUDGET}-character command-line budget; not spawned.`,
+    });
+  }
+  return runEach(commands, run);
 };
 
-// A sync's Finish runs the fork-boundary step with this tag and an open merge, which changes
-// its verdict, so a result cached under them must not replay for a run without them.
+// A sync's Finish runs the fork-boundary step with this tag and an open merge, and the step
+// designates the sync only while the tag's release ref resolves to MERGE_HEAD. Each changes the
+// verdict, so a result cached under them must not replay once any of them differs.
+// Where the sync's prepare fetches a release (scripts/upstream-sync.ts).
+const UPSTREAM_RELEASE_REF_PREFIX = "refs/upstream-sync/";
 const syncFinishState = Effect.fn("checkChanged.syncFinishState")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -182,7 +192,19 @@ const syncFinishState = Effect.fn("checkChanged.syncFinishState")(function* (roo
     yield* Config.option(Config.String("UPSTREAM_SYNC_FINISH_TAG")),
     () => "",
   );
-  return `${tag}\0${mergeHead}`;
+  const releaseCommit =
+    tag === ""
+      ? ""
+      : yield* git(root, [
+          "rev-parse",
+          "--verify",
+          "--quiet",
+          `${UPSTREAM_RELEASE_REF_PREFIX}${tag}^{commit}`,
+        ]).pipe(
+          Effect.map((stdout) => stdout.toString().trim()),
+          Effect.orElseSucceed(() => "unresolved"),
+        );
+  return `${tag}\0${releaseCommit}\0${mergeHead}`;
 });
 
 const CacheEntry = Schema.fromJsonString(

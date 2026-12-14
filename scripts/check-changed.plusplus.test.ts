@@ -343,6 +343,31 @@ describe("the pass cache", () => {
     );
   });
 
+  it("never replays a pass cached for a release ref that has since moved or vanished", () => {
+    using project = launcherFixture();
+    project.write(project.source, "export const value = 2;\n");
+    const git = (...args: Array<string>) =>
+      NodeChildProcess.execFileSync("git", args, {
+        cwd: project.root,
+        encoding: "utf8",
+        env,
+      }).trim();
+    const releaseRef = "refs/upstream-sync/v9.9.9";
+    const finishEnv = { UPSTREAM_SYNC_FINISH_TAG: "v9.9.9" };
+    git("update-ref", releaseRef, "HEAD");
+    expect(project.run("", finishEnv).status).toBe(0);
+    expect(project.run("", finishEnv).stdout).toContain(CACHED_RUN_MESSAGE);
+
+    git("update-ref", releaseRef, git("commit-tree", "HEAD^{tree}", "-m", "elsewhere"));
+    const moved = project.run("", finishEnv);
+    expect(moved.status, moved.stdout + moved.stderr).toBe(0);
+    expect(moved.stdout).not.toContain(CACHED_RUN_MESSAGE);
+    expect(project.run("", finishEnv).stdout).toContain(CACHED_RUN_MESSAGE);
+
+    git("update-ref", "-d", releaseRef);
+    expect(project.run("", finishEnv).stdout).not.toContain(CACHED_RUN_MESSAGE);
+  });
+
   it("never replays a pass cached outside a merge for one inside it", () => {
     using project = launcherFixture();
     project.write(project.source, "export const value = 2;\n");
@@ -397,6 +422,40 @@ describe("runInPatternBatches", () => {
         ok: true,
         output: calls.map((_, index) => `batch ${index + 1}`).join("\n"),
       });
+    }),
+  );
+
+  it.effect("fails before spawning when one pattern cannot fit the budget", () =>
+    Effect.gen(function* () {
+      const calls: Array<ReadonlyArray<string>> = [];
+      const oversized = "x".repeat(WINDOWS_COMMAND_LINE_LIMIT);
+      const result = yield* runInPatternBatches(prefix, [patterns[0]!, oversized], (args) =>
+        Effect.sync(() => {
+          calls.push(args);
+          return { ok: true, output: "" };
+        }),
+      );
+      assert.deepStrictEqual(calls, []);
+      assert.isFalse(result.ok);
+      assert.include(result.output, "command-line budget");
+    }),
+  );
+
+  it.effect("fails before spawning when the fixed prefix cannot fit the budget", () =>
+    Effect.gen(function* () {
+      const calls: Array<ReadonlyArray<string>> = [];
+      const result = yield* runInPatternBatches(
+        [...prefix, "y".repeat(WINDOWS_COMMAND_LINE_LIMIT)],
+        patterns.slice(0, 3),
+        (args) =>
+          Effect.sync(() => {
+            calls.push(args);
+            return { ok: true, output: "" };
+          }),
+      );
+      assert.deepStrictEqual(calls, []);
+      assert.isFalse(result.ok);
+      assert.include(result.output, "command-line budget");
     }),
   );
 
