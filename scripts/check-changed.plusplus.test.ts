@@ -321,6 +321,7 @@ describe("runInBatches", () => {
     { length: 1152 },
     (_, index) => `apps/web/src/components/some/deeply/nested/file-${index}.tsx`,
   );
+  const isFile = (arg: string) => files.includes(arg);
 
   it.effect(
     "splits an overlong file list under the Windows limit, keeping every file in order",
@@ -328,7 +329,7 @@ describe("runInBatches", () => {
       Effect.gen(function* () {
         assert.isAbove(commandLineLength([...prefix, ...files]), WINDOWS_COMMAND_LINE_LIMIT);
         const calls: Array<ReadonlyArray<string>> = [];
-        const result = yield* runInBatches([...prefix, ...files], (args) =>
+        const result = yield* runInBatches([...prefix, ...files], isFile, (args) =>
           Effect.sync(() => {
             calls.push(args);
             return { ok: true, output: `batch ${calls.length}` };
@@ -353,7 +354,7 @@ describe("runInBatches", () => {
   it.effect("fails the step when any batch fails and keeps every batch's output", () =>
     Effect.gen(function* () {
       let call = 0;
-      const result = yield* runInBatches([...prefix, ...files], () =>
+      const result = yield* runInBatches([...prefix, ...files], isFile, () =>
         Effect.sync(() => {
           call++;
           return { ok: call !== 2, output: `batch ${call}` };
@@ -369,7 +370,7 @@ describe("runInBatches", () => {
     Effect.gen(function* () {
       const args = ["test", "run", ...files, "-t", "pattern"];
       const calls: Array<ReadonlyArray<string>> = [];
-      const result = yield* runInBatches(args, (batch) =>
+      const result = yield* runInBatches(args, isFile, (batch) =>
         Effect.sync(() => {
           calls.push(batch);
           return { ok: false, output: "failed" };
@@ -380,11 +381,27 @@ describe("runInBatches", () => {
     }),
   );
 
+  it.effect("never splits an overlong command that ends in non-file arguments", () =>
+    Effect.gen(function* () {
+      const filters = files.flatMap((file) => ["--filter", file.replace(/\.tsx$/, "")]);
+      const args = ["run", "--parallel", ...filters, "typecheck"];
+      assert.isAbove(commandLineLength(args), WINDOWS_COMMAND_LINE_LIMIT);
+      const calls: Array<ReadonlyArray<string>> = [];
+      yield* runInBatches(args, isFile, (batch) =>
+        Effect.sync(() => {
+          calls.push(batch);
+          return { ok: true, output: "" };
+        }),
+      );
+      assert.deepStrictEqual(calls, [args]);
+    }),
+  );
+
   it.effect("runs a command under the budget once, unchanged", () =>
     Effect.gen(function* () {
       const args = ["test", "run", "a.test.ts", "-t", "pattern"];
       const calls: Array<ReadonlyArray<string>> = [];
-      const result = yield* runInBatches(args, (batch) =>
+      const result = yield* runInBatches(args, isFile, (batch) =>
         Effect.sync(() => {
           calls.push(batch);
           return { ok: false, output: "failed" };

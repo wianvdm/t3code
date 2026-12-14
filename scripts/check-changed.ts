@@ -103,17 +103,18 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
 });
 
 // Windows caps a command line at 32767 characters, and a sync's thousand-file diff
-// passes it. Over the budget, the arguments after the last option run in batches.
+// passes it. Over the budget, the trailing file arguments run in batches.
 const COMMAND_LINE_BUDGET = 24_000;
 const commandLineLength = (args: ReadonlyArray<string>) =>
   args.reduce((sum, arg) => sum + arg.length + 3, 0);
 
 export const runInBatches = <R>(
   args: ReadonlyArray<string>,
+  isFile: (arg: string) => boolean,
   run: (args: ReadonlyArray<string>) => Step<R>["run"],
 ): Step<R>["run"] => {
   if (commandLineLength(args) <= COMMAND_LINE_BUDGET) return run(args);
-  const prefix = args.slice(0, args.findLastIndex((arg) => arg.startsWith("-")) + 1);
+  const prefix = args.slice(0, args.findLastIndex((arg) => !isFile(arg)) + 1);
   if (prefix.length === args.length) return run(args);
   const batches: Array<Array<string>> = [];
   for (const file of args.slice(prefix.length)) {
@@ -552,9 +553,14 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
+  const fileArguments = new Set([...present, ...vitestTests, ...nodeTests]);
   const command = (name: string, args: ReadonlyArray<string>) => ({
     name,
-    run: runInBatches(args, (batch) => vp(batch)),
+    run: runInBatches(
+      args,
+      (arg) => fileArguments.has(arg),
+      (batch) => vp(batch),
+    ),
   });
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 

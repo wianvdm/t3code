@@ -12828,7 +12828,7 @@
       ]
     },
     "scripts/check-changed.ts": {
-      "delta": [60, 9],
+      "delta": [66, 9],
       "seams": [
         {
           "id": "github-meta.check-changed-result-policy-import",
@@ -12916,7 +12916,7 @@
           "mechanism": "override",
           "op": {
             "kind": "insertStatement",
-            "text": "\n// Windows caps a command line at 32767 characters, and a sync's thousand-file diff\n// passes it. Over the budget, the arguments after the last option run in batches.\nconst COMMAND_LINE_BUDGET = 24_000;\nconst commandLineLength = (args: ReadonlyArray<string>) =>\n  args.reduce((sum, arg) => sum + arg.length + 3, 0);\n\nexport const runInBatches = <R>(\n  args: ReadonlyArray<string>,\n  run: (args: ReadonlyArray<string>) => Step<R>[\"run\"],\n): Step<R>[\"run\"] => {\n  if (commandLineLength(args) <= COMMAND_LINE_BUDGET) return run(args);\n  const prefix = args.slice(0, args.findLastIndex((arg) => arg.startsWith(\"-\")) + 1);\n  if (prefix.length === args.length) return run(args);\n  const batches: Array<Array<string>> = [];\n  for (const file of args.slice(prefix.length)) {\n    const batch = batches.at(-1);\n    if (batch && commandLineLength([...prefix, ...batch, file]) <= COMMAND_LINE_BUDGET) {\n      batch.push(file);\n    } else {\n      batches.push([file]);\n    }\n  }\n  return Effect.forEach(batches, (batch) => run([...prefix, ...batch])).pipe(\n    Effect.map((results) => ({\n      ok: results.every((result) => result.ok),\n      output: results.map((result) => result.output).join(\"\\n\"),\n    })),\n  );\n};",
+            "text": "\n// Windows caps a command line at 32767 characters, and a sync's thousand-file diff\n// passes it. Over the budget, the trailing file arguments run in batches.\nconst COMMAND_LINE_BUDGET = 24_000;\nconst commandLineLength = (args: ReadonlyArray<string>) =>\n  args.reduce((sum, arg) => sum + arg.length + 3, 0);\n\nexport const runInBatches = <R>(\n  args: ReadonlyArray<string>,\n  isFile: (arg: string) => boolean,\n  run: (args: ReadonlyArray<string>) => Step<R>[\"run\"],\n): Step<R>[\"run\"] => {\n  if (commandLineLength(args) <= COMMAND_LINE_BUDGET) return run(args);\n  const prefix = args.slice(0, args.findLastIndex((arg) => !isFile(arg)) + 1);\n  if (prefix.length === args.length) return run(args);\n  const batches: Array<Array<string>> = [];\n  for (const file of args.slice(prefix.length)) {\n    const batch = batches.at(-1);\n    if (batch && commandLineLength([...prefix, ...batch, file]) <= COMMAND_LINE_BUDGET) {\n      batch.push(file);\n    } else {\n      batches.push([file]);\n    }\n  }\n  return Effect.forEach(batches, (batch) => run([...prefix, ...batch])).pipe(\n    Effect.map((results) => ({\n      ok: results.every((result) => result.ok),\n      output: results.map((result) => result.output).join(\"\\n\"),\n    })),\n  );\n};",
             "position": "after"
           },
           "anchor": {
@@ -12937,7 +12937,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "const command = (name: string, args: ReadonlyArray<string>) => ({\n    name,\n    run: runInBatches(args, (batch) => vp(batch)),\n  });"
+            "with": "const fileArguments = new Set([...present, ...vitestTests, ...nodeTests]);\n  const command = (name: string, args: ReadonlyArray<string>) => ({\n    name,\n    run: runInBatches(\n      args,\n      (arg) => fileArguments.has(arg),\n      (batch) => vp(batch),\n    ),\n  });"
           },
           "anchor": {
             "node": {
