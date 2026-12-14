@@ -5,8 +5,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect } from "vite-plus/test";
 import { afterAll, assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
-import { checkJobResults, ciOnlyJobs } from "./check-changed.ts";
+import { checkJobResults, ciOnlyJobs, runInBatches, runInPatternBatches } from "./check-changed.ts";
 
 describe("check:changed", () => {
   it("lists the CI-only jobs the remaining gates keep, in summary order", () => {
@@ -264,11 +265,18 @@ function launcherFixture() {
     root,
     source,
     write,
-    run(failStep = "") {
+    run(failStep = "", extraEnv: Record<string, string> = {}) {
       return NodeChildProcess.spawnSync(process.execPath, ["scripts/check-changed.ts", "HEAD"], {
         cwd: root,
         encoding: "utf8",
-        env: { ...env, TEMP: NodeOS.tmpdir(), RECORDS: records, FAIL_STEP: failStep },
+        env: {
+          ...env,
+          UPSTREAM_SYNC_FINISH_TAG: "",
+          TEMP: NodeOS.tmpdir(),
+          RECORDS: records,
+          FAIL_STEP: failStep,
+          ...extraEnv,
+        },
       });
     },
     calls: (): Array<{ args: Array<string>; cwd: string }> =>
@@ -308,4 +316,275 @@ it("propagates a failing fork boundaries step", () => {
   expect(
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
+});
+
+const CACHED_RUN_MESSAGE = "Nothing changed since the last passing run.";
+
+describe("the pass cache", () => {
+  it("replays a pass for the same inputs", () => {
+    using project = launcherFixture();
+    project.write(project.source, "export const value = 2;\n");
+    expect(project.run().status).toBe(0);
+    expect(project.run().stdout).toContain(CACHED_RUN_MESSAGE);
+  });
+
+  it("never replays a pass cached without the Finish tag for a Finish run, or back", () => {
+    using project = launcherFixture();
+    project.write(project.source, "export const value = 2;\n");
+    expect(project.run().status).toBe(0);
+    const finish = project.run("", { UPSTREAM_SYNC_FINISH_TAG: "v9.9.9" });
+    expect(finish.status, finish.stdout + finish.stderr).toBe(0);
+    expect(finish.stdout).not.toContain(CACHED_RUN_MESSAGE);
+    expect(project.run("", { UPSTREAM_SYNC_FINISH_TAG: "v9.9.9" }).stdout).toContain(
+      CACHED_RUN_MESSAGE,
+    );
+    expect(project.run("", { UPSTREAM_SYNC_FINISH_TAG: "v9.9.10" }).stdout).not.toContain(
+      CACHED_RUN_MESSAGE,
+    );
+  });
+
+  it("never replays a pass cached for a release ref that has since moved or vanished", () => {
+    using project = launcherFixture();
+    project.write(project.source, "export const value = 2;\n");
+    const git = (...args: Array<string>) =>
+      NodeChildProcess.execFileSync("git", args, {
+        cwd: project.root,
+        encoding: "utf8",
+        env,
+      }).trim();
+    const releaseRef = "refs/upstream-sync/v9.9.9";
+    const finishEnv = { UPSTREAM_SYNC_FINISH_TAG: "v9.9.9" };
+    git("update-ref", releaseRef, "HEAD");
+    expect(project.run("", finishEnv).status).toBe(0);
+    expect(project.run("", finishEnv).stdout).toContain(CACHED_RUN_MESSAGE);
+
+    git("update-ref", releaseRef, git("commit-tree", "HEAD^{tree}", "-m", "elsewhere"));
+    const moved = project.run("", finishEnv);
+    expect(moved.status, moved.stdout + moved.stderr).toBe(0);
+    expect(moved.stdout).not.toContain(CACHED_RUN_MESSAGE);
+    expect(project.run("", finishEnv).stdout).toContain(CACHED_RUN_MESSAGE);
+
+    git("update-ref", "-d", releaseRef);
+    expect(project.run("", finishEnv).stdout).not.toContain(CACHED_RUN_MESSAGE);
+  });
+
+  it("never replays a pass cached outside a merge for one inside it", () => {
+    using project = launcherFixture();
+    project.write(project.source, "export const value = 2;\n");
+    expect(project.run().status).toBe(0);
+    const head = NodeChildProcess.execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: project.root,
+      encoding: "utf8",
+      env,
+    }).trim();
+    NodeFS.writeFileSync(NodePath.join(project.root, ".git", "MERGE_HEAD"), `${head}\n`);
+    const merging = project.run();
+    expect(merging.status, merging.stdout + merging.stderr).toBe(0);
+    expect(merging.stdout).not.toContain(CACHED_RUN_MESSAGE);
+    expect(project.run().stdout).toContain(CACHED_RUN_MESSAGE);
+  });
+});
+
+describe("runInPatternBatches", () => {
+  const WINDOWS_COMMAND_LINE_LIMIT = 32_767;
+  const commandLineLength = (args: ReadonlyArray<string>) =>
+    args.reduce((sum, arg) => sum + arg.length + 3, 0);
+  const prefix = ["test", "run", "apps/web/src/reactCompilerCoverage.test.ts"];
+  // Well over the limit: a sync of about a thousand client files.
+  const patterns = Array.from(
+    { length: 800 },
+    (_, index) => `compiles apps/web/src/components/some/deeply/nested/file-${index}\\.tsx$`,
+  );
+
+  it.effect("splits an overlong pattern list under the Windows limit, covering every pattern", () =>
+    Effect.gen(function* () {
+      const whole = [...prefix, "-t", patterns.join("|")];
+      assert.isAbove(commandLineLength(whole), WINDOWS_COMMAND_LINE_LIMIT);
+      const calls: Array<ReadonlyArray<string>> = [];
+      const result = yield* runInPatternBatches(prefix, patterns, (args) =>
+        Effect.sync(() => {
+          calls.push(args);
+          return { ok: true, output: `batch ${calls.length}` };
+        }),
+      );
+      assert.isAbove(calls.length, 1);
+      for (const call of calls) {
+        assert.deepStrictEqual(call.slice(0, prefix.length), prefix);
+        assert.strictEqual(call[prefix.length], "-t");
+        assert.lengthOf(call, prefix.length + 2);
+        assert.isBelow(commandLineLength(call), WINDOWS_COMMAND_LINE_LIMIT);
+      }
+      assert.deepStrictEqual(
+        calls.flatMap((call) => call[prefix.length + 1]!.split("|")),
+        patterns,
+      );
+      assert.deepStrictEqual(result, {
+        ok: true,
+        output: calls.map((_, index) => `batch ${index + 1}`).join("\n"),
+      });
+    }),
+  );
+
+  it.effect("fails before spawning when one pattern cannot fit the budget", () =>
+    Effect.gen(function* () {
+      const calls: Array<ReadonlyArray<string>> = [];
+      const oversized = "x".repeat(WINDOWS_COMMAND_LINE_LIMIT);
+      const result = yield* runInPatternBatches(prefix, [patterns[0]!, oversized], (args) =>
+        Effect.sync(() => {
+          calls.push(args);
+          return { ok: true, output: "" };
+        }),
+      );
+      assert.deepStrictEqual(calls, []);
+      assert.isFalse(result.ok);
+      assert.include(result.output, "command-line budget");
+    }),
+  );
+
+  it.effect("fails before spawning when the fixed prefix cannot fit the budget", () =>
+    Effect.gen(function* () {
+      const calls: Array<ReadonlyArray<string>> = [];
+      const result = yield* runInPatternBatches(
+        [...prefix, "y".repeat(WINDOWS_COMMAND_LINE_LIMIT)],
+        patterns.slice(0, 3),
+        (args) =>
+          Effect.sync(() => {
+            calls.push(args);
+            return { ok: true, output: "" };
+          }),
+      );
+      assert.deepStrictEqual(calls, []);
+      assert.isFalse(result.ok);
+      assert.include(result.output, "command-line budget");
+    }),
+  );
+
+  it.effect("runs a list under the budget once, unchanged", () =>
+    Effect.gen(function* () {
+      const calls: Array<ReadonlyArray<string>> = [];
+      yield* runInPatternBatches(prefix, patterns.slice(0, 3), (args) =>
+        Effect.sync(() => {
+          calls.push(args);
+          return { ok: true, output: "" };
+        }),
+      );
+      assert.deepStrictEqual(calls, [[...prefix, "-t", patterns.slice(0, 3).join("|")]]);
+    }),
+  );
+
+  it.effect("fails the step when any batch fails", () =>
+    Effect.gen(function* () {
+      let call = 0;
+      const result = yield* runInPatternBatches(prefix, patterns, () =>
+        Effect.sync(() => {
+          call++;
+          return { ok: call !== 2, output: `batch ${call}` };
+        }),
+      );
+      assert.isFalse(result.ok);
+      assert.include(result.output, "batch 2");
+    }),
+  );
+});
+
+describe("runInBatches", () => {
+  // CreateProcess's limit; quoting adds at most two characters and a space per argument.
+  const WINDOWS_COMMAND_LINE_LIMIT = 32_767;
+  const commandLineLength = (args: ReadonlyArray<string>) =>
+    args.reduce((sum, arg) => sum + arg.length + 3, 0);
+  const prefix = ["fmt", "--check", "--no-error-on-unmatched-pattern"];
+  const files = Array.from(
+    { length: 1152 },
+    (_, index) => `apps/web/src/components/some/deeply/nested/file-${index}.tsx`,
+  );
+  const isFile = (arg: string) => files.includes(arg);
+
+  it.effect(
+    "splits an overlong file list under the Windows limit, keeping every file in order",
+    () =>
+      Effect.gen(function* () {
+        assert.isAbove(commandLineLength([...prefix, ...files]), WINDOWS_COMMAND_LINE_LIMIT);
+        const calls: Array<ReadonlyArray<string>> = [];
+        const result = yield* runInBatches([...prefix, ...files], isFile, (args) =>
+          Effect.sync(() => {
+            calls.push(args);
+            return { ok: true, output: `batch ${calls.length}` };
+          }),
+        );
+        assert.isAbove(calls.length, 1);
+        for (const call of calls) {
+          assert.deepStrictEqual(call.slice(0, prefix.length), prefix);
+          assert.isBelow(commandLineLength(call), WINDOWS_COMMAND_LINE_LIMIT);
+        }
+        assert.deepStrictEqual(
+          calls.flatMap((call) => call.slice(prefix.length)),
+          files,
+        );
+        assert.deepStrictEqual(result, {
+          ok: true,
+          output: calls.map((_, index) => `batch ${index + 1}`).join("\n"),
+        });
+      }),
+  );
+
+  it.effect("fails the step when any batch fails and keeps every batch's output", () =>
+    Effect.gen(function* () {
+      let call = 0;
+      const result = yield* runInBatches([...prefix, ...files], isFile, () =>
+        Effect.sync(() => {
+          call++;
+          return { ok: call !== 2, output: `batch ${call}` };
+        }),
+      );
+      assert.isFalse(result.ok);
+      assert.include(result.output, "batch 2");
+      assert.include(result.output, `batch ${call}`);
+    }),
+  );
+
+  it.effect("runs an overlong command with nothing after its last option once", () =>
+    Effect.gen(function* () {
+      const args = ["test", "run", ...files, "-t", "pattern"];
+      const calls: Array<ReadonlyArray<string>> = [];
+      const result = yield* runInBatches(args, isFile, (batch) =>
+        Effect.sync(() => {
+          calls.push(batch);
+          return { ok: false, output: "failed" };
+        }),
+      );
+      assert.deepStrictEqual(calls, [args]);
+      assert.isFalse(result.ok);
+    }),
+  );
+
+  it.effect("never splits an overlong command that ends in non-file arguments", () =>
+    Effect.gen(function* () {
+      const filters = files.flatMap((file) => ["--filter", file.replace(/\.tsx$/, "")]);
+      const args = ["run", "--parallel", ...filters, "typecheck"];
+      assert.isAbove(commandLineLength(args), WINDOWS_COMMAND_LINE_LIMIT);
+      const calls: Array<ReadonlyArray<string>> = [];
+      yield* runInBatches(args, isFile, (batch) =>
+        Effect.sync(() => {
+          calls.push(batch);
+          return { ok: true, output: "" };
+        }),
+      );
+      assert.deepStrictEqual(calls, [args]);
+    }),
+  );
+
+  it.effect("runs a command under the budget once, unchanged", () =>
+    Effect.gen(function* () {
+      const args = ["test", "run", "a.test.ts", "-t", "pattern"];
+      const calls: Array<ReadonlyArray<string>> = [];
+      const result = yield* runInBatches(args, isFile, (batch) =>
+        Effect.sync(() => {
+          calls.push(batch);
+          return { ok: false, output: "failed" };
+        }),
+      );
+      assert.deepStrictEqual(calls, [args]);
+      assert.deepStrictEqual(result, { ok: false, output: "failed" });
+    }),
+  );
 });

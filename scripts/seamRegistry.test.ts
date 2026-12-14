@@ -25,6 +25,7 @@ import {
   readFileAt,
   refreshRegistry,
   serializeRegistry,
+  snapshotWorkingTree,
   upsertSyncEntry,
   validateSeamRegistry,
   withLegacyEntries,
@@ -619,6 +620,58 @@ describe("refreshRegistry", () => {
           Effect.flip(readFileAt(project.root, "0".repeat(40), "docs/old.md")),
         );
         assert.include(failure.message, "git ls-tree");
+      }),
+    ),
+  );
+});
+
+describe("snapshotWorkingTree", () => {
+  const entryOf = (project: ReturnType<typeof refreshFixture>, tree: string, path: string) =>
+    project.git("ls-tree", tree, "--", path);
+
+  it.live("keeps a staged executable mode when core.filemode is off", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* Effect.acquireDisposable(Effect.sync(refreshFixture));
+        project.git("config", "core.filemode", "false");
+        project.write("scripts/run.sh", "#!/bin/sh\n");
+        project.git("update-index", "--add", "--chmod=+x", "scripts/run.sh");
+        const tree = yield* isolated(snapshotWorkingTree(project.root));
+        assert.match(entryOf(project, tree, "scripts/run.sh"), /^100755 blob /);
+      }),
+    ),
+  );
+
+  it.live("snapshots unstaged edits, deletions and untracked files outside a merge", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* Effect.acquireDisposable(Effect.sync(refreshFixture));
+        assert.strictEqual(yield* isolated(snapshotWorkingTree(project.root)), project.forkTree);
+        project.write("b.ts", "export function stays() {\n  return 3;\n}\n");
+        project.write("fresh.ts", "export const fresh = 1;\n");
+        NodeFS.rmSync(NodePath.join(project.root, "docs/old.md"));
+        const tree = yield* isolated(snapshotWorkingTree(project.root));
+        const blobOf = (path: string) => entryOf(project, tree, path).split(/\s+/)[2];
+        assert.strictEqual(blobOf("b.ts"), project.git("hash-object", "b.ts"));
+        assert.strictEqual(blobOf("fresh.ts"), project.git("hash-object", "fresh.ts"));
+        assert.strictEqual(entryOf(project, tree, "docs/old.md"), "");
+        assert.strictEqual(
+          project.git("status", "--porcelain", "--untracked-files=no").includes(" D "),
+          true,
+        );
+        assert.strictEqual(project.git("diff", "--cached", "--name-only"), "");
+      }),
+    ),
+  );
+
+  it.live("hashes a same-size edit made right after the index was written", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* Effect.acquireDisposable(Effect.sync(refreshFixture));
+        project.git("update-index", "--refresh");
+        project.write("b.ts", "export function stays() {\n  return 9;\n}\n");
+        const tree = yield* isolated(snapshotWorkingTree(project.root));
+        assert.include(entryOf(project, tree, "b.ts"), project.git("hash-object", "b.ts"));
       }),
     ),
   );

@@ -20,6 +20,7 @@ import {
   isDesignatedSyncPr,
   isExemptRun,
   isViolation,
+  localSyncTagFromEnv,
   parseArguments,
   parseNameStatusZ,
   renderReport,
@@ -541,6 +542,14 @@ describe("isDesignatedSyncPr", () => {
     assert.isFalse(isExemptRun(undefined, env));
   });
 
+  it("takes the local sync tag only for a working-tree run", () => {
+    const env = { UPSTREAM_SYNC_FINISH_TAG: "v9.9.9" };
+    assert.strictEqual(localSyncTagFromEnv(undefined, env), "v9.9.9");
+    assert.isUndefined(localSyncTagFromEnv("a".repeat(40), env));
+    assert.isUndefined(localSyncTagFromEnv(undefined, { UPSTREAM_SYNC_FINISH_TAG: "" }));
+    assert.isUndefined(localSyncTagFromEnv(undefined, {}));
+  });
+
   it("reads only the three designation variables from the environment", () => {
     assert.deepStrictEqual(
       designationFromEnv({
@@ -835,6 +844,24 @@ function boundaryFixture(
   };
 }
 
+const LOCAL_SYNC_TAG = "v9.9.9";
+
+const releaseRef = (tag: string) => `refs/upstream-sync/${tag}`;
+
+// Leaves the fixture mid-merge with a new upstream release, as the sync's prepare does: it
+// fetches the release into refs/upstream-sync/<tag> with --no-tags, so no plain tag exists.
+// MERGE_HEAD is the release and the working-tree registry names it.
+function startLocalSync(project: ReturnType<typeof boundaryFixture>) {
+  project.git("checkout", "--quiet", "--detach", project.upstreamRef);
+  project.write("docs/guide.md", "# guide v2\n");
+  const target = project.commit("upstream v2");
+  project.git("update-ref", releaseRef(LOCAL_SYNC_TAG), target);
+  project.git("checkout", "--quiet", "--detach", project.base);
+  project.git("merge", "--no-commit", "--no-ff", "--quiet", target);
+  project.writeRegistry({}, { upstreamRef: target });
+  return target;
+}
+
 const runCheck = (root: string, baseRef: string, overrides: Partial<CheckOptions> = {}) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -842,6 +869,7 @@ const runCheck = (root: string, baseRef: string, overrides: Partial<CheckOptions
       baseRef,
       headSha: undefined,
       exempt: false,
+      localSyncTag: undefined,
       ...overrides,
     }).pipe(
       Effect.provideService(
@@ -2050,6 +2078,126 @@ describe("checkForkBoundaries", () => {
         project.mergeUpstream(project.upstreamRef);
         const merged = yield* runCheck(project.root, project.base, { exempt: true });
         assert.deepStrictEqual(merged.findings, []);
+      }),
+    ),
+  );
+
+  it.live("a local sync accepts only the move to its own MERGE_HEAD tag", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        const target = startLocalSync(project);
+        const unflagged = yield* runCheck(project.root, project.base);
+        assert.deepStrictEqual(verdictsByPath(unflagged.findings), {
+          [SEAM_REGISTRY_PATH]: ["UPSTREAM_REF_MOVED"],
+        });
+
+        const synced = yield* runCheck(project.root, project.base, {
+          localSyncTag: LOCAL_SYNC_TAG,
+        });
+        assert.strictEqual(synced.mode, "local-sync");
+        assert.deepStrictEqual(synced.findings, []);
+        assert.include(
+          renderReport(synced),
+          `local sync of \`${LOCAL_SYNC_TAG}\` (MERGE_HEAD ${target})`,
+        );
+
+        project.git("update-ref", releaseRef("v0.0.1"), project.upstreamRef);
+        const otherTag = yield* runCheck(project.root, project.base, { localSyncTag: "v0.0.1" });
+        assert.strictEqual(otherTag.mode, "checked");
+        assert.deepStrictEqual(verdictsByPath(otherTag.findings), {
+          [SEAM_REGISTRY_PATH]: ["UPSTREAM_REF_MOVED"],
+        });
+        assert.include(otherTag.findings[0]?.detail, "local sync of v0.0.1 refused");
+
+        const missingTag = yield* runCheck(project.root, project.base, { localSyncTag: "v8.8.8" });
+        assert.strictEqual(missingTag.mode, "checked");
+
+        const elsewhere = project.git("commit-tree", "HEAD^{tree}", "-m", "elsewhere");
+        project.writeRegistry({}, { upstreamRef: elsewhere });
+        const otherRef = yield* runCheck(project.root, project.base, {
+          localSyncTag: LOCAL_SYNC_TAG,
+        });
+        assert.strictEqual(otherRef.mode, "checked");
+        assert.deepStrictEqual(verdictsByPath(otherRef.findings), {
+          [SEAM_REGISTRY_PATH]: ["UPSTREAM_REF_MOVED"],
+        });
+      }),
+    ),
+  );
+
+  it.live("a plain tag of the release name never designates a local sync", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        const target = startLocalSync(project);
+        project.git("tag", LOCAL_SYNC_TAG, target);
+        project.git("update-ref", "-d", releaseRef(LOCAL_SYNC_TAG));
+        const forged = yield* runCheck(project.root, project.base, {
+          localSyncTag: LOCAL_SYNC_TAG,
+        });
+        assert.strictEqual(forged.mode, "checked");
+        assert.deepStrictEqual(verdictsByPath(forged.findings), {
+          [SEAM_REGISTRY_PATH]: ["UPSTREAM_REF_MOVED"],
+        });
+        assert.include(forged.findings[0]?.detail, "unresolved");
+      }),
+    ),
+  );
+
+  it.live("a local sync needs exactly one MERGE_HEAD entry", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        startLocalSync(project);
+        const mergeHeadPath = NodePath.join(
+          project.root,
+          project.git("rev-parse", "--git-path", "MERGE_HEAD"),
+        );
+        NodeFS.appendFileSync(mergeHeadPath, `${project.upstreamRef}\n`);
+        const octopus = yield* runCheck(project.root, project.base, {
+          localSyncTag: LOCAL_SYNC_TAG,
+        });
+        assert.strictEqual(octopus.mode, "checked");
+
+        NodeFS.rmSync(mergeHeadPath);
+        const noMerge = yield* runCheck(project.root, project.base, {
+          localSyncTag: LOCAL_SYNC_TAG,
+        });
+        assert.strictEqual(noMerge.mode, "checked");
+        assert.include(noMerge.findings[0]?.detail, "refused");
+      }),
+    ),
+  );
+
+  it.live("a local sync still reports sync-branch violations", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        startLocalSync(project);
+        project.write("apps/server/src/main.ts", EDITED_MAIN);
+        const synced = yield* runCheck(project.root, project.base, {
+          localSyncTag: LOCAL_SYNC_TAG,
+        });
+        assert.strictEqual(synced.mode, "local-sync");
+        assert.deepStrictEqual(verdictsByPath(synced.findings), {
+          [SEAM_REGISTRY_PATH]: ["SYNC_REGISTRY_INCONSISTENT"],
+        });
+      }),
+    ),
+  );
+
+  it.live("a --head run never takes the local sync branch", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* withFixture();
+        startLocalSync(project);
+        const head = project.commit("sync commit");
+        const committed = yield* runCheck(project.root, project.base, {
+          headSha: head,
+          localSyncTag: LOCAL_SYNC_TAG,
+        });
+        assert.strictEqual(committed.mode, "checked");
       }),
     ),
   );

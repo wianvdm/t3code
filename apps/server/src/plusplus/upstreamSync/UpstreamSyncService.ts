@@ -73,6 +73,30 @@ const BASE_REF = "origin/main";
  * react-native-enriched-markdown is left out: its mobile-only postinstall downloads native assets.
  */
 const NATIVE_DEPENDENCIES = ["esbuild", "node-pty", "sharp"];
+/**
+ * Finish runs the fast local checks only; CI on the sync PR runs the tests. Whole-tree repo scripts
+ * keep the commands upstream's own and clear of the argv limit a ~1000-file diff hits. Cheapest first.
+ * The tag designates this merge as the local sync whose upstreamRef move the fork-boundaries step
+ * accepts once MERGE_HEAD proves it (check-fork-boundaries.ts); HEAD is the pre-merge base.
+ */
+interface FinishCheck {
+  readonly name: string;
+  readonly args: ReadonlyArray<string>;
+  readonly env?: Readonly<Record<string, string>>;
+}
+const finishChecks = (tag: string): ReadonlyArray<FinishCheck> => [
+  { name: "format check", args: ["run", "fmt:check"] },
+  { name: "lint", args: ["run", "lint"] },
+  {
+    name: "fork boundaries",
+    args: ["exec", "node", "scripts/check-fork-boundaries.ts", "HEAD"],
+    env: { UPSTREAM_SYNC_FINISH_TAG: tag },
+  },
+  { name: "typecheck", args: ["run", "typecheck"] },
+];
+const FINISH_CHECK_DETAIL_LINES = 10;
+const FINISH_CHECK_DETAIL_MAX_LENGTH = 1500;
+const ERROR_LINE_PATTERN = /\berror\b/i;
 const GATE_STOP = 4;
 const I18N_GENERATE_ARGS = ["run", "i18n:plusplus:generate"];
 /**
@@ -178,6 +202,20 @@ const firstLine = (result: ProcessRunner.ProcessResult): string => {
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
   return (lines[0] ?? `Exited with code ${result.exitCode}.`).slice(0, REASON_MAX_LENGTH);
+};
+
+/** Error lines when the output has any, so a typecheck's per-package noise cannot hide them; otherwise the first lines. */
+const failureLines = (result: ProcessRunner.ProcessResult): string => {
+  const lines = `${result.stderr}\n${result.stdout}`
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const errors = lines.filter((line) => ERROR_LINE_PATTERN.test(line));
+  const picked = (errors.length > 0 ? errors : lines).slice(0, FINISH_CHECK_DETAIL_LINES);
+  return (picked.join("\n") || `Exited with code ${result.exitCode}.`).slice(
+    0,
+    FINISH_CHECK_DETAIL_MAX_LENGTH,
+  );
 };
 
 /** Preflight refuses an existing worktree path or branch, so what exists after a phase started is this run's. */
@@ -514,6 +552,23 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  /** The failed outcome when an install step fails, otherwise undefined. */
+  const installDependencies = Effect.fn("UpstreamSyncService.installDependencies")(function* (
+    run: UpstreamSyncRun,
+    phase: UpstreamSyncPhase,
+  ): Effect.fn.Return<PhaseOutcome | undefined, ProcessRunner.ProcessSpawnError> {
+    const failed = (step: string, result: ProcessRunner.ProcessResult): PhaseOutcome =>
+      failedOutcome({ phase, haltReason: `${step} failed: ${firstLine(result)}`, next: "resume" });
+    const installed = yield* runCommand(run.worktreePath, "vp", ["i", "--ignore-scripts"]);
+    if (installed.exitCode !== 0) return failed("vp i", installed);
+    const rebuilt = yield* runCommand(run.worktreePath, "vp", [
+      "pm",
+      "rebuild",
+      ...NATIVE_DEPENDENCIES,
+    ]);
+    return rebuilt.exitCode === 0 ? undefined : failed("vp pm rebuild", rebuilt);
+  });
+
   const setupPhase = Effect.fn("UpstreamSyncService.setup")(function* (
     run: UpstreamSyncRun,
   ): Effect.fn.Return<PhaseOutcome, ProcessRunner.ProcessSpawnError> {
@@ -542,16 +597,8 @@ export const make = Effect.gen(function* () {
       ]);
       if (added.exitCode !== 0) return failed("git worktree add", added);
     }
-    const installed = yield* runCommand(run.worktreePath, "vp", ["i", "--ignore-scripts"]);
-    if (installed.exitCode !== 0) return failed("vp i", installed);
-    const rebuilt = yield* runCommand(run.worktreePath, "vp", [
-      "pm",
-      "rebuild",
-      ...NATIVE_DEPENDENCIES,
-    ]);
-    return rebuilt.exitCode === 0
-      ? { events: [], completed: true }
-      : failed("vp pm rebuild", rebuilt);
+    const installFailed = yield* installDependencies(run, "setup");
+    return installFailed ?? { events: [], completed: true };
   });
 
   const refExists = Effect.fn("UpstreamSyncService.refExists")(function* (
@@ -770,9 +817,20 @@ export const make = Effect.gen(function* () {
   const finishPhase = Effect.fn("UpstreamSyncService.finishPhase")(function* (
     run: UpstreamSyncRun,
   ): Effect.fn.Return<PhaseOutcome, ProcessRunner.ProcessSpawnError> {
-    const gate = yield* runCommand(run.worktreePath, "vp", ["run", "check:changed", "HEAD"]);
-    if (gate.exitCode !== 0) {
-      const detail = firstLine(gate);
+    // Setup installed the fork base's dependencies; the merge, and a resolution's edits, can add
+    // upstream's, and the typecheck needs them. Finish is the one place after both.
+    const installFailed = yield* installDependencies(run, "finish");
+    if (installFailed !== undefined) return installFailed;
+    for (const check of finishChecks(run.tag)) {
+      const result = yield* execute({
+        command: "vp",
+        args: check.args,
+        cwd: run.worktreePath,
+        stdoutRetention: "full",
+        ...(check.env === undefined ? {} : { env: check.env }),
+      });
+      if (result.exitCode === 0) continue;
+      const detail = `${check.name} failed:\n${failureLines(result)}`;
       return {
         events: [
           {

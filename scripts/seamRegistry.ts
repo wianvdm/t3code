@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -1253,10 +1254,10 @@ export const parseSyncStats = Effect.fn("seamRegistry.parseStats")(function* (te
   );
 });
 
-// Tree of the working directory (tracked and unignored files), built in a throwaway
-// index so the repository's own index is untouched. It starts from HEAD without stat
-// data: a copied index lets git skip rehashing a same-size edit made within the
-// timestamp granularity. Equals HEAD^{tree} on a clean checkout.
+// Tree of the working directory (tracked and unignored files), built in a throwaway index
+// seeded from the real one, so a staged mode survives core.filemode=false. The copy is dated
+// 1 s after the epoch (0 disables git's racy check) so every entry is rehashed. Equals
+// HEAD^{tree} on a clean checkout.
 export const snapshotWorkingTree = Effect.fn("seamRegistry.snapshotWorkingTree")(function* (
   cwd: string,
 ) {
@@ -1270,7 +1271,18 @@ export const snapshotWorkingTree = Effect.fn("seamRegistry.snapshotWorkingTree")
       ),
     );
   const env = { GIT_INDEX_FILE: path.join(tempDir, "index") };
-  yield* git(cwd, ["read-tree", "HEAD"], env);
+  const realIndex = path.resolve(
+    cwd,
+    (yield* git(cwd, ["rev-parse", "--git-path", "index"])).trim(),
+  );
+  const copyFailed = (cause: PlatformError.PlatformError) =>
+    new SeamRegistryError({ message: `cannot copy the index: ${cause.message}` });
+  if (yield* fs.exists(realIndex).pipe(Effect.mapError(copyFailed))) {
+    yield* fs.copyFile(realIndex, env.GIT_INDEX_FILE).pipe(Effect.mapError(copyFailed));
+    yield* fs.utimes(env.GIT_INDEX_FILE, 1, 1).pipe(Effect.mapError(copyFailed));
+  } else {
+    yield* git(cwd, ["read-tree", "HEAD"], env);
+  }
   yield* git(cwd, ["add", "--all"], env);
   return (yield* git(cwd, ["write-tree"], env)).trim();
 }, Effect.scoped);

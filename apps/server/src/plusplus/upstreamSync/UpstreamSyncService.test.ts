@@ -67,7 +67,11 @@ const TAG_PROBE_KEY = `git ls-remote --exit-code ${UPSTREAM_URL} refs/tags/${TAG
 const INSTALL_KEY = "vp i --ignore-scripts";
 const REBUILD_KEY = "vp pm rebuild esbuild node-pty sharp";
 const ORIGIN_KEY = "git remote get-url origin";
-const GATE_KEY = "vp run check:changed HEAD";
+const FMT_KEY = "vp run fmt:check";
+const LINT_KEY = "vp run lint";
+const BOUNDARIES_KEY = "vp exec node scripts/check-fork-boundaries.ts HEAD";
+const TYPECHECK_KEY = "vp run typecheck";
+const FINISH_CHECK_KEYS = [FMT_KEY, LINT_KEY, BOUNDARIES_KEY, TYPECHECK_KEY];
 const FETCH_KEY = "git fetch --no-tags origin";
 const OVERLAY_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "sv", "zh"];
 const OVERLAY_CATALOGS = ["apps/web", "apps/mobile"].flatMap((app) =>
@@ -133,7 +137,10 @@ const healthyResponses: Overrides = {
   [syncKey("resolve")]: syncSucceeded(),
   [syncKey("verify")]: syncSucceeded(),
   [syncKey("finish")]: ok(),
-  [GATE_KEY]: ok(),
+  [FMT_KEY]: ok(),
+  [LINT_KEY]: ok(),
+  [BOUNDARIES_KEY]: ok(),
+  [TYPECHECK_KEY]: ok(),
   [I18N_GENERATE_KEY]: ok(),
   [I18N_STAGE_KEY]: ok(),
   [`git branch -D ${BRANCH}`]: ok(),
@@ -1538,7 +1545,7 @@ it.effect("keeps the handoff thread after a reload and decodes runs saved withou
   ),
 );
 
-it.effect("finishes only a ready run, after the check:changed gate passes", () =>
+it.effect("finishes only a ready run, after the fast finish checks pass", () =>
   harness({}, ({ service, fake, worktree }) =>
     Effect.gen(function* () {
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
@@ -1552,45 +1559,145 @@ it.effect("finishes only a ready run, after the check:changed gate passes", () =
         { _tag: "phaseChanged", phase: "finish", status: "completed" },
         { _tag: "syncFinished", branch: BRANCH, pushCommands: [`git push origin ${BRANCH}`] },
       ]);
-      const gate = callsOf(yield* Ref.get(fake.calls), GATE_KEY);
-      expect(gate.map((command) => command.cwd)).toEqual([worktree]);
+      const calls = yield* Ref.get(fake.calls);
+      const checks = FINISH_CHECK_KEYS.flatMap((key) => callsOf(calls, key));
+      expect(checks.map((command) => command.cwd)).toEqual(Array(4).fill(worktree));
+      // Only the fork-boundaries step designates the local sync.
+      expect(callsOf(calls, BOUNDARIES_KEY).map((command) => command.env)).toEqual([
+        { UPSTREAM_SYNC_FINISH_TAG: TAG },
+      ]);
+      expect(calls.filter((command) => command.env !== undefined)).toHaveLength(1);
     }),
   ),
 );
 
-it.effect(
-  "keeps a check:changed failure agent-routed, runs no fix command, and resumes cleanly",
-  () =>
-    harness({ overrides: { [GATE_KEY]: failed("lint failed") } }, ({ service, fake, overrides }) =>
+it.effect("installs the merged dependencies, then runs only the fast checks in order", () =>
+  harness({}, ({ service, fake, worktree }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      yield* service.finish(started.runId);
+      yield* awaitStatus(service, started.runId, "finished");
+      const vpCalls = (yield* Ref.get(fake.calls)).filter((call) => call.command === "vp");
+      expect(vpCalls.map(keyOf)).toEqual([
+        "vp --version",
+        INSTALL_KEY,
+        REBUILD_KEY,
+        INSTALL_KEY,
+        REBUILD_KEY,
+        ...FINISH_CHECK_KEYS,
+      ]);
+      expect(vpCalls.slice(3).map((call) => call.cwd)).toEqual(Array(6).fill(worktree));
+      expect(
+        vpCalls.map(keyOf).some((key) => key.includes("check:changed") || key.includes("test")),
+      ).toBe(false);
+    }),
+  ),
+);
+
+it.effect("halts Finish without running the gate when the install fails", () =>
+  harness({}, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      yield* Ref.set(overrides, { [INSTALL_KEY]: failed("ERR_PNPM_FETCH_404") });
+      yield* service.finish(started.runId);
+      const failedRun = yield* awaitStatus(service, started.runId, "failed");
+
+      expect(failedRun.haltReason).toBe("vp i failed: ERR_PNPM_FETCH_404");
+      for (const key of FINISH_CHECK_KEYS) expect(yield* fake.countOf(key)).toBe(0);
+      expect(yield* fake.countOf(syncKey("finish"))).toBe(0);
+    }),
+  ),
+);
+
+it.effect("keeps a finish check failure agent-routed, names the step, and resumes cleanly", () =>
+  harness({ overrides: { [LINT_KEY]: failed("lint failed") } }, ({ service, fake, overrides }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      yield* service.finish(started.runId);
+      const halted = yield* awaitStatus(service, started.runId, "halted");
+
+      const detail = "lint failed:\nlint failed";
+      expect(halted.stops).toEqual([{ stop: 4, reason: detail, action: AGENT_ACTION }]);
+      expect(halted.events).toContainEqual({
+        _tag: "gateResult",
+        gate: "check:changed",
+        status: "failed",
+        detail,
+        action: AGENT_ACTION,
+      });
+      expect(halted.events.at(-1)?._tag).toBe("syncHalted");
+      expect(yield* fake.countOf(syncKey("finish"))).toBe(0);
+      expect(
+        (yield* Ref.get(fake.calls)).filter((call) => call.command === "vp").map(keyOf),
+      ).toEqual([
+        "vp --version",
+        INSTALL_KEY,
+        REBUILD_KEY,
+        INSTALL_KEY,
+        REBUILD_KEY,
+        FMT_KEY,
+        LINT_KEY,
+      ]);
+      expect(yield* fake.countOf(I18N_GENERATE_KEY)).toBe(0);
+
+      yield* Ref.set(overrides, {});
+      const resumed = yield* service.resume(started.runId);
+      expect(resumed.status).toBe("ready");
+      expect(resumed.stops).toEqual([]);
+      expect(hasFailedGateOrHalt(resumed)).toBe(false);
+      expect(yield* service.status(started.runId)).toEqual(resumed);
+    }),
+  ),
+);
+
+it.effect("puts the failing step's first error lines in the gate detail and stop reason", () => {
+  const noise = Array.from({ length: 30 }, (_, index) => `~/packages/p${index}$ effect-tsgo tsrs`);
+  const errors = Array.from(
+    { length: 15 },
+    (_, index) => `src/file${index}.ts:1:1 - error TS2307: Cannot find module 'x${index}'`,
+  );
+  const stdout = [...noise, ...errors].join("\n");
+  return harness(
+    { overrides: { [TYPECHECK_KEY]: { exitCode: 1, stdout, stderr: "" } } },
+    ({ service, fake }) =>
       Effect.gen(function* () {
         const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
         yield* awaitStatus(service, started.runId, "ready");
         yield* service.finish(started.runId);
         const halted = yield* awaitStatus(service, started.runId, "halted");
 
-        expect(halted.stops).toEqual([{ stop: 4, reason: "lint failed", action: AGENT_ACTION }]);
+        const detail = `typecheck failed:\n${errors.slice(0, 10).join("\n")}`;
+        expect(halted.stops).toEqual([{ stop: 4, reason: detail, action: AGENT_ACTION }]);
         expect(halted.events).toContainEqual({
           _tag: "gateResult",
           gate: "check:changed",
           status: "failed",
-          detail: "lint failed",
+          detail,
           action: AGENT_ACTION,
         });
-        expect(halted.events.at(-1)?._tag).toBe("syncHalted");
+        // Steps before the failing one passed; the finish script never ran.
+        for (const key of FINISH_CHECK_KEYS) expect(yield* fake.countOf(key)).toBe(1);
         expect(yield* fake.countOf(syncKey("finish"))).toBe(0);
-        expect(
-          (yield* Ref.get(fake.calls)).filter((call) => call.command === "vp").map(keyOf),
-        ).toEqual(["vp --version", INSTALL_KEY, REBUILD_KEY, GATE_KEY]);
-        expect(yield* fake.countOf(I18N_GENERATE_KEY)).toBe(0);
-
-        yield* Ref.set(overrides, {});
-        const resumed = yield* service.resume(started.runId);
-        expect(resumed.status).toBe("ready");
-        expect(resumed.stops).toEqual([]);
-        expect(hasFailedGateOrHalt(resumed)).toBe(false);
-        expect(yield* service.status(started.runId)).toEqual(resumed);
       }),
-    ),
+  );
+});
+
+it.effect("stops at the first failing finish check", () =>
+  harness({ overrides: { [FMT_KEY]: failed("Format issues found") } }, ({ service, fake }) =>
+    Effect.gen(function* () {
+      const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
+      yield* awaitStatus(service, started.runId, "ready");
+      yield* service.finish(started.runId);
+      yield* awaitStatus(service, started.runId, "halted");
+      expect(yield* fake.countOf(FMT_KEY)).toBe(1);
+      for (const key of [LINT_KEY, BOUNDARIES_KEY, TYPECHECK_KEY]) {
+        expect(yield* fake.countOf(key)).toBe(0);
+      }
+    }),
+  ),
 );
 
 it.effect("discards the worktree and branch, and then reports no current run", () =>

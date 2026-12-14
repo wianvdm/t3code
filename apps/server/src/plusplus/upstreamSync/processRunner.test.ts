@@ -49,6 +49,26 @@ it.live("keeps a multibyte character split across chunks intact", () =>
   ),
 );
 
+it.live("adds a command's env over the inherited environment", () =>
+  provideRunner(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const child = yield* runner.spawn({
+          command: NODE,
+          args: [
+            "-e",
+            "process.stdout.write(`${process.env.RUNNER_ENV_PROBE} ${Boolean(process.env.PATH ?? process.env.Path)}`)",
+          ],
+          cwd: process.cwd(),
+          env: { RUNNER_ENV_PROBE: "set" },
+        });
+        expect((yield* child.result).stdout).toBe("set true");
+      }),
+    ),
+  ),
+);
+
 it.live("passes arguments verbatim, never through a shell", () =>
   provideRunner(
     Effect.gen(function* () {

@@ -377,8 +377,10 @@ matters on resume and re-run. Confirm the strict tag against the newest dry-run 
 - **Re-run.** After the agent reports, click re-run; after your commands, click the button the
   action names. Re-run runs `resolve`, then `verify`, and never prepares again. A halt in `resolve` leaves `prepare` as
   the last completed phase, so Resume returns to `resolve` before `verify`.
-- **Finish.** Finish stays a user action behind a confirmation. It commits the merge. Push and open
-  the sync PR yourself (step 4 below); the app never pushes.
+- **Finish.** Finish stays a user action behind a confirmation. It reinstalls dependencies, runs the
+  fast checks (format check, lint, fork boundaries, typecheck) and stops at the first failure, naming
+  it with its first error lines. It then commits the merge. CI on the sync PR runs the tests. Push and
+  open the sync PR yourself (step 4 below); the app never pushes.
 
 Agents and scheduled tasks read each stop's action from `t3_upstream_sync_status` and fetch the
 same prompt with the `t3_upstream_sync_handoff_prompt` MCP tool, which fails when no agent stop
@@ -437,7 +439,7 @@ to run when the state the previous phase owes it is missing.
 
 ```sh
 node scripts/upstream-sync.ts verify --tag vX.Y.Z
-vp run check:changed HEAD
+UPSTREAM_SYNC_FINISH_TAG=vX.Y.Z vp run check:changed HEAD
 node scripts/upstream-sync.ts finish --tag vX.Y.Z
 ```
 
@@ -452,7 +454,8 @@ node scripts/upstream-sync.ts finish --tag vX.Y.Z
   new commit has exactly two parents (verified HEAD first, tag commit second) and the verified tree.
 - A clean merge, or a rerere replay, is not semantic verification. Add focused behavior tests for
   the fork behavior the merge touches, and run the release-note, persistence, and desktop checks
-  the change affects. `check:changed HEAD` covers the fast lane; CI covers the rest.
+  the change affects. By hand, `check:changed HEAD` (with the tag set, so the fork-boundaries step accepts
+  the merge) covers the fast lane. The app's Finish runs only its own fast checks, and CI covers the rest.
 
 ##### 4. The sync PR
 
