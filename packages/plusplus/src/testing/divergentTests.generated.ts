@@ -137,4 +137,12 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     title:
       "derivePendingBackgroundWork kinds > pull request watches > keeps watching after a rewind while dropping the rolled-back run's work",
   },
+  {
+    file: "apps/mobile-nitro/src/features/settings/environmentUpdate.logic.test.ts",
+    title: "newerRelease > offers a newer release on the same channel",
+  },
+  {
+    file: "apps/mobile-nitro/src/features/settings/environmentUpdate.logic.test.ts",
+    title: "newerRelease > is null when already on the newest release",
+  },
 ];

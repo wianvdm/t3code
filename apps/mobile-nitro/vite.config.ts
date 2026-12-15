@@ -17,5 +17,6 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
+    setupFiles: ["../../packages/plusplus/src/testing/divergentTestsSetup.ts"],
   },
 });

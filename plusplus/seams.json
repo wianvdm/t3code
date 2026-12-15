@@ -3192,6 +3192,32 @@
         }
       ]
     },
+    "apps/mobile-nitro/vite.config.ts": {
+      "delta": [1, 0],
+      "seams": [
+        {
+          "id": "divergent-tests.mobile-nitro-setup",
+          "feature": "divergent-tests",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertProperty",
+            "text": "setupFiles: [\"../../packages/plusplus/src/testing/divergentTestsSetup.ts\"]",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ObjectLiteralExpression",
+              "text": "environment: \"node\""
+            }
+          },
+          "reason": "Skips the listed divergent upstream tests here, as every other app's test project does.",
+          "issue": 167,
+          "permanent": true,
+          "fingerprint": "sha256:bd1a59ce92900244"
+        }
+      ]
+    },
     "apps/mobile/gt.config.json": {
       "delta": [2, 1],
       "seams": [
@@ -14376,6 +14402,18 @@
       "title": "derivePendingBackgroundWork kinds > pull request watches > keeps watching after a rewind while dropping the rolled-back run's work",
       "fingerprint": "sha256:b8fdf6da70b746cd",
       "seam": "contract-sidecar.pending-work-pr-watch-started-at"
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/settings/environmentUpdate.logic.test.ts",
+      "title": "newerRelease > offers a newer release on the same channel",
+      "fingerprint": "sha256:1c8915a7d2b2f3bb",
+      "seam": "release.cli-release-newest-version"
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/settings/environmentUpdate.logic.test.ts",
+      "title": "newerRelease > is null when already on the newest release",
+      "fingerprint": "sha256:1c8915a7d2b2f3bb",
+      "seam": "release.cli-release-newest-version"
     }
   ],
   "identityAllowList": [
