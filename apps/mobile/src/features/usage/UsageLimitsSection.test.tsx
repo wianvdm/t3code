@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- ++ test predates upstream's mock ban; migrate to fakes separately.
 import { ProviderDriverKind, type ServerProviderUsageLimits } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { renderToString } from "react-dom/server";
@@ -25,6 +26,14 @@ vi.mock("../../components/ui/AppText", async () => {
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("../../state/presentation", () => ({ environmentPresentations: {} }));
 vi.mock("../../state/server", () => ({ serverEnvironment: {} }));
+vi.mock("../../state/preferences", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { usageLimitsShowUsedAtom: Atom.make(false) };
+});
+vi.mock("../home/home-route-visibility", async () => {
+  const { useAtomValue } = await import("@effect/atom-react");
+  return { useAtomValueWhileVisible: useAtomValue };
+});
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: vi.fn(),
   useEnvironmentScope: vi.fn(),

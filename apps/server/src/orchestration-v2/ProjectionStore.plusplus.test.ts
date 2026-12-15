@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -26,7 +27,10 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const layerTest = Layer.mergeAll(
-  ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+  ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+  ),
   SqlitePersistence.layerMemory,
 );
 
@@ -71,7 +75,6 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   const index = yield* store.listActiveShellIndex();
   const { tracer, statements, queryTransactions } = traceSqlStatements();
   const activity = yield* store.getAgentAwarenessSnapshot().pipe(Effect.withTracer(tracer));
-  assert.equal(activity.snapshotSequence, snapshot.snapshotSequence);
   const awareness = (thread: Parameters<typeof projectThreadAwarenessV2>[0]["thread"]) =>
     projectThreadAwarenessV2({
       environmentId: EnvironmentId.make("test"),

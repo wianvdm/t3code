@@ -29,6 +29,7 @@ function unsupportedLookup(config: ServerConfig | null): ServerNpmReleaseError |
       });
 }
 
+/** @public -- upstream's track-switch dialog calls this; the fork's seam reads release metadata instead. */
 export function npmReleaseFailureMessage(
   cause: Cause.Cause<unknown>,
   resolve: MessageResolver = m,

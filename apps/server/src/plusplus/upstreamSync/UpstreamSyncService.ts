@@ -86,13 +86,13 @@ interface FinishCheck {
 }
 const finishChecks = (tag: string): ReadonlyArray<FinishCheck> => [
   { name: "format check", args: ["run", "fmt:check"] },
-  { name: "lint", args: ["run", "lint"] },
   {
     name: "fork boundaries",
     args: ["exec", "node", "scripts/check-fork-boundaries.ts", "HEAD"],
     env: { UPSTREAM_SYNC_FINISH_TAG: tag },
   },
-  { name: "typecheck", args: ["run", "typecheck"] },
+  // Format, lint and type errors in one pass, as upstream CI runs it.
+  { name: "check", args: ["run", "check"] },
 ];
 const FINISH_CHECK_DETAIL_LINES = 10;
 const FINISH_CHECK_DETAIL_MAX_LENGTH = 1500;
@@ -103,7 +103,7 @@ const I18N_GENERATE_ARGS = ["run", "i18n:plusplus:generate"];
  * Exactly the files scripts/plusplus-i18n.ts writes: the default locale and `locales` of each app's
  * gt.plusplus.config.json. Named one by one so nothing else under the translations directories is staged.
  */
-const I18N_OVERLAY_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "sv", "zh"];
+const I18N_OVERLAY_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "zh"];
 const I18N_OVERLAY_CATALOGS = ["apps/web", "apps/mobile"].flatMap((app) =>
   I18N_OVERLAY_LOCALES.map((locale) => `${app}/src/plusplus/i18n/translations/${locale}.json`),
 );

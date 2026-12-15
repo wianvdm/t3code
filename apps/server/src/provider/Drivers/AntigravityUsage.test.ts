@@ -25,7 +25,7 @@ const testLayer = Layer.mergeAll(
 
 describe("AntigravityUsage", () => {
   it.effect(
-    "includes profile conversation directories from stateDir even when instances are empty or unconfigured",
+    "reads no profile without an allowed instance, and stateDir profiles for unconfigured instances",
     () =>
       Effect.gen(function* () {
         const usage = yield* AntigravityUsage;
@@ -49,10 +49,11 @@ describe("AntigravityUsage", () => {
         const scanEmpty = yield* usage
           .scan({
             instances: [],
+            unreadInstanceIds: [],
             windowStartMs: 0,
           })
           .pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
-        expect(scanEmpty.map((scan) => scan.dir)).toContain(canonicalConversationsDir);
+        expect(scanEmpty).toEqual([]);
 
         const scanUnconfigured = yield* usage
           .scan({
@@ -64,6 +65,7 @@ describe("AntigravityUsage", () => {
                 config: undefined,
               },
             ],
+            unreadInstanceIds: [],
             windowStartMs: 0,
           })
           .pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
@@ -80,6 +82,7 @@ describe("AntigravityUsage", () => {
       const scan = yield* usage
         .scan({
           instances: [],
+          unreadInstanceIds: [],
           windowStartMs: 0,
         })
         .pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));

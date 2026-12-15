@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot CLI like i18n-check.ts; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot CLI like i18n-check.ts; synchronous Node APIs keep it small.
 // ++ i18n overlay: fork strings live in `<app>/src/plusplus/i18n/translations/[locale].json`, generated
 // with `<app>/gt.plusplus.config.json`, so upstream catalogs stay byte-identical. Upstream wins: a key
 // that upstream's catalog already holds never enters the overlay. Rules:
@@ -23,30 +23,30 @@ interface OverlayApp {
 const OVERLAY_APPS: Readonly<Record<string, OverlayApp>> = {
   "apps/web": {
     staleUpstreamKeys: [
-      "9b947c837e3756c0",
-      "4321f91645a6516a",
-      "bee440d0da53841c",
-      "218253b96de09d5d",
-      "b3ba2b8e2eb87795",
-      "9f3126cbc5f8231f",
+      "d301890d58e8e79d",
+      "2bf4d5fc40e2f0fa",
+      "8b21f11b7c0996f8",
+      "966bdcf0e0beaf09",
+      "e57d9acafee56822",
+      "f185179de4cad4e1",
     ],
     untranslatedKeys: [
       "d1c751f4ebde4dc8",
-      "8e1b388c1b091ca2",
-      "c2324e8f3f59f960",
-      "4a17d0edcaa28360",
+      "817e9ab1f1bccb59",
+      "eac49d78fde55950",
+      "dac793eb46ef89e4",
       "ed53c6037c9a56f9",
-      "4e5f1c0e990db46f",
-      "8f9a366d9f44a14d",
+      "730ad93daf52a148",
+      "1ab6b5ce462bb551",
       "3c6e7b02cb4c62de",
-      "1ede3494b2a7a02d",
-      "f221152582068ec5",
-      "e19d3907a159a675",
+      "b2ed0922f23dae5a",
+      "fb07544e6bc4977f",
+      "c93a2c0a3109b0e4",
     ],
   },
   "apps/mobile": {
     staleUpstreamKeys: [],
-    untranslatedKeys: ["8f9a366d9f44a14d"],
+    untranslatedKeys: ["1ab6b5ce462bb551"],
   },
 };
 
@@ -120,8 +120,64 @@ export function overlayProblems(input: OverlayCheckInput): ReadonlyArray<string>
   return problems;
 }
 
-/** `i18n-check.ts` calls this per app: overlay keys are expected extras, stale upstream keys stay expected, and the overlay itself is checked. */
-export function plusplusReconciled(generated: Catalog, app: string, upstream: Catalog): Catalog {
+interface GenerateCheckResult {
+  readonly status: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/**
+ * `i18n-check.ts` calls this per app in place of upstream's `gt generate --check`: an overlay
+ * app's source also yields overlay keys and no longer yields its stale upstream keys, so its
+ * scan is reconciled before it is compared with the upstream catalogs.
+ */
+export function plusplusGenerateCheck(
+  app: string,
+  upstreamCheck: () => GenerateCheckResult,
+): GenerateCheckResult {
+  if (OVERLAY_APPS[app] === undefined) return upstreamCheck();
+  const problems = upstreamCatalogProblems(app);
+  return { status: problems.length === 0 ? 0 : 1, stdout: "", stderr: problems.join("\n") };
+}
+
+function upstreamCatalogProblems(app: string): ReadonlyArray<string> {
+  const config = readConfig(app);
+  const source: Catalog = readJson(catalogFile(app, config, config.defaultLocale));
+  const generated = plusplusReconciled(generateCatalog(app, config), app, source);
+  const problems: string[] = [];
+  for (const [key, text] of Object.entries(generated)) {
+    if (!Object.hasOwn(source, key)) {
+      problems.push(`${key} ${JSON.stringify(text)} is missing from en.json`);
+    } else if (!sameValue(source[key], text)) {
+      problems.push(
+        `en.json has ${key} ${JSON.stringify(source[key])}, source says ${JSON.stringify(text)}`,
+      );
+    }
+  }
+  for (const key of Object.keys(source)) {
+    if (!Object.hasOwn(generated, key)) {
+      problems.push(`${key} ${JSON.stringify(source[key])} in en.json is stale`);
+    }
+  }
+  for (const locale of config.locales) {
+    problems.push(...localeKeyProblems(locale, source, readJson(catalogFile(app, config, locale))));
+  }
+  return problems;
+}
+
+function localeKeyProblems(locale: string, source: Catalog, catalog: Catalog): Array<string> {
+  return [
+    ...Object.keys(source)
+      .filter((key) => !Object.hasOwn(catalog, key))
+      .map((key) => `${locale}.json is missing ${key} ${JSON.stringify(source[key])}`),
+    ...Object.keys(catalog)
+      .filter((key) => !Object.hasOwn(source, key))
+      .map((key) => `${locale}.json has ${key}, which en.json lacks`),
+  ];
+}
+
+/** Overlay keys are expected extras, stale upstream keys stay expected, and the overlay itself is checked. */
+function plusplusReconciled(generated: Catalog, app: string, upstream: Catalog): Catalog {
   const settings = OVERLAY_APPS[app];
   if (settings === undefined) return generated;
   const problems = check(app);
@@ -150,9 +206,13 @@ function readOverlay(app: string, locale: string): Catalog {
   return NodeFS.existsSync(file) ? readJson(file) : {};
 }
 
-function generateFromSource(app: string): Catalog {
+const generateFromSource = (app: string) => generateCatalog(app, readPlusplusConfig(app));
+
+function generateCatalog(
+  app: string,
+  config: { readonly defaultLocale: string; readonly locales: ReadonlyArray<string> },
+): Catalog {
   const appDir = NodePath.join(ROOT, app);
-  const config = readPlusplusConfig(app);
   const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "plusplus-i18n-"));
   try {
     const tmpConfig = NodePath.join(tmp, "gt.config.json");

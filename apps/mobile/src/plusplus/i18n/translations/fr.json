@@ -1,39 +1,54 @@
 {
-  "0282ffbc3c8f5146": "CORE upstream",
-  "188383e350daf9e1": "Guide complet",
-  "1932b29c61860db6": "Licence MIT",
-  "18383d62691bf4e9": "Jamais",
-  "d740ba635a1fdffd": "Échec de l’actualisation. {detail} {source}, révision {revision}, reste active.",
-  "b0a029ac8c279cf5": "Échec de l’actualisation. {source}, révision {revision}, reste active.",
-  "cf146654c3e8faea": "Chargement de la provenance de l’efficacité des tokens sur {environment}…",
-  "80ebcaed67f5445c": "Non pris en charge sur {environment}",
-  "9492d5a6d43e53b3": "Indisponible sur {environment}",
-  "943e00c4e733d237": "{source} · Révision {revision} · Épinglée {pinned}",
-  "8f9a366d9f44a14d": "{source} · Révision {revision}",
-  "a2bded0a93096ada": "Actualisation…",
-  "015f325d30ad6192": "Actualiser maintenant",
-  "4236bb08618527f3": "Instructions d’efficacité des tokens",
-  "5bf4ff621a4697e6": [
+  "d005876c099ea1bb": "CORE upstream",
+  "083e75151219107c": "Guide complet",
+  "88cd854c81ce32ed": "Licence MIT",
+  "7566f6b35a5341bc": "Jamais",
+  "185f9f8f13f70678": [
+    "Échec de l’actualisation. ",
+    ["detail"],
+    " ",
+    ["source"],
+    ", révision ",
+    ["revision"],
+    ", reste active."
+  ],
+  "c7ecd26d1c230a6d": [
+    "Échec de l’actualisation. ",
+    ["source"],
+    ", révision ",
+    ["revision"],
+    ", reste active."
+  ],
+  "cd2712e3e9c510f9": [
+    "Chargement de la provenance de l’efficacité des tokens sur ",
+    ["environment"],
+    "…"
+  ],
+  "a26abec841f43caa": ["Non pris en charge sur ", ["environment"]],
+  "4f6e2a176a8447b1": ["Indisponible sur ", ["environment"]],
+  "5718d4a39cef16d4": [["source"], " · Révision ", ["revision"], " · Épinglée ", ["pinned"]],
+  "1ab6b5ce462bb551": [["source"], " · Révision ", ["revision"]],
+  "28eb08f79c6fda98": "Actualiser maintenant",
+  "0216c17a9fbe872b": "Instructions d’efficacité des tokens",
+  "49205a98e6ccd384": [
     "il y a",
     " ",
     {
       "i": 1,
-      "k": "_gt_value_1",
       "v": "v"
     }
   ],
-  "1585864d5005ce2d": [
+  "700071274044b0fb": [
     "Dernière vérification réussie :",
     " ",
     {
       "i": 1,
-      "k": "_gt_value_1",
       "v": "v"
     }
   ],
-  "aeddf4420f291989": "Instructions des agents",
-  "573b5ee9ae1a24c6": "Efficacité des tokens",
-  "d9a1b1ac9fb559ce": [
+  "1e1535f46876d4ad": "Instructions des agents",
+  "8a6b0d63122f7e3d": "Efficacité des tokens",
+  "0c479e207e0a4f9e": [
     "Donne aux agents une courte liste de contrôle pour réduire le contexte et les sorties d’outils superflus. Adapté de",
     " ",
     {
@@ -41,13 +56,12 @@
       "i": 1,
       "c": {
         "i": 2,
-        "k": "_gt_value_2",
         "v": "v"
       }
     },
     ". Désactivé par défaut."
   ],
-  "20e58d2c3bc5ee66": "{amount} utilisés",
-  "081dc1461c04211b": "{amount} restants",
-  "d985b6d9bce69299": "Limite de {amount}"
+  "0cab7100a4e11e16": [["amount"], " utilisés"],
+  "b2e726ef35875612": [["amount"], " restants"],
+  "749bae7955a62c45": ["Limite de ", ["amount"]]
 }

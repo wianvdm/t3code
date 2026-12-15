@@ -23,6 +23,12 @@ interface RecordedRegistration {
 }
 
 const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+const HANDLER_PATH = "/home/alice/.local/share/com.t3tools.T3Code/open-url";
+const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
+  appImagePath: "/home/alice/Applications/T3-Code.AppImage",
+  executablePath: process.execPath,
+  pid: process.pid,
+});
 
 const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {}) =>
   DesktopEnvironment.DesktopEnvironment.of({
@@ -42,6 +48,9 @@ const mockProcess = (exitCode: number, stalled = false) =>
   ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: stalled ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+    exitStatus: stalled
+      ? Effect.never
+      : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(exitCode) }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -108,7 +117,8 @@ const layerHandler = (
               : Effect.sync(() => {
                   recorded.icons.push({ path, bytes: [...bytes] });
                 }),
-          readFileString: () => Effect.succeed(input.existingEntry ?? ""),
+          readFileString: (path) =>
+            Effect.succeed(path === HANDLER_PATH ? CURRENT_HANDLER : (input.existingEntry ?? "")),
           makeDirectory: (path) =>
             Effect.sync(() => {
               recorded.directories.push(path);
@@ -191,10 +201,7 @@ describe("DesktopLinuxUrlHandler", () => {
           recorded.files[0]?.path,
           "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop",
         );
-        assert.include(
-          recorded.files[0]?.content,
-          "Exec=/home/alice/Applications/T3-Code.AppImage %U",
-        );
+        assert.include(recorded.files[0]?.content, `Exec=${HANDLER_PATH} %U`);
         assert.include(recorded.files[0]?.content, "MimeType=x-scheme-handler/t3codeplusplus;");
         assert.deepEqual(recorded.commands, [
           {
@@ -235,7 +242,7 @@ describe("DesktopLinuxUrlHandler", () => {
       yield* runRegister(recorded, {
         existingEntry: DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
           displayName: "T3 Code (Alpha)",
-          execTarget: "/home/alice/Applications/T3-Code.AppImage",
+          execTarget: HANDLER_PATH,
           scheme: "t3codeplusplus",
           iconPath: "/home/alice/.local/share/icons/com.t3tools.T3Code.desktop.png",
         }),
@@ -264,7 +271,7 @@ describe("DesktopLinuxUrlHandler", () => {
         iconSource: "/tmp/.mount_T3/resources/icon.png",
         existingEntry: DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
           displayName: "T3 Code (Alpha)",
-          execTarget: "/home/alice/Applications/T3-Code.AppImage",
+          execTarget: HANDLER_PATH,
           scheme: "t3codeplusplus",
           iconPath,
         }),

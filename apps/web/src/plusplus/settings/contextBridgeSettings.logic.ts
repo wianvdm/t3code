@@ -91,10 +91,10 @@ export function buildRouteOptions(
 ): ReadonlyArray<RouteOption> {
   const defaultSourceLabel = resolveDriverLabel(defaultSource, availableDrivers);
   const options: RouteOption[] = [
-    { value: "native", label: resolve(msg("Native", { $context: "context bridge source" })) },
+    { value: "native", label: resolve(msg({ context: "context bridge source" })`Native`) },
     {
       value: "default",
-      label: resolve(msg("Default ({source})", { source: defaultSourceLabel })),
+      label: resolve(msg`Default (${{ source: defaultSourceLabel }})`),
     },
   ];
 

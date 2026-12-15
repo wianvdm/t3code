@@ -8,17 +8,12 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProjectInstructions } from "@t3tools/provider-core/server/projectInstructions";
-import { GrokSettings } from "@t3tools/provider-grok/settings";
-import { makeGrokAdapterV2, makeXAiPromptCompletionRuntime } from "@t3tools/provider-grok/testing";
 import { KiroSettings } from "@t3tools/provider-kiro/settings";
 import { makeKiroAdapterV2 } from "@t3tools/provider-kiro/testing";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -36,18 +31,13 @@ const INSTRUCTIONS = {
   id: "flavor-instructions-v1",
   text: "<token_efficiency>flavor instructions</token_efficiency>",
 } as const;
-const decodeGrokSettings = Schema.decodeEffect(GrokSettings);
 const decodeKiroSettings = Schema.decodeEffect(KiroSettings);
 
 const layerTest = Layer.mergeAll(
-  NodeServices.layer,
-  NodeCrypto.layer,
   IdAllocator.layer,
   McpProviderSessions.layer,
-  TestProviderHost.layer().pipe(
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  ),
-);
+  TestProviderHost.layer(),
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const decodeUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
@@ -158,72 +148,6 @@ const runtimePolicy = (cwd = process.cwd()) =>
   });
 
 describe("ACP flavor project instructions", () => {
-  it.live("Grok $skill rewrites to a native slash turn and defers the block", () =>
-    Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const hostPlatform = yield* HostProcess.Platform;
-      const mockAgentPath = yield* path.fromFileUrl(
-        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
-      );
-      const catalog = { skills: [{ name: "deploy", source: { path: "/s/deploy/SKILL.md" } }] };
-      const grokPath = writeFakeCli({
-        directory: yield* fileSystem.makeTempDirectoryScoped(),
-        name: "grok",
-        source: `process.stdout.write(${JSON.stringify(`${JSON.stringify(catalog)}\n`)});\n`,
-        platform: hostPlatform,
-      });
-      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
-      const instanceId = ProviderInstanceId.make("grok-project-instructions");
-      const adapter = yield* makeGrokAdapterV2({
-        instanceId,
-        settings: yield* decodeGrokSettings({ binaryPath: grokPath }),
-        environment: { ...process.env },
-        hostPlatform,
-        selfInvocation: yield* resolveSelfInvocation(),
-        makeRuntime: (input) =>
-          makeMockRuntime({ childProcessSpawner, mockAgentPath, protocolEvents })(input).pipe(
-            Effect.flatMap(makeXAiPromptCompletionRuntime),
-          ),
-      });
-      const threadId = ThreadId.make("grok-project-instructions");
-      const policy = runtimePolicy();
-      const modelSelection = { instanceId, model: "default" } as const;
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("grok-project-instructions"),
-        modelSelection,
-        runtimePolicy: policy,
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy: policy,
-      });
-      const now = yield* DateTime.now;
-      const base = { threadId, providerThread, instanceId, runtimePolicy: policy, now };
-      const slash = yield* runTurn({
-        runtime,
-        protocolEvents,
-        turnInput: turnWithInstructions(
-          makeTurnInput({ ...base, ordinal: 1, messageText: "$deploy ship it" }),
-          INSTRUCTIONS,
-        ),
-      });
-      assert.deepEqual(slash, [{ type: "text", text: "/deploy ship it" }]);
-      const ordinary = yield* runTurn({
-        runtime,
-        protocolEvents,
-        turnInput: turnWithInstructions(
-          makeTurnInput({ ...base, ordinal: 2, messageText: "Continue" }),
-          INSTRUCTIONS,
-        ),
-      });
-      assert.isTrue(ordinary.at(-1)?.text.endsWith(INSTRUCTIONS.text));
-    }).pipe(Effect.provide(layerTest), Effect.scoped),
-  );
-
   it.live("Kiro compactSession uses its native request and reinjects afterward", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

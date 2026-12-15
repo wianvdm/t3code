@@ -55,7 +55,7 @@ function LastSuccessfulCheck(props: {
   const gt = useGT();
   const iso = props.value === null ? null : DateTime.formatIso(props.value);
   const relative = useRelativeTimeState(iso);
-  if (iso === null) return gt("Never", { $context: "last successful check time" });
+  if (iso === null) return gt({ context: "last successful check time" })`Never`;
   if (relative.status !== "relative") return iso;
   return relative.suffix ? `${relative.value} ${relative.suffix}` : relative.value;
 }
@@ -79,7 +79,7 @@ function InstructionsDialog(props: { readonly instructions: string }) {
             {props.instructions}
           </pre>
           <nav
-            aria-label={gt("Token-efficiency attribution")}
+            aria-label={gt`Token-efficiency attribution`}
             className="flex flex-wrap gap-x-4 gap-y-2 text-sm"
           >
             <a
@@ -153,24 +153,19 @@ function EnvironmentProvenance(props: {
       };
       setRequestFailure(
         error instanceof Error
-          ? gt("Refresh failed. {detail} {source} revision {revision} stays active.", {
-              ...active,
-              detail: withTerminalPunctuation(error.message),
-            })
-          : gt("Refresh failed. {source} revision {revision} stays active.", active),
+          ? gt`Refresh failed. ${{ detail: withTerminalPunctuation(error.message) }} ${{ source: active.source }} revision ${{ revision: active.revision }} stays active.`
+          : gt`Refresh failed. ${{ source: active.source }} revision ${{ revision: active.revision }} stays active.`,
       );
     }
     setRefreshing(false);
   };
 
   if (view === null) {
-    let message = gt("Loading token-efficiency provenance on {environment}…", {
-      environment: label,
-    });
+    let message = gt`Loading token-efficiency provenance on ${{ environment: label }}…`;
     if (result._tag === "Failure") {
       message = isTokenEfficiencyUnsupportedError(Cause.squash(result.cause))
-        ? gt("Not supported on {environment}", { environment: label })
-        : gt("Unavailable on {environment}", { environment: label });
+        ? gt`Not supported on ${{ environment: label }}`
+        : gt`Unavailable on ${{ environment: label }}`;
     }
     return <p className="text-muted-foreground text-sm">{message}</p>;
   }
@@ -188,15 +183,8 @@ function EnvironmentProvenance(props: {
       {props.showEnvironmentLabel ? <h3 className="font-medium">{label}</h3> : null}
       <p>
         {active.source === "bundled" && active.upstreamCommit !== undefined
-          ? gt("{source} · Revision {revision} · Pinned {pinned}", {
-              source: sourceLabel(active.source),
-              revision: shortRevision(active.blobSha),
-              pinned: shortRevision(active.upstreamCommit),
-            })
-          : gt("{source} · Revision {revision}", {
-              source: sourceLabel(active.source),
-              revision: shortRevision(active.blobSha),
-            })}
+          ? gt`${{ source: sourceLabel(active.source) }} · Revision ${{ revision: shortRevision(active.blobSha) }} · Pinned ${{ pinned: shortRevision(active.upstreamCommit) }}`
+          : gt`${{ source: sourceLabel(active.source) }} · Revision ${{ revision: shortRevision(active.blobSha) }}`}
       </p>
       <p className="text-muted-foreground">
         <T>
@@ -218,7 +206,7 @@ function EnvironmentProvenance(props: {
           disabled={!canRefresh || refreshing}
           onClick={() => void refreshNow()}
         >
-          {refreshing ? gt("Refreshing…") : gt("Refresh now")}
+          {refreshing ? gt`Refreshing…` : gt`Refresh now`}
         </Button>
         <InstructionsDialog instructions={view.instructions} />
       </div>

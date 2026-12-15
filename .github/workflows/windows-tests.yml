@@ -236,9 +236,10 @@ jobs:
           # Upstream tests that assume POSIX paths, sockets or shells; Linux CI still runs them.
           $windowsExcludes = @{
             'packages/ssh' = @('src/tunnel.test.ts', 'src/tunnel.plusplus.test.ts')
-            'apps/desktop' = @('src/preview/BrowserSession.test.ts', 'src/preview/LoopbackTunnel.test.ts', 'src/updates/DesktopUpdates.test.ts')
+            'apps/desktop' = @('src/preview/BrowserSession.test.ts', 'src/preview/LoopbackTunnel.test.ts', 'src/updates/DesktopUpdates.test.ts', 'src/preview/Manager.test.ts', 'src/window/DesktopWindow.test.ts', 'src/backend/DesktopHomeOwner.test.ts')
             'packages/provider-core' = @('src/server/maintenanceResolver.test.ts')
-            'scripts' = @('dev-runner.test.ts')
+            'packages/shared' = @('src/messageTimestamp.test.ts')
+            'scripts' = @('dev-runner.test.ts', 'mobile-native-client.test.ts')
           }
           function Invoke-PackageTests($dir) {
             if ($dir -eq 'apps/desktop') {

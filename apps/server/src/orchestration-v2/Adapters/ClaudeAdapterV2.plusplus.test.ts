@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- workflow fixtures use files and the fake Claude CLI uses Node streams
+// oxlint-disable t3code/no-mock-soup-in-tests -- ++ test predates upstream's mock ban; migrate to fakes separately.
 import type { ProjectInstructions } from "@t3tools/plusplus/projectInstructions";
 import { withProjectInstructionsKey } from "@t3tools/plusplus/projectInstructions";
 import { assert, describe, it } from "@effect/vitest";
@@ -153,6 +153,12 @@ beforeEach(() => {
 const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 
 const layerTestProviderHost = TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer));
+
+const layerAdapterTest = Layer.mergeAll(
+  IdAllocator.layer,
+  McpProviderSessions.layer,
+  layerTestProviderHost,
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const CLAUDE_TEST_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
@@ -721,17 +727,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           text: `The user invoked the "voice" skill. Claude Code's built-in /voice command shadows it, so read and follow the skill instructions at: ${skillInstructionsPath}. Arguments: read me the summary`,
         },
       ]);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-          layerTestProviderHost,
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
@@ -829,17 +825,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
           yield* Queue.offer(harness.sdkMessages, turnOneResult);
           yield* harness.until(() => harness.terminalEvents().length === 1);
-        }).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              IdAllocator.layer,
-              McpProviderSessions.layer,
-              NodeServices.layer,
-              NodeCrypto.layer,
-              layerTestProviderHost,
-            ),
-          ),
-        ),
+        }).pipe(Effect.provide(layerAdapterTest)),
       ),
   );
 
@@ -892,17 +878,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
         yield* Queue.offer(harness.sdkMessages, turnOneResult);
         yield* harness.until(() => harness.terminalEvents().length === 1);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-            layerTestProviderHost,
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(layerAdapterTest)),
     ),
   );
 
@@ -986,17 +962,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
         yield* Queue.offer(harness.sdkMessages, turnOneResult);
         yield* harness.until(() => harness.terminalEvents().length === 1);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-            layerTestProviderHost,
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(layerAdapterTest)),
     ),
   );
 
@@ -1077,17 +1043,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
         yield* Queue.offer(harness.sdkMessages, turnOneResult);
         yield* harness.until(() => harness.terminalEvents().length === 1);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-            layerTestProviderHost,
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(layerAdapterTest)),
     ),
   );
 
@@ -1134,17 +1090,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
         yield* Queue.offer(harness.sdkMessages, turnOneResult);
         yield* harness.until(() => harness.terminalEvents().length === 1);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-            layerTestProviderHost,
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(layerAdapterTest)),
     ),
   );
 
@@ -1245,17 +1191,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
           yield* Queue.offer(harness.sdkMessages, turnOneResult);
           yield* harness.until(() => harness.terminalEvents().length === 1);
-        }).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              IdAllocator.layer,
-              McpProviderSessions.layer,
-              NodeServices.layer,
-              NodeCrypto.layer,
-              layerTestProviderHost,
-            ),
-          ),
-        ),
+        }).pipe(Effect.provide(layerAdapterTest)),
       ),
   );
 
@@ -1363,17 +1299,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
         yield* harness.until(() => harness.terminalEvents().length === 2);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-            layerTestProviderHost,
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(layerAdapterTest)),
     ),
   );
 
@@ -1520,20 +1446,23 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
       assert.equal(monitorItem?.type, "turn_item.updated");
       if (monitorItem?.type !== "turn_item.updated") return;
-      assert.deepEqual(roster, [
-        {
-          taskId: longRunning.taskId,
-          kind: "monitor",
-          awaited: true,
-          description: "Monitor 0",
-          nativeItemId: "toolu_monitor_0",
-          command: "sleep 8 && echo MONITOR_DONE",
-          itemId: monitorItem.turnItem.id,
-          sourceThreadId: harness.threadId,
-          startedAt: "1970-01-01T00:00:00.000Z",
-          plusplus: { startedAt: "1970-01-01T00:00:00.000Z" },
-        },
-      ]);
+      // The last monitor ends after the final tool round, so its notice stays listed for a wake turn.
+      assert.deepEqual(
+        roster?.map((task) => task.taskId),
+        [longRunning.taskId, "monitor-task-65"],
+      );
+      assert.deepEqual(roster?.[0], {
+        taskId: longRunning.taskId,
+        kind: "monitor",
+        awaited: true,
+        description: "Monitor 0",
+        nativeItemId: "toolu_monitor_0",
+        command: "sleep 8 && echo MONITOR_DONE",
+        itemId: monitorItem.turnItem.id,
+        sourceThreadId: harness.threadId,
+        startedAt: "1970-01-01T00:00:00.000Z",
+        plusplus: { startedAt: "1970-01-01T00:00:00.000Z" },
+      });
       assert.isDefined(harness.runtime.awaitBackgroundTasks);
       const released = yield* harness.runtime.awaitBackgroundTasks!({
         providerThread: harness.providerThread,
@@ -1557,17 +1486,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           .pendingBackgroundTasks?.[0]?.awaited,
         undefined,
       );
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-          layerTestProviderHost,
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
@@ -1842,16 +1761,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.isFalse(yield* hasPendingBackgroundWorkForThread(providerThreadA));
         assert.isTrue(yield* hasPendingBackgroundWorkForThread(providerThreadB));
         assert.isTrue(yield* hasPendingBackgroundWork);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-            layerTestProviderHost,
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 });

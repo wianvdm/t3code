@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { withPlusplusOverlay } from "./overlay";
 
-const TRANSLATED_KEY = "015f325d30ad6192";
+const TRANSLATED_KEY = "28eb08f79c6fda98";
 
 describe("withPlusplusOverlay", () => {
   it.each([

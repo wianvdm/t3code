@@ -86,10 +86,6 @@
     "./openRouterUsage": {
       "types": "./src/openRouterUsage.ts",
       "import": "./src/openRouterUsage.ts"
-    },
-    "./antigravityUsageLimits": {
-      "types": "./src/antigravityUsageLimits.ts",
-      "import": "./src/antigravityUsageLimits.ts"
     }
   },
   "scripts": {

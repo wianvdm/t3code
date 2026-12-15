@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - runs inside the vitest main process, outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- runs inside the vitest main process, outside any Effect runtime.
 // Vitest's JSON report omits errors thrown by a nested describe's beforeAll/afterAll and
 // unhandled errors, so the divergent-tests gate (scripts/divergent-tests-gate.ts) reads this
 // sidecar instead. It is always written, even when empty, so a missing sidecar means the run died.

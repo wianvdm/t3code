@@ -1,8 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off - O_EXCL lock creation and owned release need native fs.
+// oxlint-disable effecttsgo/node-builtin-import -- O_EXCL lock creation and owned release need native fs.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 
+import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import { isWindowsRenameLock, writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
@@ -641,7 +642,10 @@ const rebuildAndValidateCandidate = Effect.fn("mergeOldForkDatabase.rebuildProje
       Layer.merge(
         layerStores,
         ProjectionMaintenancePlusPlus.layer.pipe(Layer.provide(layerStores)),
-      ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: candidatePath }))),
+      ).pipe(
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: candidatePath })),
+        Layer.provide(PlatformNodeCrypto.layerDigest),
+      ),
     ),
   );
 });

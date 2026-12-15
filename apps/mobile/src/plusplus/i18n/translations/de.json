@@ -1,39 +1,50 @@
 {
-  "0282ffbc3c8f5146": "Upstream-CORE",
-  "188383e350daf9e1": "Vollständiges Playbook",
-  "1932b29c61860db6": "MIT-Lizenz",
-  "18383d62691bf4e9": "Nie",
-  "d740ba635a1fdffd": "Aktualisierung fehlgeschlagen. {detail} {source}, Revision {revision}, bleibt aktiv.",
-  "b0a029ac8c279cf5": "Aktualisierung fehlgeschlagen. {source}, Revision {revision}, bleibt aktiv.",
-  "cf146654c3e8faea": "Token-Effizienz-Herkunft wird auf {environment} geladen…",
-  "80ebcaed67f5445c": "Auf {environment} nicht unterstützt",
-  "9492d5a6d43e53b3": "Auf {environment} nicht verfügbar",
-  "943e00c4e733d237": "{source} · Revision {revision} · Fixiert {pinned}",
-  "8f9a366d9f44a14d": "{source} · Revision {revision}",
-  "a2bded0a93096ada": "Wird aktualisiert…",
-  "015f325d30ad6192": "Jetzt aktualisieren",
-  "4236bb08618527f3": "Token-Effizienz-Anweisungen",
-  "5bf4ff621a4697e6": [
+  "d005876c099ea1bb": "Upstream-CORE",
+  "083e75151219107c": "Vollständiges Playbook",
+  "88cd854c81ce32ed": "MIT-Lizenz",
+  "7566f6b35a5341bc": "Nie",
+  "185f9f8f13f70678": [
+    "Aktualisierung fehlgeschlagen. ",
+    ["detail"],
+    " ",
+    ["source"],
+    ", Revision ",
+    ["revision"],
+    ", bleibt aktiv."
+  ],
+  "c7ecd26d1c230a6d": [
+    "Aktualisierung fehlgeschlagen. ",
+    ["source"],
+    ", Revision ",
+    ["revision"],
+    ", bleibt aktiv."
+  ],
+  "cd2712e3e9c510f9": ["Token-Effizienz-Herkunft wird auf ", ["environment"], " geladen…"],
+  "a26abec841f43caa": ["Auf ", ["environment"], " nicht unterstützt"],
+  "4f6e2a176a8447b1": ["Auf ", ["environment"], " nicht verfügbar"],
+  "5718d4a39cef16d4": [["source"], " · Revision ", ["revision"], " · Fixiert ", ["pinned"]],
+  "1ab6b5ce462bb551": [["source"], " · Revision ", ["revision"]],
+  "28eb08f79c6fda98": "Jetzt aktualisieren",
+  "0216c17a9fbe872b": "Token-Effizienz-Anweisungen",
+  "49205a98e6ccd384": [
     "vor",
     " ",
     {
       "i": 1,
-      "k": "_gt_value_1",
       "v": "v"
     }
   ],
-  "1585864d5005ce2d": [
+  "700071274044b0fb": [
     "Letzte erfolgreiche Prüfung:",
     " ",
     {
       "i": 1,
-      "k": "_gt_value_1",
       "v": "v"
     }
   ],
-  "aeddf4420f291989": "Agent-Anweisungen",
-  "573b5ee9ae1a24c6": "Token-Effizienz",
-  "d9a1b1ac9fb559ce": [
+  "1e1535f46876d4ad": "Agent-Anweisungen",
+  "8a6b0d63122f7e3d": "Token-Effizienz",
+  "0c479e207e0a4f9e": [
     "Gib Agents eine kurze Checkliste, um unnötigen Kontext und Tool-Ausgaben zu reduzieren. Adaptiert von",
     " ",
     {
@@ -41,13 +52,12 @@
       "i": 1,
       "c": {
         "i": 2,
-        "k": "_gt_value_2",
         "v": "v"
       }
     },
     ". Standardmäßig deaktiviert."
   ],
-  "20e58d2c3bc5ee66": "{amount} verbraucht",
-  "081dc1461c04211b": "{amount} übrig",
-  "d985b6d9bce69299": "{amount} Limit"
+  "0cab7100a4e11e16": [["amount"], " verbraucht"],
+  "b2e726ef35875612": [["amount"], " übrig"],
+  "749bae7955a62c45": [["amount"], " Limit"]
 }

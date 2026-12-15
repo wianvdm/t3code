@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable t3code/no-mock-soup-in-tests -- ++ test predates upstream's mock ban; migrate to fakes separately.
+// oxlint-disable effecttsgo/node-builtin-import -- fixture paths for the mock ACP agent are joined inline
 import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -45,17 +46,16 @@ import {
   type AcpAdapterV2RuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 
-const layerHost = TestProviderHost.layer().pipe(
-  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+
+const layerHost = TestProviderHost.layer().pipe(Layer.provide(layerPlatform));
+
+const layerAdapterServices = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+  Layer.provideMerge(layerPlatform),
 );
 
-const layerTest = Layer.mergeAll(
-  DocumentText.layer.pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  NodeServices.layer,
-  NodeCrypto.layer,
-  IdAllocator.layer,
-  McpProviderSessions.layer,
-  layerHost,
+const layerTest = Layer.mergeAll(DocumentText.layer, layerHost).pipe(
+  Layer.provideMerge(layerAdapterServices),
 );
 
 const bundledAgents = Deferred.makeUnsafe<{
@@ -455,14 +455,13 @@ describe("AcpAdapterV2", () => {
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runDrain,
       );
-      const promptEvent = yield* Effect.gen(function* () {
-        while (true) {
-          const event = yield* Queue.take(protocolEvents);
-          if (event.direction !== "outgoing") continue;
-          if (rawProtocolMethod(event) === "session/prompt") return event;
+      let promptEvent: EffectAcpProtocol.AcpProtocolLogEvent | undefined;
+      while (promptEvent === undefined) {
+        const event = yield* Queue.take(protocolEvents);
+        if (event.direction === "outgoing" && rawProtocolMethod(event) === "session/prompt") {
+          promptEvent = event;
         }
-      });
-      assert.isDefined(promptEvent);
+      }
       const bridgedPrompt = rawProtocolPromptTextBlocks(promptEvent)
         .map((block) => block.text)
         .join("\n");
@@ -472,14 +471,7 @@ describe("AcpAdapterV2", () => {
     }).pipe(
       // No ProviderHost here on purpose: turn-time effects must use the
       // construction-time host.
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-        ),
-      ),
+      Effect.provide(layerAdapterServices),
       Effect.scoped,
       Effect.provideService(HostProcess.HomeDirectory, NodePath.join("/nonexistent", "home")),
     ),

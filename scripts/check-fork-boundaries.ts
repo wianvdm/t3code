@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reports violations through process.exitCode like check-changed.
+// oxlint-disable effecttsgo/node-builtin-import -- reports violations through process.exitCode like check-changed.
 // ++ fork-boundary checker: holds a PR to the seam registry (plusplus/ARCHITECTURE.md,
 // "PR guard"). Policy comes from the trusted base registry, the PR's claims from the
 // head registry, and anchors are only judged against upstream text at the base

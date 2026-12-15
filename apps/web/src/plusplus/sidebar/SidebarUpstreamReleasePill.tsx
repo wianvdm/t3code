@@ -36,22 +36,16 @@ function SidebarUpstreamReleasePillContent() {
   const deferred = run === null && shouldDeferUpstreamMerge(desktopUpdateState);
   const title =
     run !== null
-      ? gt("Upstream {tag} merge: {status}", { tag, status: statusLabel(run.status, gt) })
+      ? gt`Upstream ${{ tag }} merge: ${{ status: statusLabel(run.status, gt) }}`
       : deferred
-        ? gt("Upstream {tag} ready, install fork update first", { tag })
-        : gt("Upstream {tag} ready to merge", { tag });
+        ? gt`Upstream ${{ tag }} ready, install fork update first`
+        : gt`Upstream ${{ tag }} ready to merge`;
   const description =
     run !== null
-      ? gt("Open the upstream {tag} merge to see its progress. Nothing is pushed.", { tag })
+      ? gt`Open the upstream ${{ tag }} merge to see its progress. Nothing is pushed.`
       : deferred
-        ? gt(
-            "Upstream release {tag} is not yet merged into main. Install the pending fork update before merging upstream.",
-            { tag },
-          )
-        : gt(
-            "Upstream release {tag} is not yet merged into main. Click to merge it in its own worktree. Nothing is pushed.",
-            { tag },
-          );
+        ? gt`Upstream release ${{ tag }} is not yet merged into main. Install the pending fork update before merging upstream.`
+        : gt`Upstream release ${{ tag }} is not yet merged into main. Click to merge it in its own worktree. Nothing is pushed.`;
 
   const handleClick = () => {
     if (deferred) {

@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -100,7 +101,7 @@ const layerTestExposingRuntimeFor = (
   >,
 ) =>
   layerProjectServiceBaseFor(projectMetadataLayer).pipe(
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, layerConfig)),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerConfig)),
     Layer.provideMerge(layerEnrichmentCompletions),
   );
 

@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- ++ test predates upstream's mock ban; migrate to fakes separately.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -6,6 +7,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type AntigravitySettings,
+  type ProviderInstallState,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -14,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { HttpClient } from "effect/http";
 
@@ -153,8 +156,28 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     handle: ChildProcessSpawner.ChildProcessHandle;
   }> = [];
 
+  const noManagedRuntime: ProviderInstallState = {
+    driver: ProviderDriverKind.make("antigravity"),
+    operationId: null,
+    phase: "idle",
+    downloadedBytes: 0,
+    totalBytes: null,
+    version: null,
+    installedVersion: null,
+    canRemove: false,
+    message: null,
+  };
   const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
     managedDirectory: root,
+    supported: true,
+    state: Effect.succeed(noManagedRuntime),
+    changes: Stream.make(noManagedRuntime),
+    latestVersion: Effect.succeed(null),
+    latestVersionChanges: Stream.make(null),
+    start: Effect.succeed(noManagedRuntime),
+    checkForUpdate: Effect.void,
+    fetchChannelVersion: Effect.succeed(null),
+    invalidateUpdateCheck: Effect.void,
     compatibility: (version) =>
       Effect.succeed(
         resolveProviderCompatibility(
@@ -316,6 +339,7 @@ const layerTestBridged = ProviderHostLive.layer.pipe(
       }),
     }),
   ),
+  Layer.provideMerge(NodeCrypto.layer),
 );
 
 it.layer(NodeServices.layer)("AntigravityDriver context bridge", (it) => {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The descriptor server and base directory are real.
+// oxlint-disable effecttsgo/node-builtin-import -- the descriptor server and base directory are real.
 import * as NodeHttp from "node:http";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -14,6 +14,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
+import { FetchHttpClient } from "effect/http";
 
 import { cli } from "../binCli.ts";
 import {
@@ -77,6 +78,7 @@ describe("t3 pair (++)", () => {
               NodeServices.layer,
               NodeCrypto.layer,
               NetService.layer,
+              FetchHttpClient.layer,
               TestConsole.layer,
             ),
           ),

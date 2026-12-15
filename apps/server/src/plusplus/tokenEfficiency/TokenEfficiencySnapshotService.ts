@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- pure path joins for snapshot keys.
 import * as NodePath from "node:path";
 
 import {
@@ -43,7 +43,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { ServerConfig, ServerSettings } from "../facade.ts";
+import { ServerConfig, ServerSettings } from "../facade.tokenEfficiency.ts";
 
 const join = NodePath.join;
 
@@ -341,6 +341,9 @@ const make = Effect.gen(function* () {
           lastFailure: null,
         };
         yield* writeCache(nextCache).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("Token efficiency cache write failed.", { cause }),
+          ),
           Effect.mapError(() => new RefreshFailure({ reason: "cache-write" })),
         );
         yield* Ref.set(stateRef, {
@@ -390,6 +393,9 @@ const make = Effect.gen(function* () {
         lastFailure: null,
       };
       yield* writeCache(nextCache).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Token efficiency cache write failed.", { cause }),
+        ),
         Effect.mapError(() => new RefreshFailure({ reason: "cache-write" })),
       );
       const nextActive = activeSnapshot(validation.raw, {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- the context bridge reads files synchronously while building hook output.
 import * as NodeFS from "node:fs";
 
 import type { ContextBridgeSettings } from "@t3tools/contracts";

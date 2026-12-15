@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Stands in for an Electron debugger.
+// oxlint-disable effecttsgo/node-builtin-import -- stands in for an Electron debugger.
 import { expect, it } from "@effect/vitest";
 import { DesktopBrowserEvent } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";

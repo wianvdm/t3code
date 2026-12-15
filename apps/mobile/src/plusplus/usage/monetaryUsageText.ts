@@ -11,13 +11,13 @@ export function monetaryUsageText(
   if (!monetary) return null;
   const text = [
     monetary.usedUsd !== undefined
-      ? resolve(msg("{amount} used"), { amount: formatUsd(monetary.usedUsd) })
+      ? resolve(msg`${{ amount: formatUsd(monetary.usedUsd) }} used`)
       : null,
     monetary.remainingUsd !== undefined
-      ? resolve(msg("{amount} left"), { amount: formatUsd(monetary.remainingUsd) })
+      ? resolve(msg`${{ amount: formatUsd(monetary.remainingUsd) }} left`)
       : null,
     monetary.limitUsd !== undefined
-      ? resolve(msg("{amount} limit"), { amount: formatUsd(monetary.limitUsd) })
+      ? resolve(msg`${{ amount: formatUsd(monetary.limitUsd) }} limit`)
       : null,
   ]
     .filter((part) => part !== null)

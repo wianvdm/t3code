@@ -1,4 +1,6 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- ++ test predates upstream's mock ban; migrate to fakes separately.
 import * as NodeWorkerThreads from "node:worker_threads";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -109,7 +111,10 @@ function threadCreatedEvent(input: {
 
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerEventStoreProvided = EventStore.layer.pipe(Layer.provideMerge(layerDatabase));
-const layerProjectionStoreProvided = ProjectionStore.layer.pipe(Layer.provideMerge(layerDatabase));
+const layerProjectionStoreProvided = ProjectionStore.layer.pipe(
+  Layer.provide(NodeCrypto.layerDigest),
+  Layer.provideMerge(layerDatabase),
+);
 const layerStoresProvided = Layer.mergeAll(
   layerDatabase,
   layerEventStoreProvided,
@@ -134,7 +139,7 @@ const layerTest = Layer.mergeAll(
   IdAllocator.layer,
   layerProjectionMaintenanceProvided,
   layerProjectionReplayProvided,
-);
+).pipe(Layer.provide(NodeCrypto.layerSecureRandom));
 
 it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
   it.effect("guards post-terminal provider-thread roster writes by attempt and run ordinal", () =>

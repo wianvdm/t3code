@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a CI script: hashes with node:crypto, walks report directories and reports through console and process.exitCode.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a CI script: hashes with node:crypto, walks report directories and reports through console and process.exitCode.
 // ++ divergent-tests gate: upstream tests the fork expects to fail
 // are listed in plusplus/seams.json `divergentTests`, each pinned to a fingerprint of its body.
 // An upstream sync PR must fail exactly that list. A listed test that starts passing, vanishes,

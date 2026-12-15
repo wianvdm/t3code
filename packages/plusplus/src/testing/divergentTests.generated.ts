@@ -29,14 +29,6 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     title: "DesktopAppIdentity > uses a valid native User-Agent product name for Beta",
   },
   {
-    file: "apps/desktop/src/app/DesktopAppIdentity.test.ts",
-    title: "DesktopAppIdentity > uses a valid native User-Agent product name for Nightly",
-  },
-  {
-    file: "apps/desktop/src/app/DesktopAppIdentity.test.ts",
-    title: "DesktopAppIdentity > uses a valid native User-Agent product name for Dev",
-  },
-  {
     file: "apps/desktop/src/window/DesktopWindow.test.ts",
     title: "DesktopWindow > opens safe off-origin renderer navigations in the system browser",
   },
@@ -55,16 +47,6 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     title: "DesktopLinuxUrlHandler > falls back to the process executable outside an AppImage",
   },
   {
-    file: "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
-    title:
-      "DesktopLinuxUrlHandler > does not rewrite the pre-ready entry while the portal can be reading it",
-  },
-  {
-    file: "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
-    title:
-      "DesktopLinuxUrlHandler > installs a persistent icon even when the desktop entry is already current",
-  },
-  {
     file: "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
     title: "DesktopPreReadyPlatform > prepares a missing Linux desktop entry before startup yields",
   },
@@ -78,28 +60,9 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
       "DesktopPreReadyPlatform > restores the versioned AppImage path an update removed (updater relaunch: true)",
   },
   {
-    file: "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
-    title:
-      "DesktopPreReadyPlatform > restores the versioned AppImage path an update removed (updater relaunch: )",
-  },
-  {
-    file: "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
-    title:
-      "DesktopPreReadyPlatform > points the early portal entry at a configured distribution launcher",
-  },
-  {
     file: "apps/mobile/src/features/settings/environment-maintenance.test.ts",
     title:
       "environment release checks > keeps nightly and preview hosts on their channel without using the anonymous API quota",
-  },
-  {
-    file: "apps/mobile/src/features/settings/environment-maintenance.test.ts",
-    title:
-      "environment release checks > finds a published preview beyond the ten-entry feed and first API page",
-  },
-  {
-    file: "scripts/install.test.ts",
-    title: "installer home > installs a relative home from a directory ending in a newline",
   },
   {
     file: "scripts/install.test.ts",
@@ -116,10 +79,6 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
   },
   {
     file: "scripts/build-desktop-artifact.test.ts",
-    title: "build-desktop-artifact > names the Electron window class in the Linux desktop entry",
-  },
-  {
-    file: "scripts/build-desktop-artifact.test.ts",
     title:
       "build-desktop-artifact > derives macOS passkey signing configuration from the Clerk publishable key",
   },
@@ -131,89 +90,6 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
   {
     file: "apps/server/src/triage/triagePrompt.test.ts",
     title: "stays byte-identical to .github/triage/PLAYBOOK.md",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > omits rolling resets for untouched summary buckets and keeps used Gemini resets",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > uses summary request time after authentication for the reset tolerance",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > keeps summary resets with a description, a distant reset, or no quota left",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > omits summary resets 59 seconds away but keeps resets 61 seconds away",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > reports a business account's quota from the endpoint it is metered on",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > keeps full model fallback resets even at a full window from the request",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > reports separate Gemini and shared Claude/GPT five-hour and weekly limits",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title: "Antigravity subscription limits > merges quota groups that only one endpoint reports",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > reports a personal account's quota from the daily endpoint it is metered on",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > labels Argon and Carbon quotas apart from the default Gemini quota",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title: "Antigravity subscription limits > keeps one endpoint's quotas when the other fails",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > re-reads changed credentials and clears cached access after sign-out",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > names one Google account the same way from every sign-in",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > falls back to model quotas without inventing a window duration",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > skips disabled and missing fractions and clamps valid percentages",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > reads the native CLI's stored sign-in when acp_token.json is absent",
-  },
-  {
-    file: "apps/server/src/provider/antigravityUsageLimits.test.ts",
-    title:
-      "Antigravity subscription limits > reads a Gemini Enterprise keyring sign-in and reports when it has expired",
   },
   {
     file: "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
@@ -231,16 +107,7 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
   {
     file: "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
     title:
-      "planClaudeSkillDispatch > dispatches currency-prefixed mentions and preserves their source boundaries",
-  },
-  {
-    file: "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
-    title:
       "planClaudeSkillDispatch > bounds notes for repeated user-only skills and leaves the native dispatch unannotated",
-  },
-  {
-    file: "apps/server/src/provider/Drivers/antigravityUsageReader.test.ts",
-    title: "readAntigravityUsage > prices ACP effort variants at the base model rate",
   },
   {
     file: "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts",
@@ -253,53 +120,21 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
       "derivePendingBackgroundWork kinds > pull request watches > stops a watch whose checks all finished from holding the thread, while still listing it",
   },
   {
-    file: "apps/web/src/components/desktopUpdate.logic.test.ts",
-    title:
-      "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner/repo/extra",
-  },
-  {
-    file: "apps/web/src/components/desktopUpdate.logic.test.ts",
-    title:
-      "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner#notes/repo",
-  },
-  {
-    file: "apps/web/src/components/desktopUpdate.logic.test.ts",
-    title:
-      "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner/repo?tab=notes",
-  },
-  {
-    file: "apps/web/src/lib/bootError.test.ts",
-    title: "resolveTriageCommand > falls back to npx without a usable desktop launcher",
-  },
-  {
     file: "apps/web/src/versionSkew.test.ts",
     title: "versionSkew > updates only the proven install and safely quotes its paths",
   },
   {
-    file: "apps/server/src/usage/cliproxyApi.test.ts",
-    title:
-      "CLIProxyAPI built-in management API > reads an Antigravity summary and keys the account by its Google ID",
-  },
-  {
-    file: "packages/ssh/src/tunnel.test.ts",
-    title: "ssh tunnel scripts > only downloads a release archive the host can run: Darwin arm64",
-  },
-  {
-    file: "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
-    title:
-      "ClaudeAdapterV2 background wake turns > keeps a running Claude monitor typed after many newer monitors end",
-  },
-  {
-    file: "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
-    title:
-      "ClaudeAdapterV2 background wake turns > clears the replaced sibling native thread roster when openQuery switches processes",
-  },
-  {
-    file: "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
-    title: "SQL shells use the latest subagent owner for duplicate provider-thread ids",
-  },
-  {
     file: "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
     title: "ProjectionStoreV2 > a pull request watch keeps a finished thread working until it ends",
+  },
+  {
+    file: "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+    title:
+      "planClaudeSkillDispatch > separates punctuation typed after the last mention from the command name",
+  },
+  {
+    file: "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts",
+    title:
+      "derivePendingBackgroundWork kinds > pull request watches > keeps watching after a rewind while dropping the rolled-back run's work",
   },
 ];

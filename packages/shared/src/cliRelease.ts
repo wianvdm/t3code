@@ -8,9 +8,10 @@ import {
   FORK_RELEASES_URL as CLI_RELEASES_PAGE_URL,
   forkCliReleaseChannelOf as cliReleaseChannelOf,
   forkCliReleaseIndexPageUrl as cliReleaseIndexPageUrl,
-  newestForkCliReleaseVersion as newestCliReleaseVersion,
+  newestForkCliReleaseVersion,
   resolveForkGitHubPublishConfig,
   type ForkCliReleaseChannel as CliReleaseChannel,
+  type ForkRelease,
 } from "@t3tools/plusplus/forkIdentity";
 
 import { compareSemverVersions } from "./semver.ts";
@@ -136,8 +137,18 @@ export function acceptsTrackSwitchRelease(
 /** Page until the channel matches; nightlies can push preview/stable releases past the first page. */
 export { cliReleaseIndexPageUrl };
 
-/** Draft assets are not downloadable. */
-export { newestCliReleaseVersion };
+/** Draft assets are not publicly downloadable; include them only when authenticated. */
+export function newestCliReleaseVersion(
+  releases: ReadonlyArray<ForkRelease>,
+  channel: CliReleaseChannel,
+  options?: { readonly includeDrafts?: boolean },
+): string | undefined {
+  const visible =
+    options?.includeDrafts === true
+      ? releases.map((release) => ({ tag_name: release.tag_name }))
+      : releases;
+  return newestForkCliReleaseVersion(visible, channel);
+}
 
 export const ReleaseMetadataSchema = Schema.Struct({
   version: Schema.NonEmptyString,

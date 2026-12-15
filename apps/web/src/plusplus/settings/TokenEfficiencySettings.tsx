@@ -36,9 +36,9 @@ function TokenEfficiencySettingsContent() {
   const scopeSupportsToggle = scope.kind === "project" || scope.kind === "checkout";
 
   return (
-    <SettingsSection id="token-efficiency" title={gt("Agent instructions")}>
+    <SettingsSection id="token-efficiency" title={gt`Agent instructions`}>
       <SettingsRow
-        title={gt("Token efficiency")}
+        title={gt`Token efficiency`}
         description={
           <T>
             Give agents a short checklist for reducing unnecessary context and tool output. Adapted
@@ -56,7 +56,7 @@ function TokenEfficiencySettingsContent() {
         }
         control={
           <Switch
-            aria-label={gt("Token efficiency")}
+            aria-label={gt`Token efficiency`}
             checked={enabled}
             mixed={mixed}
             disabled={!writeAllowed || !scopeSupportsToggle}

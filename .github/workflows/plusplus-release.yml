@@ -389,6 +389,16 @@ jobs:
           T3CODE_DESKTOP_VARIANT: plusplus
         run: vp run ${{ steps.bundle_build.outputs.script }}
 
+      # upload-artifact skips hidden files, and the server and smoke-cli-archive need
+      # client/.vite/manifest.json. Upload only that file under a visible name.
+      - name: Stage web asset manifest
+        shell: bash
+        run: |
+          manifest=apps/server/dist/client/.vite/manifest.json
+          if [[ -f "$manifest" ]]; then
+            cp "$manifest" apps/server/dist/client/vite-manifest.release.json
+          fi
+
       # Two paths under apps/ so the artifact root is apps/; consumers download
       # into `apps` to restore both at their original locations.
       - name: Upload JS bundle

@@ -46,8 +46,10 @@ existing data and mixed-version clients keep working, and how you know. -->
 ## Verification
 
 <!-- The focused tests or manual checks you ran for the changed behavior, with
-observed results. Say what you could not check. "Tests pass" alone is not
-enough; CI plus the specific check that covers this change is.
+observed results. Ephemeral repro output or before/after captures count when a
+narrow fix does not warrant a permanent test ("Tests kept: none" is fine). Say
+what you could not check. "Tests pass" alone is not enough; CI plus the
+specific check that covers this change is.
 
 UI changes: before/after screenshots. Motion, timing, or interaction details:
 a short recording. Attach to the PR body, never to the repo. -->

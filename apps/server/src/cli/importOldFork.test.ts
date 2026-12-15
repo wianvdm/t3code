@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises the filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the filesystem boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
@@ -15,6 +15,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -36,7 +37,13 @@ const runCli = (args: ReadonlyArray<string>) => Command.runWith(cli, { version: 
 const provideCliTestLayers = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.provide(
     effect,
-    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),
+    Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      NetService.layer,
+      FetchHttpClient.layer,
+      TestConsole.layer,
+    ),
   );
 
 const makeBaseDir = () =>

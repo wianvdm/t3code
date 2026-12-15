@@ -1,1 +1,1809 @@
-{ "version": 1, "syncs": [] }
+{
+  "version": 1,
+  "syncs": [
+    {
+      "tag": "v0.1.16",
+      "upstreamRef": "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff",
+      "rates": {
+        "unit": {
+          "hit": 119,
+          "total": 192
+        },
+        "event": {
+          "hit": 131,
+          "total": 4330
+        },
+        "sync": {
+          "hit": 1,
+          "total": 1
+        }
+      },
+      "stops": [
+        {
+          "stop": 2,
+          "path": ".github/actions/ci-changes/action.yml",
+          "reason": "github-meta.ci-changes-outputs: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": ".github/pull_request_template.md",
+          "reason": "github-meta.pull-request-template: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": ".github/scripts/check-nightly-release.cjs",
+          "reason": "release.nightly-stable-resolver-wrap: upstream inserted at the same point; release.nightly-stable-resolver-export: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": ".github/scripts/check-nightly-release.test.cjs",
+          "reason": "Non-vitest test: node:test covers ++ stable-release resolution and release-workflow guards; the Vitest-only divergentTests gate cannot list these cases."
+        },
+        {
+          "stop": 2,
+          "path": ".github/scripts/ci-changes.cjs",
+          "reason": "github-meta.ci-changes-extra-owners: both sides changed token 1; github-meta.ci-changes-decision-policy: replacement does not parse as one node"
+        },
+        {
+          "stop": 2,
+          "path": ".github/scripts/ci-changes.d.cts",
+          "reason": "github-meta.ci-changes-workspace-types: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": ".github/workflows/ci.yml",
+          "reason": "github-meta.fork-ci: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": "apps/desktop/package.json",
+          "reason": "release.desktop-version: both sides changed the same value"
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/scripts/electron-launcher.test.mjs",
+          "reason": "Platform skip: The POSIX mode-bit launcher test is skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/app/DesktopClerk.test.ts",
+          "reason": "Platform skip: The packaged-path cases and relative-state-directory Clerk test are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/app/DesktopCliCommand.test.ts",
+          "reason": "Platform skip: POSIX symlink and colon-separated PATH install-flow tests are skipped on Windows; explicit win32 launcher tests remain active."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/app/DesktopCliShim.test.ts",
+          "reason": "Platform skip: Tests that execute the POSIX launcher through /bin/sh are skipped on Windows; the Windows .cmd launcher test remains active."
+        },
+        {
+          "stop": 2,
+          "path": "apps/desktop/src/app/DesktopEnvironment.ts",
+          "reason": "branding.desktop-environment-return-variant: anchor structure changed upstream"
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+          "reason": "Platform skip: The remaining delta skips only two POSIX theme-icon tests on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/preview/DesktopBrowserHost.test.ts",
+          "reason": "Platform skip: The server-tab download-path test is skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/settings/DesktopAppSettings.test.ts",
+          "reason": "Platform skip: The symlinked settings test is skipped where symlinks are unsupported and uses Path.join for its native symlink target."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/settings/DesktopClientSettings.test.ts",
+          "reason": "Platform skip: The symlinked client-settings test is skipped where symlinks are unsupported and uses Path.join for its native symlink target."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/shell/DesktopShellEnvironment.test.ts",
+          "reason": "Windows Tests runs this file: runShellEnvironment allocates the default temporary directory before withProcessEnv strips TEMP/TMPDIR because Windows os.tmpdir has no fallback; upstream allocates it lazily inside the stripped environment."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/snapShot/GnomeCaptureSetup.test.ts",
+          "reason": "Platform skip: Linux-only GNOME capture tests are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/snapShot/HyprlandSnapShot.test.ts",
+          "reason": "Platform skip: Linux-only Hyprland capture tests are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/snapShot/KdeSnapShot.test.ts",
+          "reason": "Platform skip: Linux-only KDE capture tests are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/snapShot/NiriSnapShot.test.ts",
+          "reason": "Platform skip: Linux-only Niri capture tests are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/updates/updatesTestHarness.ts",
+          "reason": "Windows Tests runs this file: the shared update test harness normalises the native resources path separators the Windows lane produces before matching upstream's POSIX package-type path."
+        },
+        {
+          "stop": 2,
+          "path": "apps/mobile/gt.config.json",
+          "reason": "i18n-overlay.mobile-gt-scan-exclude: both sides changed the same value"
+        },
+        {
+          "stop": 1,
+          "path": "apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx",
+          "reason": "token-efficiency.mobile-projects-mount: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/mobile/src/features/usage/UsageLimitsPooled.tsx",
+          "reason": "usage-limits.mobile-pooled-accounts: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/package.json",
+          "reason": "release.server-version: both sides changed the same value"
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/cli/config.ts",
+          "reason": "fork-cli.old-fork-home-merge: ancestor path changed upstream"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/mcp/linkOrigin.test.ts",
+          "reason": "++ service fixture: The shared MCP thread toolkit requires ThreadHandoverService; upstream link-origin tests provide Layer.mock(ThreadHandoverService)({}) because they never invoke handover."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/mcp/toolkits/core.test.ts",
+          "reason": "++ service fixture: Four shared MCP thread-toolkit layers provide Layer.mock(ThreadHandoverService)({}), required by the ++ thread toolkit even where handover is not invoked."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
+          "reason": "++ service fixture: Upstream Claude adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts",
+          "reason": "++ service fixture: Upstream Claude replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
+          "reason": "++ service fixture: Upstream Codex adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts",
+          "reason": "++ service fixture: Upstream Codex replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
+          "reason": "++ service fixture: Upstream Claude automatic-delivery fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/orchestration-v2/runtimeLayer.ts",
+          "reason": "plusplus-rpc.thread-handover-layer-register: anchor structure changed upstream"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts",
+          "reason": "shared-persistence.replay-harness-maintenance-stores: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/peer/PeerForwarding.test.ts",
+          "reason": "++ service fixture: Peer-forwarding fixtures provide Layer.mock(ThreadHandoverService)({}) for the ++ thread toolkit."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/provider/AgentContextBudget.test.ts",
+          "reason": "++ service fixture: The shared toolHandlerServices layer mocks UpstreamSyncService and ThreadHandoverService required by ++ MCP toolkit construction."
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/ClaudeProvider.ts",
+          "reason": "context-bridge.claude-status-skills: anchor only found by rung 3"
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/provider/Drivers/ClaudeDriver.ts",
+          "reason": "context-bridge.claude-driver-open: upstream inserted at the same point; context-bridge.claude-driver-status: both sides changed the number of tokens"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts",
+          "reason": "context-bridge.claude-skill-dispatch-builtins-export: anchor lost: rung 3 has no match; context-bridge.claude-skill-dispatch-command: replacement does not parse as one node"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/provider/Drivers/ClaudeSkills.test.ts",
+          "reason": "++ type changes: ClaudeSkillDispatch.skillName is required by assert.deepEqual's expected type; the two upstream expected literals add skillName or fail typecheck."
+        },
+        {
+          "stop": 4,
+          "path": "apps/server/src/provider/agentContextBudget.json",
+          "reason": "fork delta in a generated file with no regenerator; merge it by hand"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/antigravityUsageLimits.ts",
+          "reason": "usage-limits.antigravity-user-agent: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/ws.test.ts",
+          "reason": "++ service fixture: layerUnusedConfigRpcServices mocks UpstreamMergeAccess, TokenEfficiencySnapshotService, and UpstreamSyncService required by ++ WebSocket RPC construction."
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/package.json",
+          "reason": "release.web-version: both sides changed the same value"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/ChatView.tsx",
+          "reason": "terminal-session-start.chat-view-details-props: both sides changed token 2; terminal-session-start.chat-view-process-mount: upstream inserted at the same point"
+        },
+        {
+          "stop": 1,
+          "path": "apps/web/src/components/ServerUpdateAction.tsx",
+          "reason": "release.server-update-action-copy-title: anchor lost: rung 3 has no match; release.server-update-action-copy-description: anchor lost: rung 3 has no match; release.server-update-action-copy-label: anchor lost: rung 3 has no match; release.server-update-action-legacy-guidance: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/chat/ThreadDetailsCard.tsx",
+          "reason": "terminal-session-start.details-card-selector: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
+          "reason": "terminal-session-start.thread-details-props: upstream inserted at the same point; terminal-session-start.thread-details-process-mount: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/settings/ProviderInstanceCard.tsx",
+          "reason": "context-bridge.provider-instance-mount: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/settings/ProviderSettingsPanel.tsx",
+          "reason": "context-bridge.provider-settings-mount: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx",
+          "reason": "release.update-track-switch-dialog-status: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
+          "reason": "release.sidebar-update-pill-upstream-check: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/sidebar/updateEverything.logic.ts",
+          "reason": "release.update-everything-logic-reinstall-skip: upstream inserted at the same point"
+        },
+        {
+          "stop": 1,
+          "path": "apps/web/src/components/usage/UsageLimitsPooled.tsx",
+          "reason": "usage-limits.web-pooled-popover: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "docs/user/install.md",
+          "reason": "fork-docs.install-pointer: both sides changed the number of tokens; fork-docs.install-command-line-pointer: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": "docs/user/project-settings.md",
+          "reason": "token-efficiency.docs-pointer: both sides changed the number of tokens"
+        },
+        {
+          "stop": 1,
+          "path": "docs/user/remote-access.md",
+          "reason": "branding.remote-access-desktop-pair-scheme: anchor lost: rung 1 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "docs/user/triage.md",
+          "reason": "fork-cli.triage-installed-command: both sides changed the number of tokens"
+        },
+        {
+          "stop": 1,
+          "path": "package.json",
+          "reason": "plusplus-workspace.knip-workspace: anchor lost: no match"
+        },
+        {
+          "stop": 2,
+          "path": "packages/contracts/package.json",
+          "reason": "release.contracts-version: both sides changed the same value"
+        },
+        {
+          "stop": 2,
+          "path": "packages/contracts/src/orchestrationV2.ts",
+          "reason": "contract-sidecar.pending-background-task-fields: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": "packages/contracts/src/providerUsageLimits.ts",
+          "reason": "usage-limits.monetary-contract-reexport: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "packages/contracts/src/settings.ts",
+          "reason": "context-bridge.settings-schemas: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts",
+          "reason": "Platform skip: This Linux/POSIX ACP registry suite is skipped on Windows."
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-core/src/server/ProviderAdapter.ts",
+          "reason": "token-efficiency.turn-input-field: replacement does not parse as one node"
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-core/src/server/instanceEnvironment.test.ts",
+          "reason": "Windows Tests runs this file: The instance-environment assertion expects the Windows-native path produced on the required Windows lane; upstream's POSIX path literal fails there."
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-core/src/server/maintenanceResolver.test.ts",
+          "reason": "Windows Tests runs this file: Windows command/path assertions and fixtures match the required Windows lane; upstream's POSIX commands and paths fail there."
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-core/src/server/usageLimits.ts",
+          "reason": "usage-limits.provider-core-retain-accounts-export: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-opencode/src/server/adapter.test.ts",
+          "reason": "++ service fixture: makeOpenCodeRuntimeHarness and the prompt-admission-race and initial-stop ProviderHost literals need the settings.get stub required by context-bridge.opencode-adapter-hooks-capture; only adapter construction through those three fixtures fails without it."
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-pi/src/server/mcpInjection.ts",
+          "reason": "context-bridge.pi-imports: both sides changed token 1; context-bridge.pi-session-cleanup: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": "packages/shared/src/atomicWrite.test.ts",
+          "reason": "Windows Tests runs this file: The atomic-write assertion expects the Windows-native symlink path; upstream's POSIX path literal fails on the required Windows lane."
+        },
+        {
+          "stop": 2,
+          "path": "packages/shared/src/cliRelease.ts",
+          "reason": "release.cli-release-newest-version: replacement is another kind of node than upstream changed; release.cli-release-metadata-schema: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": "packages/shared/src/nodeSqliteClient.test.ts",
+          "reason": "Windows Tests runs this file: Windows forbids deleting an open database file, so the reader-unavailable case drops upstream's PRAGMA journal_mode = WAL and the open-file delete (on all hosts) and relies on the default journal mode instead."
+        },
+        {
+          "stop": 2,
+          "path": "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+          "reason": "contract-sidecar.pending-work-item-started-at: both sides changed the number of tokens"
+        },
+        {
+          "stop": 3,
+          "path": "packages/shared/src/relayClient.test.ts",
+          "reason": "Windows Tests runs this file: Relay-client cases run rather than skip on Windows, use Windows lock assertions, and retitle the stale legacy install-lock case to match fork behavior on the required Windows lane."
+        },
+        {
+          "stop": 2,
+          "path": "packages/ssh/src/tunnel.ts",
+          "reason": "remote-ssh.linux-arm64-no-archive: both sides changed token 1"
+        },
+        {
+          "stop": 2,
+          "path": "pnpm-workspace.yaml",
+          "reason": "release.node-pty-pin-comment: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": "scripts/build-desktop-artifact.ts",
+          "reason": "branding.desktop-stage-package-name: ancestor path changed upstream; release.desktop-stage-variant: ancestor path changed upstream; release.desktop-build-config-variant-argument: ancestor path changed upstream; branding.desktop-build-executable-name: ancestor path changed upstream"
+        },
+        {
+          "stop": 1,
+          "path": "scripts/check-changed.ts",
+          "reason": "github-meta.check-changed-fork-boundaries-step: ancestor path changed upstream; github-meta.check-changed-ci-only: ancestor path changed upstream; windows-host-fixes.check-changed-batched-command: ancestor path changed upstream; windows-host-fixes.check-changed-pattern-batches: ancestor path changed upstream; windows-host-fixes.check-changed-cache-key: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "scripts/i18n-check.ts",
+          "reason": "i18n-overlay.check-reconcile: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "scripts/install.sh",
+          "reason": "fork-installer.shell-script: both sides changed the number of tokens"
+        },
+        {
+          "stop": 3,
+          "path": "scripts/lib/cached-tests.test.ts",
+          "reason": "Platform skip: POSIX shell-command and task-cache integration tests are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "scripts/lib/server-compile-cache.test.ts",
+          "reason": "Platform skip: The whole delta skips the macOS/Linux packaging-hook tests on Windows."
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+          "reason": "group claude-started-at: 1 seams halted in apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts: contract-sidecar.claude-background-starts-open: upstream inserted at the same point"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+          "reason": "group claude-turn-context: 2 seams halted in apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts: context-bridge.claude-turn-context: anchor structure changed upstream; token-efficiency.claude-effective-query-key: anchor only found by rung 2"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
+          "reason": "group codex-adapter-hooks: 3 seams halted in apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts: context-bridge.codex-adapter-hooks-capture: upstream inserted at the same point; context-bridge.codex-adapter-hooks-turn-start: upstream inserted at the same point; token-efficiency.codex-adapter-hooks-compact: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/AntigravityDriver.ts",
+          "reason": "group antigravity-session: 4 seams halted in apps/server/src/provider/Drivers/AntigravityDriver.ts, apps/server/src/provider/antigravityAuthSupport.ts: context-bridge.antigravity-driver-hooks-link-skills: anchor lost: rung 3 has no match; context-bridge.antigravity-driver-hooks-sync: upstream inserted at the same point; context-bridge.antigravity-link-user-skills-input: anchor lost: rung 3 has no match; context-bridge.antigravity-link-user-skills-call: ancestor path changed upstream"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/antigravityAuthSupport.ts",
+          "reason": "group antigravity-session: 4 seams halted in apps/server/src/provider/Drivers/AntigravityDriver.ts, apps/server/src/provider/antigravityAuthSupport.ts: context-bridge.antigravity-driver-hooks-link-skills: anchor lost: rung 3 has no match; context-bridge.antigravity-driver-hooks-sync: upstream inserted at the same point; context-bridge.antigravity-link-user-skills-input: anchor lost: rung 3 has no match; context-bridge.antigravity-link-user-skills-call: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/provider/Drivers/AntigravityUsage.ts",
+          "reason": "group antigravity-usage: 1 seams halted in apps/server/src/provider/Drivers/AntigravityUsage.ts: usage-limits.antigravity-usage-hooks-roots: ancestor path changed upstream"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/CodexDriver.ts",
+          "reason": "group codex-driver-skills: 1 seams halted in apps/server/src/provider/Drivers/CodexDriver.ts: context-bridge.codex-driver-skills-probe: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-cursor/src/server/adapter.ts",
+          "reason": "group cursor-adapter-hooks: 5 seams halted in packages/provider-cursor/src/server/adapter.ts: context-bridge.cursor-adapter-hooks-runtime: ancestor path changed upstream; token-efficiency.cursor-adapter-hooks-turn-text: ancestor path changed upstream; token-efficiency.cursor-adapter-hooks-turn-begin: ancestor path changed upstream; token-efficiency.cursor-adapter-hooks-compact-sent: ancestor path changed upstream; token-efficiency.cursor-adapter-hooks-rollback: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-opencode/src/server/adapter.ts",
+          "reason": "group opencode-adapter-hooks: 2 seams halted in packages/provider-opencode/src/server/adapter.ts: context-bridge.opencode-adapter-hooks-capture: upstream inserted at the same point; context-bridge.opencode-adapter-hooks-prompt: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-opencode/src/server/v2/adapter.ts",
+          "reason": "group opencode2-adapter-hooks: 1 seams halted in packages/provider-opencode/src/server/v2/adapter.ts: context-bridge.opencode2-adapter-hooks-prepare: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-pi/src/server/adapter.ts",
+          "reason": "group pi-adapter-hooks: 6 seams halted in packages/provider-pi/src/server/adapter.ts: context-bridge.pi-adapter-hooks-session: ancestor path changed upstream; context-bridge.pi-adapter-hooks-extension: ancestor path changed upstream; token-efficiency.pi-adapter-hooks-resume: upstream inserted at the same point; token-efficiency.pi-adapter-hooks-turn: ancestor path changed upstream; token-efficiency.pi-adapter-hooks-rollback-switch: ancestor path changed upstream; token-efficiency.pi-adapter-hooks-rollback-fork: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-pi/src/server/mcpExtensionSource.ts",
+          "reason": "group pi-extension-source: 1 seams halted in packages/provider-pi/src/server/mcpExtensionSource.ts: context-bridge.pi-extension-decorate: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": "packages/shared/src/serverSettings.ts",
+          "reason": "group server-settings-sidecar: 1 seams halted in packages/shared/src/serverSettings.ts: contract-sidecar.server-settings-fields: upstream inserted at the same point"
+        },
+        {
+          "stop": 4,
+          "path": ".github/workflows/mobile-nitro-cd.yml",
+          "reason": "new workflow mobile-nitro-cd.yml"
+        }
+      ],
+      "gateHalts": [
+        {
+          "stop": 2,
+          "path": ".github/actions/ci-changes/action.yml",
+          "reason": "github-meta.ci-changes-outputs: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": ".github/pull_request_template.md",
+          "reason": "github-meta.pull-request-template: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": ".github/scripts/check-nightly-release.cjs",
+          "reason": "release.nightly-stable-resolver-wrap: upstream inserted at the same point; release.nightly-stable-resolver-export: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": ".github/scripts/check-nightly-release.test.cjs",
+          "reason": "Non-vitest test: node:test covers ++ stable-release resolution and release-workflow guards; the Vitest-only divergentTests gate cannot list these cases."
+        },
+        {
+          "stop": 2,
+          "path": ".github/scripts/ci-changes.cjs",
+          "reason": "github-meta.ci-changes-extra-owners: both sides changed token 1; github-meta.ci-changes-decision-policy: replacement does not parse as one node"
+        },
+        {
+          "stop": 2,
+          "path": ".github/scripts/ci-changes.d.cts",
+          "reason": "github-meta.ci-changes-workspace-types: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": ".github/workflows/ci.yml",
+          "reason": "github-meta.fork-ci: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": "apps/desktop/package.json",
+          "reason": "release.desktop-version: both sides changed the same value"
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/scripts/electron-launcher.test.mjs",
+          "reason": "Platform skip: The POSIX mode-bit launcher test is skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/app/DesktopClerk.test.ts",
+          "reason": "Platform skip: The packaged-path cases and relative-state-directory Clerk test are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/app/DesktopCliCommand.test.ts",
+          "reason": "Platform skip: POSIX symlink and colon-separated PATH install-flow tests are skipped on Windows; explicit win32 launcher tests remain active."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/app/DesktopCliShim.test.ts",
+          "reason": "Platform skip: Tests that execute the POSIX launcher through /bin/sh are skipped on Windows; the Windows .cmd launcher test remains active."
+        },
+        {
+          "stop": 2,
+          "path": "apps/desktop/src/app/DesktopEnvironment.ts",
+          "reason": "branding.desktop-environment-return-variant: anchor structure changed upstream"
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+          "reason": "Platform skip: The remaining delta skips only two POSIX theme-icon tests on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/preview/DesktopBrowserHost.test.ts",
+          "reason": "Platform skip: The server-tab download-path test is skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/settings/DesktopAppSettings.test.ts",
+          "reason": "Platform skip: The symlinked settings test is skipped where symlinks are unsupported and uses Path.join for its native symlink target."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/settings/DesktopClientSettings.test.ts",
+          "reason": "Platform skip: The symlinked client-settings test is skipped where symlinks are unsupported and uses Path.join for its native symlink target."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/shell/DesktopShellEnvironment.test.ts",
+          "reason": "Windows Tests runs this file: runShellEnvironment allocates the default temporary directory before withProcessEnv strips TEMP/TMPDIR because Windows os.tmpdir has no fallback; upstream allocates it lazily inside the stripped environment."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/snapShot/GnomeCaptureSetup.test.ts",
+          "reason": "Platform skip: Linux-only GNOME capture tests are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/snapShot/HyprlandSnapShot.test.ts",
+          "reason": "Platform skip: Linux-only Hyprland capture tests are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/snapShot/KdeSnapShot.test.ts",
+          "reason": "Platform skip: Linux-only KDE capture tests are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/snapShot/NiriSnapShot.test.ts",
+          "reason": "Platform skip: Linux-only Niri capture tests are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/updates/updatesTestHarness.ts",
+          "reason": "Windows Tests runs this file: the shared update test harness normalises the native resources path separators the Windows lane produces before matching upstream's POSIX package-type path."
+        },
+        {
+          "stop": 2,
+          "path": "apps/mobile/gt.config.json",
+          "reason": "i18n-overlay.mobile-gt-scan-exclude: both sides changed the same value"
+        },
+        {
+          "stop": 1,
+          "path": "apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx",
+          "reason": "token-efficiency.mobile-projects-mount: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/mobile/src/features/usage/UsageLimitsPooled.tsx",
+          "reason": "usage-limits.mobile-pooled-accounts: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/package.json",
+          "reason": "release.server-version: both sides changed the same value"
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/cli/config.ts",
+          "reason": "fork-cli.old-fork-home-merge: ancestor path changed upstream"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/mcp/linkOrigin.test.ts",
+          "reason": "++ service fixture: The shared MCP thread toolkit requires ThreadHandoverService; upstream link-origin tests provide Layer.mock(ThreadHandoverService)({}) because they never invoke handover."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/mcp/toolkits/core.test.ts",
+          "reason": "++ service fixture: Four shared MCP thread-toolkit layers provide Layer.mock(ThreadHandoverService)({}), required by the ++ thread toolkit even where handover is not invoked."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
+          "reason": "++ service fixture: Upstream Claude adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts",
+          "reason": "++ service fixture: Upstream Claude replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
+          "reason": "++ service fixture: Upstream Codex adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts",
+          "reason": "++ service fixture: Upstream Codex replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
+          "reason": "++ service fixture: Upstream Claude automatic-delivery fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/orchestration-v2/runtimeLayer.ts",
+          "reason": "plusplus-rpc.thread-handover-layer-register: anchor structure changed upstream"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts",
+          "reason": "shared-persistence.replay-harness-maintenance-stores: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/peer/PeerForwarding.test.ts",
+          "reason": "++ service fixture: Peer-forwarding fixtures provide Layer.mock(ThreadHandoverService)({}) for the ++ thread toolkit."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/provider/AgentContextBudget.test.ts",
+          "reason": "++ service fixture: The shared toolHandlerServices layer mocks UpstreamSyncService and ThreadHandoverService required by ++ MCP toolkit construction."
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/ClaudeProvider.ts",
+          "reason": "context-bridge.claude-status-skills: anchor only found by rung 3"
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/provider/Drivers/ClaudeDriver.ts",
+          "reason": "context-bridge.claude-driver-open: upstream inserted at the same point; context-bridge.claude-driver-status: both sides changed the number of tokens"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts",
+          "reason": "context-bridge.claude-skill-dispatch-builtins-export: anchor lost: rung 3 has no match; context-bridge.claude-skill-dispatch-command: replacement does not parse as one node"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/provider/Drivers/ClaudeSkills.test.ts",
+          "reason": "++ type changes: ClaudeSkillDispatch.skillName is required by assert.deepEqual's expected type; the two upstream expected literals add skillName or fail typecheck."
+        },
+        {
+          "stop": 4,
+          "path": "apps/server/src/provider/agentContextBudget.json",
+          "reason": "fork delta in a generated file with no regenerator; merge it by hand"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/antigravityUsageLimits.ts",
+          "reason": "usage-limits.antigravity-user-agent: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/ws.test.ts",
+          "reason": "++ service fixture: layerUnusedConfigRpcServices mocks UpstreamMergeAccess, TokenEfficiencySnapshotService, and UpstreamSyncService required by ++ WebSocket RPC construction."
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/package.json",
+          "reason": "release.web-version: both sides changed the same value"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/ChatView.tsx",
+          "reason": "terminal-session-start.chat-view-details-props: both sides changed token 2; terminal-session-start.chat-view-process-mount: upstream inserted at the same point"
+        },
+        {
+          "stop": 1,
+          "path": "apps/web/src/components/ServerUpdateAction.tsx",
+          "reason": "release.server-update-action-copy-title: anchor lost: rung 3 has no match; release.server-update-action-copy-description: anchor lost: rung 3 has no match; release.server-update-action-copy-label: anchor lost: rung 3 has no match; release.server-update-action-legacy-guidance: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/chat/ThreadDetailsCard.tsx",
+          "reason": "terminal-session-start.details-card-selector: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
+          "reason": "terminal-session-start.thread-details-props: upstream inserted at the same point; terminal-session-start.thread-details-process-mount: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/settings/ProviderInstanceCard.tsx",
+          "reason": "context-bridge.provider-instance-mount: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/settings/ProviderSettingsPanel.tsx",
+          "reason": "context-bridge.provider-settings-mount: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx",
+          "reason": "release.update-track-switch-dialog-status: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
+          "reason": "release.sidebar-update-pill-upstream-check: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/sidebar/updateEverything.logic.ts",
+          "reason": "release.update-everything-logic-reinstall-skip: upstream inserted at the same point"
+        },
+        {
+          "stop": 1,
+          "path": "apps/web/src/components/usage/UsageLimitsPooled.tsx",
+          "reason": "usage-limits.web-pooled-popover: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "docs/user/install.md",
+          "reason": "fork-docs.install-pointer: both sides changed the number of tokens; fork-docs.install-command-line-pointer: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": "docs/user/project-settings.md",
+          "reason": "token-efficiency.docs-pointer: both sides changed the number of tokens"
+        },
+        {
+          "stop": 1,
+          "path": "docs/user/remote-access.md",
+          "reason": "branding.remote-access-desktop-pair-scheme: anchor lost: rung 1 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "docs/user/triage.md",
+          "reason": "fork-cli.triage-installed-command: both sides changed the number of tokens"
+        },
+        {
+          "stop": 1,
+          "path": "package.json",
+          "reason": "plusplus-workspace.knip-workspace: anchor lost: no match"
+        },
+        {
+          "stop": 2,
+          "path": "packages/contracts/package.json",
+          "reason": "release.contracts-version: both sides changed the same value"
+        },
+        {
+          "stop": 2,
+          "path": "packages/contracts/src/orchestrationV2.ts",
+          "reason": "contract-sidecar.pending-background-task-fields: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": "packages/contracts/src/providerUsageLimits.ts",
+          "reason": "usage-limits.monetary-contract-reexport: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "packages/contracts/src/settings.ts",
+          "reason": "context-bridge.settings-schemas: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts",
+          "reason": "Platform skip: This Linux/POSIX ACP registry suite is skipped on Windows."
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-core/src/server/ProviderAdapter.ts",
+          "reason": "token-efficiency.turn-input-field: replacement does not parse as one node"
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-core/src/server/instanceEnvironment.test.ts",
+          "reason": "Windows Tests runs this file: The instance-environment assertion expects the Windows-native path produced on the required Windows lane; upstream's POSIX path literal fails there."
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-core/src/server/maintenanceResolver.test.ts",
+          "reason": "Windows Tests runs this file: Windows command/path assertions and fixtures match the required Windows lane; upstream's POSIX commands and paths fail there."
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-core/src/server/usageLimits.ts",
+          "reason": "usage-limits.provider-core-retain-accounts-export: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-opencode/src/server/adapter.test.ts",
+          "reason": "++ service fixture: makeOpenCodeRuntimeHarness and the prompt-admission-race and initial-stop ProviderHost literals need the settings.get stub required by context-bridge.opencode-adapter-hooks-capture; only adapter construction through those three fixtures fails without it."
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-pi/src/server/mcpInjection.ts",
+          "reason": "context-bridge.pi-imports: both sides changed token 1; context-bridge.pi-session-cleanup: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": "packages/shared/src/atomicWrite.test.ts",
+          "reason": "Windows Tests runs this file: The atomic-write assertion expects the Windows-native symlink path; upstream's POSIX path literal fails on the required Windows lane."
+        },
+        {
+          "stop": 2,
+          "path": "packages/shared/src/cliRelease.ts",
+          "reason": "release.cli-release-newest-version: replacement is another kind of node than upstream changed; release.cli-release-metadata-schema: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": "packages/shared/src/nodeSqliteClient.test.ts",
+          "reason": "Windows Tests runs this file: Windows forbids deleting an open database file, so the reader-unavailable case drops upstream's PRAGMA journal_mode = WAL and the open-file delete (on all hosts) and relies on the default journal mode instead."
+        },
+        {
+          "stop": 2,
+          "path": "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+          "reason": "contract-sidecar.pending-work-item-started-at: both sides changed the number of tokens"
+        },
+        {
+          "stop": 3,
+          "path": "packages/shared/src/relayClient.test.ts",
+          "reason": "Windows Tests runs this file: Relay-client cases run rather than skip on Windows, use Windows lock assertions, and retitle the stale legacy install-lock case to match fork behavior on the required Windows lane."
+        },
+        {
+          "stop": 2,
+          "path": "packages/ssh/src/tunnel.ts",
+          "reason": "remote-ssh.linux-arm64-no-archive: both sides changed token 1"
+        },
+        {
+          "stop": 2,
+          "path": "pnpm-workspace.yaml",
+          "reason": "release.node-pty-pin-comment: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": "scripts/build-desktop-artifact.ts",
+          "reason": "branding.desktop-stage-package-name: ancestor path changed upstream; release.desktop-stage-variant: ancestor path changed upstream; release.desktop-build-config-variant-argument: ancestor path changed upstream; branding.desktop-build-executable-name: ancestor path changed upstream"
+        },
+        {
+          "stop": 1,
+          "path": "scripts/check-changed.ts",
+          "reason": "github-meta.check-changed-fork-boundaries-step: ancestor path changed upstream; github-meta.check-changed-ci-only: ancestor path changed upstream; windows-host-fixes.check-changed-batched-command: ancestor path changed upstream; windows-host-fixes.check-changed-pattern-batches: ancestor path changed upstream; windows-host-fixes.check-changed-cache-key: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "scripts/i18n-check.ts",
+          "reason": "i18n-overlay.check-reconcile: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "scripts/install.sh",
+          "reason": "fork-installer.shell-script: both sides changed the number of tokens"
+        },
+        {
+          "stop": 3,
+          "path": "scripts/lib/cached-tests.test.ts",
+          "reason": "Platform skip: POSIX shell-command and task-cache integration tests are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "scripts/lib/server-compile-cache.test.ts",
+          "reason": "Platform skip: The whole delta skips the macOS/Linux packaging-hook tests on Windows."
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+          "reason": "group claude-started-at: 1 seams halted in apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts: contract-sidecar.claude-background-starts-open: upstream inserted at the same point"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+          "reason": "group claude-turn-context: 2 seams halted in apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts: context-bridge.claude-turn-context: anchor structure changed upstream; token-efficiency.claude-effective-query-key: anchor only found by rung 2"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
+          "reason": "group codex-adapter-hooks: 3 seams halted in apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts: context-bridge.codex-adapter-hooks-capture: upstream inserted at the same point; context-bridge.codex-adapter-hooks-turn-start: upstream inserted at the same point; token-efficiency.codex-adapter-hooks-compact: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/AntigravityDriver.ts",
+          "reason": "group antigravity-session: 4 seams halted in apps/server/src/provider/Drivers/AntigravityDriver.ts, apps/server/src/provider/antigravityAuthSupport.ts: context-bridge.antigravity-driver-hooks-link-skills: anchor lost: rung 3 has no match; context-bridge.antigravity-driver-hooks-sync: upstream inserted at the same point; context-bridge.antigravity-link-user-skills-input: anchor lost: rung 3 has no match; context-bridge.antigravity-link-user-skills-call: ancestor path changed upstream"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/antigravityAuthSupport.ts",
+          "reason": "group antigravity-session: 4 seams halted in apps/server/src/provider/Drivers/AntigravityDriver.ts, apps/server/src/provider/antigravityAuthSupport.ts: context-bridge.antigravity-driver-hooks-link-skills: anchor lost: rung 3 has no match; context-bridge.antigravity-driver-hooks-sync: upstream inserted at the same point; context-bridge.antigravity-link-user-skills-input: anchor lost: rung 3 has no match; context-bridge.antigravity-link-user-skills-call: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/provider/Drivers/AntigravityUsage.ts",
+          "reason": "group antigravity-usage: 1 seams halted in apps/server/src/provider/Drivers/AntigravityUsage.ts: usage-limits.antigravity-usage-hooks-roots: ancestor path changed upstream"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/CodexDriver.ts",
+          "reason": "group codex-driver-skills: 1 seams halted in apps/server/src/provider/Drivers/CodexDriver.ts: context-bridge.codex-driver-skills-probe: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-cursor/src/server/adapter.ts",
+          "reason": "group cursor-adapter-hooks: 5 seams halted in packages/provider-cursor/src/server/adapter.ts: context-bridge.cursor-adapter-hooks-runtime: ancestor path changed upstream; token-efficiency.cursor-adapter-hooks-turn-text: ancestor path changed upstream; token-efficiency.cursor-adapter-hooks-turn-begin: ancestor path changed upstream; token-efficiency.cursor-adapter-hooks-compact-sent: ancestor path changed upstream; token-efficiency.cursor-adapter-hooks-rollback: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-opencode/src/server/adapter.ts",
+          "reason": "group opencode-adapter-hooks: 2 seams halted in packages/provider-opencode/src/server/adapter.ts: context-bridge.opencode-adapter-hooks-capture: upstream inserted at the same point; context-bridge.opencode-adapter-hooks-prompt: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-opencode/src/server/v2/adapter.ts",
+          "reason": "group opencode2-adapter-hooks: 1 seams halted in packages/provider-opencode/src/server/v2/adapter.ts: context-bridge.opencode2-adapter-hooks-prepare: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-pi/src/server/adapter.ts",
+          "reason": "group pi-adapter-hooks: 6 seams halted in packages/provider-pi/src/server/adapter.ts: context-bridge.pi-adapter-hooks-session: ancestor path changed upstream; context-bridge.pi-adapter-hooks-extension: ancestor path changed upstream; token-efficiency.pi-adapter-hooks-resume: upstream inserted at the same point; token-efficiency.pi-adapter-hooks-turn: ancestor path changed upstream; token-efficiency.pi-adapter-hooks-rollback-switch: ancestor path changed upstream; token-efficiency.pi-adapter-hooks-rollback-fork: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-pi/src/server/mcpExtensionSource.ts",
+          "reason": "group pi-extension-source: 1 seams halted in packages/provider-pi/src/server/mcpExtensionSource.ts: context-bridge.pi-extension-decorate: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": "packages/shared/src/serverSettings.ts",
+          "reason": "group server-settings-sidecar: 1 seams halted in packages/shared/src/serverSettings.ts: contract-sidecar.server-settings-fields: upstream inserted at the same point"
+        }
+      ],
+      "signals": {
+        "convergence": [
+          {
+            "kind": "override-anchor",
+            "path": "docs/user/remote-access.md",
+            "feature": "branding",
+            "detail": "override branding.remote-access-desktop-pair-scheme: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/server/src/provider/ClaudeProvider.ts",
+            "feature": "context-bridge",
+            "detail": "override context-bridge.claude-status-skills: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/server/src/provider/Drivers/ClaudeDriver.ts",
+            "feature": "context-bridge",
+            "detail": "override context-bridge.claude-driver-status: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts",
+            "feature": "context-bridge",
+            "detail": "override context-bridge.claude-skill-dispatch-builtins-export: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts",
+            "feature": "context-bridge",
+            "detail": "override context-bridge.claude-skill-dispatch-command: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/provider-pi/src/server/mcpExtensionSource.ts",
+            "feature": "context-bridge",
+            "detail": "override context-bridge.pi-extension-decorate: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/provider-pi/src/server/mcpInjection.ts",
+            "feature": "context-bridge",
+            "detail": "override context-bridge.pi-imports: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/contracts/src/orchestrationV2.ts",
+            "feature": "contract-sidecar",
+            "detail": "override contract-sidecar.pending-background-task-fields: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+            "feature": "contract-sidecar",
+            "detail": "override contract-sidecar.pending-work-item-started-at: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "docs/user/triage.md",
+            "feature": "fork-cli",
+            "detail": "override fork-cli.triage-installed-command: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "docs/user/install.md",
+            "feature": "fork-docs",
+            "detail": "override fork-docs.install-command-line-pointer: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "docs/user/install.md",
+            "feature": "fork-docs",
+            "detail": "override fork-docs.install-pointer: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "scripts/install.sh",
+            "feature": "fork-installer",
+            "detail": "override fork-installer.shell-script: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": ".github/actions/ci-changes/action.yml",
+            "feature": "github-meta",
+            "detail": "override github-meta.ci-changes-outputs: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": ".github/pull_request_template.md",
+            "feature": "github-meta",
+            "detail": "override github-meta.pull-request-template: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": ".github/scripts/ci-changes.cjs",
+            "feature": "github-meta",
+            "detail": "override github-meta.ci-changes-decision-policy: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": ".github/scripts/ci-changes.cjs",
+            "feature": "github-meta",
+            "detail": "override github-meta.ci-changes-extra-owners: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": ".github/workflows/ci.yml",
+            "feature": "github-meta",
+            "detail": "override github-meta.fork-ci: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "scripts/i18n-check.ts",
+            "feature": "i18n-overlay",
+            "detail": "override i18n-overlay.check-reconcile: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/desktop/package.json",
+            "feature": "release",
+            "detail": "override release.desktop-version: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/server/package.json",
+            "feature": "release",
+            "detail": "override release.server-version: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/package.json",
+            "feature": "release",
+            "detail": "override release.web-version: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/ServerUpdateAction.tsx",
+            "feature": "release",
+            "detail": "override release.server-update-action-copy-description: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/ServerUpdateAction.tsx",
+            "feature": "release",
+            "detail": "override release.server-update-action-copy-label: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/ServerUpdateAction.tsx",
+            "feature": "release",
+            "detail": "override release.server-update-action-copy-title: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx",
+            "feature": "release",
+            "detail": "override release.update-track-switch-dialog-status: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "docs/operations/05_relay-observability.md",
+            "feature": "release",
+            "detail": "override release.relay-manual-tunnel-cleanup: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/contracts/package.json",
+            "feature": "release",
+            "detail": "override release.contracts-version: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/shared/src/cliRelease.ts",
+            "feature": "release",
+            "detail": "override release.cli-release-newest-version: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/ssh/src/tunnel.ts",
+            "feature": "remote-ssh",
+            "detail": "override remote-ssh.linux-arm64-no-archive: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts",
+            "feature": "shared-persistence",
+            "detail": "override shared-persistence.replay-harness-maintenance-stores: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/ChatView.tsx",
+            "feature": "terminal-session-start",
+            "detail": "override terminal-session-start.chat-view-details-props: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/chat/ThreadDetailsCard.tsx",
+            "feature": "terminal-session-start",
+            "detail": "override terminal-session-start.details-card-selector: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
+            "feature": "terminal-session-start",
+            "detail": "override terminal-session-start.thread-details-process-mount: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+            "feature": "token-efficiency",
+            "detail": "override token-efficiency.claude-effective-query-key: anchor ambiguous"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/settings/useScopedSettings.ts",
+            "feature": "token-efficiency",
+            "detail": "override token-efficiency.web-export-run-scoped-plan: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "docs/user/project-settings.md",
+            "feature": "token-efficiency",
+            "detail": "override token-efficiency.docs-pointer: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/mobile/src/features/usage/UsageLimitsPooled.tsx",
+            "feature": "usage-limits",
+            "detail": "override usage-limits.mobile-pooled-import: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/mobile/src/features/usage/UsageLimitsSection.tsx",
+            "feature": "usage-limits",
+            "detail": "override usage-limits.mobile-account-import: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/server/src/provider/antigravityUsageLimits.ts",
+            "feature": "usage-limits",
+            "detail": "override usage-limits.antigravity-user-agent: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/chat/ThreadDetailsUsage.logic.ts",
+            "feature": "usage-limits",
+            "detail": "override usage-limits.thread-details-usage-logic-import: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/chat/ThreadDetailsUsage.tsx",
+            "feature": "usage-limits",
+            "detail": "override usage-limits.thread-details-usage-import: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/usage/UsageLimitsPooled.tsx",
+            "feature": "usage-limits",
+            "detail": "override usage-limits.web-pooled-import: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/provider-core/src/server/managedProvider.ts",
+            "feature": "usage-limits",
+            "detail": "override usage-limits.managed-retain-accounts: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "scripts/check-changed.ts",
+            "feature": "windows-host-fixes",
+            "detail": "override windows-host-fixes.check-changed-argument-batches: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "scripts/check-changed.ts",
+            "feature": "windows-host-fixes",
+            "detail": "override windows-host-fixes.check-changed-cache-key: anchor missing"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ai/Skill.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/platform/node-shared/src/NodeChildProcessProxy.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/platform/node-shared/src/internal/proxyProcess.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/platform/node-shared/src/internal/proxyProcessSource.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/platform/node-shared/src/internal/proxyProcessWorker.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/desktop/src/app/DesktopClockFormat.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/desktop/src/app/DesktopCustomFrontend.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/mobile-nitro/src/connection/cache.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/mobile-nitro/src/connection/platform.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/mobile-nitro/src/connection/relay.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/mobile-nitro/src/connection/storage.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/mobile-nitro/src/features/projects/addProject.ts",
+            "detail": "upstream adds export failureMessage; ++ already exports it from apps/web/src/plusplus/upstreamSync/upstreamSyncState.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/mobile-nitro/src/platform/crypto.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/mobile-nitro/src/platform/webSocket.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/mobile/src/persistence/mobile-database.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/mobile/src/persistence/mobile-database.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/AsarSafeFileSystem.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/assets/PendingUploadOwners.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/cloud/npmRelease.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/git/GitWorkflowService.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/mcp/AgentMcpServers.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/mcp/McpClientOAuth.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/mcp/McpGateway.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/mcp/McpGatewayHttp.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/mcp/McpServerIcons.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/mcp/McpSignInNotices.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/mcp/ToolFailures.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/observability/BrowserTraceCollector.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/observability/BrowserTraceCollector.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/BackgroundCompactionService.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/BackgroundCompactionService.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/PendingSettleScripts.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/ProjectionStore.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/PullRequestWatchReactor.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/ThreadImportService.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/runtimeLayer.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/story/Calls.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/story/Report.ts",
+            "detail": "upstream adds export renderReport; ++ already exports it from scripts/check-fork-boundaries.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/story/Runner.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/story/StubAdapter.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/peer/PeerNameLookup.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/peer/handoff/HandoffGit.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/peer/handoff/HandoffImport.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/peer/handoff/ThreadHandoff.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/project/ThreadWorkspaceService.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/provider/VendorCliInstallation.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/provider/VendorCliInstallation.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/sourceControl/builtInDrivers.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/speech/LocalSpeechSynthesis.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/speech/MathSpeech.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/speech/OpenRouterSignIn.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/speech/SpeechAligner.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/speech/cleanup/CleanupTagger.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/speech/synthesisStreams.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "infra/relay/src/accounts/AccountEmails.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "infra/relay/src/environments/HostRequests.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "infra/task-cache/src/Admission.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "infra/task-cache/src/Admission.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/authorization/service.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/authorization/service.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/issue-tracker-jira/src/server/JiraApi.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/issue-tracker-jira/src/server/JiraApi.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/issue-tracker-jira/src/server/JiraIssueTracker.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/issue-tracker-jira/src/server/driver.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/provider-core/src/server/IdAllocator.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/source-control-gitcafe/src/server/GitCafeIssueTracker.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/source-control-tanstack-source/src/server/tanStackSourceMediaFetch.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "branding",
+            "detail": "61 upstream commit(s) touch its files: b3afee6 6da40b3 67f9692 7997e19 d06407a +56 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "context-bridge",
+            "detail": "300 upstream commit(s) touch its files: 1234e16 c309072 7c0420f c941244 62de746 +295 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "contract-sidecar",
+            "detail": "134 upstream commit(s) touch its files: c309072 62de746 b067483 9aa0cd8 ed791a7 +129 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "divergent-tests",
+            "detail": "40 upstream commit(s) touch its files: 67f9692 d06407a fe5a0bc d335316 587eb3d +35 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "fork-cli",
+            "detail": "15 upstream commit(s) touch its files: 9780455 918983e 4c4cf7e b4253b7 4416e00 +10 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "fork-docs",
+            "detail": "14 upstream commit(s) touch its files: 67f9692 d06407a 4662c5e 7198bdf b375db6 +9 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "fork-installer",
+            "detail": "10 upstream commit(s) touch its files: 9cbc983 29f1630 33b80b3 e7a30e1 7198bdf +5 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "generated",
+            "detail": "112 upstream commit(s) touch its files: b3afee6 8d70475 bf17d66 f301016 496676b +107 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "github-meta",
+            "detail": "13 upstream commit(s) touch its files: 67f9692 d06407a fe5a0bc ab8bcf7 f512f35 +8 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "i18n-overlay",
+            "detail": "16 upstream commit(s) touch its files: 67f9692 d06407a d335316 ec00ae1 161d82c +11 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "plusplus-rpc",
+            "detail": "67 upstream commit(s) touch its files: 8d70475 62de746 496676b 9f49fdc 67f9692 +62 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "plusplus-workspace",
+            "detail": "47 upstream commit(s) touch its files: b3afee6 bf17d66 6da40b3 67f9692 d06407a +42 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "release",
+            "detail": "88 upstream commit(s) touch its files: b3afee6 bf17d66 b053e81 1e7b9f4 67f9692 +83 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "remote-ssh",
+            "detail": "12 upstream commit(s) touch its files: d335316 1fea987 219d1aa 26ee73b 194d376 +7 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "shared-persistence",
+            "detail": "7 upstream commit(s) touch its files: 4d71cff fe5a0bc 60e30d5 10342ef 7c9c61b +2 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "terminal-session-start",
+            "detail": "111 upstream commit(s) touch its files: 2147d99 1e53a99 f301016 f639d5c cb2627f +106 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "token-efficiency",
+            "detail": "295 upstream commit(s) touch its files: 1234e16 c309072 67ca9ea 7c0420f c941244 +290 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "upstream-merge-access",
+            "detail": "53 upstream commit(s) touch its files: ed791a7 67f9692 8308bf4 587eb3d 8b316f9 +48 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "upstream-sync",
+            "detail": "126 upstream commit(s) touch its files: b3afee6 8d70475 62de746 496676b ed791a7 +121 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "usage-limits",
+            "detail": "164 upstream commit(s) touch its files: b3afee6 dd43d31 bf17d66 9e3d84f c85d66e +159 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "usage-vendor-icons",
+            "detail": "16 upstream commit(s) touch its files: 689f274 243ff43 4cc0a41 3196692 31eda1c +11 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "windows-host-fixes",
+            "detail": "10 upstream commit(s) touch its files: 67f9692 d06407a fe5a0bc efffe1b c60c07a +5 more"
+          }
+        ],
+        "drift": [
+          {
+            "upstream": ".github/workflows/release-desktop.yml",
+            "plusplus": ".github/workflows/plusplus-release-desktop.yml",
+            "state": "changed"
+          },
+          {
+            "upstream": ".github/workflows/release.yml",
+            "plusplus": ".github/workflows/plusplus-release.yml",
+            "state": "changed"
+          },
+          {
+            "upstream": "README.md",
+            "plusplus": ".github/README.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "docs/README.md",
+            "plusplus": ".github/README.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "docs/operations/00_development.md",
+            "plusplus": "plusplus/docs/development.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "docs/operations/03_release.md",
+            "plusplus": "plusplus/docs/release.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "docs/user/faq.md",
+            "plusplus": "plusplus/docs/faq.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "docs/user/install.md",
+            "plusplus": "plusplus/docs/install.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "docs/user/updating.md",
+            "plusplus": "plusplus/docs/updating.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "docs/user/usage.md",
+            "plusplus": "plusplus/docs/usage.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "infra/relay/README.md",
+            "plusplus": "plusplus/docs/relay.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "packages/shared/src/usageLimits.ts",
+            "plusplus": "packages/plusplus-extensions/src/usageReporting.ts",
+            "state": "changed"
+          }
+        ]
+      }
+    }
+  ]
+}

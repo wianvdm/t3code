@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -30,11 +31,10 @@ import { makeMuseAdapterV2 } from "./adapter.ts";
 import type { MuseSdkHost } from "./sdk.ts";
 
 const testLayer = Layer.mergeAll(
-  NodeServices.layer,
   IdAllocator.layer,
   McpProviderSessions.layer,
-  TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-);
+  TestProviderHost.layer(),
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 const instanceId = ProviderInstanceId.make("muse");
 const threadId = ThreadId.make("thread-muse-project-instructions");
 const modelSelection = { instanceId, model: MUSE_DEFAULT_MODEL };

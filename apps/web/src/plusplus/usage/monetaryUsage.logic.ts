@@ -18,13 +18,13 @@ export function monetaryUsageOf(limits: LimitAccount["limits"]): MonetaryUsage |
 export function monetaryUsageText(monetary: MonetaryUsage, resolve: MessageResolver = m): string {
   return [
     monetary.usedUsd !== undefined
-      ? resolve(msg("{amount} used"), { amount: formatUsd(monetary.usedUsd) })
+      ? resolve(msg`${{ amount: formatUsd(monetary.usedUsd) }} used`)
       : null,
     monetary.remainingUsd !== undefined
-      ? resolve(msg("{amount} left"), { amount: formatUsd(monetary.remainingUsd) })
+      ? resolve(msg`${{ amount: formatUsd(monetary.remainingUsd) }} left`)
       : null,
     monetary.limitUsd !== undefined
-      ? resolve(msg("{amount} limit"), { amount: formatUsd(monetary.limitUsd) })
+      ? resolve(msg`${{ amount: formatUsd(monetary.limitUsd) }} limit`)
       : null,
   ]
     .filter((part) => part !== null)

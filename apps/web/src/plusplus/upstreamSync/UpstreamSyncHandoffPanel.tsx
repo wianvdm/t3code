@@ -72,7 +72,7 @@ function HandoffThreadLink(props: {
       className="underline underline-offset-2"
       onClick={props.onNavigate}
     >
-      {title || gt("Open thread")}
+      {title || gt`Open thread`}
     </Link>
   );
 }
@@ -164,7 +164,7 @@ function HandoffForm(props: PanelProps & { readonly initialPrompt: string }) {
     if (started._tag !== "Success") {
       setSending(false);
       if (!isAtomCommandInterrupted(started)) {
-        setError(failureMessage(started, gt("Could not start the agent.")));
+        setError(failureMessage(started, gt`Could not start the agent.`));
       }
       return;
     }
@@ -177,16 +177,12 @@ function HandoffForm(props: PanelProps & { readonly initialPrompt: string }) {
     setSending(false);
     if (recorded._tag === "Success" || isAtomCommandInterrupted(recorded)) return;
     setError(
-      gt("The agent started, but the sync could not record its thread: {message}", {
-        message: failureMessage(recorded, gt("The command failed.")),
-      }),
+      gt`The agent started, but the sync could not record its thread: ${{ message: failureMessage(recorded, gt`The command failed.`) }}`,
     );
   };
 
   const threadLabel =
-    existingThread === null
-      ? gt("New thread")
-      : existingThread.title.trim() || gt("Untitled thread");
+    existingThread === null ? gt`New thread` : existingThread.title.trim() || gt`Untitled thread`;
 
   const handedThreadId = sentThreadId ?? run.handoffThreadId;
   if (handedThreadId !== undefined && !offerAgain) {
@@ -232,10 +228,10 @@ function HandoffForm(props: PanelProps & { readonly initialPrompt: string }) {
             </SelectItem>
             {choices.map((thread) => {
               const running = threadRuntimeIsActive(thread.runtime);
-              const title = thread.title.trim() || gt("Untitled thread");
+              const title = thread.title.trim() || gt`Untitled thread`;
               return (
                 <SelectItem key={thread.id} value={thread.id} disabled={running}>
-                  {running ? gt("{title} (running)", { title }) : title}
+                  {running ? gt`${{ title }} (running)` : title}
                 </SelectItem>
               );
             })}
@@ -263,7 +259,7 @@ function HandoffForm(props: PanelProps & { readonly initialPrompt: string }) {
             instanceEntries={resolved.providerInstanceEntries}
             modelOptionsByInstance={modelOptionsByInstance}
             isComposerOwned={false}
-            triggerAriaLabel={gt("Model")}
+            triggerAriaLabel={gt`Model`}
             triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
             onInstanceModelChange={(instanceId, model) =>
               setPickedModel(createModelSelection(instanceId, model))
@@ -317,7 +313,7 @@ export function UpstreamSyncHandoffPanel(props: PanelProps) {
   const gt = useGT();
   if (!offersAgentHandoff(props.run)) return null;
   return (
-    <section aria-label={gt("Agent handoff")} className="space-y-3">
+    <section aria-label={gt`Agent handoff`} className="space-y-3">
       <h3 className="text-sm font-medium">
         <T>Hand the stops to an agent</T>
       </h3>

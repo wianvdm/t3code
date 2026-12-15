@@ -127,9 +127,7 @@ function ProcessRowList(props: {
           className={`flex h-8 w-full cursor-pointer items-center rounded-lg ${THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS} text-sm font-medium text-muted-foreground/70 hover:bg-black/[0.055] hover:text-foreground/80 dark:hover:bg-white/[0.075]`}
         >
           <PlusIcon aria-hidden className="size-4 shrink-0" />
-          {gt("Show {count} more", {
-            count: Math.min(hiddenCount, THREAD_PROCESSES_PAGE_COUNT),
-          })}
+          {gt`Show ${{ count: Math.min(hiddenCount, THREAD_PROCESSES_PAGE_COUNT) }} more`}
         </button>
       ) : null}
     </>
@@ -155,7 +153,7 @@ function ProcessRowElapsed(props: { readonly startedAt: string | null }) {
     return (
       <span
         className="shrink-0 text-2xs text-muted-foreground"
-        aria-label={gt("Elapsed time unavailable")}
+        aria-label={gt`Elapsed time unavailable`}
       >
         –
       </span>
@@ -241,10 +239,10 @@ export function ThreadProcessesPanel(props: {
   // Stop is thread-level interruption: while a foreground run is active it stops the current
   // turn too, so the label must say so instead of implying background-only scope.
   const foregroundActive = hasActiveForegroundRun(runs);
-  const stopAriaLabel = foregroundActive ? gt("Stop thread") : gt("Stop background work");
+  const stopAriaLabel = foregroundActive ? gt`Stop thread` : gt`Stop background work`;
   const stopTooltip = foregroundActive
-    ? gt("Stop the current turn and all background work")
-    : gt("Stop all background work");
+    ? gt`Stop the current turn and all background work`
+    : gt`Stop all background work`;
   const showStop =
     props.onStopBackgroundWork !== undefined &&
     taskRows.length > 0 &&
@@ -273,8 +271,8 @@ export function ThreadProcessesPanel(props: {
       headingId="thread-details-processes-heading"
       title={
         totalCount > 0
-          ? gt("Processes · {count} running", { count: totalCount })
-          : gt("Processes", { $context: "thread details section heading" })
+          ? gt`Processes · ${{ count: totalCount }} running`
+          : gt({ context: "thread details section heading" })`Processes`
       }
       data-thread-processes-panel
       actions={
@@ -311,7 +309,7 @@ export function ThreadProcessesPanel(props: {
               <T>Terminals</T>
             </ProcessGroupLabel>
           ) : null}
-          <ProcessRowList label={gt("Active terminals")} rows={terminalRows.length}>
+          <ProcessRowList label={gt`Active terminals`} rows={terminalRows.length}>
             {(visibleCount) =>
               terminalRows.slice(0, visibleCount).map((row) => (
                 <li
@@ -341,14 +339,14 @@ export function ThreadProcessesPanel(props: {
                     <ThreadHoverCardPopup side="left">
                       <ProcessTooltipContent
                         title={row.label}
-                        kind={gt("Terminal", { $context: "background process kind" })}
+                        kind={gt({ context: "background process kind" })`Terminal`}
                         status={
                           row.starting
-                            ? gt("Starting", { $context: "background process status" })
-                            : gt("Running", { $context: "background process status" })
+                            ? gt({ context: "background process status" })`Starting`
+                            : gt({ context: "background process status" })`Running`
                         }
                         startedAt={row.startedAt}
-                        elapsedLabel={gt("Session uptime")}
+                        elapsedLabel={gt`Session uptime`}
                         cwd={row.cwd}
                         worktreePath={row.worktreePath}
                         pid={row.pid}
@@ -368,7 +366,7 @@ export function ThreadProcessesPanel(props: {
               <T>Background work</T>
             </ProcessGroupLabel>
           ) : null}
-          <ProcessRowList label={gt("Background work")} rows={taskRows.length}>
+          <ProcessRowList label={gt`Background work`} rows={taskRows.length}>
             {(visibleCount) =>
               taskRows.slice(0, visibleCount).map((row) => {
                 const item = row.item;
@@ -394,12 +392,12 @@ export function ThreadProcessesPanel(props: {
                             kind={threadProcessTaskKindLabel(row.task.kind, m)}
                             status={
                               isWatch
-                                ? gt("Watching", { $context: "background process status" })
-                                : gt("Provider-reported")
+                                ? gt({ context: "background process status" })`Watching`
+                                : gt`Provider-reported`
                             }
                             startedAt={row.startedAt}
                             identity={isWatch ? null : row.task.taskId}
-                            note={isWatch ? null : gt("Details unavailable")}
+                            note={isWatch ? null : gt`Details unavailable`}
                           />
                         </ThreadHoverCardPopup>
                       </Tooltip>

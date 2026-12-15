@@ -56,6 +56,10 @@ const runtimePolicy = {
   cwd: null,
 } as const;
 const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
+const layerAdapterTest = <A, E>(layerHost: Layer.Layer<A, E>) =>
+  Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, layerHost).pipe(
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
 const utf8Length = (text: string) => new TextEncoder().encode(text).byteLength;
 
 const buildParams = (input: {
@@ -557,11 +561,7 @@ describe("Codex context bridge delivery", () => {
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+        layerAdapterTest(
           TestProviderHost.layer({
             settings: {
               ...DEFAULT_SERVER_SETTINGS,
@@ -845,15 +845,7 @@ describe("CodexAdapterV2 context-bridged skills", () => {
         assert.equal(sentRequests.filter((r) => r.method === "skills/extraRoots/set").length, 1);
       }).pipe(
         Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-            makeBridgedTestProviderHost("default"),
-          ),
-        ),
+        Effect.provide(layerAdapterTest(makeBridgedTestProviderHost("default"))),
       ),
   );
 
@@ -883,18 +875,7 @@ describe("CodexAdapterV2 context-bridged skills", () => {
 
       // No skills/extraRoots/set call should be made when route is native
       assert.isUndefined(sentRequests.find((r) => r.method === "skills/extraRoots/set"));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-          makeBridgedTestProviderHost("native"),
-        ),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest(makeBridgedTestProviderHost("native")))),
   );
 
   it.effect.each([
@@ -969,15 +950,7 @@ describe("CodexAdapterV2 context-bridged skills", () => {
         }
       }).pipe(
         Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-            makeBridgedTestProviderHost("default"),
-          ),
-        ),
+        Effect.provide(layerAdapterTest(makeBridgedTestProviderHost("default"))),
       ),
   );
 
@@ -1031,15 +1004,7 @@ describe("CodexAdapterV2 context-bridged skills", () => {
       });
     }).pipe(
       Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-          makeBridgedTestProviderHost("default"),
-        ),
-      ),
+      Effect.provide(layerAdapterTest(makeBridgedTestProviderHost("default"))),
     ),
   );
 
@@ -1111,15 +1076,7 @@ describe("CodexAdapterV2 context-bridged skills", () => {
         assert.equal(extraRootsCalls, 3);
       }).pipe(
         Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-            makeBridgedTestProviderHost("default"),
-          ),
-        ),
+        Effect.provide(layerAdapterTest(makeBridgedTestProviderHost("default"))),
       ),
   );
 
@@ -1210,15 +1167,7 @@ describe("CodexAdapterV2 context-bridged skills", () => {
         assert.equal(extraRootsCalls, 1);
       }).pipe(
         Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-            makeBridgedTestProviderHost("default"),
-          ),
-        ),
+        Effect.provide(layerAdapterTest(makeBridgedTestProviderHost("default"))),
       ),
   );
 });

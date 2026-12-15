@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "upstreamRef": "ca81b7b97a1c4b91e5ac25768d0f6629f37732fd",
+  "upstreamRef": "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff",
   "features": {
     "branding": {
       "title": "Fork branding",
@@ -64,10 +64,6 @@
     "remote-ssh": {
       "title": "SSH remote launch errors for unpublished fork builds",
       "issue": 115
-    },
-    "shared-persistence": {
-      "title": "Shared database compatibility with stock T3 Code",
-      "issue": 119
     },
     "token-efficiency": {
       "title": "Opt-in token-efficiency project instructions",
@@ -164,7 +160,7 @@
       ]
     },
     ".github/actions/ci-changes/action.yml": {
-      "delta": [39, 4],
+      "delta": [41, 4],
       "seams": [
         {
           "id": "github-meta.ci-changes-outputs",
@@ -282,12 +278,12 @@
           "reason": "Fork outputs read by the fork jobs in ci.yml.",
           "issue": 172,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:12902078e77bb6f2"
+          "fingerprint": "sha256:cbc25a6c6f39699f"
         }
       ]
     },
     ".github/pull_request_template.md": {
-      "delta": [40, 19],
+      "delta": [42, 21],
       "seams": [
         {
           "id": "github-meta.pull-request-template",
@@ -344,8 +340,10 @@
               "## Verification",
               "",
               "<!-- The focused tests or manual checks you ran for the changed behavior, with",
-              "observed results. Say what you could not check. \"Tests pass\" alone is not",
-              "enough; CI plus the specific check that covers this change is.",
+              "observed results. Ephemeral repro output or before/after captures count when a",
+              "narrow fix does not warrant a permanent test (\"Tests kept: none\" is fine). Say",
+              "what you could not check. \"Tests pass\" alone is not enough; CI plus the",
+              "specific check that covers this change is.",
               "",
               "UI changes: before/after screenshots. Motion, timing, or interaction details:",
               "a short recording. Attach to the PR body, never to the repo. -->",
@@ -360,7 +358,7 @@
           "reason": "GitHub reads the PR template only at this path. The fork template carries the traceability block that issue-traceability.yml checks and the compatibility section.",
           "issue": 172,
           "permanent": true,
-          "fingerprint": "sha256:c851bdc8894737d1"
+          "fingerprint": "sha256:e1355167613fa9ef"
         }
       ]
     },
@@ -401,7 +399,7 @@
               "text": "async function resolveLatestNightlyCommit"
             }
           },
-          "fingerprint": "sha256:ea1422e7439391c2"
+          "fingerprint": "sha256:88b90ede68b99a6d"
         },
         {
           "id": "release.nightly-stable-resolver-export",
@@ -429,7 +427,7 @@
       "reason": "Non-vitest test: node:test covers ++ stable-release resolution and release-workflow guards; the Vitest-only divergentTests gate cannot list these cases."
     },
     ".github/scripts/ci-changes.cjs": {
-      "delta": [216, 18],
+      "delta": [217, 18],
       "seams": [
         {
           "id": "github-meta.ci-changes-inert",
@@ -477,7 +475,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "const EXTRA_OWNERS = [\n  // seamRegistry.test.ts decodes the committed registry.\n  [/^plusplus\\//, [\"@t3tools/scripts\"]],\n  // Vite configs and tsconfigs of these apps import scripts/lib directly.\n  [/^scripts\\/lib\\//, [\"@t3tools/desktop\", \"@t3tools/mobile\", \"@t3tools/web\", \"t3\"]],\n  // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.\n  [/^apps\\/desktop\\/gnome-extension\\//, [\"@t3tools/scripts\"]],\n  [/^native\\/browser-secret\\//, [\"@t3tools/desktop\"]],\n  [/^native\\/kde-snap-shot\\//, [\"@t3tools/desktop\"]],\n  [/^native\\/libghostty-vt\\//, [\"@t3tools/web\"]],\n  // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.\n  [/^docs\\/user\\/t3-connect-troubleshooting\\.md$/, [\"t3\"]],\n];"
+            "with": "const EXTRA_OWNERS = [\n  // seamRegistry.test.ts decodes the committed registry.\n  [/^plusplus\\//, [\"@t3tools/scripts\"]],\n  // Vite configs and tsconfigs of these apps import scripts/lib directly.\n  [/^scripts\\/lib\\//, [\"@t3tools/desktop\", \"@t3tools/mobile\", \"@t3tools/web\", \"t3\"]],\n  // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.\n  [/^apps\\/desktop\\/gnome-extension\\//, [\"@t3tools/scripts\"]],\n  [/^native\\/browser-secret\\//, [\"@t3tools/desktop\"]],\n  [/^native\\/kde-snap-shot\\//, [\"@t3tools/desktop\"]],\n  [/^native\\/libghostty-vt\\//, [\"@t3tools/web\", \"@t3tools/mobile-nitro\"]],\n  // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.\n  [/^docs\\/user\\/t3-connect-troubleshooting\\.md$/, [\"t3\"]],\n  // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.\n  [/^apps\\/mobile\\/gt\\.config\\.json$/, [\"@t3tools/mobile-nitro\"]],\n  [/^apps\\/mobile\\/src\\/i18n\\/translations\\//, [\"@t3tools/mobile-nitro\"]],\n  [/^apps\\/mobile\\/assets\\//, [\"@t3tools/mobile-nitro\"]],\n  [\n    /^apps\\/mobile\\/src\\/features\\/(browser\\/preview-stream|devices\\/device-stream)\\.browser\\.ts$/,\n    [\"@t3tools/mobile-nitro\"],\n  ],\n  [/^apps\\/mobile\\/modules\\/(t3-highlights|t3-terminal)\\//, [\"@t3tools/mobile-nitro\"]],\n  [\n    /^apps\\/mobile\\/modules\\/t3-preview-tunnel\\/ios\\/T3SocksListener\\.swift$/,\n    [\"@t3tools/mobile-nitro\"],\n  ],\n];"
           },
           "anchor": {
             "node": {
@@ -489,7 +487,7 @@
           "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
           "issue": 180,
           "permanent": true,
-          "fingerprint": "sha256:189d9119ad2f4953"
+          "fingerprint": "sha256:eb7a465b009ec2d9"
         },
         {
           "id": "github-meta.ci-changes-windows-registry-dependency",
@@ -529,7 +527,7 @@
           "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
           "issue": 180,
           "permanent": true,
-          "fingerprint": "sha256:be5233d9b3fbe80d"
+          "fingerprint": "sha256:93582a73dfd16920"
         },
         {
           "id": "github-meta.ci-changes-main",
@@ -574,7 +572,7 @@
       ]
     },
     ".github/scripts/ci-changes.d.cts": {
-      "delta": [18, 1],
+      "delta": [19, 1],
       "seams": [
         {
           "id": "github-meta.ci-changes-workspace-types",
@@ -616,6 +614,26 @@
           "issue": 180,
           "permanent": true,
           "fingerprint": "sha256:4593a262536b535f"
+        },
+        {
+          "id": "github-meta.ci-changes-typecheck-type",
+          "feature": "github-meta",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "typecheck: boolean;\n    build: boolean;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "decide",
+              "kind": "PropertySignature",
+              "text": "build: boolean"
+            }
+          },
+          "reason": "The fork's decide still emits the typecheck gate its CI build job reads.",
+          "issue": 180,
+          "permanent": true,
+          "fingerprint": "sha256:fa2eb55131f4c4a0"
         }
       ]
     },
@@ -676,7 +694,7 @@
       ]
     },
     ".github/workflows/ci.yml": {
-      "delta": [352, 96],
+      "delta": [372, 173],
       "seams": [
         {
           "id": "github-meta.fork-ci",
@@ -750,6 +768,7 @@
               "            /.github/actions/ci-changes/",
               "            /*/package.json",
               "            /*/*/package.json",
+              "            /apps/mobile-nitro/Modules/*/package.json",
               "            !/.repos/",
               "          sparse-checkout-cone-mode: false",
               "",
@@ -815,8 +834,9 @@
               "      - name: Check i18n catalogs",
               "        run: vp run i18n:check",
               "",
+              "      # Format, lint and type errors in one pass, with the Effect diagnostics.",
               "      - name: Check",
-              "        run: vp check",
+              "        run: vpr check",
               "",
               "  build:",
               "    permissions:",
@@ -843,9 +863,14 @@
               "        run: |",
               "          (",
               "            set +e",
-              "            sudo apt-get update -o Acquire::Languages=none \\",
-              "              -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \\",
-              "              -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false &&",
+              "            update() {",
+              "              sudo apt-get update -o Acquire::Languages=none \\",
+              "                -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \\",
+              "                -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false",
+              "            }",
+              "            # A mirror host mid-sync can serve an index that does not match its InRelease",
+              "            # (\"Mirror sync in progress?\"). A later try usually reaches a synced host.",
+              "            { update || { sleep 10 && update; } || { sleep 10 && update; }; } &&",
               "              sudo apt-get install -y libsecret-1-dev pkg-config xvfb",
               "            echo \"$?\" > \"$RUNNER_TEMP/apt-status\"",
               "          ) > \"$RUNNER_TEMP/apt.log\" 2>&1 < /dev/null &",
@@ -873,7 +898,7 @@
               "        run: |",
               "          (",
               "            set +e",
-              "            vpr typecheck",
+              "            vp run -r --cache --concurrency-limit 4 typecheck",
               "            echo \"$?\" > \"$RUNNER_TEMP/typecheck-status\"",
               "          ) > \"$RUNNER_TEMP/typecheck.log\" 2>&1 < /dev/null &",
               "",
@@ -882,8 +907,10 @@
               "        if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}",
               "        timeout-minutes: 5",
               "        run: |",
-              "          until test -s \"$RUNNER_TEMP/apt-status\"; do sleep 1; done",
+              "          # Give up before the step timeout so a stuck install still prints its log.",
+              "          for _ in $(seq 280); do test -s \"$RUNNER_TEMP/apt-status\" && break; sleep 1; done",
               "          cat \"$RUNNER_TEMP/apt.log\"",
+              "          test -s \"$RUNNER_TEMP/apt-status\" || { echo \"::error::apt did not finish in 280s\"; exit 1; }",
               "          exit \"$(cat \"$RUNNER_TEMP/apt-status\")\"",
               "",
               "      - name: Build desktop pipeline",
@@ -1005,9 +1032,14 @@
               "        run: |",
               "          (",
               "            set +e",
-              "            sudo apt-get update -o Acquire::Languages=none \\",
-              "              -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \\",
-              "              -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false &&",
+              "            update() {",
+              "              sudo apt-get update -o Acquire::Languages=none \\",
+              "                -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \\",
+              "                -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false",
+              "            }",
+              "            # A mirror host mid-sync can serve an index that does not match its InRelease",
+              "            # (\"Mirror sync in progress?\"). A later try usually reaches a synced host.",
+              "            { update || { sleep 10 && update; } || { sleep 10 && update; }; } &&",
               "              sudo apt-get install -y libsecret-1-dev pkg-config",
               "            echo \"$?\" > \"$RUNNER_TEMP/apt-status\"",
               "          ) > \"$RUNNER_TEMP/apt.log\" 2>&1 < /dev/null &",
@@ -1027,13 +1059,15 @@
               "        run: vp run --filter @t3tools/desktop ensure:electron",
               "",
               "      - name: Test release checks",
-              "        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/ci-changes.test.cjs .github/scripts/mobile-preview-comment.test.cjs .github/scripts/mobile-ios-preview-record.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/workflow-credentials.test.cjs",
+              "        run: node --test .github/scripts/asc-next-build-number.test.mjs .github/scripts/check-nightly-release.test.cjs .github/scripts/ci-changes.test.cjs .github/scripts/thread-transfer-report.test.cjs .github/scripts/workflow-credentials.test.cjs",
               "",
               "      - name: Finish installing browser secret helper build libraries",
               "        timeout-minutes: 5",
               "        run: |",
-              "          until test -s \"$RUNNER_TEMP/apt-status\"; do sleep 1; done",
+              "          # Give up before the step timeout so a stuck install still prints its log.",
+              "          for _ in $(seq 280); do test -s \"$RUNNER_TEMP/apt-status\" && break; sleep 1; done",
               "          cat \"$RUNNER_TEMP/apt.log\"",
+              "          test -s \"$RUNNER_TEMP/apt-status\" || { echo \"::error::apt did not finish in 280s\"; exit 1; }",
               "          exit \"$(cat \"$RUNNER_TEMP/apt-status\")\"",
               "",
               "      # `changes` lists the affected packages, or nothing when all of them are.",
@@ -1655,7 +1689,7 @@
           "reason": "Fork runners (no Blacksmith), fork-only jobs that gate Check, and upstream-sync lanes; needs cannot cross workflow files, so they stay here.",
           "issue": 172,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:9ccf0fc9b070445b"
+          "fingerprint": "sha256:16e604420398ebdb"
         }
       ]
     },
@@ -1728,7 +1762,7 @@
       ]
     },
     ".github/workflows/windows-tests.yml": {
-      "delta": [224, 13],
+      "delta": [225, 13],
       "seams": [
         {
           "id": "github-meta.windows-tests-call",
@@ -1975,9 +2009,10 @@
               "          # Upstream tests that assume POSIX paths, sockets or shells; Linux CI still runs them.",
               "          $windowsExcludes = @{",
               "            'packages/ssh' = @('src/tunnel.test.ts', 'src/tunnel.plusplus.test.ts')",
-              "            'apps/desktop' = @('src/preview/BrowserSession.test.ts', 'src/preview/LoopbackTunnel.test.ts', 'src/updates/DesktopUpdates.test.ts')",
+              "            'apps/desktop' = @('src/preview/BrowserSession.test.ts', 'src/preview/LoopbackTunnel.test.ts', 'src/updates/DesktopUpdates.test.ts', 'src/preview/Manager.test.ts', 'src/window/DesktopWindow.test.ts', 'src/backend/DesktopHomeOwner.test.ts')",
               "            'packages/provider-core' = @('src/server/maintenanceResolver.test.ts')",
-              "            'scripts' = @('dev-runner.test.ts')",
+              "            'packages/shared' = @('src/messageTimestamp.test.ts')",
+              "            'scripts' = @('dev-runner.test.ts', 'mobile-native-client.test.ts')",
               "          }",
               "          function Invoke-PackageTests($dir) {",
               "            if ($dir -eq 'apps/desktop') {",
@@ -2103,7 +2138,7 @@
             "key": "dependencies"
           },
           "reason": "The desktop ++ identity module reads @t3tools/plusplus/forkIdentity.",
-          "fingerprint": "sha256:c65f64072cd2153d"
+          "fingerprint": "sha256:3e41d6f843c3f374"
         },
         {
           "id": "release.desktop-version",
@@ -2120,7 +2155,7 @@
           "reason": "The fork ships v0.1.12-plusplus.1 before upstream's manifests on its v0.1.12 tag move past 0.1.11.",
           "issue": 186,
           "expires": "2027-03-31",
-          "fingerprint": "sha256:28038cba2d9ec115"
+          "fingerprint": "sha256:250e77be667a8178"
         }
       ]
     },
@@ -2170,11 +2205,6 @@
           "fingerprint": "sha256:651a1d7c5934157f"
         }
       ]
-    },
-    "apps/desktop/scripts/electron-launcher.test.mjs": {
-      "delta": [17, 12],
-      "legacy": true,
-      "reason": "Platform skip: The POSIX mode-bit launcher test is skipped on Windows."
     },
     "apps/desktop/src/app/DesktopApp.ts": {
       "delta": [2, 1],
@@ -2261,17 +2291,17 @@
       ]
     },
     "apps/desktop/src/app/DesktopClerk.test.ts": {
-      "delta": [4, 2],
+      "delta": [1, 1],
       "legacy": true,
       "reason": "Platform skip: The packaged-path cases and relative-state-directory Clerk test are skipped on Windows."
     },
     "apps/desktop/src/app/DesktopCliCommand.test.ts": {
-      "delta": [9, 5],
+      "delta": [6, 2],
       "legacy": true,
       "reason": "Platform skip: POSIX symlink and colon-separated PATH install-flow tests are skipped on Windows; explicit win32 launcher tests remain active."
     },
     "apps/desktop/src/app/DesktopCliShim.test.ts": {
-      "delta": [9, 4],
+      "delta": [8, 3],
       "legacy": true,
       "reason": "Platform skip: Tests that execute the POSIX launcher through /bin/sh are skipped on Windows; the Windows .cmd launcher test remains active."
     },
@@ -2512,7 +2542,7 @@
             }
           },
           "reason": "The environment exposes the resolved variant to asset and user-data behavior.",
-          "fingerprint": "sha256:85c7b67c6a820a9b"
+          "fingerprint": "sha256:86c7a8f2242236c5"
         },
         {
           "id": "branding.desktop-environment-app-user-model-id",
@@ -2622,11 +2652,6 @@
           "fingerprint": "sha256:ab63f7dd0e2ace7b"
         }
       ]
-    },
-    "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts": {
-      "delta": [61, 57],
-      "legacy": true,
-      "reason": "Platform skip: The remaining delta skips only two POSIX theme-icon tests on Windows."
     },
     "apps/desktop/src/app/DesktopStartupRecovery.ts": {
       "delta": [2, 1],
@@ -3009,24 +3034,14 @@
       ]
     },
     "apps/desktop/src/preview/DesktopBrowserHost.test.ts": {
-      "delta": [4, 1],
+      "delta": [65, 57],
       "legacy": true,
-      "reason": "Platform skip: The server-tab download-path test is skipped on Windows."
-    },
-    "apps/desktop/src/settings/DesktopAppSettings.test.ts": {
-      "delta": [29, 24],
-      "legacy": true,
-      "reason": "Platform skip: The symlinked settings test is skipped where symlinks are unsupported and uses Path.join for its native symlink target."
-    },
-    "apps/desktop/src/settings/DesktopClientSettings.test.ts": {
-      "delta": [29, 24],
-      "legacy": true,
-      "reason": "Platform skip: The symlinked client-settings test is skipped where symlinks are unsupported and uses Path.join for its native symlink target."
+      "reason": "Platform skip: The server-tab download-path test and the human-download forwarding cases, which use POSIX download paths, are skipped on Windows."
     },
     "apps/desktop/src/shell/DesktopShellEnvironment.test.ts": {
-      "delta": [48, 45],
+      "delta": [100, 94],
       "legacy": true,
-      "reason": "Windows Tests runs this file: runShellEnvironment allocates the default temporary directory before withProcessEnv strips TEMP/TMPDIR because Windows os.tmpdir has no fallback; upstream allocates it lazily inside the stripped environment."
+      "reason": "Windows Tests runs this file: runShellEnvironment allocates the default temporary directory before withProcessEnv strips TEMP/TMPDIR because Windows os.tmpdir has no fallback; upstream allocates it lazily inside the stripped environment. The darwin CLI-dir fallback case is skipped there: its POSIX PATH splits on the temp HOME's drive colon."
     },
     "apps/desktop/src/snapShot/GnomeCaptureSetup.test.ts": {
       "delta": [4, 1],
@@ -3052,6 +3067,47 @@
       "delta": [3, 1],
       "legacy": true,
       "reason": "Windows Tests runs this file: the shared update test harness normalises the native resources path separators the Windows lane produces before matching upstream's POSIX package-type path."
+    },
+    "apps/desktop/src/window/DesktopFrontendPages.ts": {
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "branding.custom-frontend-guide-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/forkIdentity",
+            "names": ["FORK_REPOSITORY_URL"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../i18n/messages.ts"
+            }
+          },
+          "reason": "Fork users follow the fork's custom-frontend guide, which names the fork as the remote.",
+          "fingerprint": "sha256:62eb2bf37d0fb07e"
+        },
+        {
+          "id": "branding.custom-frontend-guide-url",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "`${FORK_REPOSITORY_URL}/blob/main/docs/user/custom-frontends.md`"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "GUIDE",
+              "kind": "StringLiteral",
+              "text": "https://t3.codes/docs/custom-frontends"
+            }
+          },
+          "reason": "Fork users follow the fork's custom-frontend guide, which names the fork as the remote.",
+          "issue": 28,
+          "fingerprint": "sha256:1dfb68fd2ed530a2"
+        }
+      ]
     },
     "apps/desktop/src/wsl/DesktopWslBackend.ts": {
       "delta": [2, 1],
@@ -3148,9 +3204,11 @@
             "path": "src",
             "value": [
               "src/**/*.{ts,tsx}",
+              "../mobile-nitro/src/**/*.{ts,tsx}",
               "../../packages/client-runtime/src/**/*.{ts,tsx}",
               "../../packages/shared/src/**/*.{ts,tsx}",
               "!**/*.test.{ts,tsx}",
+              "!../mobile-nitro/src/**/*.test.{ts,tsx}",
               "!src/plusplus/**"
             ]
           },
@@ -3158,7 +3216,7 @@
             "key": "src"
           },
           "reason": "The main scan skips src/plusplus; the ++ gt config scans it into the overlay.",
-          "fingerprint": "sha256:8bebee56cbb69687"
+          "fingerprint": "sha256:ba17c591e120fe06"
         }
       ]
     },
@@ -3178,7 +3236,7 @@
             "key": "dependencies"
           },
           "reason": "Web and mobile import the ++ usage wrappers from the extensions package.",
-          "fingerprint": "sha256:c3c876ead6b0db76"
+          "fingerprint": "sha256:670593530e9ad0fe"
         }
       ]
     },
@@ -3250,17 +3308,17 @@
           "mechanism": "mount",
           "op": {
             "kind": "replaceNode",
-            "with": "<TokenEfficiencySection members={props.members} environments={props.environments} />\n      <SettingsSection title={gt(\"Checkouts\")}>"
+            "with": "<TokenEfficiencySection members={props.members} environments={props.environments} />\n      <SettingsSection title={gt`Checkouts`}>"
           },
           "anchor": {
             "node": {
               "symbol": "ProjectOverviewContent",
               "kind": "JsxOpeningElement",
-              "text": "<SettingsSection title={gt(\"Checkouts\")}>"
+              "text": "<SettingsSection title={gt`Checkouts`}>"
             }
           },
           "reason": "The project overview is the one place mobile project rows render.",
-          "fingerprint": "sha256:9fb8516d63ac0bf2"
+          "fingerprint": "sha256:1ff96104b2972f8c"
         }
       ]
     },
@@ -3360,7 +3418,7 @@
       ]
     },
     "apps/mobile/src/features/usage/UsageLimitsPooled.tsx": {
-      "delta": [11, 3],
+      "delta": [8, 3],
       "seams": [
         {
           "id": "usage-limits.mobile-pooled-import",
@@ -3369,7 +3427,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "import {\n  collectHttpQuotaSources,\n  collectLimitAccounts,\n  collectLimitPools,\n  displayLimitWindows,\n  paceRemainingPercent,\n  remainingPercent,\n  type LimitAccount,\n  type LimitPoolWindow,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+            "with": "import {\n  collectHttpQuotaSources,\n  collectLimitAccounts,\n  collectLimitPools,\n  displayLimitWindows,\n  paceRemainingPercent,\n  remainingPercent,\n  usageLimitDisplayPercent,\n  type LimitAccount,\n  type LimitPoolWindow,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
           },
           "anchor": {
             "import": {
@@ -3380,7 +3438,7 @@
           "reason": "Pooled usage needs the ++ aggregation that retains usage accounts and monetary-only rows.",
           "issue": 104,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:ce4c77859b0c92ae"
+          "fingerprint": "sha256:ce2c836e85462312"
         },
         {
           "id": "usage-limits.mobile-pooled-components-import",
@@ -3426,18 +3484,18 @@
           "mechanism": "mount",
           "op": {
             "kind": "addJsxChild",
-            "text": "<PoolMonetaryAccounts\n                pool={pool}\n                accountName={(account) => accountName(account, m)}\n              />",
+            "text": "<PoolMonetaryAccounts pool={pool} accountName={(account) => accountName(account, m)} />",
             "position": "after"
           },
           "anchor": {
             "node": {
               "symbol": "UsageLimitsSection",
               "kind": "JsxExpression",
-              "text": "{windows.map((window) => {"
+              "text": "{rows.map(({ window, details }) => ("
             }
           },
           "reason": "Each pool renders its per-account monetary usage below the upstream window cards.",
-          "fingerprint": "sha256:d174efcf6e31a021"
+          "fingerprint": "sha256:0d731fe4c94f0300"
         },
         {
           "id": "usage-limits.mobile-pooled-copy-import",
@@ -3471,7 +3529,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "import {\n  type ResetCreditChoice,\n  paceOf,\n  paceRemainingPercent,\n  remainingPercent,\n  resetCountdown,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+            "with": "import {\n  type ResetCreditChoice,\n  paceOf,\n  paceRemainingPercent,\n  remainingPercent,\n  usageLimitDisplayPercent,\n  resetCountdown,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
           },
           "anchor": {
             "import": {
@@ -3482,7 +3540,7 @@
           "reason": "Account limits need the ++ wrappers that understand usage accounts and monetary usage.",
           "issue": 104,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:a443c41c09757235"
+          "fingerprint": "sha256:edb5aaa36e787951"
         },
         {
           "id": "usage-limits.mobile-account-monetary-import",
@@ -3499,7 +3557,7 @@
             }
           },
           "reason": "The monetary line is owned by the ++ mobile usage module.",
-          "fingerprint": "sha256:ff9b7e4450d97f17"
+          "fingerprint": "sha256:934934b54a1462d0"
         },
         {
           "id": "usage-limits.mobile-account-monetary",
@@ -3666,6 +3724,91 @@
         }
       ]
     },
+    "apps/server/integration/wireTransferBenchmark.integration.test.ts": {
+      "delta": [6, 0],
+      "seams": [
+        {
+          "id": "plusplus-rpc.wire-benchmark-upstream-sync-import",
+          "feature": "plusplus-rpc",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "../src/plusplus/upstreamSync/UpstreamSyncService.ts",
+            "names": ["UpstreamSyncService"],
+            "statement": "import * as UpstreamSyncService from \"../src/plusplus/upstreamSync/UpstreamSyncService.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../src/persistence/Sqlite.ts"
+            }
+          },
+          "reason": "++ service fixture: the benchmark builds Ws.layer with an explicit service list, and the ++ WebSocket handlers require these services.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:45ce8aab2de5f3c2"
+        },
+        {
+          "id": "plusplus-rpc.wire-benchmark-token-efficiency-import",
+          "feature": "plusplus-rpc",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "../src/plusplus/tokenEfficiency/TokenEfficiencySnapshotService.ts",
+            "names": ["TokenEfficiencySnapshotService"],
+            "statement": "import * as TokenEfficiencySnapshotService from \"../src/plusplus/tokenEfficiency/TokenEfficiencySnapshotService.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../src/persistence/Sqlite.ts"
+            }
+          },
+          "reason": "++ service fixture: the benchmark builds Ws.layer with an explicit service list, and the ++ WebSocket handlers require these services.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:45ce8aab2de5f3c2"
+        },
+        {
+          "id": "plusplus-rpc.wire-benchmark-merge-access-import",
+          "feature": "plusplus-rpc",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "../src/plusplus/UpstreamMergeAccess.ts",
+            "names": ["UpstreamMergeAccess"],
+            "statement": "import * as UpstreamMergeAccess from \"../src/plusplus/UpstreamMergeAccess.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../src/persistence/Sqlite.ts"
+            }
+          },
+          "reason": "++ service fixture: the benchmark builds Ws.layer with an explicit service list, and the ++ WebSocket handlers require these services.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:45ce8aab2de5f3c2"
+        },
+        {
+          "id": "plusplus-rpc.wire-benchmark-service-mocks",
+          "feature": "plusplus-rpc",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),\n        Layer.mock(UpstreamMergeAccess.UpstreamMergeAccess)({ check: Effect.succeed(false) }),\n        Layer.mock(TokenEfficiencySnapshotService.TokenEfficiencySnapshotService)({}),\n        Layer.mock(UpstreamSyncService.UpstreamSyncService)({})"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "runModeBenchmark",
+              "kind": "CallExpression",
+              "text": "Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({})"
+            }
+          },
+          "reason": "++ service fixture: the benchmark builds Ws.layer with an explicit service list, and the ++ WebSocket handlers require these services.",
+          "issue": 178,
+          "permanent": true,
+          "fingerprint": "sha256:da3a67b82111cf0f"
+        }
+      ]
+    },
     "apps/server/package.json": {
       "delta": [3, 1],
       "seams": [
@@ -3682,7 +3825,7 @@
             "key": "dependencies"
           },
           "reason": "Server modules import the ++ base package.",
-          "fingerprint": "sha256:d44ef9a7c5efebf1"
+          "fingerprint": "sha256:dce1050f9d9f990f"
         },
         {
           "id": "usage-limits.server-extensions-dependency",
@@ -3697,7 +3840,7 @@
             "key": "devDependencies"
           },
           "reason": "Server usage reporting imports the ++ extensions package.",
-          "fingerprint": "sha256:6a576e5c7a66b969"
+          "fingerprint": "sha256:ab82567e87aa5703"
         },
         {
           "id": "release.server-version",
@@ -3714,7 +3857,7 @@
           "reason": "The fork ships v0.1.12-plusplus.1 before upstream's manifests on its v0.1.12 tag move past 0.1.11.",
           "issue": 186,
           "expires": "2027-03-31",
-          "fingerprint": "sha256:28038cba2d9ec115"
+          "fingerprint": "sha256:250e77be667a8178"
         }
       ]
     },
@@ -3836,7 +3979,7 @@
             }
           },
           "reason": "The default production home merges once after its directories exist.",
-          "fingerprint": "sha256:094dc922c01ea534"
+          "fingerprint": "sha256:4a1303c2528a96ca"
         }
       ]
     },
@@ -3939,6 +4082,66 @@
             }
           },
           "fingerprint": "sha256:ca7e4369d1ceedf2"
+        }
+      ]
+    },
+    "apps/server/src/cli/update.ts": {
+      "delta": [3, 2],
+      "seams": [
+        {
+          "id": "branding.cli-update-fork-repository-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/forkIdentity",
+            "names": ["FORK_REPOSITORY"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/HostProcess"
+            }
+          },
+          "reason": "Fork users reach the fork's repository, not upstream's.",
+          "fingerprint": "sha256:118c947e57b02510"
+        },
+        {
+          "id": "branding.cli-update-preview-token-repository",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "`No preview release was found. Make sure your GitHub token has access to ${FORK_REPOSITORY}.`"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "StringLiteral",
+              "text": "\"No preview release was found. Make sure your GitHub token"
+            }
+          },
+          "reason": "Fork users reach the fork's repository, not upstream's.",
+          "issue": 28,
+          "fingerprint": "sha256:d81b44b92d73b41a"
+        },
+        {
+          "id": "branding.cli-update-archive-token-repository",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "`No release archive was found for t3@${targetVersion}. Make sure the release exists and your GitHub token has access to ${FORK_REPOSITORY}.`"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "TemplateExpression",
+              "text": "your GitHub token has access to pingdotgg/t3code.`"
+            }
+          },
+          "reason": "Fork users reach the fork's repository, not upstream's.",
+          "issue": 28,
+          "fingerprint": "sha256:d2b64ca4e3c6c5c3"
         }
       ]
     },
@@ -4129,7 +4332,7 @@
       "reason": "++ service fixture: The shared MCP thread toolkit requires ThreadHandoverService; upstream link-origin tests provide Layer.mock(ThreadHandoverService)({}) because they never invoke handover."
     },
     "apps/server/src/mcp/toolkits/core.test.ts": {
-      "delta": [5, 0],
+      "delta": [2, 0],
       "legacy": true,
       "reason": "++ service fixture: Four shared MCP thread-toolkit layers provide Layer.mock(ThreadHandoverService)({}), required by the ++ thread toolkit even where handover is not invoked."
     },
@@ -4175,7 +4378,7 @@
       ]
     },
     "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts": {
-      "delta": [237, 0],
+      "delta": [8, 3],
       "legacy": true,
       "reason": "++ service fixture: Upstream Claude adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
     },
@@ -4382,7 +4585,7 @@
             }
           },
           "reason": "Each turn resolves current bridge settings and project instructions immediately before query construction.",
-          "fingerprint": "sha256:e24489d4e5745b6e"
+          "fingerprint": "sha256:b29343775fd04fbb"
         },
         {
           "id": "token-efficiency.claude-effective-query-key",
@@ -4397,7 +4600,7 @@
             "node": {
               "symbol": "makeClaudeAdapterV2",
               "kind": "CallExpression",
-              "text": "claudeEffectiveQueryPolicyKey("
+              "text": "claudeEffectiveQueryPolicyKey( queryPolicy, mcpOverrides, turnInput.runtimePolicy.workspace"
             }
           },
           "reason": "Project instruction changes must reuse a busy native process while still changing the key when replacement is safe.",
@@ -4408,7 +4611,7 @@
       ]
     },
     "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts": {
-      "delta": [106, 0],
+      "delta": [7, 3],
       "legacy": true,
       "reason": "++ service fixture: Upstream Codex adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
     },
@@ -4496,7 +4699,7 @@
             }
           },
           "reason": "Skill roots sync after initialize and before thread/start.",
-          "fingerprint": "sha256:7af87d5f79cb001f"
+          "fingerprint": "sha256:1a233212a234ba01"
         },
         {
           "id": "context-bridge.codex-adapter-hooks-turn",
@@ -4536,7 +4739,7 @@
             }
           },
           "reason": "The bridged block and project instructions join the decoded turn/start context.",
-          "fingerprint": "sha256:c312034d39b3e3ad"
+          "fingerprint": "sha256:3027357ca8a0f163"
         },
         {
           "id": "token-efficiency.codex-adapter-hooks-compact",
@@ -4552,16 +4755,16 @@
             "node": {
               "symbol": "makeCodexAdapterV2",
               "kind": "ExpressionStatement",
-              "text": "new Map(current).set(threadId, turnInput)"
+              "text": "new Map(current).set(threadId, { turnInput })"
             }
           },
           "reason": "Compaction replays the current project instructions.",
-          "fingerprint": "sha256:e7c59239df8c268e"
+          "fingerprint": "sha256:db65aef277a6e886"
         }
       ]
     },
     "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts": {
-      "delta": [9, 1],
+      "delta": [5, 4],
       "legacy": true,
       "reason": "++ service fixture: Upstream Claude automatic-delivery fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
@@ -4663,32 +4866,7 @@
             }
           },
           "reason": "Thread handover receives the same launch and management layers as the upstream runtime.",
-          "fingerprint": "sha256:e64ec06bdeb632f5"
-        }
-      ]
-    },
-    "apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts": {
-      "delta": [1, 1],
-      "seams": [
-        {
-          "id": "shared-persistence.replay-harness-maintenance-stores",
-          "feature": "shared-persistence",
-          "mechanism": "override",
-          "op": {
-            "kind": "replaceNode",
-            "with": "ProjectionMaintenance.layer.pipe(Layer.provide(Layer.merge(layerStores, layerDatabase)))"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "layerWithRegistry",
-              "kind": "CallExpression",
-              "text": "ProjectionMaintenance.layer.pipe(Layer.provide("
-            }
-          },
-          "reason": "++ service fixture: shared-persistence.replay-harness-maintenance-stores provides event and projection stores to ProjectionMaintenance.layer because ++ verify and rebuild read them in addition to the database.",
-          "issue": 174,
-          "permanent": true,
-          "fingerprint": "sha256:180ec1bd4fb9a0a7"
+          "fingerprint": "sha256:b0a94cd9ad7bb52f"
         }
       ]
     },
@@ -4766,7 +4944,7 @@
       "reason": "++ service fixture: The shared toolHandlerServices layer mocks UpstreamSyncService and ThreadHandoverService required by ++ MCP toolkit construction."
     },
     "apps/server/src/provider/ClaudeProvider.ts": {
-      "delta": [10, 2],
+      "delta": [3, 1],
       "seams": [
         {
           "id": "context-bridge.claude-import",
@@ -4822,43 +5000,6 @@
           "issue": 35,
           "expires": "2027-06-30",
           "fingerprint": "sha256:1ab3a1af4a176531"
-        },
-        {
-          "id": "context-bridge.claude-status-params",
-          "feature": "context-bridge",
-          "mechanism": "hook",
-          "op": {
-            "kind": "replaceNode",
-            "with": "resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,\n  contextBridge?: ContextBridgeSettings"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "checkClaudeProviderStatus",
-              "kind": "Parameter",
-              "text": "resolveResetCredits?:"
-            }
-          },
-          "fingerprint": "sha256:2cff790f30d1a796"
-        },
-        {
-          "id": "context-bridge.claude-status-skills",
-          "feature": "context-bridge",
-          "mechanism": "override",
-          "op": {
-            "kind": "replaceNode",
-            "with": "discoverClaudeSkills(\n    claudeSettings,\n    cwd,\n    resolvedEnvironment,\n    contextBridge,\n  )"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "checkClaudeProviderStatus",
-              "kind": "CallExpression",
-              "text": "discoverClaudeSkills("
-            }
-          },
-          "reason": "discoverClaudeSkills needs the context bridge settings, so the call itself changes; an added call cannot supply them.",
-          "issue": 35,
-          "expires": "2027-06-30",
-          "fingerprint": "sha256:3ed12a9990ab8148"
         }
       ]
     },
@@ -4966,7 +5107,7 @@
             }
           },
           "reason": "The driver captures ProviderHost, FileSystem and Path once at construction, so runtime sessions need no ProviderHost in context.",
-          "fingerprint": "sha256:3c7c7dc73750f77d"
+          "fingerprint": "sha256:dfdc67ca4cc63132"
         },
         {
           "id": "context-bridge.antigravity-driver-hooks-session",
@@ -4986,7 +5127,7 @@
             }
           },
           "reason": "Each session reads the context bridge settings once.",
-          "fingerprint": "sha256:bbf89296bf2042e4"
+          "fingerprint": "sha256:38289c276c1ab059"
         },
         {
           "id": "context-bridge.antigravity-driver-hooks-link-skills",
@@ -5001,12 +5142,12 @@
           "anchor": {
             "node": {
               "symbol": "AntigravityDriver",
-              "kind": "PropertyAssignment",
-              "text": "tempDirectory: directories.runtimeTemp"
+              "kind": "ObjectLiteralExpression",
+              "text": "profileDirectory, baseEnv: processEnvironment, auth, userHome"
             }
           },
           "reason": "The bridge owns the profile skill directories when it routes skills.",
-          "fingerprint": "sha256:905837f46729b136"
+          "fingerprint": "sha256:fe31c0dc4f972262"
         },
         {
           "id": "context-bridge.antigravity-driver-hooks-sync",
@@ -5026,7 +5167,7 @@
             }
           },
           "reason": "Bridged routes sync into the private GEMINI_HOME profile.",
-          "fingerprint": "sha256:bbf89296bf2042e4"
+          "fingerprint": "sha256:38289c276c1ab059"
         },
         {
           "id": "context-bridge.antigravity-driver-hooks-skills",
@@ -5093,51 +5234,8 @@
         }
       ]
     },
-    "apps/server/src/provider/Drivers/AntigravityUsage.ts": {
-      "delta": [2, 0],
-      "seams": [
-        {
-          "id": "usage-limits.antigravity-usage-hooks-import",
-          "feature": "usage-limits",
-          "group": "antigravity-usage",
-          "mechanism": "hook",
-          "op": {
-            "kind": "insertImport",
-            "from": "../../plusplus/adapters/antigravityDriverHooks.ts",
-            "names": ["antigravityProfileUsageRoots"]
-          },
-          "anchor": {
-            "import": {
-              "from": "./antigravityUsageReader.ts"
-            }
-          },
-          "reason": "Antigravity's ++ lifecycle hooks live in apps/server/src/plusplus/adapters/antigravityDriverHooks.ts.",
-          "fingerprint": "sha256:d963173c3eec416c"
-        },
-        {
-          "id": "usage-limits.antigravity-usage-hooks-roots",
-          "feature": "usage-limits",
-          "group": "antigravity-usage",
-          "mechanism": "hook",
-          "op": {
-            "kind": "insertStatement",
-            "text": "roots.push(...(yield* antigravityProfileUsageRoots({ fileSystem, path, host, roots })));",
-            "position": "after"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "make",
-              "kind": "ForOfStatement",
-              "text": "for (const { instanceId } of instances)"
-            }
-          },
-          "reason": "Profile conversations persist under <stateDir>/providers/antigravity/<key>/antigravity-acp even for unconfigured instances or another state directory.",
-          "fingerprint": "sha256:1903856ce6ac5a64"
-        }
-      ]
-    },
     "apps/server/src/provider/Drivers/ClaudeDriver.ts": {
-      "delta": [27, 14],
+      "delta": [11, 1],
       "seams": [
         {
           "id": "context-bridge.claude-driver-import",
@@ -5174,26 +5272,6 @@
           },
           "reason": "Driver construction captures ProviderHost once while every probe re-reads its settings.",
           "fingerprint": "sha256:fb7cf29f06745078"
-        },
-        {
-          "id": "context-bridge.claude-driver-status",
-          "feature": "context-bridge",
-          "mechanism": "override",
-          "op": {
-            "kind": "replaceNode",
-            "with": "claudeContextBridge.with((contextBridge) =>\n              checkClaudeProviderStatus(\n                effectiveConfig,\n                () => resolveCapabilities,\n                processEnv,\n                stateDir,\n                catalog,\n                scopedLimitNames,\n                (version) =>\n                  ClaudeResetCredits.readClaudeResetCredits(configDir, version).pipe(\n                    Effect.provideService(HttpClient.HttpClient, httpClient),\n                    Effect.provideService(FileSystem.FileSystem, fileSystem),\n                    Effect.provideService(Path.Path, path),\n                  ),\n                contextBridge,\n              ),\n            )"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "ClaudeDriver",
-              "kind": "CallExpression",
-              "text": "checkClaudeProviderStatus("
-            }
-          },
-          "reason": "The status probe needs a fresh bridge value without changing the upstream probe's other arguments.",
-          "issue": 179,
-          "permanent": true,
-          "fingerprint": "sha256:ed927c9a5dfdb2e7"
         },
         {
           "id": "context-bridge.claude-driver-workspace",
@@ -5251,15 +5329,15 @@
           },
           "anchor": {
             "node": {
-              "symbol": "SKILL_MENTION_PATTERN",
-              "kind": "VariableStatement",
-              "text": "const SKILL_MENTION_PATTERN"
+              "symbol": "hasClaudeSkillMention",
+              "kind": "FunctionDeclaration",
+              "text": "function hasClaudeSkillMention"
             }
           },
           "reason": "Existing dispatch coverage imports the built-in set from the upstream module, so the ++ constant is re-exported here.",
           "issue": 179,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:9296cbae1b66effa"
+          "fingerprint": "sha256:7658ba3000ad6489"
         },
         {
           "id": "context-bridge.claude-skill-dispatch-name",
@@ -5287,7 +5365,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "...claudeSkillCommand(last, prompt.slice(last.end))"
+            "with": "...claudeSkillCommand(last, `${commandSeparator}${trailing}`)"
           },
           "anchor": {
             "node": {
@@ -5299,14 +5377,9 @@
           "reason": "A built-in command that shadows a skill requires the ++ exact-file fallback instead of the native slash command.",
           "issue": 179,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:b02c9a049075effe"
+          "fingerprint": "sha256:97f301a90342a30f"
         }
       ]
-    },
-    "apps/server/src/provider/Drivers/ClaudeSkills.test.ts": {
-      "delta": [2, 0],
-      "legacy": true,
-      "reason": "++ type changes: ClaudeSkillDispatch.skillName is required by assert.deepEqual's expected type; the two upstream expected literals add skillName or fail typecheck."
     },
     "apps/server/src/provider/Drivers/ClaudeSkills.ts": {
       "delta": [6, 0],
@@ -5406,11 +5479,11 @@
             "node": {
               "symbol": "CodexDriver",
               "kind": "CallExpression",
-              "text": "makeCodexSkillsProbe().pipe("
+              "text": "makeCodexSkillsProbe(codexHelper).pipe("
             }
           },
           "reason": "The workspace skills probe returns bridged skills too.",
-          "fingerprint": "sha256:2fa8bf06cc4c9e5b"
+          "fingerprint": "sha256:d6a8adf3db431a6d"
         }
       ]
     },
@@ -5496,7 +5569,7 @@
             }
           },
           "reason": "Antigravity's ++ lifecycle hooks live in apps/server/src/plusplus/adapters/antigravityDriverHooks.ts.",
-          "fingerprint": "sha256:b5a31ba2337c2ebf"
+          "fingerprint": "sha256:e3b0c44298fc1c14"
         },
         {
           "id": "usage-limits.antigravity-rate-model-tier",
@@ -5516,7 +5589,7 @@
             }
           },
           "reason": "Tiered Antigravity model names price at their base model's list price.",
-          "fingerprint": "sha256:2e9a605732a1e7da"
+          "fingerprint": "sha256:61cba38f703c4793"
         },
         {
           "id": "usage-limits.antigravity-rate-model-export",
@@ -5536,7 +5609,7 @@
             }
           },
           "reason": "antigravityTierRateModel stays importable from this module (antigravityUsageReader.test.ts imports it here).",
-          "fingerprint": "sha256:ca0ecefc19e15d1b"
+          "fingerprint": "sha256:19000a7e91e82cb9"
         }
       ]
     },
@@ -5550,7 +5623,7 @@
           "anchor": {
             "file": true
           },
-          "fingerprint": "sha256:b29d14a1388b4afa"
+          "fingerprint": "sha256:7def2dc96fe70dee"
         }
       ]
     },
@@ -5604,17 +5677,17 @@
           "mechanism": "hook",
           "op": {
             "kind": "replaceNode",
-            "with": "readonly tempDirectory?: string;\n  readonly linkUserSkills?: boolean;"
+            "with": "readonly userHome?: string;\n  readonly linkUserSkills?: boolean;"
           },
           "anchor": {
             "node": {
               "symbol": "prepareAntigravityProfile",
               "kind": "PropertySignature",
-              "text": "readonly tempDirectory?: string;"
+              "text": "readonly userHome?: string;"
             }
           },
           "reason": "linkUserSkills controls linking the user's global skill directories; the context bridge disables it when it owns config/skills and syncs bridged skills instead.",
-          "fingerprint": "sha256:2a37da21f7aa9c48"
+          "fingerprint": "sha256:c4110bc9bcc6a082"
         },
         {
           "id": "context-bridge.antigravity-link-user-skills-call",
@@ -5636,48 +5709,6 @@
           "issue": 182,
           "expires": "2027-06-30",
           "fingerprint": "sha256:bf59d4ad36f87287"
-        }
-      ]
-    },
-    "apps/server/src/provider/antigravityUsageLimits.ts": {
-      "delta": [2, 1],
-      "seams": [
-        {
-          "id": "usage-limits.antigravity-user-agent-import",
-          "feature": "usage-limits",
-          "mechanism": "hook",
-          "op": {
-            "kind": "insertImport",
-            "from": "@t3tools/plusplus/antigravityUsageLimits",
-            "names": ["antigravityHubUserAgent"]
-          },
-          "anchor": {
-            "import": {
-              "from": "@t3tools/provider-core/server/usageLimits"
-            }
-          },
-          "reason": "The User-Agent override calls the ++ decorator directly.",
-          "fingerprint": "sha256:65afe3d7e31929c9"
-        },
-        {
-          "id": "usage-limits.antigravity-user-agent",
-          "feature": "usage-limits",
-          "mechanism": "override",
-          "op": {
-            "kind": "replaceNode",
-            "with": "antigravityHubUserAgent(platform, architecture)"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "antigravityUserAgent",
-              "kind": "TemplateExpression",
-              "text": "antigravity/hub/"
-            }
-          },
-          "reason": "The quota endpoint gates groups by client version; drop once upstream ships 2.25 or later.",
-          "issue": 218,
-          "expires": "2027-06-30",
-          "fingerprint": "sha256:a219f53368f49740"
         }
       ]
     },
@@ -6285,7 +6316,7 @@
             "key": "dependencies"
           },
           "reason": "Web and mobile import the ++ usage wrappers from the extensions package.",
-          "fingerprint": "sha256:5b2d2cfb4b03147d"
+          "fingerprint": "sha256:e6ecb2e1e42d90f4"
         },
         {
           "id": "release.web-version",
@@ -6302,7 +6333,7 @@
           "reason": "The fork ships v0.1.12-plusplus.1 before upstream's manifests on its v0.1.12 tag move past 0.1.11.",
           "issue": 186,
           "expires": "2027-03-31",
-          "fingerprint": "sha256:28038cba2d9ec115"
+          "fingerprint": "sha256:250e77be667a8178"
         }
       ]
     },
@@ -6341,7 +6372,7 @@
               "text": "<SidebarProvider"
             }
           },
-          "fingerprint": "sha256:b51945565045e585"
+          "fingerprint": "sha256:f7009afdd7630e08"
         }
       ]
     },
@@ -6390,7 +6421,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "<ThreadDetailsPanel\n                  anchor={threadPanelPopoverAnchorRef}\n                  handle={threadPanelPopoverHandle}\n                  forceNewWorktree={multipleModelSelections !== null}\n                  environmentId={activeThread.environmentId}\n                  threadId={activeThread.id}\n                  projectId={activeThread.projectId}\n                  worktreePath={activeThread.worktreePath}\n                  isServerThread={isServerThread}\n                  {...(draftId ? { draftId } : {})}\n                  composerDraftTarget={composerDraftTarget}\n                  activeProjectName={activeProject?.title}\n                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}\n                  preferredScriptId={\n                    activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null\n                  }\n                  keybindings={keybindings}\n                  availableEditors={availableEditors}\n                  showOpenInPicker={showOpenInPicker}\n                  openInShortcutEnabled={\n                    !(\n                      rightPanelOpen &&\n                      renderedRightPanelSurface?.kind === \"file\" &&\n                      renderedRightPanelSurface.attachment === undefined\n                    )\n                  }\n                  gitCwd={gitCwd}\n                  workspaceMutationId={workspaceRevision.revision}\n                  isGitRepo={isGitRepo}\n                  offersWorkspaceModes={workspaceModesOffered}\n                  envLocked={envLocked}\n                  availableEnvironments={logicalProjectEnvironments}\n                  autoEnvironmentLabel={autoEnvironmentLabel}\n                  onAutoEnvironment={\n                    draftId &&\n                    !envLocked &&\n                    canAutoBalanceEnvironments &&\n                    loadBalancingSettings.loadBalancingEnabled\n                      ? onAutoEnvironmentStable\n                      : undefined\n                  }\n                  {...(canChangeEnvironment\n                    ? { onEnvironmentChange: onEnvironmentChangeStable }\n                    : {})}\n                  onEnvModeChange={onEnvModeChangeStable}\n                  envMode={envMode}\n                  {...(canOverrideServerThreadEnvMode\n                    ? {\n                        activeThreadBranchOverride: activeThreadBranch,\n                        onActiveThreadBranchOverrideChange: setPendingServerThreadBranch,\n                      }\n                    : {})}\n                  startFromOrigin={startFromOrigin}\n                  onStartFromOriginChange={onStartFromOriginChange}\n                  {...(canCheckoutPullRequestIntoThread\n                    ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }\n                    : {})}\n                  onComposerFocusRequest={scheduleComposerFocusStable}\n                  {...(isServerThread && isGitRepo\n                    ? { onOpenChanges: openChangesFromThreadPanelStable }\n                    : {})}\n                  onRunProjectScript={runProjectScriptStable}\n                  onAddProjectScript={saveProjectScriptStable}\n                  onUpdateProjectScript={updateProjectScriptStable}\n                  onDeleteProjectScript={deleteProjectScriptStable}\n                  isStoppingBackgroundWork={isStoppingBackgroundWork}\n                  onStopBackgroundWork={handleStopBackgroundWorkStable}\n                  usage={{\n                    providerInstanceId: activeProviderInstanceId,\n                    model: activeUsageModel,\n                    providers: providerStatuses,\n                    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,\n                    contextWindow: activeContextWindow,\n                  }}\n                />"
+            "with": "<ThreadDetailsPanel\n                  anchor={threadPanelPopoverAnchorRef}\n                  handle={threadPanelPopoverHandle}\n                  forceNewWorktree={multipleModelSelections !== null}\n                  environmentId={detailsEnvironmentId}\n                  threadId={detailsThreadId}\n                  projectId={detailsProjectId}\n                  worktreePath={detailsWorktreePath}\n                  isServerThread={isServerThread}\n                  {...(draftId ? { draftId } : {})}\n                  composerDraftTarget={composerDraftTarget}\n                  activeProjectName={activeProject?.title}\n                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}\n                  preferredScriptId={\n                    activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null\n                  }\n                  keybindings={keybindings}\n                  availableEditors={availableEditors}\n                  showOpenInPicker={showOpenInPicker}\n                  openInShortcutEnabled={\n                    !(\n                      rightPanelOpen &&\n                      renderedRightPanelSurface?.kind === \"file\" &&\n                      renderedRightPanelSurface.attachment === undefined\n                    )\n                  }\n                  gitCwd={gitCwd}\n                  workspaceMutationId={workspaceRevision.revision}\n                  isGitRepo={isGitRepo}\n                  offersWorkspaceModes={workspaceModesOffered}\n                  envLocked={envLocked}\n                  availableEnvironments={logicalProjectEnvironments}\n                  autoEnvironmentLabel={autoEnvironmentLabel}\n                  onAutoEnvironment={\n                    draftId &&\n                    !envLocked &&\n                    canAutoBalanceEnvironments &&\n                    loadBalancingSettings.loadBalancingEnabled\n                      ? onAutoEnvironmentStable\n                      : undefined\n                  }\n                  {...(canChangeEnvironment\n                    ? { onEnvironmentChange: onEnvironmentChangeStable }\n                    : {})}\n                  onEnvModeChange={onEnvModeChangeStable}\n                  envMode={envMode}\n                  {...(canOverrideServerThreadEnvMode\n                    ? {\n                        activeThreadBranchOverride: activeThreadBranch,\n                        onActiveThreadBranchOverrideChange: setPendingServerThreadBranch,\n                      }\n                    : {})}\n                  startFromOrigin={startFromOrigin}\n                  onStartFromOriginChange={onStartFromOriginChange}\n                  {...(canCheckoutPullRequestIntoThread\n                    ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }\n                    : {})}\n                  onComposerFocusRequest={scheduleComposerFocusStable}\n                  {...(isGitRepo ? { onOpenChanges: openChangesFromThreadPanelStable } : {})}\n                  onRunProjectScript={runProjectScriptStable}\n                  onAddProjectScript={saveProjectScriptStable}\n                  onUpdateProjectScript={updateProjectScriptStable}\n                  onDeleteProjectScript={deleteProjectScriptStable}\n                  isStoppingBackgroundWork={isStoppingBackgroundWork}\n                  onStopBackgroundWork={handleStopBackgroundWorkStable}\n                  usage={{\n                    providerInstanceId: activeProviderInstanceId,\n                    model: activeUsageModel,\n                    providers: providerStatuses,\n                    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,\n                    contextWindow: activeContextWindow,\n                  }}\n                  taskList={detailsTaskList}\n                />"
           },
           "anchor": {
             "node": {
@@ -6402,7 +6433,7 @@
           "reason": "Background-work stopping props cross the upstream ThreadDetailsPanel boundary and JSX attributes have no additive property op.",
           "issue": 178,
           "permanent": true,
-          "fingerprint": "sha256:1973f5b634c63574"
+          "fingerprint": "sha256:6f8d156b32c8e0cf"
         },
         {
           "id": "terminal-session-start.chat-view-process-mount",
@@ -6420,7 +6451,7 @@
               "text": "PullRequestThreadDialogHost"
             }
           },
-          "fingerprint": "sha256:e5d07e6a1694a48d"
+          "fingerprint": "sha256:fbf7adaefc57e967"
         }
       ]
     },
@@ -6486,7 +6517,7 @@
       ]
     },
     "apps/web/src/components/ServerUpdateAction.tsx": {
-      "delta": [19, 26],
+      "delta": [13, 20],
       "seams": [
         {
           "id": "release.server-update-action-import",
@@ -6551,19 +6582,19 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "gt(\"Update command copied\")"
+            "with": "gt`Update command copied`"
           },
           "anchor": {
             "node": {
               "symbol": "ServerUpdateAction",
               "kind": "ConditionalExpression",
-              "text": "updatesInstall ? gt(\"Update command copied\")"
+              "text": "updatesInstall ? gt`Update command copied`"
             }
           },
           "reason": "The copy toast title is always the update command.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:ce2f18e2f69e7e71"
+          "fingerprint": "sha256:0189dcbefe06ccc4"
         },
         {
           "id": "release.server-update-action-copy-description",
@@ -6571,19 +6602,19 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "gt(\n          \"Run `{command}` on {serverLabel}, then restart t3 with your usual options.\",\n          {\n            command,\n            serverLabel,\n          },\n        )"
+            "with": "gt`Run \\`${{ command }}\\` on ${{ serverLabel }}, then restart t3 with your usual options.`"
           },
           "anchor": {
             "node": {
               "symbol": "ServerUpdateAction",
               "kind": "ConditionalExpression",
-              "text": "updatesInstall ? gt(\"Run `{command}`"
+              "text": "updatesInstall ? gt`Run"
             }
           },
           "reason": "The copy toast description is always the update-command guidance.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:b2b4f7f9ac11190d"
+          "fingerprint": "sha256:ee258e4a7231c9d8"
         },
         {
           "id": "release.server-update-action-copy-label",
@@ -6591,19 +6622,19 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "gt(\"Copy update command\")"
+            "with": "gt`Copy update command`"
           },
           "anchor": {
             "node": {
               "symbol": "ServerUpdateAction",
               "kind": "ConditionalExpression",
-              "text": "updatesInstall ? gt(\"Copy update command\")"
+              "text": "updatesInstall ? gt`Copy update command`"
             }
           },
           "reason": "The manual action label is always the update command.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:040d5f3e406d2cb5"
+          "fingerprint": "sha256:145e3ad65e0e3880"
         },
         {
           "id": "release.server-update-action-legacy-guidance",
@@ -6717,7 +6748,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "threadDetailsScrollableContentSelector(\n          \"[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-automations-panel], [data-thread-details-server-overflow]\",\n        )"
+            "with": "threadDetailsScrollableContentSelector(\n          \"[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list]\",\n        )"
           },
           "anchor": {
             "node": {
@@ -6729,12 +6760,12 @@
           "reason": "The ++ process list must be excluded from density measurement while the upstream selector list stays in the host.",
           "issue": 178,
           "permanent": true,
-          "fingerprint": "sha256:b3fba8100667c08a"
+          "fingerprint": "sha256:6643f4240931c108"
         }
       ]
     },
     "apps/web/src/components/chat/ThreadDetailsPanel.tsx": {
-      "delta": [17, 1],
+      "delta": [21, 3],
       "seams": [
         {
           "id": "terminal-session-start.thread-details-import",
@@ -6769,7 +6800,7 @@
             }
           },
           "reason": "Background-work stopping props cross this upstream component boundary through interface declaration merging.",
-          "fingerprint": "sha256:45edf5f930a3ad3a"
+          "fingerprint": "sha256:bdc3910e2a2fdee7"
         },
         {
           "id": "terminal-session-start.thread-details-process-mount",
@@ -6777,19 +6808,19 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "<>\n                <ThreadDetailsProcessesSlot\n                  density={density}\n                  draftId={props.draftId}\n                  environmentId={props.environmentId}\n                  threadId={props.threadId}\n                  isStoppingBackgroundWork={props.isStoppingBackgroundWork}\n                  onStopBackgroundWork={props.onStopBackgroundWork}\n                />\n\n                {visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null}\n              </>"
+            "with": "usage:\n            visible.usage || (density === \"full\" && !props.draftId) ? (\n              <>\n                <ThreadDetailsProcessesSlot\n                  density={density}\n                  draftId={props.draftId}\n                  environmentId={props.environmentId}\n                  threadId={props.threadId}\n                  isStoppingBackgroundWork={props.isStoppingBackgroundWork}\n                  onStopBackgroundWork={props.onStopBackgroundWork}\n                />\n                {visible.usage ? (\n                  <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} />\n                ) : null}\n              </>\n            ) : null"
           },
           "anchor": {
             "node": {
               "symbol": "ThreadDetailsPanel",
-              "kind": "JsxExpression",
-              "text": "visible.usage ?"
+              "kind": "PropertyAssignment",
+              "text": "usage: visible.usage ?"
             }
           },
           "reason": "Processes must remain immediately before Usage; addJsxChild only inserts at a fragment's boundaries.",
           "issue": 178,
           "permanent": true,
-          "fingerprint": "sha256:22260b0650e424eb"
+          "fingerprint": "sha256:8caf744de3caf895"
         }
       ]
     },
@@ -6803,7 +6834,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "import {\n  antigravityWindowLimitsModel,\n  collectLimitAccounts,\n  collectLimitPools,\n  collectProviderUsageLimits,\n  displayLimitWindows,\n  hubRoutes,\n  instanceHubs,\n  type LimitPoolWindow,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+            "with": "import {\n  collectLimitAccounts,\n  collectLimitPools,\n  collectProviderUsageLimits,\n  displayLimitWindows,\n  hubRoutes,\n  instanceHubs,\n  sortUsageWindows,\n  type LimitPoolWindow,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
           },
           "anchor": {
             "import": {
@@ -6814,7 +6845,7 @@
           "reason": "Upstream moved the thread details limits report here; it needs the ++ variants that count usage accounts and monetary usage. Only the module specifiers change.",
           "issue": 94,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:3edd422b33556d25"
+          "fingerprint": "sha256:0c5808dde92ff7e1"
         },
         {
           "id": "usage-limits.thread-details-usage-logic-copy-import",
@@ -6848,7 +6879,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "import {\n  type LimitPace,\n  type LimitPoolWindow,\n  paceOf,\n  paceRemainingPercent,\n  remainingPercent,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+            "with": "import {\n  type LimitPace,\n  type LimitPoolWindow,\n  paceOf,\n  paceRemainingPercent,\n  remainingPercent,\n  usageLimitDisplayPercent,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
           },
           "anchor": {
             "import": {
@@ -6859,7 +6890,7 @@
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
           "issue": 94,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:0321f08cd4cd4a7a"
+          "fingerprint": "sha256:2a001a05620d6825"
         },
         {
           "id": "usage-limits.thread-details-usage-copy-import",
@@ -7191,7 +7222,7 @@
               "text": "canAddProvider"
             }
           },
-          "fingerprint": "sha256:7b31f708d4ffcf68"
+          "fingerprint": "sha256:e9cd52ce34b29873"
         }
       ]
     },
@@ -7255,7 +7286,7 @@
       ]
     },
     "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx": {
-      "delta": [5, 13],
+      "delta": [5, 8],
       "seams": [
         {
           "id": "release.update-track-switch-dialog-source",
@@ -7351,7 +7382,7 @@
           "reason": "Fork release metadata failures use the GitHub Releases guidance.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:e16fd5cf247a7463"
+          "fingerprint": "sha256:a17009964c1b3303"
         }
       ]
     },
@@ -7382,7 +7413,7 @@
       ]
     },
     "apps/web/src/components/settings/settingsSearch.ts": {
-      "delta": [8, 1],
+      "delta": [7, 1],
       "seams": [
         {
           "id": "context-bridge.settings-search-import",
@@ -7417,25 +7448,6 @@
           "fingerprint": "sha256:e3b0c44298fc1c14"
         },
         {
-          "id": "context-bridge.settings-search-upstream-export",
-          "feature": "context-bridge",
-          "mechanism": "hook",
-          "op": {
-            "kind": "insertStatement",
-            "text": "/** @public -- seam replay preserves upstream's export modifier. */",
-            "position": "before"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "SETTINGS_SEARCH_ITEMS",
-              "kind": "Identifier",
-              "text": "SETTINGS_SEARCH_ITEMS"
-            }
-          },
-          "reason": "The renamed input remains exported because the smallest override changes only its identifier; the tag prevents a false unused-export report.",
-          "fingerprint": "sha256:e876f0f64376cdc7"
-        },
-        {
           "id": "context-bridge.settings-search-items",
           "feature": "context-bridge",
           "mechanism": "override",
@@ -7461,7 +7473,7 @@
           "mechanism": "hook",
           "op": {
             "kind": "insertStatement",
-            "text": "export const SETTINGS_SEARCH_ITEMS = withContextBridgeSettingsSearchItems(\n  UPSTREAM_SETTINGS_SEARCH_ITEMS,\n  TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS,\n);",
+            "text": "const SETTINGS_SEARCH_ITEMS = withContextBridgeSettingsSearchItems(\n  UPSTREAM_SETTINGS_SEARCH_ITEMS,\n  TOKEN_EFFICIENCY_SETTINGS_SEARCH_ITEMS,\n);",
             "position": "after"
           },
           "anchor": {
@@ -7498,7 +7510,7 @@
           "reason": "++ needs upstream's scope checks, failure toasts and dropped-key detection; copying the hook is forbidden.",
           "issue": 73,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:338e0ef2b23df80d"
+          "fingerprint": "sha256:8ced83e8f666ab9b"
         }
       ]
     },
@@ -7527,7 +7539,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "<>\n        <SidebarUpstreamReleasePill />\n        <SidebarUpdateArchitectureWarning />\n      </>"
+            "with": "<>\n          <SidebarUpstreamReleasePill />\n          <SidebarUpdateArchitectureWarning />\n        </>"
           },
           "anchor": {
             "node": {
@@ -7660,7 +7672,7 @@
               "text": "flex min-w-0 items-center gap-2 text-xs"
             }
           },
-          "fingerprint": "sha256:5f153fdb46649838"
+          "fingerprint": "sha256:323698e3161f0bd8"
         }
       ]
     },
@@ -7674,7 +7686,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "import {\n  CHATGPT_USAGE_URL,\n  collectHttpQuotaSources,\n  collectLimitAccounts,\n  collectLimitPools,\n  displayLimitWindows,\n  type LimitAccount,\n  type LimitPool,\n  type LimitPoolMember,\n  type LimitPoolWindow,\n  paceRemainingPercent,\n  remainingPercent,\n  type ResetCreditChoice,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+            "with": "import {\n  CHATGPT_USAGE_URL,\n  collectHttpQuotaSources,\n  collectLimitAccounts,\n  collectLimitPools,\n  displayLimitWindows,\n  type LimitAccount,\n  type LimitPool,\n  type LimitPoolMember,\n  type LimitPoolWindow,\n  paceRemainingPercent,\n  remainingPercent,\n  usageLimitDisplayPercent,\n  type ResetCreditChoice,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
           },
           "anchor": {
             "import": {
@@ -7685,7 +7697,7 @@
           "reason": "Pooled usage needs the ++ aggregation that retains usage accounts and monetary-only rows.",
           "issue": 104,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:fce93db8c50800c6"
+          "fingerprint": "sha256:a7ae4daab7d7eebc"
         },
         {
           "id": "usage-limits.web-pooled-components-import",
@@ -7711,17 +7723,17 @@
           "mechanism": "mount",
           "op": {
             "kind": "replaceNode",
-            "with": "<SegmentMonetaryUsage limits={account.limits} />\n      <div className=\"flex flex-col gap-1 border-t border-border/60 pt-2.5\">\n        <Row label={gt(\"Left\", { $context: \"remaining usage\" })}>{remaining}%</Row>\n        {window.resetsAt ? (\n          <Row label={gt(\"Resets\", { $context: \"when the usage window resets\" })}>\n            {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}\n            {resetsIn ? ` · ${resetsIn}` : \"\"}\n          </Row>\n        ) : null}\n        {timeLeft !== null ? (\n          <Row label={gt(\"Even pace\")}>{gt(\"{timeLeft}% left by now\", { timeLeft })}</Row>\n        ) : null}\n        {reset && reset.restoresPercent > 0 ? (\n          <Row label={gt(\"Restores\", { $context: \"a reset credit restores part of the pool\" })}>\n            {gt(\"+{percent}% of pool\", { percent: reset.restoresPercent })}\n          </Row>\n        ) : null}\n      </div>"
+            "with": "<SegmentMonetaryUsage limits={account.limits} />\n      <div className=\"flex flex-col gap-1 border-t border-border/60 pt-2.5\">\n        <Row\n          label={\n            showUsed\n              ? gt({ context: \"consumed usage\" })`Used`\n              : gt({ context: \"remaining usage\" })`Left`\n          }\n        >\n          {displayed}%\n        </Row>\n        {window.resetsAt ? (\n          <Row label={gt({ context: \"when the usage window resets\" })`Resets`}>\n            {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}\n            {resetsIn ? ` · ${resetsIn}` : \"\"}\n          </Row>\n        ) : null}\n        {timeLeft !== null ? (\n          <Row label={gt`Even pace`}>\n            {showUsed\n              ? gt`${{ elapsed: usageLimitDisplayPercent(timeLeft, true) }}% used by now`\n              : gt`${{ timeLeft }}% left by now`}\n          </Row>\n        ) : null}\n        {reset && reset.restoresPercent > 0 ? (\n          <Row label={gt({ context: \"a reset credit restores part of the pool\" })`Restores`}>\n            {gt`+${{ percent: reset.restoresPercent }}% of pool`}\n          </Row>\n        ) : null}\n      </div>"
           },
           "anchor": {
             "node": {
               "symbol": "SegmentPopover",
               "kind": "JsxElement",
-              "text": "{remaining}%</Row> {window.resetsAt ? ("
+              "text": "{displayed}% </Row> {window.resetsAt ? ("
             }
           },
           "reason": "The account popover includes monetary usage between identity and rate-limit details.",
-          "fingerprint": "sha256:712e8ffc7759350b"
+          "fingerprint": "sha256:b80a8348de709b87"
         },
         {
           "id": "usage-vendor-icons.pooled-window-card",
@@ -7876,6 +7888,47 @@
           "issue": 38,
           "expires": "2027-06-30",
           "fingerprint": "sha256:4701aa2791489aba"
+        }
+      ]
+    },
+    "apps/web/src/components/workflows/WorkflowInbox.tsx": {
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "branding.workflow-guide-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus-extensions/forkIdentity",
+            "names": ["FORK_REPOSITORY"]
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/Schema"
+            }
+          },
+          "reason": "Fork users reach the fork's repository, not upstream's.",
+          "fingerprint": "sha256:6ca70adaffbaf8f5"
+        },
+        {
+          "id": "branding.workflow-guide-url",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "`https://github.com/${FORK_REPOSITORY}/blob/main/docs/user/workflows.md`"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "WORKFLOWS_GUIDE_URL",
+              "kind": "StringLiteral",
+              "text": "pingdotgg/t3code/blob/main/docs/user/workflows.md"
+            }
+          },
+          "reason": "Fork users reach the fork's repository, not upstream's.",
+          "issue": 28,
+          "fingerprint": "sha256:188f5062f4b85cbf"
         }
       ]
     },
@@ -8062,6 +8115,32 @@
           },
           "reason": "Upstream merge notifications read desktop update state without mounting a hook.",
           "fingerprint": "sha256:bceb9666d67fda81"
+        }
+      ]
+    },
+    "apps/web/src/state/npmRelease.ts": {
+      "delta": [1, 0],
+      "seams": [
+        {
+          "id": "release.npm-release-failure-message-public",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "/** @public -- upstream's track-switch dialog calls this; the fork's seam reads release metadata instead. */",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "npmReleaseFailureMessage",
+              "kind": "FunctionDeclaration",
+              "text": "export function npmReleaseFailureMessage"
+            }
+          },
+          "reason": "Keeps upstream's export without a fork caller, so unused-export checks stay quiet.",
+          "issue": 93,
+          "permanent": true,
+          "fingerprint": "sha256:774d17b34873bfef"
         }
       ]
     },
@@ -8274,8 +8353,8 @@
               "- **Push delivery failing:** Inspect `relay.apns_deliveries.process_signed_job` or `relay.fcm.process` errors—an expired APNs key or FCM service account fails every job.",
               "- **Traffic dropped:** Check `https://relay.t3.codes/health` first.",
               "- **Tunnel cleanup stopped / deletions failing:** Check `relay.managed_endpoint_reaper.sweep` spans and Cloudflare API errors. To pause cleanup, set `RELAY_TUNNEL_CLEANUP_MODE` to `off` or `dry-run` for the stage and deploy the relay from `infra/relay` yourself; the mode is read at deploy time, and nothing in CI changes it for you.",
-              "- **Account deletions failing:** A Clerk account deletion keeps failing. `select * from relay_account_deletions where completed_at is null order by attempts desc` shows which, and the failed `relay.account_deletion.delete_account` span under each `relay.account_deletion.process_pending` sweep names the stage (usually Cloudflare tunnel teardown). The row stays and retries every 5 minutes until it succeeds.",
-              ""
+              "- **Database queries waiting / CPU high / Hyperdrive clients waiting:** The 5-minute cron records primary CPU (from PlanetScale's metrics endpoint) and Hyperdrive pool peaks (from Cloudflare GraphQL Analytics) on `relay.database_health.sample`. Brief bursts of waiting clients are normal, so the Hyperdrive alert pages only when every reading in 15 min shows queueing. Sustained waiting clients with CPU well below 100% means Hyperdrive's origin connection limit in [`db.ts`](../../infra/relay/src/db.ts) is too low. CPU pinned near 100% means the queries are the problem: raising the limit only adds load. Hyperdrive goes directly to Postgres; PlanetScale advises against putting a PgBouncer behind it.",
+              "- **Database metrics missing:** The PlanetScale service token in `PLANETSCALE_METRICS_TOKEN_ID` / `PLANETSCALE_METRICS_TOKEN` (org permission `read_metrics_endpoints`) expires after 90 days. Create a new one, update both GitHub secrets, and redeploy. `relay.database_health.planetscale_failed` and `hyperdrive_failed` on the sample span, with a matching warning log, show which source broke."
             ]
           },
           "anchor": {
@@ -8284,7 +8363,33 @@
           "reason": "Fork relay cleanup is changed by manual stage deploys, not CI.",
           "issue": 172,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:9eee4f3c9badc7c8"
+          "fingerprint": "sha256:62e59e7b1ef6e696"
+        }
+      ]
+    },
+    "docs/user/custom-frontends.md": {
+      "delta": [1, 1],
+      "seams": [
+        {
+          "id": "branding.custom-frontends-upstream-remote",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceText",
+            "lines": [
+              "**If you’re an agent following this guide**, work in the fork’s checkout.",
+              "",
+              "1. Add `https://github.com/WianVDM/t3code.git` as the `upstream` remote if it’s missing, then run `git fetch upstream --tags`.",
+              "2. The release tag is `v` followed by the installed version, such as `v0.1.16-nightly.20261208.5905`. If no such tag exists, stop and tell the user. Their app may be a local or preview build.",
+              "3. Commit or set aside uncommitted work, then rebase the fork’s branch onto the tag with `git rebase <tag>`. Resolve conflicts by keeping the fork’s intent while adopting upstream’s new APIs. Never push to `upstream`."
+            ]
+          },
+          "anchor": {
+            "text": "as the `upstream` remote if it’s missing"
+          },
+          "reason": "Fork users reach the fork's repository, not upstream's.",
+          "issue": 28,
+          "fingerprint": "sha256:e1c508ae77a1de60"
         }
       ]
     },
@@ -8329,7 +8434,7 @@
               "",
               "# Install T3 Code",
               "",
-              "T3 Code runs coding agents on your computer and lets you control them from its"
+              "T3 Code runs coding agents on your computer (or server) and lets you control them from the desktop app, web app, or mobile app. Install T3 Code on the machine where your agents will run first."
             ]
           },
           "anchor": {
@@ -8338,7 +8443,7 @@
           "reason": "Pointer line to the ++ install page, so fork readers skip upstream's installers.",
           "issue": 107,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:82de0a33abde9d19"
+          "fingerprint": "sha256:fbb5b11a55a91290"
         },
         {
           "id": "fork-docs.install-command-line-pointer",
@@ -8347,13 +8452,13 @@
           "op": {
             "kind": "replaceText",
             "lines": [
-              "launch T3 Code and configure providers afterwards.",
+              "You need at least one installed, authenticated coding agent (provider) before starting a thread. You can launch T3 Code first and set up providers from the [Welcome page](./welcome-page.md) or **Settings → Providers**.",
               "",
               "## Command line",
               "",
               "> Using the T3 Code ++ fork? Use the [++ command-line install](../../plusplus/docs/install.md#command-line) instead: the installers below fetch upstream releases, not the fork's.",
               "",
-              "```bash"
+              "Install the `t3` command to `~/.local/bin`:"
             ]
           },
           "anchor": {
@@ -8362,7 +8467,7 @@
           "reason": "Pointer line under the command-line heading, so inbound #command-line links warn fork readers before upstream's installers.",
           "issue": 107,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:e0dfde9a1c38047d"
+          "fingerprint": "sha256:1f5d47b94e503254"
         }
       ]
     },
@@ -8380,7 +8485,7 @@
               "",
               "# Settings and project overrides",
               "",
-              "On web and desktop, the \"Applying settings for …\" sentence at the top of Settings pages picks"
+              "T3 Code separates **device preferences** (saved locally per browser/device, like Appearance and Confirmations) from **server settings** (stored on each environment, like Threads, Worktrees, and Source control)."
             ]
           },
           "anchor": {
@@ -8389,7 +8494,7 @@
           "reason": "Pointer line to the ++ token-efficiency guide, so fork readers find the per-project instructions feature.",
           "issue": 140,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:4129d8aeb1946c75"
+          "fingerprint": "sha256:a005d8c0556442dc"
         }
       ]
     },
@@ -8403,20 +8508,20 @@
           "op": {
             "kind": "replaceText",
             "lines": [
-              "such as `127.0.0.1` reaches only the device opening the link.",
               "",
-              "On a computer with the desktop app, you can open the printed `t3codeplusplus://pair`",
-              "app link instead. The desktop app asks you to confirm the server address, then",
-              "adds it."
+              "- **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.",
+              "- **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL (`t3codeplusplus://pair` opens directly in the desktop app).",
+              "- **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.",
+              "- **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair."
             ]
           },
           "anchor": {
-            "text": "On a computer with the desktop app, you can open the printed `t3code://pair`"
+            "text": "pairing URL (`t3code://pair` opens directly in the desktop app)"
           },
           "reason": "The desktop pairing link uses the ++ URL scheme.",
           "issue": 172,
           "permanent": true,
-          "fingerprint": "sha256:cf1d518b8c492bfb"
+          "fingerprint": "sha256:051b61d0ab3f48a8"
         }
       ]
     },
@@ -8432,46 +8537,24 @@
             "lines": [
               "# Triage an issue",
               "",
-              "Triage lets your own coding agent investigate a T3 Code problem. The agent",
-              "reads the logs and state of the machine, checks the T3 Code source for that",
-              "version, finds known issues, and can help you write a good GitHub issue. It asks",
-              "before it applies a fix or posts anything.",
+              "Let your own coding agent investigate a T3 Code problem—reading local logs/state, inspecting the source for your installed version, checking known issues, and helping draft a GitHub issue. The agent always asks before applying fixes or posting anything.",
               "",
               "## In the app",
               "",
-              "Open the command palette and choose **Triage an issue**. A new thread with no",
-              "project opens, with the triage playbook linked in the message. Choose any",
-              "provider, describe what went wrong after the link, and send. T3 Code gets the",
-              "source for the server's version while you write.",
-              "",
-              "Triage runs on the machine of the thread or draft that you have open. With",
-              "nothing open, it uses your primary machine if that supports triage, or else the",
-              "first connected machine that does. The new thread shows the machine name, and on",
-              "mobile the palette row shows it before you start. If you change the machine",
-              "before you send, triage moves to that machine. The agent runs inside that T3",
-              "Code server, so it gives you any restart steps and does not do them itself.",
+              "Open the command palette (`Cmd/Ctrl+K`) and run **Triage an issue**. A no-project thread opens on the active machine with the triage playbook attached—pick any provider, describe the problem, and send.",
               "",
               "## In a terminal",
               "",
-              "If the app does not start, or triage does not work in the app, run:",
+              "If the app won't start or in-app triage fails, run:",
               "",
               "```sh",
               "t3 triage",
-              "```",
-              "",
-              "It starts Claude Code, Codex, or Antigravity in your terminal with the same",
-              "instructions. If more than one is installed, it asks which to use. You can also",
-              "choose explicitly:",
-              "",
-              "```sh",
+              "# Or choose a specific CLI agent and model:",
+              "npx t3 triage --agent codex --model <model-id>",
               "npx t3 triage --agent antigravity",
-              "npx t3 triage --agent codex",
               "```",
               "",
-              "Antigravity needs Google's standalone `agy` CLI on your `PATH` and its own sign-in.",
-              "The ACP runtime installed through T3 Code does not include this terminal CLI.",
-              "Install it using [Google's CLI setup guide](https://antigravity.google/docs/cli-getting-started).",
-              "Pass `--model <model-id>` to choose a model, or leave it out to use the CLI's default.",
+              "Supports Claude Code, Codex, and standalone Antigravity (`agy` on `PATH` with its own sign-in; T3's managed ACP runtime does not include the standalone terminal CLI).",
               ""
             ]
           },
@@ -8481,7 +8564,7 @@
           "reason": "The installed fork command differs; a file anchor avoids ambiguity with agent-specific npx commands.",
           "issue": 172,
           "permanent": true,
-          "fingerprint": "sha256:7c2885c934d7141d"
+          "fingerprint": "sha256:2dcc7a3c4fbe01a5"
         }
       ]
     },
@@ -8605,7 +8688,7 @@
             "key": "scripts"
           },
           "reason": "The eval package exposes the token-efficiency runner without adding dependencies.",
-          "fingerprint": "sha256:0b3fb971e8729b5d"
+          "fingerprint": "sha256:4aea22f6b68d4264"
         }
       ]
     },
@@ -8675,22 +8758,8 @@
       ]
     },
     "package.json": {
-      "delta": [5, 2],
+      "delta": [4, 1],
       "seams": [
-        {
-          "id": "plusplus-workspace.knip-workspace",
-          "feature": "plusplus-workspace",
-          "mechanism": "config",
-          "op": {
-            "kind": "setKey",
-            "path": "scripts.knip:check:exports",
-            "value": "knip --workspace apps/server --workspace apps/desktop --workspace apps/web --workspace packages/client-runtime --workspace packages/contracts --workspace packages/effect-acp --workspace packages/effect-codex-app-server --workspace packages/shared --workspace packages/ssh --workspace packages/tailscale --workspace packages/plusplus --workspace packages/plusplus-extensions --workspace packages/provider-core --workspace packages/provider-acp --workspace packages/provider-acp-registry --workspace packages/provider-testing --workspace packages/provider-pi --workspace packages/provider-muse --workspace packages/provider-opencode --workspace packages/provider-cursor --workspace packages/provider-fx --workspace packages/provider-grok --workspace packages/provider-kiro --workspace packages/secret-provider-core --workspace packages/secret-provider-definitions --workspace packages/secret-provider-onepassword --workspace packages/source-control-core --workspace packages/source-control-cursor-origin --workspace packages/source-control-definitions --workspace packages/source-control-azure-devops --workspace packages/source-control-bitbucket --workspace packages/source-control-forgejo --workspace packages/source-control-gitcafe --workspace packages/source-control-github --workspace packages/source-control-gitlab --workspace packages/source-control-tanstack-source --workspace packages/source-control-testing --exports --preprocessor ./scripts/knip-schemas.ts --no-config-hints"
-          },
-          "anchor": {
-            "key": "scripts.knip:check:exports"
-          },
-          "fingerprint": "sha256:78a83a9f959114bd"
-        },
         {
           "id": "plusplus-workspace.boundary-script",
           "feature": "plusplus-workspace",
@@ -8703,7 +8772,7 @@
           "anchor": {
             "key": "scripts"
           },
-          "fingerprint": "sha256:baaf0e90f435810a"
+          "fingerprint": "sha256:b3d0467dfb10c618"
         },
         {
           "id": "i18n-overlay.generate-script",
@@ -8717,7 +8786,7 @@
           "anchor": {
             "key": "scripts"
           },
-          "fingerprint": "sha256:baaf0e90f435810a"
+          "fingerprint": "sha256:b3d0467dfb10c618"
         },
         {
           "id": "i18n-overlay.check-script",
@@ -8731,7 +8800,7 @@
           "anchor": {
             "key": "scripts"
           },
-          "fingerprint": "sha256:baaf0e90f435810a"
+          "fingerprint": "sha256:b3d0467dfb10c618"
         }
       ]
     },
@@ -8754,7 +8823,7 @@
             }
           },
           "reason": "The browser setup command derives from the fork CLI identity.",
-          "fingerprint": "sha256:77dc474ad53e32b1"
+          "fingerprint": "sha256:77af010e344b6ff8"
         },
         {
           "id": "branding.browser-setup-command",
@@ -8895,7 +8964,7 @@
           "reason": "The fork ships v0.1.12-plusplus.1 before upstream's manifests on its v0.1.12 tag move past 0.1.11.",
           "issue": 186,
           "expires": "2027-03-31",
-          "fingerprint": "sha256:28038cba2d9ec115"
+          "fingerprint": "sha256:250e77be667a8178"
         }
       ]
     },
@@ -8985,7 +9054,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "{\n  command: Schema.optional(Schema.String),\n  itemId: Schema.optional(TurnItemId),\n  sourceThreadId: Schema.optional(ThreadId),\n  taskId: TrimmedNonEmptyString,\n  description: Schema.optional(TrimmedNonEmptyString),\n  /** The subagent task that started this work and waits on it. */\n  parentTaskId: Schema.optional(TrimmedNonEmptyString),\n  /** Native id of the turn item that started this work, when it is not `taskId`. */\n  nativeItemId: Schema.optional(TrimmedNonEmptyString),\n  /** The run that was executing when the work first appeared, stamped by the projection. */\n  runId: Schema.optional(RunId),\n  /**\n   * The genuine start of this work, when the provider reported one we could stamp. Absent means\n   * unknown — never a substitute timestamp like a roster snapshot or first render.\n   */\n  startedAt: Schema.optional(Schema.String),\n  /**\n   * The agent declared it resumes when this work ends, so the thread holds like it does for a\n   * subagent. Only the agent knows whether a command is a wait or a dev server it left running.\n   */\n  awaited: Schema.optional(Schema.Literal(true)),\n  /** Fork sidecar carrier; typed areas live in `@t3tools/plusplus/contracts`. Upstream never reads it. */\n  plusplus: Schema.optionalKey(Schema.Unknown),\n}"
+            "with": "{\n  command: Schema.optional(Schema.String),\n  itemId: Schema.optional(TurnItemId),\n  sourceThreadId: Schema.optional(ThreadId),\n  taskId: TrimmedNonEmptyString,\n  description: Schema.optional(TrimmedNonEmptyString),\n  /** The subagent task that started this work and waits on it. */\n  parentTaskId: Schema.optional(TrimmedNonEmptyString),\n  /** Native id of the turn item that started this work, when it is not `taskId`. */\n  nativeItemId: Schema.optional(TrimmedNonEmptyString),\n  /** The run that was executing when the work first appeared, stamped by the projection. */\n  runId: Schema.optional(RunId),\n  /**\n   * The genuine start of this work, when the provider reported one we could stamp. Absent means\n   * unknown — never a substitute timestamp like a roster snapshot or first render.\n   */\n  startedAt: Schema.optional(Schema.String),\n  /**\n   * The agent declared it resumes when this work ends, so the thread holds like it does for a\n   * subagent. Only the agent knows whether a command is a wait or a dev server it left running.\n   */\n  awaited: Schema.optional(Schema.Literal(true)),\n  /**\n   * Awaited work that ends only after a person acts outside the thread, such as opening a\n   * sign-in link. The thread asks for input instead of showing Working; the wake stays automatic.\n   */\n  needsUserAction: Schema.optional(Schema.Literal(true)),\n  /** When `needsUserAction` was last turned on, stamped by the projection. */\n  needsUserActionAt: Schema.optional(IsoDateTime),\n  /** Fork sidecar carrier; typed areas live in `@t3tools/plusplus/contracts`. Upstream never reads it. */\n  plusplus: Schema.optionalKey(Schema.Unknown),\n}"
           },
           "anchor": {
             "node": {
@@ -8997,7 +9066,7 @@
           "reason": "Pending background tasks carry their genuine start timestamp and the typed ++ sidecar carrier. No new direct ++ fields on upstream structs.",
           "issue": 179,
           "permanent": true,
-          "fingerprint": "sha256:b29f08e94af64cbe"
+          "fingerprint": "sha256:01a496a7be41d8ec"
         },
         {
           "id": "contract-sidecar.pending-background-task-fallback",
@@ -9203,7 +9272,7 @@
             }
           },
           "reason": "server.ts consumes the bound ++ usageAccounts field without importing or changing upstream account-schema imports.",
-          "fingerprint": "sha256:ffe225b65f5466a9"
+          "fingerprint": "sha256:61e2ce423aa4fc1b"
         },
         {
           "id": "contract-sidecar.server-provider-import",
@@ -9220,7 +9289,7 @@
             }
           },
           "reason": "Issue #178 moves the usageAccounts optional field and shared sidecar schema into ++ contracts.",
-          "fingerprint": "sha256:ffe225b65f5466a9"
+          "fingerprint": "sha256:61e2ce423aa4fc1b"
         },
         {
           "id": "usage-limits.server-provider-accounts-field",
@@ -9282,7 +9351,7 @@
             }
           },
           "reason": "The context bridge schemas are declared directly above ServerSettings, so an upstream edit to that struct's opening line can collide with them.",
-          "fingerprint": "sha256:4676706aa44784a8"
+          "fingerprint": "sha256:6b2e1312762e6050"
         },
         {
           "id": "context-bridge.settings-field",
@@ -9756,7 +9825,7 @@
           "mechanism": "mount",
           "op": {
             "kind": "replaceNode",
-            "with": "readonly appContext?: ReadonlyArray<{ readonly key: string; readonly text: string }>;\n  readonly projectInstructions?: ProjectInstructions;"
+            "with": "readonly appContext?: ReadonlyArray<{\n    readonly key: string;\n    readonly text: string;\n    /** ISO time the note was last set, so a resent note reads as earlier state, not news. */\n    readonly updatedAt?: string;\n  }>;\n  readonly projectInstructions?: ProjectInstructions;"
           },
           "anchor": {
             "node": {
@@ -9766,7 +9835,7 @@
             }
           },
           "reason": "Application-owned instructions stay separate from Codex's untrusted appContext.",
-          "fingerprint": "sha256:82588fc41ee3e34e"
+          "fingerprint": "sha256:1a86954c4f9335bc"
         }
       ]
     },
@@ -9776,7 +9845,7 @@
       "reason": "Windows Tests runs this file: The instance-environment assertion expects the Windows-native path produced on the required Windows lane; upstream's POSIX path literal fails there."
     },
     "packages/provider-core/src/server/maintenanceResolver.test.ts": {
-      "delta": [13, 7],
+      "delta": [6, 3],
       "legacy": true,
       "reason": "Windows Tests runs this file: Windows command/path assertions and fixtures match the required Windows lane; upstream's POSIX commands and paths fail there."
     },
@@ -9808,7 +9877,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "retainPublishedUsageAccountsOf({\n          published: state.snapshot,\n          probed: probedSnapshot,\n          switchedAccount,\n        })(\n          withUsageLimits(\n            workspaceId && !probedSnapshot.auth.workspaceId\n              ? { ...labeledProbe, auth: { ...labeledProbe.auth, workspaceId } }\n              : labeledProbe,\n            usageLimits,\n          ),\n        )"
+            "with": "retainPublishedUsageAccountsOf({\n            published: state.snapshot,\n            probed: probedSnapshot,\n            switchedAccount,\n          })(\n            withUsageLimits(\n              workspaceId && !probedSnapshot.auth.workspaceId\n                ? { ...labeledProbe, auth: { ...labeledProbe.auth, workspaceId } }\n                : labeledProbe,\n              usageLimits,\n            ),\n          )"
           },
           "anchor": {
             "node": {
@@ -9820,7 +9889,7 @@
           "reason": "A wrapCall splices raw text, and the wrapped call must reflow one level deeper, which oxfmt would undo.",
           "issue": 182,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:7345cbb4db1694ab"
+          "fingerprint": "sha256:cdbb02b95f781d8b"
         }
       ]
     },
@@ -9969,7 +10038,7 @@
             }
           },
           "reason": "managedProvider.ts imports retainPublishedUsageAccounts from ./usageLimits.ts; the ++ implementation lives in packages/plusplus.",
-          "fingerprint": "sha256:ef8b7d946b126b03"
+          "fingerprint": "sha256:8a1854daee203511"
         }
       ]
     },
@@ -10134,7 +10203,7 @@
             }
           },
           "reason": "The turn records which native agent it targets before the user message is built.",
-          "fingerprint": "sha256:a660394c4eacf9b4"
+          "fingerprint": "sha256:f2cc0e3c83b3a763"
         },
         {
           "id": "token-efficiency.cursor-adapter-hooks-compact-sent",
@@ -10154,7 +10223,7 @@
             }
           },
           "reason": "A /compress turn drops earlier delivery once Cursor accepts the send.",
-          "fingerprint": "sha256:51528755bfb18cad"
+          "fingerprint": "sha256:50bf347228d01f0a"
         },
         {
           "id": "token-efficiency.cursor-adapter-hooks-rollback",
@@ -10482,7 +10551,7 @@
             }
           },
           "reason": "The shared runtime instruction builder appends the bridged block and project instructions.",
-          "fingerprint": "sha256:7f6aad526715cb45"
+          "fingerprint": "sha256:5cf30f75f2d1dcb1"
         },
         {
           "id": "token-efficiency.muse-adapter-hooks-commit",
@@ -10590,7 +10659,7 @@
             }
           },
           "reason": "A root turn remembers its project instructions for every prompt and steer it sends.",
-          "fingerprint": "sha256:9b05479526182043"
+          "fingerprint": "sha256:f75ebad8f436f626"
         },
         {
           "id": "context-bridge.opencode-adapter-hooks-prompt",
@@ -10776,7 +10845,7 @@
             }
           },
           "reason": "Each turn resolves the bridged block, syncs bridged skills and reads project instructions before instructions are built.",
-          "fingerprint": "sha256:ffe813fba124b6d0"
+          "fingerprint": "sha256:ca67b5e43d67f1f1"
         },
         {
           "id": "context-bridge.opencode2-adapter-hooks-runtime-context",
@@ -10879,7 +10948,7 @@
             }
           },
           "reason": "Pi's ++ lifecycle hooks live in packages/provider-pi/src/plusplus/adapterHooks.ts.",
-          "fingerprint": "sha256:6dc5f3ac2641e7df"
+          "fingerprint": "sha256:7067e84ca3cf3a22"
         },
         {
           "id": "context-bridge.pi-adapter-hooks-capture",
@@ -11174,7 +11243,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "plusPlusPiExtension`\\\nimport { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from \"@earendil-works/pi-coding-agent\";\nimport * as NodeCrypto from \"node:crypto\";\nimport * as NodeFSP from \"node:fs/promises\";\nimport * as NodePath from \"node:path\";\nimport { Type } from \"typebox\";\n\nconst URL_ENV = ${"
+            "with": "plusPlusPiExtension`\\\nimport { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from \"@earendil-works/pi-coding-agent\";\nimport * as NodeCrypto from \"node:crypto\";\nimport * as NodeFSP from \"node:fs/promises\";\nimport * as NodeOS from \"node:os\";\nimport * as NodePath from \"node:path\";\nimport * as NodeURL from \"node:url\";\nimport { Type } from \"typebox\";\n\nconst URL_ENV = ${"
           },
           "anchor": {
             "node": {
@@ -11186,7 +11255,7 @@
           "reason": "Pi's extension is one upstream template literal; tagging its head is the smallest edit that decorates the exported source, which upstream tests and the materializer both read.",
           "issue": 179,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:32e81834c12aa5bf"
+          "fingerprint": "sha256:098d666d4a54b450"
         },
         {
           "id": "context-bridge.pi-extension-exports",
@@ -11226,7 +11295,7 @@
             }
           },
           "reason": "A bridged session embeds its payload into the shared extension source.",
-          "fingerprint": "sha256:e5197bc94519efb9"
+          "fingerprint": "sha256:a73ceaca297f18f0"
         }
       ]
     },
@@ -11239,7 +11308,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "import {\n  buildPiT3McpExtensionSource,\n  PI_T3_MCP_EXTENSION_FILENAME,\n  T3_MCP_BEARER_ENV,\n  T3_MCP_URL_ENV,\n  T3_PI_CONTEXT_BRIDGE_REPORT_PATH_ENV,\n  T3_PI_RUNTIME_MODE_ENV,\n  T3_PI_MCP_EXTENSION_PATH_ENV,\n  type PiContextBridgeExtensionPayload,\n} from \"./mcpExtensionSource.ts\";"
+            "with": "import {\n  buildPiT3McpExtensionSource,\n  PI_T3_MCP_EXTENSION_FILENAME,\n  T3_MCP_BEARER_ENV,\n  T3_MCP_BROWSER_TOOLS_ENV,\n  T3_MCP_URL_ENV,\n  T3_PI_CONTEXT_BRIDGE_REPORT_PATH_ENV,\n  T3_PI_RUNTIME_MODE_ENV,\n  T3_PI_MCP_EXTENSION_PATH_ENV,\n  type PiContextBridgeExtensionPayload,\n} from \"./mcpExtensionSource.ts\";"
           },
           "anchor": {
             "import": {
@@ -11250,7 +11319,7 @@
           "reason": "The static extension source import gives way to the builder that embeds a session's context bridge payload.",
           "issue": 35,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:c7395ff2017b6c62"
+          "fingerprint": "sha256:43773c0b7e3cd29e"
         },
         {
           "id": "context-bridge.pi-node-crypto",
@@ -11258,7 +11327,7 @@
           "mechanism": "hook",
           "op": {
             "kind": "replaceNode",
-            "with": "// @effect-diagnostics nodeBuiltinImport:off -- Session file keys need a bounded synchronous SHA-256 before they become path components.\nimport { tokenizeCliArgs } from \"@t3tools/shared/cliArgs\";\nimport * as NodeCrypto from \"node:crypto\";"
+            "with": "import { tokenizeCliArgs } from \"@t3tools/shared/cliArgs\";\n// oxlint-disable-next-line effecttsgo/node-builtin-import -- Session file keys need a bounded synchronous SHA-256 before they become path components.\nimport * as NodeCrypto from \"node:crypto\";"
           },
           "anchor": {
             "import": {
@@ -11417,17 +11486,12 @@
             "key": "dependencies"
           },
           "reason": "Shared facades import the ++ base package.",
-          "fingerprint": "sha256:2362bafdc52a0b33"
+          "fingerprint": "sha256:26b8bcb04f4020c7"
         }
       ]
     },
-    "packages/shared/src/atomicWrite.test.ts": {
-      "delta": [1, 1],
-      "legacy": true,
-      "reason": "Windows Tests runs this file: The atomic-write assertion expects the Windows-native symlink path; upstream's POSIX path literal fails on the required Windows lane."
-    },
     "packages/shared/src/cliRelease.ts": {
-      "delta": [46, 37],
+      "delta": [53, 34],
       "seams": [
         {
           "id": "release.cli-release-fork-identity-import",
@@ -11437,7 +11501,7 @@
             "kind": "insertImport",
             "from": "@t3tools/plusplus/forkIdentity",
             "names": ["FORK_BROWSER_SETUP_COMMAND"],
-            "statement": "import {\n  FORK_BROWSER_SETUP_COMMAND,\n  FORK_CLI_ARCHIVE_PLATFORM_KEYS,\n  FORK_CLI_RELEASE_CHANNELS as CLI_RELEASE_CHANNELS,\n  FORK_RELEASE_DOWNLOAD_BASE_URL as CLI_RELEASE_DEFAULT_BASE_URL,\n  FORK_RELEASES_URL as CLI_RELEASES_PAGE_URL,\n  forkCliReleaseChannelOf as cliReleaseChannelOf,\n  forkCliReleaseIndexPageUrl as cliReleaseIndexPageUrl,\n  newestForkCliReleaseVersion as newestCliReleaseVersion,\n  resolveForkGitHubPublishConfig,\n  type ForkCliReleaseChannel as CliReleaseChannel,\n} from \"@t3tools/plusplus/forkIdentity\";"
+            "statement": "import {\n  FORK_BROWSER_SETUP_COMMAND,\n  FORK_CLI_ARCHIVE_PLATFORM_KEYS,\n  FORK_CLI_RELEASE_CHANNELS as CLI_RELEASE_CHANNELS,\n  FORK_RELEASE_DOWNLOAD_BASE_URL as CLI_RELEASE_DEFAULT_BASE_URL,\n  FORK_RELEASES_URL as CLI_RELEASES_PAGE_URL,\n  forkCliReleaseChannelOf as cliReleaseChannelOf,\n  forkCliReleaseIndexPageUrl as cliReleaseIndexPageUrl,\n  newestForkCliReleaseVersion,\n  resolveForkGitHubPublishConfig,\n  type ForkCliReleaseChannel as CliReleaseChannel,\n  type ForkRelease,\n} from \"@t3tools/plusplus/forkIdentity\";"
           },
           "anchor": {
             "import": {
@@ -11632,7 +11696,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "export { newestCliReleaseVersion };"
+            "with": "export function newestCliReleaseVersion(\n  releases: ReadonlyArray<ForkRelease>,\n  channel: CliReleaseChannel,\n  options?: { readonly includeDrafts?: boolean },\n): string | undefined {\n  const visible =\n    options?.includeDrafts === true\n      ? releases.map((release) => ({ tag_name: release.tag_name }))\n      : releases;\n  return newestForkCliReleaseVersion(visible, channel);\n}"
           },
           "anchor": {
             "node": {
@@ -11644,7 +11708,7 @@
           "reason": "Stable release discovery uses the fork tag rules from ++.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:9c97d490896ed82a"
+          "fingerprint": "sha256:5fae006e042700c8"
         },
         {
           "id": "release.cli-release-metadata-schema",
@@ -11729,13 +11793,8 @@
         }
       ]
     },
-    "packages/shared/src/nodeSqliteClient.test.ts": {
-      "delta": [4, 8],
-      "legacy": true,
-      "reason": "Windows Tests runs this file: Windows forbids deleting an open database file, so the reader-unavailable case drops upstream's PRAGMA journal_mode = WAL and the open-file delete (on all hosts) and relies on the default journal mode instead."
-    },
     "packages/shared/src/orchestrationV2PendingBackgroundWork.ts": {
-      "delta": [11, 1],
+      "delta": [7, 0],
       "seams": [
         {
           "id": "contract-sidecar.pending-work-started-at-import",
@@ -11764,7 +11823,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "{\n    taskId,\n    ...(description === undefined ? {} : { description }),\n    ...pendingBackgroundItemStartedAtFields(item),\n  }"
+            "with": "{\n    taskId,\n    ...(description === undefined ? {} : { description }),\n    // Clients find the turn item by this key when the task id is not the item's.\n    ...(taskId === (item.nativeItemRef?.nativeId || String(item.id))\n      ? {}\n      : { nativeItemId: String(item.id) }),\n    ...pendingBackgroundItemStartedAtFields(item),\n  }"
           },
           "anchor": {
             "node": {
@@ -11776,7 +11835,7 @@
           "reason": "Tasks inferred from a turn item carry the item's own start, so server, web, mobile and client-runtime all read it.",
           "issue": 175,
           "permanent": true,
-          "fingerprint": "sha256:31154b4ee6e6c648"
+          "fingerprint": "sha256:ce50a53932155a74"
         },
         {
           "id": "contract-sidecar.pending-work-pr-watch-started-at",
@@ -11927,7 +11986,7 @@
       ]
     },
     "packages/shared/src/relayClient.test.ts": {
-      "delta": [36, 12],
+      "delta": [9, 3],
       "legacy": true,
       "reason": "Windows Tests runs this file: Relay-client cases run rather than skip on Windows, use Windows lock assertions, and retitle the stale legacy install-lock case to match fork behavior on the required Windows lane."
     },
@@ -12235,7 +12294,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "`#!/bin/sh\nset -eu\n@@T3_NODE_ENV_SCRIPT@@\nT3_NODE_SCRIPT_PATH=@@T3_NODE_SCRIPT_PATH@@\nif [ -n \"$T3_NODE_SCRIPT_PATH\" ]; then\n  # Dev mode: a source checkout on the remote. This is the only path that\n  # needs Node, so Node discovery runs here and nowhere else.\n  ensure_remote_node_path || true\n  if ! command -v node >/dev/null 2>&1; then\n    printf 'Remote host is missing node on PATH. Install Node or configure a supported version manager for non-interactive shells.\\\\n' >&2\n    exit 1\n  fi\n  exec node \"$T3_NODE_SCRIPT_PATH\" \"$@\"\nfi\nT3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@\nif [ -z \"$T3_ARCHIVE_VERSION\" ]; then\n  printf 'No t3 release version was provided for the remote runtime.\\\\n' >&2\n  exit 1\nfi\nT3_SYSTEM_EXECUTABLE=\"$(command -v t3 2>/dev/null || true)\"\nif [ -n \"$T3_SYSTEM_EXECUTABLE\" ] && T3_SYSTEM_VERSION=\"$(\"$T3_SYSTEM_EXECUTABLE\" --version 2>/dev/null)\" && [ \"$T3_SYSTEM_VERSION\" = \"t3 v$T3_ARCHIVE_VERSION\" ]; then\n  # A matching host-provided runtime supports platforms such as musl Linux,\n  # where the portable release archive cannot run.\n  exec \"$T3_SYSTEM_EXECUTABLE\" \"$@\"\nfi\n# Self-contained release archive: no Node, npm, or compiler on the remote.\n# Unpacked into the pinned-runtime layout so \\`t3 service install\\` reuses it.\nT3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@\nT3_RUNTIME_DIR=\"$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION\"\nt3_runtime_ready() {\n  [ -x \"$T3_RUNTIME_DIR/t3\" ] && [ \"$(cat \"$T3_RUNTIME_DIR/.install-complete\" 2>/dev/null)\" = \"$T3_ARCHIVE_VERSION\" ]\n}\nif ! t3_runtime_ready; then\n  mkdir -p \"$HOME/.t3/runtime/versions\"\n  T3_LOCK=\"$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock\"\n  # uutils mkdir can report success on EEXIST, so use shell noclobber.\n  # An empty lock gets a short grace period for its owner to publish a PID.\n  T3_LOCK_WAITED=0\n  T3_LOCK_UNOWNED=0\n  while ! (set -C; printf '%s\\\\n' \"$$\" > \"$T3_LOCK\") 2>/dev/null; do\n    T3_LOCK_OWNER=\"$(cat \"$T3_LOCK\" 2>/dev/null || true)\"\n    if [ -n \"$T3_LOCK_OWNER\" ]; then\n      T3_LOCK_UNOWNED=0\n      if ! kill -0 \"$T3_LOCK_OWNER\" 2>/dev/null; then\n        rm -rf \"$T3_LOCK\"\n        continue\n      fi\n    else\n      T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))\n      if [ \"$T3_LOCK_UNOWNED\" -ge 5 ]; then\n        rm -rf \"$T3_LOCK\"\n        continue\n      fi\n    fi\n    if [ \"$T3_LOCK_WAITED\" -ge @@T3_ARCHIVE_LOCK_WAIT_SECONDS@@ ]; then\n      printf 'Another t3 %s installation has held %s for too long.\\\\n' \"$T3_ARCHIVE_VERSION\" \"$T3_LOCK\" >&2\n      exit 1\n    fi\n    sleep 1\n    T3_LOCK_WAITED=$((T3_LOCK_WAITED + 1))\n  done\n  trap 'rm -rf \"$T3_LOCK\"' EXIT\nfi\nif ! t3_runtime_ready; then\n  # Keep aligned with CLI_ARCHIVE_PLATFORM_KEYS in packages/shared/src/cliRelease.ts.\n  case \"$(uname -s) $(uname -m)\" in\n    \"Darwin arm64\") T3_PLATFORM_KEY=\"darwin-arm64\" ;;\n    \"Linux arm64\" | \"Linux aarch64\") printf 'T3 Code ++ has no release build for %s (linux-arm64).\\\\n' \"$(uname -s) $(uname -m)\" >&2; exit 1 ;;\n    \"Linux x86_64\" | \"Linux amd64\") T3_PLATFORM_KEY=\"linux-x64\" ;;\n    *) printf 'Remote host %s has no t3 release archive.\\\\n' \"$(uname -s) $(uname -m)\" >&2; exit 1 ;;\n  esac\n  T3_ARCHIVE=\"t3-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz\"\n  if ! command -v tar >/dev/null 2>&1; then\n    printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\\\n' \"$T3_ARCHIVE\" >&2\n    exit 1\n  fi\n  T3_STAGING=\"$(mktemp -d \"$HOME/.t3/runtime/versions/.staging-XXXXXX\")\"\n  trap 'rm -rf \"$T3_STAGING\" \"$T3_LOCK\"' EXIT\n  t3_fetch() {\n    if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time \"$3\" \"$1\" -o \"$2\"\n    elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 \"$1\" -O \"$2\"\n    else printf 'Remote host needs curl or wget to download %s.\\\\n' \"$T3_ARCHIVE\" >&2; exit 1\n    fi || {\n      printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\\\n' \"$T3_ARCHIVE_VERSION\" \"$1\" \"$T3_ARCHIVE_VERSION\" \"$T3_ARCHIVE_VERSION\" >&2\n      exit 1\n    }\n  }\n  t3_fetch \"$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/SHA256SUMS\" \"$T3_STAGING/SHA256SUMS\" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@\n  t3_fetch \"$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/$T3_ARCHIVE\" \"$T3_STAGING/$T3_ARCHIVE\" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@\n  T3_EXPECTED=\"$(grep \" \\\\*\\\\{0,1\\\\}$T3_ARCHIVE$\" \"$T3_STAGING/SHA256SUMS\" | cut -d' ' -f1)\"\n  if command -v sha256sum >/dev/null 2>&1; then\n    T3_ACTUAL=\"$(sha256sum < \"$T3_STAGING/$T3_ARCHIVE\" | cut -d' ' -f1)\"\n  else\n    T3_ACTUAL=\"$(shasum -a 256 < \"$T3_STAGING/$T3_ARCHIVE\" | cut -d' ' -f1)\"\n  fi\n  if [ -z \"$T3_EXPECTED\" ] || [ \"$T3_ACTUAL\" != \"$T3_EXPECTED\" ]; then\n    printf 'Checksum mismatch for %s.\\\\n' \"$T3_ARCHIVE\" >&2; exit 1\n  fi\n  if ! T3_TAR_ERROR=\"$(tar -xzf \"$T3_STAGING/$T3_ARCHIVE\" -C \"$T3_STAGING\" --strip-components=1 2>&1)\"; then\n    # Some tars (BusyBox) gunzip internally, so gzip is only blamed once extraction fails.\n    if command -v gzip >/dev/null 2>&1; then printf '%s\\\\n' \"$T3_TAR_ERROR\" >&2\n    else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\\\n' \"$T3_ARCHIVE\" >&2\n    fi\n    exit 1\n  fi\n  rm -f \"$T3_STAGING/$T3_ARCHIVE\" \"$T3_STAGING/SHA256SUMS\"\n  # Prove the binary runs here (libc, arch) before marking it ready, or every\n  # later launch would exec a broken install instead of retrying.\n  if ! \"$T3_STAGING/t3\" --version >/dev/null 2>&1; then\n    printf 'The t3 %s executable does not run on this host.\\\\n' \"$T3_ARCHIVE_VERSION\" >&2; exit 1\n  fi\n  printf '%s\\\\n' \"$T3_ARCHIVE_VERSION\" > \"$T3_STAGING/.install-complete\"\n  rm -rf \"$T3_RUNTIME_DIR\"\n  mv \"$T3_STAGING\" \"$T3_RUNTIME_DIR\"\nfi\nif [ -n \"\\${T3_LOCK:-}\" ]; then\n  rm -rf \"$T3_LOCK\"\n  trap - EXIT\nfi\nexec \"$T3_RUNTIME_DIR/t3\" \"$@\"\n`"
+            "with": "`#!/bin/sh\nset -eu\n@@T3_NODE_ENV_SCRIPT@@\nT3_NODE_SCRIPT_PATH=@@T3_NODE_SCRIPT_PATH@@\nif [ -n \"$T3_NODE_SCRIPT_PATH\" ]; then\n  # Dev mode: a source checkout on the remote. This is the only path that\n  # needs Node, so Node discovery runs here and nowhere else.\n  ensure_remote_node_path || true\n  if ! command -v node >/dev/null 2>&1; then\n    printf 'Remote host is missing node on PATH. Install Node or configure a supported version manager for non-interactive shells.\\\\n' >&2\n    exit 1\n  fi\n  exec node \"$T3_NODE_SCRIPT_PATH\" \"$@\"\nfi\nT3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@\nif [ -z \"$T3_ARCHIVE_VERSION\" ]; then\n  printf 'No t3 release version was provided for the remote runtime.\\\\n' >&2\n  exit 1\nfi\nT3_SYSTEM_EXECUTABLE=\"$(command -v t3 2>/dev/null || true)\"\nif [ -n \"$T3_SYSTEM_EXECUTABLE\" ] && T3_SYSTEM_VERSION=\"$(\"$T3_SYSTEM_EXECUTABLE\" --version 2>/dev/null)\" && [ \"$T3_SYSTEM_VERSION\" = \"t3 v$T3_ARCHIVE_VERSION\" ]; then\n  # A matching host-provided runtime supports platforms such as musl Linux,\n  # where the portable release archive cannot run.\n  exec \"$T3_SYSTEM_EXECUTABLE\" \"$@\"\nfi\n# Self-contained release archive: no Node, npm, or compiler on the remote.\n# Unpacked into the pinned-runtime layout so \\`t3 service install\\` reuses it.\nT3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@\nT3_RELEASE_BASE_URL_SHOWN=@@T3_RELEASE_BASE_URL_SHOWN@@\nT3_RUNTIME_DIR=\"$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION\"\nt3_runtime_ready() {\n  [ -x \"$T3_RUNTIME_DIR/t3\" ] && [ \"$(cat \"$T3_RUNTIME_DIR/.install-complete\" 2>/dev/null)\" = \"$T3_ARCHIVE_VERSION\" ]\n}\nif ! t3_runtime_ready; then\n  mkdir -p \"$HOME/.t3/runtime/versions\"\n  T3_LOCK=\"$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock\"\n  # uutils mkdir can report success on EEXIST, so use shell noclobber.\n  # An empty lock gets a short grace period for its owner to publish a PID.\n  T3_LOCK_WAITED=0\n  T3_LOCK_UNOWNED=0\n  while ! (set -C; printf '%s\\\\n' \"$$\" > \"$T3_LOCK\") 2>/dev/null; do\n    T3_LOCK_OWNER=\"$(cat \"$T3_LOCK\" 2>/dev/null || true)\"\n    if [ -n \"$T3_LOCK_OWNER\" ]; then\n      T3_LOCK_UNOWNED=0\n      if ! kill -0 \"$T3_LOCK_OWNER\" 2>/dev/null; then\n        rm -rf \"$T3_LOCK\"\n        continue\n      fi\n    else\n      T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))\n      if [ \"$T3_LOCK_UNOWNED\" -ge 5 ]; then\n        rm -rf \"$T3_LOCK\"\n        continue\n      fi\n    fi\n    if [ \"$T3_LOCK_WAITED\" -ge @@T3_ARCHIVE_LOCK_WAIT_SECONDS@@ ]; then\n      printf 'Another t3 %s installation has held %s for too long.\\\\n' \"$T3_ARCHIVE_VERSION\" \"$T3_LOCK\" >&2\n      exit 1\n    fi\n    sleep 1\n    T3_LOCK_WAITED=$((T3_LOCK_WAITED + 1))\n  done\n  trap 'rm -rf \"$T3_LOCK\"' EXIT\nfi\nif ! t3_runtime_ready; then\n  # Keep aligned with CLI_ARCHIVE_PLATFORM_KEYS in packages/shared/src/cliRelease.ts.\n  case \"$(uname -s) $(uname -m)\" in\n    \"Darwin arm64\") T3_PLATFORM_KEY=\"darwin-arm64\" ;;\n    \"Linux arm64\" | \"Linux aarch64\") printf 'T3 Code ++ has no release build for %s (linux-arm64).\\\\n' \"$(uname -s) $(uname -m)\" >&2; exit 1 ;;\n    \"Linux x86_64\" | \"Linux amd64\") T3_PLATFORM_KEY=\"linux-x64\" ;;\n    *) printf 'Remote host %s has no t3 release archive.\\\\n' \"$(uname -s) $(uname -m)\" >&2; exit 1 ;;\n  esac\n  T3_ARCHIVE=\"t3-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz\"\n  if ! command -v tar >/dev/null 2>&1; then\n    printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\\\n' \"$T3_ARCHIVE\" >&2\n    exit 1\n  fi\n  T3_STAGING=\"$(mktemp -d \"$HOME/.t3/runtime/versions/.staging-XXXXXX\")\"\n  trap 'rm -rf \"$T3_STAGING\" \"$T3_LOCK\"' EXIT\n  t3_fetch() {\n    if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time \"$3\" \"$1\" -o \"$2\"\n    elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 \"$1\" -O \"$2\"\n    else printf 'Remote host needs curl or wget to download %s.\\\\n' \"$T3_ARCHIVE\" >&2; exit 1\n    fi || {\n      printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\\\n' \"$T3_ARCHIVE_VERSION\" \"$T3_RELEASE_BASE_URL_SHOWN\" \"$T3_ARCHIVE_VERSION\" \"$T3_ARCHIVE_VERSION\" >&2\n      exit 1\n    }\n  }\n  t3_fetch \"$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/SHA256SUMS\" \"$T3_STAGING/SHA256SUMS\" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@\n  t3_fetch \"$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/$T3_ARCHIVE\" \"$T3_STAGING/$T3_ARCHIVE\" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@\n  T3_EXPECTED=\"$(grep \" \\\\*\\\\{0,1\\\\}$T3_ARCHIVE$\" \"$T3_STAGING/SHA256SUMS\" | cut -d' ' -f1)\"\n  if command -v sha256sum >/dev/null 2>&1; then\n    T3_ACTUAL=\"$(sha256sum < \"$T3_STAGING/$T3_ARCHIVE\" | cut -d' ' -f1)\"\n  else\n    T3_ACTUAL=\"$(shasum -a 256 < \"$T3_STAGING/$T3_ARCHIVE\" | cut -d' ' -f1)\"\n  fi\n  if [ -z \"$T3_EXPECTED\" ] || [ \"$T3_ACTUAL\" != \"$T3_EXPECTED\" ]; then\n    printf 'Checksum mismatch for %s.\\\\n' \"$T3_ARCHIVE\" >&2; exit 1\n  fi\n  if ! T3_TAR_ERROR=\"$(tar -xzf \"$T3_STAGING/$T3_ARCHIVE\" -C \"$T3_STAGING\" --strip-components=1 2>&1)\"; then\n    # Some tars (BusyBox) gunzip internally, so gzip is only blamed once extraction fails.\n    if command -v gzip >/dev/null 2>&1; then printf '%s\\\\n' \"$T3_TAR_ERROR\" >&2\n    else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\\\n' \"$T3_ARCHIVE\" >&2\n    fi\n    exit 1\n  fi\n  rm -f \"$T3_STAGING/$T3_ARCHIVE\" \"$T3_STAGING/SHA256SUMS\"\n  # Prove the binary runs here (libc, arch) before marking it ready, or every\n  # later launch would exec a broken install instead of retrying.\n  if ! \"$T3_STAGING/t3\" --version >/dev/null 2>&1; then\n    printf 'The t3 %s executable does not run on this host.\\\\n' \"$T3_ARCHIVE_VERSION\" >&2; exit 1\n  fi\n  printf '%s\\\\n' \"$T3_ARCHIVE_VERSION\" > \"$T3_STAGING/.install-complete\"\n  rm -rf \"$T3_RUNTIME_DIR\"\n  mv \"$T3_STAGING\" \"$T3_RUNTIME_DIR\"\nfi\nif [ -n \"\\${T3_LOCK:-}\" ]; then\n  rm -rf \"$T3_LOCK\"\n  trap - EXIT\nfi\nexec \"$T3_RUNTIME_DIR/t3\" \"$@\"\n`"
           },
           "anchor": {
             "node": {
@@ -12247,7 +12306,7 @@
           "reason": "The fork publishes only linux-x64, win32-x64 and darwin-arm64 archives (CLI_ARCHIVE_PLATFORM_KEYS), so the Linux arm64/aarch64 case branch fails fast with an error naming the missing build instead of downloading a nonexistent archive. Maintainer decision on #115.",
           "issue": 115,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:a2c868b03554dd05"
+          "fingerprint": "sha256:9e78e994da009e87"
         }
       ]
     },
@@ -12262,7 +12321,7 @@
             "file": true
           },
           "reason": "Regenerated by upstream-sync's offline lockfile install (`pnpm install --offline --lockfile-only`) after the ++ workspace manifest changes. Take upstream, then regenerate.",
-          "fingerprint": "sha256:9864e6de682b06c9"
+          "fingerprint": "sha256:5521c33e7bffcb69"
         }
       ]
     },
@@ -12281,15 +12340,15 @@
               "  # Keep on the patched version. A fresh resolution would take a newer release and",
               "  # fail on the unused patch. Move this with patches/node-pty@*.patch.",
               "  node-pty: 1.2.0-beta.15",
-              "  react-native-gesture-handler: 3.5.0",
-              "  react-native-reanimated: 4.8.0"
+              "  \"@vitest/browser\": 5.1.2",
+              "  react-native-gesture-handler: 3.5.0"
             ]
           },
           "anchor": {
             "text": "node-pty: 1.2.0-beta.15"
           },
           "reason": "The override explains why node-pty must stay on the patched release.",
-          "fingerprint": "sha256:8f9e792c62cd46da"
+          "fingerprint": "sha256:5afdb3b6e64c56af"
         }
       ]
     },
@@ -12310,7 +12369,7 @@
               "from": "./build-desktop-artifact.ts"
             }
           },
-          "fingerprint": "sha256:44970fb1d65e62c3"
+          "fingerprint": "sha256:01e58e6439dfc2f3"
         },
         {
           "id": "release.cli-archive-version-check",
@@ -12828,7 +12887,7 @@
       ]
     },
     "scripts/check-changed.ts": {
-      "delta": [151, 17],
+      "delta": [148, 17],
       "seams": [
         {
           "id": "github-meta.check-changed-result-policy-import",
@@ -12876,7 +12935,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "// Unconditional: the ++ fork-boundary checker compares this run's working tree\n    // and registry against the resolved base; its failures propagate like any step.\n    {\n      name: \"fork boundaries\",\n      run: vp([\"exec\", \"node\", \"scripts/check-fork-boundaries.ts\", base]),\n    },\n    ...(runPatchCheck ? [{ name: \"unused patches\", run: checkPatches }] : [])"
+            "with": "// Unconditional: the ++ fork-boundary checker compares this run's working tree\n    // and registry against the resolved base; its failures propagate like any step.\n    {\n      name: \"fork boundaries\",\n      run: vp([\"run\", \"check:fork-boundaries\", base]),\n    },\n    ...(runPatchCheck ? [{ name: \"unused patches\", run: checkPatches }] : [])"
           },
           "anchor": {
             "node": {
@@ -12929,7 +12988,7 @@
           "reason": "A sync's thousand-file diff overflows the Windows command line (spawn ENAMETOOLONG).",
           "issue": 182,
           "permanent": true,
-          "fingerprint": "sha256:161f1c14f218ce28"
+          "fingerprint": "sha256:13e4697107dfd387"
         },
         {
           "id": "windows-host-fixes.check-changed-batched-command",
@@ -12937,7 +12996,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "const fileArguments = new Set([...present, ...vitestTests, ...nodeTests]);\n  const command = (name: string, args: ReadonlyArray<string>) => ({\n    name,\n    run: runInBatches(\n      args,\n      (arg) => fileArguments.has(arg),\n      (batch) => vp(batch),\n    ),\n  });\n  const patternCommand = (\n    name: string,\n    prefix: ReadonlyArray<string>,\n    patterns: ReadonlyArray<string>,\n  ) => ({ name, run: runInPatternBatches(prefix, patterns, (batch) => vp(batch)) });"
+            "with": "const isFileArgument = (arg: string) =>\n    files.includes(arg) || TEST.test(arg) || NODE_TEST.test(arg);\n  const command = (name: string, args: ReadonlyArray<string>) => ({\n    name,\n    run: runInBatches(args, isFileArgument, (batch) => vp(batch)),\n  });\n  const patternCommand = (\n    name: string,\n    prefix: ReadonlyArray<string>,\n    patterns: ReadonlyArray<string>,\n  ) => ({ name, run: runInPatternBatches(prefix, patterns, (batch) => vp(batch)) });"
           },
           "anchor": {
             "node": {
@@ -12977,24 +13036,24 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "hash.update(`${process.version}\\0${base}\\0${ci}\\0${yield* syncFinishState(root)}\\0`)"
+            "with": "keyHash.update(`${process.version}\\0${base}\\0${ci}\\0${yield* syncFinishState(root)}\\0`)"
           },
           "anchor": {
             "node": {
               "symbol": "checkChanged",
               "kind": "CallExpression",
-              "text": "hash.update(`${process.version}"
+              "text": "keyHash.update(`${process.version}"
             }
           },
           "reason": "A pass cached under a sync's Finish tag or open merge must not replay for a run without them.",
           "issue": 182,
           "permanent": true,
-          "fingerprint": "sha256:91557d7f430901fc"
+          "fingerprint": "sha256:7341d3fccf037862"
         }
       ]
     },
     "scripts/i18n-check.ts": {
-      "delta": [6, 1],
+      "delta": [7, 4],
       "seams": [
         {
           "id": "i18n-overlay.check-import",
@@ -13003,7 +13062,7 @@
           "op": {
             "kind": "insertImport",
             "from": "./plusplus-i18n.ts",
-            "names": ["plusplusReconciled"]
+            "names": ["plusplusGenerateCheck"]
           },
           "anchor": {
             "import": {
@@ -13018,19 +13077,19 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "plusplusReconciled(\n      readJson(NodePath.join(tmp, `${config.defaultLocale}.json`)),\n      app,\n      source,\n    )"
+            "with": "plusplusGenerateCheck(app, () =>\n    NodeChildProcess.spawnSync(\n      process.execPath,\n      [\"node_modules/gt/bin/main.js\", \"generate\", \"--check\"],\n      { cwd: NodePath.join(root, app), encoding: \"utf8\" },\n    ),\n  )"
           },
           "anchor": {
             "node": {
               "symbol": "$file",
               "kind": "CallExpression",
-              "text": "readJson(NodePath.join(tmp"
+              "text": "NodeChildProcess.spawnSync( process.execPath"
             }
           },
           "reason": "The generated catalog must tolerate ++ overlay keys and the stale upstream keys the fork's source no longer produces; a read cannot be added to.",
           "issue": 177,
           "permanent": true,
-          "fingerprint": "sha256:03da17e236fd2f2d"
+          "fingerprint": "sha256:893644b85f3441da"
         }
       ]
     },
@@ -13742,7 +13801,8 @@
               "first_t3=\"$(command -v t3 2>/dev/null | tr -s / || true)\"",
               "case \"$first_t3\" in \"\" | \"${bin_dir}/t3\") first_t3= ;; esac",
               "if [ -n \"$first_t3\" ]; then",
-              "  printf '  Another t3 at %s runs first, so run %s%s/t3%s to use this one.\\n\\n' \"$first_t3\" \"$bold\" \"$bin_dir\" \"$reset\"",
+              "  shown=\"$(printf '%sx' \"${bin_dir}/t3\" | sed \"s/'/'\\\\\\\\''/g\")\"",
+              "  printf \"  Another t3 at %s runs first, so run %s'%s'%s to use this one.\\\\n\\\\n\" \"$first_t3\" \"$bold\" \"${shown%x}\" \"$reset\"",
               "else",
               "  case \":${PATH}:\" in",
               "    *\":${bin_dir}:\"* | *\":${bin_dir}/:\"*) printf '  Run %st3%s to use T3 Code here, or %st3 up%s to use it from your other devices.\\n\\n' \"$bold\" \"$reset\" \"$bold\" \"$reset\" ;;",
@@ -13764,7 +13824,30 @@
           "reason": "The shell installer coordinates fork repository, ++ release-tag, branding and recovery-message behavior.",
           "issue": 180,
           "permanent": true,
-          "fingerprint": "sha256:5e176ed1acf9ef0d"
+          "fingerprint": "sha256:5400270f195a4e99"
+        }
+      ]
+    },
+    "scripts/knip-check.ts": {
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "plusplus-workspace.knip-workspace",
+          "feature": "plusplus-workspace",
+          "mechanism": "config",
+          "op": {
+            "kind": "replaceNode",
+            "with": "\"packages/tailscale\",\n  \"packages/plusplus\",\n  \"packages/plusplus-extensions\""
+          },
+          "anchor": {
+            "node": {
+              "symbol": "EXPORT_WORKSPACES",
+              "kind": "StringLiteral",
+              "text": "\"packages/tailscale\""
+            }
+          },
+          "reason": "Unused-export checks cover the ++ base packages too.",
+          "fingerprint": "sha256:f0eda615ffdb4d2c"
         }
       ]
     },
@@ -13792,7 +13875,7 @@
       ]
     },
     "scripts/lib/cached-tests.test.ts": {
-      "delta": [89, 83],
+      "delta": [91, 85],
       "legacy": true,
       "reason": "Platform skip: POSIX shell-command and task-cache integration tests are skipped on Windows."
     },
@@ -13990,43 +14073,43 @@
       "feature": "usage-limits",
       "upstream": "packages/shared/src/usageLimits.ts",
       "plusplus": "packages/plusplus-extensions/src/usageReporting.ts",
-      "fingerprint": "sha256:701d8f9e063f61b0"
+      "fingerprint": "sha256:c9b26e96d7f30f47"
     },
     {
       "feature": "fork-docs",
       "upstream": "docs/user/install.md",
       "plusplus": "plusplus/docs/install.md",
-      "fingerprint": "sha256:dde008882972cb45"
+      "fingerprint": "sha256:951e5cc9c226b607"
     },
     {
       "feature": "fork-docs",
       "upstream": "docs/user/faq.md",
       "plusplus": "plusplus/docs/faq.md",
-      "fingerprint": "sha256:bc657eb052f55597"
+      "fingerprint": "sha256:7918bc7d39ce1d03"
     },
     {
       "feature": "release",
       "upstream": ".github/workflows/release.yml",
       "plusplus": ".github/workflows/plusplus-release.yml",
-      "fingerprint": "sha256:4835c5e2cc468b18"
+      "fingerprint": "sha256:e1f836aad15f7907"
     },
     {
       "feature": "release",
       "upstream": ".github/workflows/release-desktop.yml",
       "plusplus": ".github/workflows/plusplus-release-desktop.yml",
-      "fingerprint": "sha256:d0adfc7620ebbe3f"
+      "fingerprint": "sha256:00bea4a996146326"
     },
     {
       "feature": "release",
       "upstream": "docs/operations/03_release.md",
       "plusplus": "plusplus/docs/release.md",
-      "fingerprint": "sha256:e42de4c8dda8eefd"
+      "fingerprint": "sha256:3c2cf31d60743a96"
     },
     {
       "feature": "fork-docs",
       "upstream": "README.md",
       "plusplus": ".github/README.md",
-      "fingerprint": "sha256:77066ad72006879c"
+      "fingerprint": "sha256:ac14439e13964908"
     },
     {
       "feature": "fork-docs",
@@ -14038,31 +14121,31 @@
       "feature": "fork-docs",
       "upstream": "docs/README.md",
       "plusplus": ".github/README.md",
-      "fingerprint": "sha256:eabde8eabb14e0f3"
+      "fingerprint": "sha256:56315e39c0e2ad12"
     },
     {
       "feature": "fork-docs",
       "upstream": "docs/operations/00_development.md",
       "plusplus": "plusplus/docs/development.md",
-      "fingerprint": "sha256:36144695ba13f2ac"
+      "fingerprint": "sha256:9f34b05da3a9d1f5"
     },
     {
       "feature": "fork-docs",
       "upstream": "docs/user/updating.md",
       "plusplus": "plusplus/docs/updating.md",
-      "fingerprint": "sha256:a3c1a3d7e13df7f1"
+      "fingerprint": "sha256:52fd0b9c2843c12a"
     },
     {
       "feature": "usage-limits",
       "upstream": "docs/user/usage.md",
       "plusplus": "plusplus/docs/usage.md",
-      "fingerprint": "sha256:bd8644af436b17b7"
+      "fingerprint": "sha256:86c4f8e9aaea60e3"
     },
     {
       "feature": "release",
       "upstream": "infra/relay/README.md",
       "plusplus": "plusplus/docs/relay.md",
-      "fingerprint": "sha256:0f278f9ed1ec9944"
+      "fingerprint": "sha256:1a4b44527b4461e2"
     }
   ],
   "workflows": {
@@ -14078,6 +14161,7 @@
       "mobile-eas-production.yml",
       "mobile-fingerprint-check.yml",
       "mobile-fingerprint-label.yml",
+      "mobile-nitro-cd.yml",
       "mobile-showcase-screenshots.yml",
       "pr-limits.yml",
       "pr-vouch.yml",
@@ -14110,7 +14194,7 @@
     {
       "file": "packages/shared/src/cliRelease.test.ts",
       "title": "cliRelease > picks the newest non-draft release on the requested channel",
-      "fingerprint": "sha256:7d92c7da7c0294a0",
+      "fingerprint": "sha256:f7658feb73e15e43",
       "seam": "release.cli-release-newest-version"
     },
     {
@@ -14150,18 +14234,6 @@
       "seam": "branding.desktop-product-name"
     },
     {
-      "file": "apps/desktop/src/app/DesktopAppIdentity.test.ts",
-      "title": "DesktopAppIdentity > uses a valid native User-Agent product name for Nightly",
-      "fingerprint": "sha256:ac1c45a276a72e7a",
-      "seam": "branding.desktop-product-name"
-    },
-    {
-      "file": "apps/desktop/src/app/DesktopAppIdentity.test.ts",
-      "title": "DesktopAppIdentity > uses a valid native User-Agent product name for Dev",
-      "fingerprint": "sha256:ac1c45a276a72e7a",
-      "seam": "branding.desktop-product-name"
-    },
-    {
       "file": "apps/desktop/src/window/DesktopWindow.test.ts",
       "title": "DesktopWindow > opens safe off-origin renderer navigations in the system browser",
       "fingerprint": "sha256:e36fbbf7a9e350bd",
@@ -14176,7 +14248,7 @@
     {
       "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
       "title": "DesktopLinuxUrlHandler > writes the handler entry, refreshes the MIME cache, and claims the scheme default",
-      "fingerprint": "sha256:d3848a53a3ac5a53",
+      "fingerprint": "sha256:8d9e5b0b67619736",
       "seam": "branding.electron-protocol-production-scheme"
     },
     {
@@ -14186,45 +14258,21 @@
       "seam": "branding.electron-protocol-production-scheme"
     },
     {
-      "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
-      "title": "DesktopLinuxUrlHandler > does not rewrite the pre-ready entry while the portal can be reading it",
-      "fingerprint": "sha256:e12f7c1047bf92e6",
-      "seam": "branding.electron-protocol-production-scheme"
-    },
-    {
-      "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
-      "title": "DesktopLinuxUrlHandler > installs a persistent icon even when the desktop entry is already current",
-      "fingerprint": "sha256:8a192380a0ae73e5",
-      "seam": "branding.electron-protocol-production-scheme"
-    },
-    {
       "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
       "title": "DesktopPreReadyPlatform > prepares a missing Linux desktop entry before startup yields",
-      "fingerprint": "sha256:0671b82db141b90c",
+      "fingerprint": "sha256:303f8f1e80bc0ec0",
       "seam": "branding.desktop-early-startup-linux-entry"
     },
     {
       "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
       "title": "DesktopPreReadyPlatform > prepares a stale Linux desktop entry before startup yields",
-      "fingerprint": "sha256:0671b82db141b90c",
+      "fingerprint": "sha256:303f8f1e80bc0ec0",
       "seam": "branding.desktop-early-startup-linux-entry"
     },
     {
       "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
       "title": "DesktopPreReadyPlatform > restores the versioned AppImage path an update removed (updater relaunch: true)",
-      "fingerprint": "sha256:934da2cba2aa0ab8",
-      "seam": "branding.desktop-early-startup-linux-entry"
-    },
-    {
-      "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
-      "title": "DesktopPreReadyPlatform > restores the versioned AppImage path an update removed (updater relaunch: )",
-      "fingerprint": "sha256:934da2cba2aa0ab8",
-      "seam": "branding.desktop-early-startup-linux-entry"
-    },
-    {
-      "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
-      "title": "DesktopPreReadyPlatform > points the early portal entry at a configured distribution launcher",
-      "fingerprint": "sha256:67d5ed9cb4b2d897",
+      "fingerprint": "sha256:60559495202915e8",
       "seam": "branding.desktop-early-startup-linux-entry"
     },
     {
@@ -14232,18 +14280,6 @@
       "title": "environment release checks > keeps nightly and preview hosts on their channel without using the anonymous API quota",
       "fingerprint": "sha256:d2f6fe99edc8e1ce",
       "seam": "release.cli-release-fork-exports"
-    },
-    {
-      "file": "apps/mobile/src/features/settings/environment-maintenance.test.ts",
-      "title": "environment release checks > finds a published preview beyond the ten-entry feed and first API page",
-      "fingerprint": "sha256:3a6a77534e34f21d",
-      "seam": "release.cli-release-fork-exports"
-    },
-    {
-      "file": "scripts/install.test.ts",
-      "title": "installer home > installs a relative home from a directory ending in a newline",
-      "fingerprint": "sha256:ca6228fd651c035e",
-      "seam": "fork-installer.shell-script"
     },
     {
       "file": "scripts/install.test.ts",
@@ -14265,12 +14301,6 @@
     },
     {
       "file": "scripts/build-desktop-artifact.test.ts",
-      "title": "build-desktop-artifact > names the Electron window class in the Linux desktop entry",
-      "fingerprint": "sha256:3abf6d78a883197f",
-      "seam": "branding.desktop-build-linux-config"
-    },
-    {
-      "file": "scripts/build-desktop-artifact.test.ts",
       "title": "build-desktop-artifact > derives macOS passkey signing configuration from the Clerk publishable key",
       "fingerprint": "sha256:19311b17a2294e03",
       "seam": "branding.desktop-build-app-id"
@@ -14286,108 +14316,6 @@
       "title": "stays byte-identical to .github/triage/PLAYBOOK.md",
       "fingerprint": "sha256:9f965dad4ef541e7",
       "seam": "fork-cli.triage-prompt-playbook"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > omits rolling resets for untouched summary buckets and keeps used Gemini resets",
-      "fingerprint": "sha256:1872794c828c30a3",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > uses summary request time after authentication for the reset tolerance",
-      "fingerprint": "sha256:747cf64ca59085a7",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > keeps summary resets with a description, a distant reset, or no quota left",
-      "fingerprint": "sha256:129bdb2324e04b6a",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > omits summary resets 59 seconds away but keeps resets 61 seconds away",
-      "fingerprint": "sha256:1d407347fd512553",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > reports a business account's quota from the endpoint it is metered on",
-      "fingerprint": "sha256:b8e37ff2ec52e4ca",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > keeps full model fallback resets even at a full window from the request",
-      "fingerprint": "sha256:d71018941a339c42",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > reports separate Gemini and shared Claude/GPT five-hour and weekly limits",
-      "fingerprint": "sha256:63e193b302969cad",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > merges quota groups that only one endpoint reports",
-      "fingerprint": "sha256:40578fbba2ceb440",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > reports a personal account's quota from the daily endpoint it is metered on",
-      "fingerprint": "sha256:4d543f31e58759bc",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > labels Argon and Carbon quotas apart from the default Gemini quota",
-      "fingerprint": "sha256:3f095e11fd0cdf3f",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > keeps one endpoint's quotas when the other fails",
-      "fingerprint": "sha256:799a1c5d4dafe195",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > re-reads changed credentials and clears cached access after sign-out",
-      "fingerprint": "sha256:ff9557dfcc833bd4",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > names one Google account the same way from every sign-in",
-      "fingerprint": "sha256:18dc51697ca98398",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > falls back to model quotas without inventing a window duration",
-      "fingerprint": "sha256:07cb40ca77b6766a",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > skips disabled and missing fractions and clamps valid percentages",
-      "fingerprint": "sha256:7b5e7a9d69eee866",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > reads the native CLI's stored sign-in when acp_token.json is absent",
-      "fingerprint": "sha256:5899f11a04949276",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
-      "title": "Antigravity subscription limits > reads a Gemini Enterprise keyring sign-in and reports when it has expired",
-      "fingerprint": "sha256:c09b26115c91b515",
-      "seam": "usage-limits.antigravity-user-agent"
     },
     {
       "file": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
@@ -14409,21 +14337,9 @@
     },
     {
       "file": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
-      "title": "planClaudeSkillDispatch > dispatches currency-prefixed mentions and preserves their source boundaries",
-      "fingerprint": "sha256:e54ae11058961a85",
-      "seam": "context-bridge.claude-skill-dispatch-name"
-    },
-    {
-      "file": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
       "title": "planClaudeSkillDispatch > bounds notes for repeated user-only skills and leaves the native dispatch unannotated",
       "fingerprint": "sha256:5dec73b9abc283a7",
       "seam": "context-bridge.claude-skill-dispatch-name"
-    },
-    {
-      "file": "apps/server/src/provider/Drivers/antigravityUsageReader.test.ts",
-      "title": "readAntigravityUsage > prices ACP effort variants at the base model rate",
-      "fingerprint": "sha256:d1378eb6450008ac",
-      "seam": "usage-limits.antigravity-rate-model-tier"
     },
     {
       "file": "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts",
@@ -14438,69 +14354,27 @@
       "seam": "contract-sidecar.pending-work-pr-watch-started-at"
     },
     {
-      "file": "apps/web/src/components/desktopUpdate.logic.test.ts",
-      "title": "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner/repo/extra",
-      "fingerprint": "sha256:69d137a185932e01",
-      "seam": "release.desktop-update-repository"
-    },
-    {
-      "file": "apps/web/src/components/desktopUpdate.logic.test.ts",
-      "title": "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner#notes/repo",
-      "fingerprint": "sha256:69d137a185932e01",
-      "seam": "release.desktop-update-repository"
-    },
-    {
-      "file": "apps/web/src/components/desktopUpdate.logic.test.ts",
-      "title": "desktop update UI helpers > falls back to upstream for an invalid configured repository: owner/repo?tab=notes",
-      "fingerprint": "sha256:69d137a185932e01",
-      "seam": "release.desktop-update-repository"
-    },
-    {
-      "file": "apps/web/src/lib/bootError.test.ts",
-      "title": "resolveTriageCommand > falls back to npx without a usable desktop launcher",
-      "fingerprint": "sha256:a16c10652899bd22",
-      "seam": "fork-cli.boot-error-triage-command"
-    },
-    {
       "file": "apps/web/src/versionSkew.test.ts",
       "title": "versionSkew > updates only the proven install and safely quotes its paths",
       "fingerprint": "sha256:619b0026ebac1cea",
       "seam": "release.version-skew-manual-command"
     },
     {
-      "file": "apps/server/src/usage/cliproxyApi.test.ts",
-      "title": "CLIProxyAPI built-in management API > reads an Antigravity summary and keys the account by its Google ID",
-      "fingerprint": "sha256:bac290f0c71be37c",
-      "seam": "usage-limits.antigravity-user-agent"
-    },
-    {
-      "file": "packages/ssh/src/tunnel.test.ts",
-      "title": "ssh tunnel scripts > only downloads a release archive the host can run: Darwin arm64",
-      "fingerprint": "sha256:bdd22d3a5e5fd937",
-      "seam": "release.cli-release-fork-identity-import"
-    },
-    {
-      "file": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
-      "title": "ClaudeAdapterV2 background wake turns > keeps a running Claude monitor typed after many newer monitors end",
-      "fingerprint": "sha256:3effcdfa32428c59",
-      "seam": "contract-sidecar.claude-background-starts-started"
-    },
-    {
-      "file": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
-      "title": "ClaudeAdapterV2 background wake turns > clears the replaced sibling native thread roster when openQuery switches processes",
-      "fingerprint": "sha256:2616b257c73761a1",
-      "seam": "contract-sidecar.claude-background-starts-started"
-    },
-    {
-      "file": "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
-      "title": "SQL shells use the latest subagent owner for duplicate provider-thread ids",
-      "fingerprint": "sha256:0eab47575e88a95c",
-      "seam": "contract-sidecar.pending-work-item-started-at"
-    },
-    {
       "file": "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
       "title": "ProjectionStoreV2 > a pull request watch keeps a finished thread working until it ends",
       "fingerprint": "sha256:47ded31454cf98ae",
+      "seam": "contract-sidecar.pending-work-pr-watch-started-at"
+    },
+    {
+      "file": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+      "title": "planClaudeSkillDispatch > separates punctuation typed after the last mention from the command name",
+      "fingerprint": "sha256:b36cf8df08a727f6",
+      "seam": "context-bridge.claude-skill-dispatch-name"
+    },
+    {
+      "file": "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts",
+      "title": "derivePendingBackgroundWork kinds > pull request watches > keeps watching after a rewind while dropping the rolled-back run's work",
+      "fingerprint": "sha256:b8fdf6da70b746cd",
       "seam": "contract-sidecar.pending-work-pr-watch-started-at"
     }
   ],
@@ -14514,7 +14388,6 @@
     ".github/actions/setup-ci-deps/action.yml",
     ".github/scripts/check-issue-traceability.test.cjs",
     ".github/scripts/check-shared-persistence-compat.cjs",
-    ".github/scripts/mobile-preview-comment.test.cjs",
     ".github/scripts/test-delta.cjs",
     ".github/scripts/thread-transfer-report.test.cjs",
     ".github/triage/PLAYBOOK.md",
@@ -14524,6 +14397,7 @@
     ".github/workflows/mobile-android-apk.yml",
     ".github/workflows/mobile-dev-client.yml",
     ".github/workflows/mobile-eas-production.yml",
+    ".github/workflows/mobile-nitro-cd.yml",
     ".github/workflows/publish-aur.yml",
     ".github/workflows/release-desktop.yml",
     ".github/workflows/release.yml",
@@ -14539,9 +14413,14 @@
     "apps/desktop/src/updates/DesktopUpdates.test.ts",
     "apps/desktop/src/updates/githubUpdateFeed.test.ts",
     "apps/desktop/src/updates/releaseNotes.test.ts",
+    "apps/docs/blume.config.ts",
+    "apps/marketing/src/lib/releases.test.ts",
     "apps/marketing/src/lib/releases.ts",
     "apps/marketing/src/lib/site.ts",
     "apps/marketing/src/lib/stats.ts",
+    "apps/mobile-nitro/src/features/prompt-links/prompt-link-model.test.ts",
+    "apps/mobile-nitro/src/features/thread/messageLinks.test.ts",
+    "apps/mobile-nitro/src/navigation/appLinks.test.ts",
     "apps/mobile/README.md",
     "apps/mobile/src/connection/environment-cache-store.test.ts",
     "apps/mobile/src/features/home/homeThreadList.test.ts",
@@ -14549,7 +14428,8 @@
     "apps/mobile/src/features/pull-requests/pullRequestEnvironmentFallback.test.ts",
     "apps/mobile/src/features/pull-requests/pullRequestList.test.ts",
     "apps/mobile/src/features/settings/environment-maintenance.test.ts",
-    "apps/mobile/src/features/threads/HtmlRenderWebView.test.tsx",
+    "apps/mobile/src/lib/markdownDocument.test.ts",
+    "apps/server/integration/wireTransferBenchmark.integration.test.ts",
     "apps/server/package.json",
     "apps/server/scripts/acp-mock-agent.ts",
     "apps/server/src/cli/update.plusplus.test.ts",
@@ -14559,19 +14439,23 @@
     "apps/server/src/mcp/linkOrigin.test.ts",
     "apps/server/src/mcp/toolkits/pullRequests/handlers.test.ts",
     "apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts",
+    "apps/server/src/orchestration-v2/ContextHandoffBudget.test.ts",
     "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts",
+    "apps/server/src/orchestration-v2/Orchestrator.pull-request-fold.test.ts",
     "apps/server/src/orchestration-v2/ProjectionStore.plusplus.test.ts",
     "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
-    "apps/server/src/orchestration-v2/ThreadStop.test.ts",
+    "apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts",
+    "apps/server/src/orchestration-v2/ThreadSearch.test.ts",
     "apps/server/src/orchestration-v2/legacy/LegacyV1Cutover.integration.test.ts",
     "apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.test.ts",
     "apps/server/src/orchestration-v2/pullRequestWatch.test.ts",
     "apps/server/src/orchestration-v2/runtimeLayer.test.ts",
+    "apps/server/src/orchestration-v2/story/ThreadCommands.ts",
     "apps/server/src/peer/PeerForwarding.test.ts",
-    "apps/server/src/persistence/Migrations/050_ProjectionThreadPullRequests.test.ts",
     "apps/server/src/plusplus/upstreamSync/UpstreamSyncService.test.ts",
     "apps/server/src/plusplus/upstreamSync/preflight.test.ts",
     "apps/server/src/plusplus/upstreamSync/preflight.ts",
+    "apps/server/src/preview/PortScanner.test.ts",
     "apps/server/src/project/AgentSessionScanner.test.ts",
     "apps/server/src/provider/ModelManifest.ts",
     "apps/server/src/pullRequest/PullRequestService.test.ts",
@@ -14585,6 +14469,8 @@
     "apps/web/src/components/CommandPalette.logic.test.ts",
     "apps/web/src/components/GitHubStarPrompt.test.ts",
     "apps/web/src/components/GitHubStarPrompt.tsx",
+    "apps/web/src/components/ReopenClosedViewShortcut.browser.test.tsx",
+    "apps/web/src/components/Sidebar.browser.test.tsx",
     "apps/web/src/components/Sidebar.logic.test.ts",
     "apps/web/src/components/ThreadStatusIndicators.test.ts",
     "apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx",
@@ -14594,10 +14480,11 @@
     "apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts",
     "apps/web/src/components/pullRequest/pullRequestList.logic.test.ts",
     "apps/web/src/components/pullRequest/pullRequestProjectFilter.logic.test.ts",
-    "apps/web/src/components/workflows/WorkflowRunsView.tsx",
+    "apps/web/src/hooks/useCopyToClipboard.test.ts",
     "apps/web/src/onboarding/projectImport.logic.test.ts",
     "apps/web/src/plusplus/upstreamRelease.logic.test.ts",
     "apps/web/src/plusplus/upstreamRelease.logic.ts",
+    "apps/web/src/reviewCommentContext.test.ts",
     "apps/web/src/rightPanelStore.test.ts",
     "apps/web/src/state/pullRequests.test.ts",
     "apps/web/src/state/vcs.test.ts",
@@ -14628,10 +14515,13 @@
     "packages/client-runtime/src/state/shell-sync.test.ts",
     "packages/client-runtime/src/state/shellReducer.test.ts",
     "packages/client-runtime/src/threadPullRequests.test.ts",
+    "packages/client-runtime/src/threadRowPreviewThreads.ts",
     "packages/contracts/src/composerContext.test.ts",
     "packages/contracts/src/environmentHttp.ts",
+    "packages/contracts/src/orchestrationV2ShellWire.test.ts",
     "packages/contracts/src/pullRequest.test.ts",
-    "packages/contracts/src/threadPullRequest.test.ts",
+    "packages/issue-tracker-jira/src/server/JiraIssueTracker.test.ts",
+    "packages/issue-tracker-jira/src/server/adf.test.ts",
     "packages/plusplus/src/forkIdentity.test.ts",
     "packages/shared/src/cloneUrl.test.ts",
     "packages/shared/src/favicon.test.ts",
@@ -14639,6 +14529,7 @@
     "packages/shared/src/markdownTaskList.test.ts",
     "packages/shared/src/paletteSearch.test.ts",
     "packages/shared/src/promptLinks.test.ts",
+    "packages/shared/src/readAloud.test.ts",
     "packages/source-control-bitbucket/src/server/BitbucketApi.test.ts",
     "packages/source-control-gitcafe/src/shared/definition.test.ts",
     "packages/source-control-github/src/server/GitHubAppSignIn.test.ts",
@@ -14646,7 +14537,6 @@
     "packages/source-control-github/src/server/driver.test.ts",
     "packages/source-control-github/src/server/gitHubPullRequestEvents.test.ts",
     "packages/source-control-github/src/server/gitHubPullRequestJson.test.ts",
-    "packages/source-control-github/src/server/gitHubPullRequests.test.ts",
     "packages/source-control-github/src/server/gitHubRepositoryResolution.test.ts",
     "packages/source-control-github/src/shared/definition.test.ts",
     "packages/source-control-gitlab/src/server/GitLabCli.test.ts",

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - runs once at test setup, outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- runs once at test setup, outside any Effect runtime.
 // Skips the upstream tests listed in plusplus/seams.json `divergentTests` unless
 // T3_RUN_DIVERGENT_TESTS=1. Setup file for Node-run vitest projects; the Playwright project
 // uses divergentTestsBrowserSetup.ts because it cannot read the registry from disk.

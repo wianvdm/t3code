@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads upstream call sites for the installer source guard.
+// oxlint-disable effecttsgo/node-builtin-import -- reads upstream call sites for the installer source guard.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

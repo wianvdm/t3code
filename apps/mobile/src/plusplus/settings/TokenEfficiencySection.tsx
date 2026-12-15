@@ -35,9 +35,9 @@ export function TokenEfficiencySection(props: {
   const writeSettings = useSettingsWriter();
 
   return (
-    <SettingsSection title={gt("Agent instructions")}>
+    <SettingsSection title={gt`Agent instructions`}>
       <SettingsSwitchRow
-        label={gt("Token efficiency")}
+        label={gt`Token efficiency`}
         value={enabled}
         disabled={!canWrite}
         onValueChange={(enabled) => {

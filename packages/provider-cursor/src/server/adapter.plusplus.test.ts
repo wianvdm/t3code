@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -33,11 +34,10 @@ import { makeCursorAdapterV2 } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 
 const testLayer = Layer.mergeAll(
-  NodeServices.layer,
   IdAllocator.layer,
   McpProviderSessions.layer,
-  TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-);
+  TestProviderHost.layer(),
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 const instanceId = ProviderInstanceId.make("cursor");
 const threadId = ThreadId.make("thread-cursor-project-instructions");
 const modelSelection = { instanceId, model: "composer-2.5" };
@@ -664,7 +664,6 @@ describe("CursorAdapterV2 project instructions ++", () => {
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            NodeServices.layer,
             IdAllocator.layer,
             McpProviderSessions.layer,
             TestProviderHost.layer({
@@ -676,8 +675,8 @@ describe("CursorAdapterV2 project instructions ++", () => {
                   routes: { cursor: { instructions: "default" } },
                 },
               },
-            }).pipe(Layer.provide(NodeServices.layer)),
-          ),
+            }),
+          ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
         ),
       ),
   );

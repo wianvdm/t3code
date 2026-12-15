@@ -1,39 +1,44 @@
 {
-  "0282ffbc3c8f5146": "上游 CORE",
-  "188383e350daf9e1": "完整手册",
-  "1932b29c61860db6": "MIT 许可证",
-  "18383d62691bf4e9": "从未",
-  "d740ba635a1fdffd": "刷新失败。{detail} {source} 修订版 {revision} 仍处于活动状态。",
-  "b0a029ac8c279cf5": "刷新失败。{source} 修订版 {revision} 仍处于活动状态。",
-  "cf146654c3e8faea": "正在 {environment} 上加载 Token 效率来源…",
-  "80ebcaed67f5445c": "{environment} 上不支持",
-  "9492d5a6d43e53b3": "{environment} 上不可用",
-  "943e00c4e733d237": "{source} · 修订版 {revision} · 固定于 {pinned}",
-  "8f9a366d9f44a14d": "{source} · 修订版 {revision}",
-  "a2bded0a93096ada": "正在刷新…",
-  "015f325d30ad6192": "立即刷新",
-  "4236bb08618527f3": "Token 效率指令",
-  "5bf4ff621a4697e6": [
+  "d005876c099ea1bb": "上游 CORE",
+  "083e75151219107c": "完整手册",
+  "88cd854c81ce32ed": "MIT 许可证",
+  "7566f6b35a5341bc": "从未",
+  "185f9f8f13f70678": [
+    "刷新失败。",
+    ["detail"],
+    " ",
+    ["source"],
+    " 修订版 ",
+    ["revision"],
+    " 仍处于活动状态。"
+  ],
+  "c7ecd26d1c230a6d": ["刷新失败。", ["source"], " 修订版 ", ["revision"], " 仍处于活动状态。"],
+  "cd2712e3e9c510f9": ["正在 ", ["environment"], " 上加载 Token 效率来源…"],
+  "a26abec841f43caa": [["environment"], " 上不支持"],
+  "4f6e2a176a8447b1": [["environment"], " 上不可用"],
+  "5718d4a39cef16d4": [["source"], " · 修订版 ", ["revision"], " · 固定于 ", ["pinned"]],
+  "1ab6b5ce462bb551": [["source"], " · 修订版 ", ["revision"]],
+  "28eb08f79c6fda98": "立即刷新",
+  "0216c17a9fbe872b": "Token 效率指令",
+  "49205a98e6ccd384": [
     {
       "i": 1,
-      "k": "_gt_value_1",
       "v": "v"
     },
     " ",
     "前"
   ],
-  "1585864d5005ce2d": [
+  "700071274044b0fb": [
     "上次成功检查：",
     " ",
     {
       "i": 1,
-      "k": "_gt_value_1",
       "v": "v"
     }
   ],
-  "aeddf4420f291989": "智能体指令",
-  "573b5ee9ae1a24c6": "Token 效率",
-  "d9a1b1ac9fb559ce": [
+  "1e1535f46876d4ad": "智能体指令",
+  "8a6b0d63122f7e3d": "Token 效率",
+  "0c479e207e0a4f9e": [
     "为智能体提供一份简短清单，减少不必要的上下文和工具输出。改编自",
     " ",
     {
@@ -41,13 +46,12 @@
       "i": 1,
       "c": {
         "i": 2,
-        "k": "_gt_value_2",
         "v": "v"
       }
     },
     "。默认关闭。"
   ],
-  "20e58d2c3bc5ee66": "已用 {amount}",
-  "081dc1461c04211b": "剩余 {amount}",
-  "d985b6d9bce69299": "上限 {amount}"
+  "0cab7100a4e11e16": ["已用 ", ["amount"]],
+  "b2e726ef35875612": ["剩余 ", ["amount"]],
+  "749bae7955a62c45": ["上限 ", ["amount"]]
 }
