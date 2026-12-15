@@ -346,6 +346,12 @@ checks that every seamed unit gets a seam outcome and the same stops a direct re
 
 Run `baseline` before and after a resolver change and quote both in the PR.
 
+On v0.1.16, conflicts or stops hit 119 of 192 units, leaving 73 (38.0%) resolved by rule against
+#157's projected 92 to 95%. They hit 131 of 4,330 upstream events, leaving 4,199 (97.0%) resolved
+by rule against the projected 95 to 99%; the per-sync rate was 1 hit on 1 sync. The 100 stops
+exceeded the projected 10 to 18: ① 17 anchor losses, ② 46 genuine overlaps, ③ 35 with no ops to
+replay, and ④ 2 gate failures.
+
 ### Sync runbook
 
 #### Button flow
