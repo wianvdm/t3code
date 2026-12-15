@@ -2106,7 +2106,7 @@
       ]
     },
     "apps/desktop/package.json": {
-      "delta": [3, 2],
+      "delta": [2, 1],
       "seams": [
         {
           "id": "branding.desktop-product-name",
@@ -2139,23 +2139,6 @@
           },
           "reason": "The desktop ++ identity module reads @t3tools/plusplus/forkIdentity.",
           "fingerprint": "sha256:3e41d6f843c3f374"
-        },
-        {
-          "id": "release.desktop-version",
-          "feature": "release",
-          "mechanism": "override",
-          "op": {
-            "kind": "setKey",
-            "path": "version",
-            "value": "0.1.12"
-          },
-          "anchor": {
-            "key": "version"
-          },
-          "reason": "The fork ships v0.1.12-plusplus.1 before upstream's manifests on its v0.1.12 tag move past 0.1.11.",
-          "issue": 186,
-          "expires": "2027-03-31",
-          "fingerprint": "sha256:250e77be667a8178"
         }
       ]
     },
@@ -3193,7 +3176,7 @@
       ]
     },
     "apps/mobile-nitro/vite.config.ts": {
-      "delta": [1, 0],
+      "delta": [3, 0],
       "seams": [
         {
           "id": "divergent-tests.mobile-nitro-setup",
@@ -3215,6 +3198,25 @@
           "issue": 167,
           "permanent": true,
           "fingerprint": "sha256:bd1a59ce92900244"
+        },
+        {
+          "id": "divergent-tests.mobile-nitro-task-env",
+          "feature": "divergent-tests",
+          "mechanism": "config",
+          "op": {
+            "kind": "insertProperty",
+            "text": "env: [\"T3_RUN_DIVERGENT_TESTS\"],\n          untrackedEnv: [\"T3_DIVERGENT_ERRORS_FILE\"]",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "PropertyAssignment",
+              "text": "output: []"
+            }
+          },
+          "reason": "The gate's enable flag keys the task cache, while each run receives its own errors sidecar path.",
+          "fingerprint": "sha256:4d5aca62646b754d"
         }
       ]
     },
@@ -3836,7 +3838,7 @@
       ]
     },
     "apps/server/package.json": {
-      "delta": [3, 1],
+      "delta": [2, 0],
       "seams": [
         {
           "id": "plusplus-workspace.server-dependency",
@@ -3867,23 +3869,6 @@
           },
           "reason": "Server usage reporting imports the ++ extensions package.",
           "fingerprint": "sha256:ab82567e87aa5703"
-        },
-        {
-          "id": "release.server-version",
-          "feature": "release",
-          "mechanism": "override",
-          "op": {
-            "kind": "setKey",
-            "path": "version",
-            "value": "0.1.12"
-          },
-          "anchor": {
-            "key": "version"
-          },
-          "reason": "The fork ships v0.1.12-plusplus.1 before upstream's manifests on its v0.1.12 tag move past 0.1.11.",
-          "issue": 186,
-          "expires": "2027-03-31",
-          "fingerprint": "sha256:250e77be667a8178"
         }
       ]
     },
@@ -6327,7 +6312,7 @@
       ]
     },
     "apps/web/package.json": {
-      "delta": [2, 1],
+      "delta": [1, 0],
       "seams": [
         {
           "id": "usage-limits.web-dependency",
@@ -6343,23 +6328,6 @@
           },
           "reason": "Web and mobile import the ++ usage wrappers from the extensions package.",
           "fingerprint": "sha256:e6ecb2e1e42d90f4"
-        },
-        {
-          "id": "release.web-version",
-          "feature": "release",
-          "mechanism": "override",
-          "op": {
-            "kind": "setKey",
-            "path": "version",
-            "value": "0.1.12"
-          },
-          "anchor": {
-            "key": "version"
-          },
-          "reason": "The fork ships v0.1.12-plusplus.1 before upstream's manifests on its v0.1.12 tag move past 0.1.11.",
-          "issue": 186,
-          "expires": "2027-03-31",
-          "fingerprint": "sha256:250e77be667a8178"
         }
       ]
     },
@@ -8937,7 +8905,7 @@
       ]
     },
     "packages/contracts/package.json": {
-      "delta": [9, 1],
+      "delta": [8, 0],
       "seams": [
         {
           "id": "token-efficiency.contracts-subpath",
@@ -8974,23 +8942,6 @@
           },
           "reason": "Server and clients import the upstream sync schemas through a narrow contracts subpath.",
           "fingerprint": "sha256:d0ee87b0c1e5701e"
-        },
-        {
-          "id": "release.contracts-version",
-          "feature": "release",
-          "mechanism": "override",
-          "op": {
-            "kind": "setKey",
-            "path": "version",
-            "value": "0.1.12"
-          },
-          "anchor": {
-            "key": "version"
-          },
-          "reason": "The fork ships v0.1.12-plusplus.1 before upstream's manifests on its v0.1.12 tag move past 0.1.11.",
-          "issue": 186,
-          "expires": "2027-03-31",
-          "fingerprint": "sha256:250e77be667a8178"
         }
       ]
     },

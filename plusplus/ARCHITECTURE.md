@@ -184,7 +184,7 @@ A designated sync PR skips checks 0-5 (except check 2's legacy-count rule) and 9
 
 ## Current conflict classes (audit #158, upstreamRef ca81b7b97a)
 
-358 registry rows: 46 seamed, 21 generated, 291 legacy. Five syncs (v0.1.6 to v0.1.12) produced 271 conflicts; in v0.1.12, 44 of 62 were on legacy rows. Legacy rows retire through the moves below, in this order, one PR series per move.
+358 registry rows: 46 seamed, 21 generated, 291 legacy. Six syncs (v0.1.6 to v0.1.16) produced 358 conflicts; in v0.1.12, 44 of 62 were on legacy rows. Legacy rows retire through the moves below, in this order, one PR series per move.
 
 | Class (rows, issue)                                          | Handling                                                                                                                                                                                         |
 | :----------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
