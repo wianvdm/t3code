@@ -3176,7 +3176,7 @@
       ]
     },
     "apps/mobile-nitro/vite.config.ts": {
-      "delta": [1, 0],
+      "delta": [3, 0],
       "seams": [
         {
           "id": "divergent-tests.mobile-nitro-setup",
@@ -3198,6 +3198,25 @@
           "issue": 167,
           "permanent": true,
           "fingerprint": "sha256:bd1a59ce92900244"
+        },
+        {
+          "id": "divergent-tests.mobile-nitro-task-env",
+          "feature": "divergent-tests",
+          "mechanism": "config",
+          "op": {
+            "kind": "insertProperty",
+            "text": "env: [\"T3_RUN_DIVERGENT_TESTS\"],\n          untrackedEnv: [\"T3_DIVERGENT_ERRORS_FILE\"]",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "PropertyAssignment",
+              "text": "output: []"
+            }
+          },
+          "reason": "The gate's enable flag keys the task cache, while each run receives its own errors sidecar path.",
+          "fingerprint": "sha256:4d5aca62646b754d"
         }
       ]
     },

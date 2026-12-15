@@ -10,6 +10,8 @@ export default defineConfig({
           // Vitest reads and rewrites these caches while running otherwise unchanged tests.
           input: [{ auto: true }, "!**/node_modules/.vite/**", "!**/node_modules/.vitest-cache/**"],
           output: [],
+          env: ["T3_RUN_DIVERGENT_TESTS"],
+          untrackedEnv: ["T3_DIVERGENT_ERRORS_FILE"],
         },
       },
     },

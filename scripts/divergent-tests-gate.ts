@@ -677,7 +677,36 @@ function runPackageTests({
 interface WorkspacePackage {
   readonly name: string;
   readonly directory: string;
-  readonly hasTestScript: boolean;
+  readonly hasTests: boolean;
+}
+
+function hasViteTestTask(directory: string): boolean {
+  const configPath = NodePath.join(directory, "vite.config.ts");
+  if (!NodeFS.existsSync(configPath)) return false;
+  const sourceFile = ts.createSourceFile(
+    configPath,
+    NodeFS.readFileSync(configPath, "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKindOf(configPath),
+  );
+  const isNamed = (name: ts.PropertyName, expected: string): boolean =>
+    (ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === expected;
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isPropertyAssignment(node) &&
+      isNamed(node.name, "tasks") &&
+      ts.isObjectLiteralExpression(node.initializer)
+    ) {
+      found = node.initializer.properties.some(
+        (property) => ts.isPropertyAssignment(property) && isNamed(property.name, "test"),
+      );
+    }
+    if (!found) ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return found;
 }
 
 function workspaceGlobs(root: string): Array<string> {
@@ -711,7 +740,11 @@ function readWorkspacePackages(root: string): Array<WorkspacePackage> {
       };
       if (manifest.name === undefined) return [];
       return [
-        { name: manifest.name, directory, hasTestScript: manifest.scripts?.test !== undefined },
+        {
+          name: manifest.name,
+          directory,
+          hasTests: manifest.scripts?.test !== undefined || hasViteTestTask(directory),
+        },
       ];
     });
 }
@@ -730,7 +763,7 @@ function selectLanePackages(
   const excluded = splitNames(flagValue(flags, "--exclude"));
   return workspace.filter(
     (entry) =>
-      entry.hasTestScript &&
+      entry.hasTests &&
       (named.length > 0 ? named.includes(entry.name) : !excluded.includes(entry.name)),
   );
 }

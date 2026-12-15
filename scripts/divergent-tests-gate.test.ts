@@ -737,14 +737,20 @@ describe("check command", () => {
         "packages:\n  - packages/*\n\nallowBuilds:\n  x: true\n",
       );
       NodeFS.writeFileSync(NodePath.join(root, "package.json"), JSON.stringify({ name: "root" }));
-      for (const name of ["a", "b", "notests"]) {
+      for (const name of ["a", "b", "taskonly", "notests"]) {
         const directory = NodePath.join(root, "packages", name);
         NodeFS.mkdirSync(directory, { recursive: true });
-        const scripts = name === "notests" ? {} : { test: "vp test run" };
+        const scripts = name === "a" || name === "b" ? { test: "vp test run" } : {};
         NodeFS.writeFileSync(
           NodePath.join(directory, "package.json"),
           JSON.stringify({ name: `@w/${name}`, scripts }),
         );
+        if (name === "taskonly") {
+          NodeFS.writeFileSync(
+            NodePath.join(directory, "vite.config.ts"),
+            'export default { run: { tasks: { test: { command: "vp test run" } } } };\n',
+          );
+        }
       }
       fakeVp(root);
       return root;
@@ -776,6 +782,10 @@ describe("check command", () => {
       );
       assert.isFalse(NodeFS.existsSync(laneFile(root, "b", "report.exit-code")));
       assert.isFalse(NodeFS.existsSync(laneFile(root, "notests", "report.exit-code")));
+      assert.strictEqual(
+        NodeFS.readFileSync(laneFile(root, "taskonly", "report.exit-code"), "utf8"),
+        "0\n",
+      );
       const args = JSON.parse(
         NodeFS.readFileSync(NodePath.join(root, "packages/a/fake-args.json"), "utf8"),
       );
