@@ -55,7 +55,7 @@ instructions**, not installed or fetched.
 ## Which providers are covered
 
 All built-in providers receive the checklist: Claude, Codex, OpenCode, Cursor,
-Muse Code, Pi, and the ACP family (ACP Registry, Grok, Kiro, fx, Antigravity).
+Muse Code, Pi, and the ACP family (ACP Registry, Kiro, fx, Antigravity).
 
 Most providers re-add the checklist after compacting a session's context.
 Cursor reinjects it after T3's own /compress, but its native auto-compaction

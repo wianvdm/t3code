@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { ServerConfig } from "./facade.ts";
+import { ServerConfig } from "./facade.tokenEfficiency.ts";
 
 export const makeProjectArtifactHooks = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;

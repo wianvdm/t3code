@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reads the real triage playbook from the repo.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

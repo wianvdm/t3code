@@ -4,7 +4,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { m as resolveMessage } from "~/i18n/messages";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
-import { ArchiveIcon, ArchiveX, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, ArchiveX, CheckCheckIcon, Trash2Icon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -22,25 +22,26 @@ import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ProjectFavicon } from "../ProjectFavicon";
 
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
-import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const ARCHIVE_ACTIONS = [
   {
     action: "unarchive",
     label: msg("Unarchive"),
-    threadLabel: msg("Unarchive {title}"),
+    threadLabel: ({ title }: { title: string }) => msg`Unarchive ${{ title }}`,
     failureTitle: msg("Failed to unarchive thread"),
     Icon: ArchiveX,
   },
   {
     action: "delete",
-    label: msg("Delete", { $context: "verb, deletes a thread" }),
-    threadLabel: msg("Delete {title}"),
+    label: msg({ context: "verb, deletes a thread" })`Delete`,
+    threadLabel: ({ title }: { title: string }) => msg`Delete ${{ title }}`,
     failureTitle: msg("Failed to delete thread"),
     Icon: Trash2Icon,
   },
@@ -209,7 +210,7 @@ export function ArchivedThreadsPanel() {
         description:
           error instanceof Error
             ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-            : gt("An error occurred."),
+            : gt`An error occurred.`,
       }),
     );
   };
@@ -258,7 +259,7 @@ export function ArchivedThreadsPanel() {
       if (clicked === "unarchive" || clicked === "delete")
         await handleThreadAction(clicked, thread);
     });
-    reportFailure(result, gt("Archived thread action failed"));
+    reportFailure(result, gt`Archived thread action failed`);
   };
 
   const renderRow = (thread: ArchivedThread) => {
@@ -280,32 +281,36 @@ export function ArchivedThreadsPanel() {
           <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
             {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
             <T>
-              Archived <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
+              Archived{" "}
+              <Var>
+                <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
+              </Var>
               {" \u00b7 Created "}
-              <RelativeTime timestamp={thread.createdAt} />
+              <Var>
+                <RelativeTime timestamp={thread.createdAt} />
+              </Var>
             </T>
           </span>
         }
         control={
           <div className="flex shrink-0 items-center gap-2">
             {ARCHIVE_ACTIONS.map(({ action, label, threadLabel, Icon }) => (
-              <Tooltip key={action}>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant={action === "delete" ? "destructive-outline" : "outline"}
-                      size="icon-sm"
-                      aria-label={m(threadLabel, { title: thread.title })}
-                      disabled={pendingKeys.has(threadKey)}
-                      onClick={() => void handleThreadAction(action, thread)}
-                    />
-                  }
-                >
-                  <Icon className="size-3.5" />
-                </TooltipTrigger>
-                <TooltipPopup>{m(label)}</TooltipPopup>
-              </Tooltip>
+              <SharedTooltipTrigger
+                key={action}
+                render={
+                  <Button
+                    type="button"
+                    variant={action === "delete" ? "destructive-outline" : "outline"}
+                    size="icon-sm"
+                    aria-label={m(threadLabel({ title: thread.title }))}
+                    disabled={pendingKeys.has(threadKey)}
+                    onClick={() => void handleThreadAction(action, thread)}
+                  />
+                }
+                label={m(label)}
+              >
+                <Icon className="size-3.5" />
+              </SharedTooltipTrigger>
             ))}
           </div>
         }
@@ -313,9 +318,37 @@ export function ArchivedThreadsPanel() {
     );
   };
 
+  const empty = archivedGroups.length === 0 && !isLoadingArchive && !archiveError;
   return (
-    <SettingsPageContainer>
-      {archivedGroups.length === 0 ? (
+    <SettingsPageContainer className={empty ? "min-h-full" : ""}>
+      {empty ? (
+        <SettingsSection
+          id={searchableSetting("archive").id}
+          title={searchableSetting("archive").title}
+          hideTitle
+          variant="plain"
+          className="flex flex-1 flex-col justify-center pt-20"
+        >
+          <PageEmptyState
+            icon={<ArchiveIcon />}
+            title={gt`No archived threads`}
+            description={gt`Threads you archive stay here and can be restored at any time.`}
+          >
+            <PageEmptyTiles>
+              <PageEmptyTile
+                icon={<ArchiveIcon />}
+                title={gt`Archive a thread`}
+                description={gt`From its menu in the sidebar.`}
+              />
+              <PageEmptyTile
+                icon={<CheckCheckIcon />}
+                title={gt`Settled threads`}
+                description={gt`Cleared from Settled.`}
+              />
+            </PageEmptyTiles>
+          </PageEmptyState>
+        </SettingsSection>
+      ) : archivedGroups.length === 0 ? (
         <SettingsSection
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}
           title={searchableSetting("archive").title}
@@ -329,17 +362,11 @@ export function ArchivedThreadsPanel() {
                   <ArchiveIcon className="size-3.5 text-muted-foreground" />
                 )}
                 {isLoadingArchive
-                  ? gt("Loading archived threads")
-                  : archiveError
-                    ? gt("Could not load archived threads")
-                    : gt("No archived threads")}
+                  ? gt`Loading archived threads`
+                  : gt`Could not load archived threads`}
               </span>
             }
-            description={
-              isLoadingArchive
-                ? gt("Checking connected environments.")
-                : (archiveError ?? gt("Archived threads will appear here."))
-            }
+            description={isLoadingArchive ? gt`Checking connected environments.` : archiveError}
           />
         </SettingsSection>
       ) : (

@@ -110,7 +110,7 @@ export async function runManualUpstreamCheck(): Promise<void> {
     const toastId = toastManager.add(
       stackedThreadToast({
         type: "info",
-        title: m(msg("Upstream {tag} is ready to merge"), { tag: result.tag }),
+        title: m(msg`Upstream ${{ tag: result.tag }} is ready to merge`),
         ...(shouldDeferMerge
           ? {
               description: m(msg("Update the fork first, then merge upstream.")),

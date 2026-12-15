@@ -33,7 +33,7 @@ export function ProcessTooltipContent(props: {
   // fabricates a 0m or falls back to a proxy like updatedAt.
   const elapsed =
     props.startedAt === null ? (
-      <span className="shrink-0 text-muted-foreground" aria-label={gt("Elapsed time unavailable")}>
+      <span className="shrink-0 text-muted-foreground" aria-label={gt`Elapsed time unavailable`}>
         –
       </span>
     ) : (

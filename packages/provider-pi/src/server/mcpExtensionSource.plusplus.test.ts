@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Executes the generated extension at Pi's JavaScript boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Executes the generated extension at the Pi JavaScript boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";

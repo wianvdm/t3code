@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - posix path arithmetic only, no filesystem access.
+// oxlint-disable effecttsgo/node-builtin-import -- posix path arithmetic only, no filesystem access.
 // ++ upstream merge resolver: classifies every upstream-touched path, applies its class's
 // rule and says what is left to a person. Pure: callers gather blobs from git and write the
 // outcome back. Rules: the path-class table in #164 and plusplus/ARCHITECTURE.md.

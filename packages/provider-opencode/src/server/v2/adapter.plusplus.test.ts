@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Seeds real temp directories and files for the adapter under test.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -52,14 +52,10 @@ const SECOND: ProjectInstructions = {
 };
 
 const layerTest = Layer.mergeAll(
-  NodeServices.layer,
-  NodeCrypto.layer,
   IdAllocator.layer,
   McpProviderSessions.layer,
-  TestProviderHost.layer({ cwd: WORKSPACE }).pipe(
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  ),
-);
+  TestProviderHost.layer({ cwd: WORKSPACE }),
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const terminalOf = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
   runtime.events.pipe(
@@ -147,6 +143,7 @@ const makeHarness = Effect.fn("OpenCode2ProjectInstructions.makeHarness")(functi
   const server = OpenCode2Server.OpenCode2Server.of({
     withConnection: (use) => use(connection),
     forget: Effect.void,
+    closeIdle: Effect.void,
     connections: Stream.empty,
   });
   const adapter = yield* OpenCode2Adapter.make(INSTANCE_ID).pipe(

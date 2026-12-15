@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable t3code/no-mock-soup-in-tests -- ++ test predates upstream's mock ban; migrate to fakes separately.
 import * as NodeOS from "node:os";
 
 import { expect, it, assert } from "@effect/vitest";
@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as CliError from "effect/cli/CliError";
 
 import * as NetService from "@t3tools/shared/Net";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { OldForkImportError, type MergeOldForkInput } from "../persistence/importOldFork.ts";
@@ -29,7 +30,7 @@ vi.mock("../persistence/importOldFork.ts", async (importOriginal) => {
 
 const isCliUserError = Schema.is(CliError.UserError);
 
-it.layer(NodeServices.layer)("cli config resolution", (it) => {
+it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("cli config resolution", (it) => {
   // The outcome contract mergeOldForkDatabase reports to startup.
   const mergeOutcome = {
     done: () => ({ status: "done" as const }),

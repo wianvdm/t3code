@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reads the replay script source from disk.
 import * as NodeFS from "node:fs";
 
 import { describe, expect, it } from "vite-plus/test";

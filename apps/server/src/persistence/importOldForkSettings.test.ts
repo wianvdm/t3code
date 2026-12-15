@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Fixture setup exercises the filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- fixture setup exercises the filesystem boundary.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

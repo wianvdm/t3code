@@ -1,39 +1,50 @@
 {
-  "0282ffbc3c8f5146": "Upstream CORE",
-  "188383e350daf9e1": "Full playbook",
-  "1932b29c61860db6": "MIT license",
-  "18383d62691bf4e9": "Never",
-  "d740ba635a1fdffd": "Refresh failed. {detail} {source} revision {revision} stays active.",
-  "b0a029ac8c279cf5": "Refresh failed. {source} revision {revision} stays active.",
-  "cf146654c3e8faea": "Loading token-efficiency provenance on {environment}…",
-  "80ebcaed67f5445c": "Not supported on {environment}",
-  "9492d5a6d43e53b3": "Unavailable on {environment}",
-  "943e00c4e733d237": "{source} · Revision {revision} · Pinned {pinned}",
-  "8f9a366d9f44a14d": "{source} · Revision {revision}",
-  "a2bded0a93096ada": "Refreshing…",
-  "015f325d30ad6192": "Refresh now",
-  "4236bb08618527f3": "Token-efficiency instructions",
-  "5bf4ff621a4697e6": [
+  "d005876c099ea1bb": "Upstream CORE",
+  "083e75151219107c": "Full playbook",
+  "88cd854c81ce32ed": "MIT license",
+  "7566f6b35a5341bc": "Never",
+  "185f9f8f13f70678": [
+    "Refresh failed. ",
+    ["detail"],
+    " ",
+    ["source"],
+    " revision ",
+    ["revision"],
+    " stays active."
+  ],
+  "c7ecd26d1c230a6d": [
+    "Refresh failed. ",
+    ["source"],
+    " revision ",
+    ["revision"],
+    " stays active."
+  ],
+  "cd2712e3e9c510f9": ["Loading token-efficiency provenance on ", ["environment"], "…"],
+  "a26abec841f43caa": ["Not supported on ", ["environment"]],
+  "4f6e2a176a8447b1": ["Unavailable on ", ["environment"]],
+  "5718d4a39cef16d4": [["source"], " · Revision ", ["revision"], " · Pinned ", ["pinned"]],
+  "1ab6b5ce462bb551": [["source"], " · Revision ", ["revision"]],
+  "28eb08f79c6fda98": "Refresh now",
+  "0216c17a9fbe872b": "Token-efficiency instructions",
+  "49205a98e6ccd384": [
     {
       "i": 1,
-      "k": "_gt_value_1",
       "v": "v"
     },
     " ",
     "ago"
   ],
-  "1585864d5005ce2d": [
+  "700071274044b0fb": [
     "Last successful check:",
     " ",
     {
       "i": 1,
-      "k": "_gt_value_1",
       "v": "v"
     }
   ],
-  "aeddf4420f291989": "Agent instructions",
-  "573b5ee9ae1a24c6": "Token efficiency",
-  "d9a1b1ac9fb559ce": [
+  "1e1535f46876d4ad": "Agent instructions",
+  "8a6b0d63122f7e3d": "Token efficiency",
+  "0c479e207e0a4f9e": [
     "Give agents a short checklist for reducing unnecessary context and tool output. Adapted from",
     " ",
     {
@@ -41,13 +52,12 @@
       "i": 1,
       "c": {
         "i": 2,
-        "k": "_gt_value_2",
         "v": "v"
       }
     },
     ". Disabled by default."
   ],
-  "20e58d2c3bc5ee66": "{amount} used",
-  "081dc1461c04211b": "{amount} left",
-  "d985b6d9bce69299": "{amount} limit"
+  "0cab7100a4e11e16": [["amount"], " used"],
+  "b2e726ef35875612": [["amount"], " left"],
+  "749bae7955a62c45": [["amount"], " limit"]
 }

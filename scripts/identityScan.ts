@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - walks built output with fs and reports through process.exitCode.
+// oxlint-disable effecttsgo/node-builtin-import -- walks built output with fs and reports through process.exitCode.
 // Identity scan: finds places the fork would point users or tooling at upstream.
 // `--source` scans tracked source and Markdown against the seam registry's allow-list;
 // `--built <dir>...` scans build output for the upstream update feed only, because the web

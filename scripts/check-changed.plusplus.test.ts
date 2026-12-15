@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- builds a real git fixture repo and runs the script as a child process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -300,17 +300,15 @@ it("forwards the resolved base to the fork boundaries step", () => {
     env,
   }).trim();
   expect(
-    project
-      .calls()
-      .find(({ args }) => args[1] === "node" && args[2] === "scripts/check-fork-boundaries.ts")
+    project.calls().find(({ args }) => args[0] === "run" && args[1] === "check:fork-boundaries")
       ?.args,
-  ).toEqual(["exec", "node", "scripts/check-fork-boundaries.ts", head]);
+  ).toEqual(["run", "check:fork-boundaries", head]);
 });
 
 it("propagates a failing fork boundaries step", () => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
-  const result = project.run("scripts/check-fork-boundaries.ts");
+  const result = project.run("check:fork-boundaries");
   expect(result.status, result.stdout + result.stderr).toBe(1);
   expect(result.stdout).toContain("FAIL  fork boundaries");
   expect(

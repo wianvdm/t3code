@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- runs the script against temp git repositories.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -2333,7 +2333,8 @@ describe("checkForkBoundaries", () => {
 describe("checkForkBoundaries identity scan", () => {
   const LEAK_PATH = "docs/upstream-link.md";
   // Split so this test file does not itself need an identityAllowList entry.
-  const LEAK_TEXT = `Releases live at https://github.com/${"pingdotgg"}/t3code\n`;
+  const UPSTREAM_OWNER = "pingdotgg";
+  const LEAK_TEXT = `Releases live at https://github.com/${UPSTREAM_OWNER}/t3code\n`;
 
   it.live("check 6: a changed file inlining the upstream repository is a violation", () =>
     Effect.scoped(

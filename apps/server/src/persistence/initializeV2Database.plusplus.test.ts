@@ -1,10 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- seeds and inspects SQLite files and temp homes synchronously around the Effect under test.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
@@ -13,11 +14,14 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import { runMigrations } from "./Migrations.ts";
 import { importOldForkDatabase, mergeOldForkDatabase } from "./importOldFork.ts";
+
+const TestServicesLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 
 const seedOldFork = (sourcePath: string, threadId: ThreadId) =>
   Effect.gen(function* () {
@@ -68,7 +72,7 @@ it.effect(
         imported.close();
       }
     }).pipe(
-      Effect.provide(NodeServices.layer),
+      Effect.provide(TestServicesLayer),
       Effect.ensuring(
         Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
       ),
@@ -168,7 +172,7 @@ it.effect("rebuilds a stale derived index instead of publishing an unhealthy imp
       [{ providerTurnId: "old-fork-turn", threadId }],
     );
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -210,7 +214,7 @@ it.effect("refuses to publish an old fork database that stays unhealthy after re
     if (result._tag === "Failure") assert.include(result.failure.message, "still unhealthy");
     assert.isFalse(NodeFS.existsSync(destinationPath));
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -226,7 +230,7 @@ it.effect("rejects importing an old fork database onto itself", () => {
     assert.equal(result._tag, "Failure");
     assert.deepEqual(NodeFS.readFileSync(sourcePath), original);
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -264,7 +268,7 @@ it.effect("leaves an existing V2 destination untouched when importing an old for
       checked.close();
     }
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -843,7 +847,7 @@ it.effect(
         merged.close();
       }
     }).pipe(
-      Effect.provide(NodeServices.layer),
+      Effect.provide(TestServicesLayer),
       Effect.ensuring(
         Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
       ),
@@ -905,7 +909,7 @@ it.effect("keeps destination live state and never imports the old fork's live st
       merged.close();
     }
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -1036,7 +1040,7 @@ it.effect("discards destination work whose stream the old fork replaces and keep
       { integrity_check: "ok" },
     ]);
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -1160,7 +1164,7 @@ it.effect("overlays old-fork settings and credentials while keeping destination 
       sourceSettings,
     );
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -1219,7 +1223,7 @@ it.effect("resumes a published merge once the old fork stores its missing creden
     assert.deepEqual(readEventIds(destination.dbPath), published);
     assert.isTrue(NodeFS.existsSync(markerPath));
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -1272,7 +1276,7 @@ it.effect("retries from the marker without duplicating merged history", () => {
     assert.isTrue(NodeFS.existsSync(markerPath));
     assert.deepEqual(NodeFS.readFileSync(source.dbPath), sourceBefore);
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -1351,7 +1355,7 @@ it.effect("aborts an invalid conflict without changing the destination", () => {
     assert.deepEqual(NodeFS.readFileSync(source.dbPath), sourceBefore);
     assert.isFalse(NodeFS.existsSync(markerPath));
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -1533,7 +1537,7 @@ it.effect("preserves compacted receipts in both origins and skips replaced-strea
       ["destination-project", "shared-project", "source-project"],
     );
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -1591,7 +1595,7 @@ it.effect("rejects receipt anchors outside the allocated sequence range", () => 
       "every origin must reject an anchor outside the allocated range",
     );
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(
       Effect.sync(() => {
         for (const directory of directories) {
@@ -1664,7 +1668,7 @@ it.effect("conflicts duplicate command ids whose result events were both compact
     assert.deepEqual(readEventIds(destination.dbPath), destinationBefore);
     assert.isFalse(NodeFS.existsSync(markerPath));
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -1724,7 +1728,7 @@ it.effect(
       assert.isTrue(NodeFS.existsSync(competingMarker));
       assert.deepEqual(NodeFS.readFileSync(source.dbPath), sourceBefore);
     }).pipe(
-      Effect.provide(NodeServices.layer),
+      Effect.provide(TestServicesLayer),
       Effect.ensuring(
         Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
       ),
@@ -1779,7 +1783,7 @@ it.effect("leaves both databases untouched while another connection holds the de
     });
     assert.deepEqual(readEventIds(destination.dbPath), merged);
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -1827,7 +1831,7 @@ it.effect("refuses a destination claimed by a live server and ignores a stale cl
       "destination-thread-created",
     ]);
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -1865,7 +1869,7 @@ it.effect("reports a fresh lock held by a live merge as busy without backup work
     assert.isFalse(NodeFS.existsSync(`${markerPath}.state`));
     assert.equal(NodeFS.readFileSync(lockPath, "utf8"), held);
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -1900,7 +1904,7 @@ it.effect("reclaims a lock whose pid was reused once it passes the stale bound",
     assert.isTrue(NodeFS.existsSync(markerPath));
     assert.isFalse(NodeFS.existsSync(lockPath));
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -1927,7 +1931,7 @@ it.effect("recovers a lock whose contents cannot be read", () => {
     ]);
     assert.isFalse(NodeFS.existsSync(lockPath));
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -2042,7 +2046,7 @@ it.effect("skips a terminal conflict until an explicit retry", () => {
     ]);
     assert.isTrue(NodeFS.existsSync(markerPath));
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -2097,7 +2101,7 @@ it.effect("resumes a published merge by overlaying files only", () => {
       "source",
     );
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -2178,7 +2182,7 @@ it.effect("nulls causation that points at destination history the merge discards
       ["destination-thread", "shared-thread"],
     );
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -2250,7 +2254,7 @@ it.effect("keeps a missing source causation and a dangling prompt anchor fatal",
     assert.equal(danglingPrompt._tag, "Failure");
     assert.deepEqual(readEventIds(destination.dbPath), destinationBefore);
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -2289,7 +2293,7 @@ it.effect("carries an additive nullable event column through the merge", () => {
       ],
     );
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -2338,7 +2342,7 @@ it.effect("blocks the merge when the event tables disagree on a column", () => {
     assert.isFalse(NodeFS.existsSync(markerPath));
     assert.isFalse(NodeFS.existsSync(destination.dbPath));
   }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(TestServicesLayer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Drives the real installers against a local GitHub fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- drives the real installers against a local GitHub fixture.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

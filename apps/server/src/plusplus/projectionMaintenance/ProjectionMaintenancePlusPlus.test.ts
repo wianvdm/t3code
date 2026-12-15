@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -25,7 +26,7 @@ const layerTest = Layer.mergeAll(
   stores,
   EventSink.layer.pipe(Layer.provide(stores)),
   ProjectionMaintenancePlusPlus.layer.pipe(Layer.provide(stores)),
-);
+).pipe(Layer.provide(NodeCrypto.layerDigest));
 
 const providerInstanceId = ProviderInstanceId.make("codex");
 

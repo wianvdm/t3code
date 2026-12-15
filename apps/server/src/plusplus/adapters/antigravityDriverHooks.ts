@@ -1,4 +1,4 @@
-import { type ContextBridgeSettings, ProviderDriverKind, UsageReadError } from "@t3tools/contracts";
+import { type ContextBridgeSettings, ProviderDriverKind } from "@t3tools/contracts";
 import {
   resolveBridgedSkillRoots,
   resolveContextBridgeSource,
@@ -19,7 +19,6 @@ import {
 } from "../../provider/antigravityContextBridge.ts";
 
 const ANTIGRAVITY_DRIVER = ProviderDriverKind.make("antigravity");
-const ANTIGRAVITY_ACP_DIR = "antigravity-acp";
 
 /** Set per fiber by `withBridgeSettings`; undefined means no bridge applies. */
 export const AntigravityBridgeSettings = Context.Reference<ContextBridgeSettings | undefined>(
@@ -99,10 +98,8 @@ export const makeAntigravityDriverHooks = Effect.fn("AntigravityDriverHooks.make
     });
 
     const withBridgeSettings = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-      currentContextBridgeSettings(host).pipe(
-        Effect.flatMap((settings) =>
-          self.pipe(Effect.provideService(AntigravityBridgeSettings, settings)),
-        ),
+      self.pipe(
+        Effect.provideServiceEffect(AntigravityBridgeSettings, currentContextBridgeSettings(host)),
       );
 
     return { openSession, withBridgeSettings };
@@ -128,35 +125,6 @@ export const antigravityBridgedSkillRoots = Effect.fn("AntigravityDriverHooks.br
       ...bridgedRoots.global.map((directory) => ({ directory, scope: "user" })),
       ...bridgedRoots.project.map((directory) => ({ directory, scope: "project" })),
     ];
-  },
-);
-
-/**
- * Profile conversations persist under <stateDir>/providers/antigravity/<key>/antigravity-acp
- * even when instances are unconfigured or were created under another state directory.
- */
-export const antigravityProfileUsageRoots = Effect.fn("AntigravityDriverHooks.profileUsageRoots")(
-  function* (input: {
-    readonly fileSystem: FileSystem.FileSystem;
-    readonly path: Path.Path;
-    readonly host: ProviderHost.ProviderHost["Service"];
-    readonly roots: ReadonlyArray<string>;
-  }) {
-    const providersDir = input.path.join(input.host.paths.stateDir, "providers", "antigravity");
-    const profileEntries = yield* input.fileSystem.readDirectory(providersDir).pipe(
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])),
-      Effect.mapError(
-        (cause) =>
-          new UsageReadError({
-            reason: "scanFailed",
-            detail: "Antigravity providers directory could not be read.",
-            cause,
-          }),
-      ),
-    );
-    return profileEntries
-      .map((entry) => input.path.join(providersDir, entry, ANTIGRAVITY_ACP_DIR))
-      .filter((root) => !input.roots.includes(root));
   },
 );
 

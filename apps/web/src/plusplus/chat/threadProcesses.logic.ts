@@ -16,7 +16,7 @@ import {
 } from "@t3tools/plusplus-extensions/pendingBackgroundWork";
 import { isPullRequestWatchTask as isUpstreamPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/plusplus/facade";
 
@@ -33,9 +33,9 @@ export function isActiveProcessTerminal(
   );
 }
 
-const TASK_KIND_LABELS: Record<OrchestrationV2PendingBackgroundTask["kind"], string> = {
-  command: msg("Command", { $context: "background process kind, a shell command" }),
-  monitor: msg("Monitor", { $context: "background process kind, a watcher" }),
+const TASK_KIND_LABELS: Record<OrchestrationV2PendingBackgroundTask["kind"], string | Msg> = {
+  command: msg({ context: "background process kind, a shell command" })`Command`,
+  monitor: msg({ context: "background process kind, a watcher" })`Monitor`,
   background_task: msg("Background task"),
   subagent: msg("Subagent"),
 };
@@ -111,10 +111,10 @@ export function threadProcessTaskKindLabel(
   );
 }
 
-const TASK_STATUS_LABELS: Partial<Record<OrchestrationV2TurnItemStatus, string>> = {
-  pending: msg("Pending", { $context: "background process status" }),
-  running: msg("Running", { $context: "background process status" }),
-  waiting: msg("Waiting", { $context: "background process status" }),
+const TASK_STATUS_LABELS: Partial<Record<OrchestrationV2TurnItemStatus, string | Msg>> = {
+  pending: msg({ context: "background process status" })`Pending`,
+  running: msg({ context: "background process status" })`Running`,
+  waiting: msg({ context: "background process status" })`Waiting`,
 };
 
 /**
@@ -126,7 +126,7 @@ export function threadProcessTaskStatusLabel(
   resolve: MessageResolver = m,
 ): string {
   const item = row.item?.item;
-  const active = msg("Active", { $context: "background process status" });
+  const active = msg({ context: "background process status" })`Active`;
   // Forward-compatible union members without a known type carry no status to report.
   if (item === undefined || item === null || !("status" in item)) return resolve(active);
   return resolve(TASK_STATUS_LABELS[item.status] ?? active);

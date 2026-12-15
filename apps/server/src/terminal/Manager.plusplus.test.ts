@@ -113,16 +113,17 @@ const currentDefaultTerminalSummary = (manager: TerminalManager.TerminalManager[
   });
 
 // A Clock whose wall time the test moves by hand, so "start began" and "spawn succeeded"
-// can be told apart. Sleep delegates to the ambient clock.
-const mutableClock = (base: Clock.Clock, now: () => number): Clock.Clock => ({
-  currentTimeMillisUnsafe: now,
-  currentTimeMillis: Effect.sync(now),
-  monotonicTimeNanosUnsafe: () => BigInt(now()) * 1_000_000n,
-  monotonicTimeNanos: Effect.sync(() => BigInt(now()) * 1_000_000n),
-  currentTimeNanosUnsafe: () => BigInt(now()) * 1_000_000n,
-  currentTimeNanos: Effect.sync(() => BigInt(now()) * 1_000_000n),
-  sleep: base.sleep,
-});
+// can be told apart. Sleep delegates to the ambient clock through the prototype, which also
+// carries the sleepMillis helper that its sleep calls on this.
+const mutableClock = (base: Clock.Clock, now: () => number): Clock.Clock =>
+  Object.assign(Object.create(base) as Clock.Clock, {
+    currentTimeMillisUnsafe: now,
+    currentTimeMillis: Effect.sync(now),
+    monotonicTimeNanosUnsafe: () => BigInt(now()) * 1_000_000n,
+    monotonicTimeNanos: Effect.sync(() => BigInt(now()) * 1_000_000n),
+    currentTimeNanosUnsafe: () => BigInt(now()) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => BigInt(now()) * 1_000_000n),
+  });
 
 // Runs a callback on each spawn attempt, so a test can move the clock between the start of
 // startSession and the spawn that actually succeeds.
@@ -171,15 +172,7 @@ it.layer(
       Effect.gen(function* () {
         const { manager } = yield* createManager();
         const clock = yield* Clock.Clock;
-        const atTime = (millis: number): Clock.Clock => ({
-          currentTimeMillisUnsafe: () => millis,
-          currentTimeMillis: Effect.succeed(millis),
-          monotonicTimeNanosUnsafe: () => BigInt(millis) * 1_000_000n,
-          monotonicTimeNanos: Effect.succeed(BigInt(millis) * 1_000_000n),
-          currentTimeNanosUnsafe: () => BigInt(millis) * 1_000_000n,
-          currentTimeNanos: Effect.succeed(BigInt(millis) * 1_000_000n),
-          sleep: clock.sleep,
-        });
+        const atTime = (millis: number) => mutableClock(clock, () => millis);
 
         const currentSummary = () => currentDefaultTerminalSummary(manager);
 

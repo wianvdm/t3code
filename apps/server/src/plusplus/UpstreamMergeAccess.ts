@@ -1,3 +1,4 @@
+import { SourceControlProviderKind } from "@t3tools/contracts";
 import { FORK_HOST, FORK_REPOSITORY } from "@t3tools/plusplus/forkRepository";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -11,6 +12,7 @@ import { SourceControlBuiltInDrivers } from "./facade.ts";
 const ACCESS_TTL = Duration.hours(1);
 const NO_ACCESS_TTL = Duration.minutes(10);
 const CACHE_KEY = "fork-push-access";
+const GITHUB_KIND = SourceControlProviderKind.make("github");
 
 export class UpstreamMergeAccess extends Context.Service<
   UpstreamMergeAccess,
@@ -22,8 +24,7 @@ export const make = Effect.gen(function* () {
   const drivers = yield* SourceControlBuiltInDrivers.SourceControlDrivers;
   const lookup = Effect.fn("UpstreamMergeAccess.lookup")(
     function* () {
-      const canPush = drivers.find(({ driver }) => driver.kind === "github")?.instance
-        .canPushRepository;
+      const canPush = (yield* drivers.get(GITHUB_KIND))?.canPushRepository;
       return canPush === undefined ? false : yield* canPush(FORK_HOST, FORK_REPOSITORY);
     },
     Effect.orElseSucceed(() => false),

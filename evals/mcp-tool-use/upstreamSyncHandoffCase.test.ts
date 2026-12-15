@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- loads the eval case fixture from disk.
 import * as NodeFS from "node:fs";
 
 import { assert, it } from "@effect/vitest";

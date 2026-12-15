@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- ++ test predates upstream's mock ban; migrate to fakes separately.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
@@ -68,12 +69,11 @@ const INSTALL_KEY = "vp i --ignore-scripts";
 const REBUILD_KEY = "vp pm rebuild esbuild node-pty sharp";
 const ORIGIN_KEY = "git remote get-url origin";
 const FMT_KEY = "vp run fmt:check";
-const LINT_KEY = "vp run lint";
 const BOUNDARIES_KEY = "vp exec node scripts/check-fork-boundaries.ts HEAD";
-const TYPECHECK_KEY = "vp run typecheck";
-const FINISH_CHECK_KEYS = [FMT_KEY, LINT_KEY, BOUNDARIES_KEY, TYPECHECK_KEY];
+const CHECK_KEY = "vp run check";
+const FINISH_CHECK_KEYS = [FMT_KEY, BOUNDARIES_KEY, CHECK_KEY];
 const FETCH_KEY = "git fetch --no-tags origin";
-const OVERLAY_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "sv", "zh"];
+const OVERLAY_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "zh"];
 const OVERLAY_CATALOGS = ["apps/web", "apps/mobile"].flatMap((app) =>
   OVERLAY_LOCALES.map((locale) => `${app}/src/plusplus/i18n/translations/${locale}.json`),
 );
@@ -138,9 +138,8 @@ const healthyResponses: Overrides = {
   [syncKey("verify")]: syncSucceeded(),
   [syncKey("finish")]: ok(),
   [FMT_KEY]: ok(),
-  [LINT_KEY]: ok(),
   [BOUNDARIES_KEY]: ok(),
-  [TYPECHECK_KEY]: ok(),
+  [CHECK_KEY]: ok(),
   [I18N_GENERATE_KEY]: ok(),
   [I18N_STAGE_KEY]: ok(),
   [`git branch -D ${BRANCH}`]: ok(),
@@ -1561,7 +1560,9 @@ it.effect("finishes only a ready run, after the fast finish checks pass", () =>
       ]);
       const calls = yield* Ref.get(fake.calls);
       const checks = FINISH_CHECK_KEYS.flatMap((key) => callsOf(calls, key));
-      expect(checks.map((command) => command.cwd)).toEqual(Array(4).fill(worktree));
+      expect(checks.map((command) => command.cwd)).toEqual(
+        Array(FINISH_CHECK_KEYS.length).fill(worktree),
+      );
       // Only the fork-boundaries step designates the local sync.
       expect(callsOf(calls, BOUNDARIES_KEY).map((command) => command.env)).toEqual([
         { UPSTREAM_SYNC_FINISH_TAG: TAG },
@@ -1587,7 +1588,9 @@ it.effect("installs the merged dependencies, then runs only the fast checks in o
         REBUILD_KEY,
         ...FINISH_CHECK_KEYS,
       ]);
-      expect(vpCalls.slice(3).map((call) => call.cwd)).toEqual(Array(6).fill(worktree));
+      expect(vpCalls.slice(3).map((call) => call.cwd)).toEqual(
+        Array(2 + FINISH_CHECK_KEYS.length).fill(worktree),
+      );
       expect(
         vpCalls.map(keyOf).some((key) => key.includes("check:changed") || key.includes("test")),
       ).toBe(false);
@@ -1612,14 +1615,14 @@ it.effect("halts Finish without running the gate when the install fails", () =>
 );
 
 it.effect("keeps a finish check failure agent-routed, names the step, and resumes cleanly", () =>
-  harness({ overrides: { [LINT_KEY]: failed("lint failed") } }, ({ service, fake, overrides }) =>
+  harness({ overrides: { [CHECK_KEY]: failed("check failed") } }, ({ service, fake, overrides }) =>
     Effect.gen(function* () {
       const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
       yield* awaitStatus(service, started.runId, "ready");
       yield* service.finish(started.runId);
       const halted = yield* awaitStatus(service, started.runId, "halted");
 
-      const detail = "lint failed:\nlint failed";
+      const detail = "check failed:\ncheck failed";
       expect(halted.stops).toEqual([{ stop: 4, reason: detail, action: AGENT_ACTION }]);
       expect(halted.events).toContainEqual({
         _tag: "gateResult",
@@ -1639,7 +1642,8 @@ it.effect("keeps a finish check failure agent-routed, names the step, and resume
         INSTALL_KEY,
         REBUILD_KEY,
         FMT_KEY,
-        LINT_KEY,
+        BOUNDARIES_KEY,
+        CHECK_KEY,
       ]);
       expect(yield* fake.countOf(I18N_GENERATE_KEY)).toBe(0);
 
@@ -1661,7 +1665,7 @@ it.effect("puts the failing step's first error lines in the gate detail and stop
   );
   const stdout = [...noise, ...errors].join("\n");
   return harness(
-    { overrides: { [TYPECHECK_KEY]: { exitCode: 1, stdout, stderr: "" } } },
+    { overrides: { [CHECK_KEY]: { exitCode: 1, stdout, stderr: "" } } },
     ({ service, fake }) =>
       Effect.gen(function* () {
         const started = yield* service.start({ projectId: PROJECT_ID, tag: TAG });
@@ -1669,7 +1673,7 @@ it.effect("puts the failing step's first error lines in the gate detail and stop
         yield* service.finish(started.runId);
         const halted = yield* awaitStatus(service, started.runId, "halted");
 
-        const detail = `typecheck failed:\n${errors.slice(0, 10).join("\n")}`;
+        const detail = `check failed:\n${errors.slice(0, 10).join("\n")}`;
         expect(halted.stops).toEqual([{ stop: 4, reason: detail, action: AGENT_ACTION }]);
         expect(halted.events).toContainEqual({
           _tag: "gateResult",
@@ -1693,7 +1697,7 @@ it.effect("stops at the first failing finish check", () =>
       yield* service.finish(started.runId);
       yield* awaitStatus(service, started.runId, "halted");
       expect(yield* fake.countOf(FMT_KEY)).toBe(1);
-      for (const key of [LINT_KEY, BOUNDARIES_KEY, TYPECHECK_KEY]) {
+      for (const key of [BOUNDARIES_KEY, CHECK_KEY]) {
         expect(yield* fake.countOf(key)).toBe(0);
       }
     }),

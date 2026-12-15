@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - pathToFileURL turns the fixture's temp repos into file:// remotes.
+// oxlint-disable effecttsgo/node-builtin-import -- pathToFileURL turns the fixture's temp repos into file:// remotes.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";

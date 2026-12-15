@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- ++ test predates upstream's mock ban; migrate to fakes separately.
 import {
   CheckpointScopeId,
   CommandId,
@@ -22,6 +23,7 @@ import {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -185,7 +187,7 @@ const makeLayer = (
         }),
         Layer.mock(EventSink.EventSinkV2)({}),
         Layer.mock(ThreadCommandExecutor.ThreadCommandExecutor)({}),
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
         Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
           ingestNormalized: () => Effect.succeed([]),
         }),

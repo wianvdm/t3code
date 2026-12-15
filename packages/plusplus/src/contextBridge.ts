@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- pure path joins shared by sync callers.
 import * as NodePath from "node:path";
 
 import type { ContextBridgeSettings, ServerProviderSkill } from "@t3tools/contracts";

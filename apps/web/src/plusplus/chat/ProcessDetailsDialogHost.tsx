@@ -65,7 +65,7 @@ export function ProcessDetailsDialogHost(props: {
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>
-            {state?.title ?? gt("Process", { $context: "dialog title for a background process" })}
+            {state?.title ?? gt({ context: "dialog title for a background process" })`Process`}
           </DialogTitle>
         </DialogHeader>
         <DialogPanel>

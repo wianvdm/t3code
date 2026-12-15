@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- builds fixture paths synchronously.
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
@@ -122,6 +122,7 @@ const settingsLayer = (
         getSettings: beforeGetSettings.pipe(Effect.andThen(Ref.get(ref))),
         updateSettings,
         updateProviderInstance: () => Effect.die(new Error("Not used by this test")),
+        updateProjectMcpServer: () => Effect.die(new Error("Not used by this test")),
         withSettingsSnapshot: (use) => Ref.get(ref).pipe(Effect.flatMap(use)),
         streamChanges: Stream.fromQueue(changes),
         subscribeChanges: Effect.succeed(Stream.fromQueue(changes)),

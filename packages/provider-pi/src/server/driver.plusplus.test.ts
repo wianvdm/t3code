@@ -1,7 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Seeds real temp directories and files for the driver under test.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -43,7 +44,7 @@ const layerTest = Layer.mergeAll(
     HttpClient.HttpClient,
     HttpClient.make(() => Effect.die("Unexpected HTTP")),
   ),
-).pipe(Layer.provideMerge(NodeServices.layer));
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const decodeRequest = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
@@ -55,10 +56,15 @@ const personalSkill = {
   sourceInfo: { scope: "user", path: "/home/.pi/agent/skills/personal/SKILL.md" },
 };
 
-const makePiSpawner = Effect.fnUntraced(function* (
+const makePiSpawner = (
   discovery: { readonly state?: unknown; readonly models?: ReadonlyArray<unknown> } = {},
   plainCwds: ReadonlyArray<string> = [],
-) {
+) => Effect.sync(() => makePiSpawnerSync(discovery, plainCwds));
+
+const makePiSpawnerSync = (
+  discovery: { readonly state?: unknown; readonly models?: ReadonlyArray<unknown> },
+  plainCwds: ReadonlyArray<string>,
+) => {
   const launches: Array<ChildProcess.StandardCommand> = [];
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
@@ -72,6 +78,9 @@ const makePiSpawner = Effect.fnUntraced(function* (
         // Outside the valid PID range, so transport cleanup cannot signal a real process.
         pid: ChildProcessSpawner.ProcessId(999_999_999),
         exitCode: version ? Effect.succeed(ChildProcessSpawner.ExitCode(0)) : Effect.never,
+        exitStatus: version
+          ? Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) })
+          : Effect.never,
         isRunning: Effect.succeed(!version),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -118,7 +127,7 @@ const makePiSpawner = Effect.fnUntraced(function* (
     }),
   );
   return { spawner, launches };
-});
+};
 
 const create = ({
   config = {},

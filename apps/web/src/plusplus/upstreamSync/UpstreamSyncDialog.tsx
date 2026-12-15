@@ -48,60 +48,60 @@ const UpstreamSyncHandoffPanel = lazy(() =>
 export function statusLabel(status: UpstreamSyncRun["status"], gt: Translate): string {
   switch (status) {
     case "running":
-      return gt("Running");
+      return gt`Running`;
     case "halted":
-      return gt("Stopped for review");
+      return gt`Stopped for review`;
     case "ready":
-      return gt("Ready to finish");
+      return gt`Ready to finish`;
     case "interrupted":
-      return gt("Interrupted");
+      return gt`Interrupted`;
     case "cancelled":
-      return gt("Cancelled");
+      return gt`Cancelled`;
     case "finished":
-      return gt("Finished");
+      return gt`Finished`;
     case "failed":
-      return gt("Failed");
+      return gt`Failed`;
     case "discarded":
-      return gt("Discarded");
+      return gt`Discarded`;
   }
 }
 
 function phaseLabel(phase: UpstreamSyncPhaseRow["phase"], gt: Translate): string {
   switch (phase) {
     case "preflight":
-      return gt("Preflight");
+      return gt`Preflight`;
     case "setup":
-      return gt("Setup");
+      return gt`Setup`;
     case "prepare":
-      return gt("Prepare");
+      return gt`Prepare`;
     case "resolve":
-      return gt("Resolve", { $context: "verb, resolves merge conflicts" });
+      return gt({ context: "verb, resolves merge conflicts" })`Resolve`;
     case "verify":
-      return gt("Verify");
+      return gt`Verify`;
     case "finish":
-      return gt("Finish", { $context: "name of the last phase of an upstream merge" });
+      return gt({ context: "name of the last phase of an upstream merge" })`Finish`;
   }
 }
 
 function phaseStateLabel(state: UpstreamSyncPhaseRow["state"], gt: Translate): string {
   switch (state) {
     case "pending":
-      return gt("Waiting", { $context: "phase has not started yet" });
+      return gt({ context: "phase has not started yet" })`Waiting`;
     case "active":
-      return gt("In progress");
+      return gt`In progress`;
     case "completed":
-      return gt("Done", { $context: "phase completed" });
+      return gt({ context: "phase completed" })`Done`;
     case "failed":
-      return gt("Failed");
+      return gt`Failed`;
     case "stopped":
-      return gt("Stopped", { $context: "phase was stopped before it finished" });
+      return gt({ context: "phase was stopped before it finished" })`Stopped`;
   }
 }
 
 function PhaseList({ phases }: { readonly phases: ReadonlyArray<UpstreamSyncPhaseRow> }) {
   const gt = useGT();
   return (
-    <ol className="flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-label={gt("Phases")}>
+    <ol className="flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-label={gt`Phases`}>
       {phases.map((row) => (
         <li
           key={row.phase}
@@ -126,7 +126,7 @@ function CommandRow(props: {
       await navigator.clipboard.writeText(props.command);
       setCopied(true);
     } catch {
-      props.onError(gt("Could not copy the command."));
+      props.onError(gt`Could not copy the command.`);
     }
   };
   return (
@@ -137,10 +137,10 @@ function CommandRow(props: {
       <Button
         size="xs"
         variant="outline"
-        aria-label={gt("Copy {command}", { command: props.command })}
+        aria-label={gt`Copy ${{ command: props.command }}`}
         onClick={() => void copy()}
       >
-        {copied ? gt("Copied") : gt("Copy")}
+        {copied ? gt`Copied` : gt`Copy`}
       </Button>
     </li>
   );
@@ -181,7 +181,7 @@ function UserActions(props: {
   const gt = useGT();
   if (props.actions.length === 0) return null;
   return (
-    <section aria-label={gt("Your action")} className="space-y-2">
+    <section aria-label={gt`Your action`} className="space-y-2">
       <h3 className="text-sm font-medium text-destructive">
         <T>Needs your action</T>
       </h3>
@@ -198,7 +198,7 @@ function AutoFixes({ fixes }: { readonly fixes: UpstreamSyncView["autoFixes"] })
   const gt = useGT();
   if (fixes.length === 0) return null;
   return (
-    <section aria-label={gt("Automatic fixes")} className="space-y-1.5">
+    <section aria-label={gt`Automatic fixes`} className="space-y-1.5">
       <h3 className="text-sm font-medium">
         <T>Fixed automatically</T>
       </h3>
@@ -234,7 +234,7 @@ function StopGroups({ groups }: { readonly groups: ReadonlyArray<UpstreamSyncSto
   if (groups.length === 0) return null;
   return (
     <section
-      aria-label={gt("Stops", { $context: "list of places the merge stopped for review" })}
+      aria-label={gt({ context: "list of places the merge stopped for review" })`Stops`}
       className="space-y-3"
     >
       <h3 className="text-sm font-medium text-destructive">
@@ -243,7 +243,7 @@ function StopGroups({ groups }: { readonly groups: ReadonlyArray<UpstreamSyncSto
       {groups.map((group) => (
         <div key={group.stop} className="space-y-1.5 rounded-md border border-destructive/32 p-3">
           <p className="text-sm font-medium text-destructive">
-            {group.numeral} {gt("Stop {number}", { number: group.stop })}
+            {group.numeral} {gt`Stop ${{ number: group.stop }}`}
           </p>
           <ul className="space-y-2">
             {group.rows.map((row) => (
@@ -261,7 +261,7 @@ function FlagList({ flags }: { readonly flags: ReadonlyArray<UpstreamSyncStopRow
   if (flags.length === 0) return null;
   return (
     <section
-      aria-label={gt("Flags", { $context: "list of merge findings that do not stop the sync" })}
+      aria-label={gt({ context: "list of merge findings that do not stop the sync" })`Flags`}
       className="space-y-1.5"
     >
       <h3 className="text-sm font-medium text-warning-foreground">
@@ -289,25 +289,25 @@ function RunSummary(props: {
       {view.lanes === null ? null : (
         <p className="flex gap-6 text-sm">
           <span className="text-warning-foreground">
-            {gt("{count} merged clean", { count: view.lanes.mergedClean })}
+            {gt`${{ count: view.lanes.mergedClean }} merged clean`}
           </span>
           <span className="text-destructive">
-            {gt("{count} conflicted", { count: view.lanes.conflicted })}
+            {gt`${{ count: view.lanes.conflicted }} conflicted`}
           </span>
           {view.lanes.byClass.map((lane) => (
             <span key={lane.pathClass} className="text-muted-foreground">
-              {gt("{label}: {value}", { label: lane.pathClass, value: lane.pathCount })}
+              {gt`${{ label: lane.pathClass }}: ${{ value: lane.pathCount }}`}
             </span>
           ))}
         </p>
       )}
       {view.gates.length === 0 ? null : (
-        <ul className="space-y-0.5 text-sm" aria-label={gt("Gates")}>
+        <ul className="space-y-0.5 text-sm" aria-label={gt`Gates`}>
           {view.gates.map((gate) => (
             <li key={gate.gate} className={gate.status === "failed" ? "text-destructive" : ""}>
               {gate.status === "passed"
-                ? gt("{gate} passed", { gate: gate.gate })
-                : gt("{gate} failed", { gate: gate.gate })}
+                ? gt`${{ gate: gate.gate }} passed`
+                : gt`${{ gate: gate.gate }} failed`}
               {gate.detail === undefined ? null : (
                 <span className="text-muted-foreground">{` ${gate.detail}`}</span>
               )}
@@ -375,23 +375,21 @@ function RunActions(props: {
     const result = await command(commandInput);
     setBusy(false);
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return true;
-    props.onError(failureMessage(result, gt("The command failed.")));
+    props.onError(failureMessage(result, gt`The command failed.`));
     return false;
   };
 
   const retry = actions.retry === "rerun" ? rerun : resume;
   const retryLabel =
     actions.retry === "resume"
-      ? gt("Resume", { $context: "button that continues an interrupted sync" })
-      : gt("Re-run");
+      ? gt({ context: "button that continues an interrupted sync" })`Resume`
+      : gt`Re-run`;
 
   if (confirming === "finish") {
     return (
       <DialogFooter>
         <p className="mr-auto text-sm">
-          {gt("Finish commits the verified merge on {branch}. Nothing is pushed.", {
-            branch: run.branch,
-          })}
+          {gt`Finish commits the verified merge on ${{ branch: run.branch }}. Nothing is pushed.`}
         </p>
         <Button variant="outline" disabled={busy} onClick={() => setConfirming(null)}>
           <T>Back</T>
@@ -408,12 +406,8 @@ function RunActions(props: {
       <DialogFooter>
         <p className="mr-auto text-sm text-warning-foreground">
           {props.integrated
-            ? gt("Discard removes {branch} and its worktree from this checkout.", {
-                branch: run.branch,
-              })
-            : gt("Discard removes {branch} and its worktree from this checkout. Push it first.", {
-                branch: run.branch,
-              })}
+            ? gt`Discard removes ${{ branch: run.branch }} and its worktree from this checkout.`
+            : gt`Discard removes ${{ branch: run.branch }} and its worktree from this checkout. Push it first.`}
         </p>
         <Button variant="outline" disabled={busy} onClick={() => setConfirming(null)}>
           <T>Back</T>
@@ -497,17 +491,14 @@ function StartPanel(props: {
     });
     setBusy(false);
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
-    props.onError(failureMessage(result, gt("Could not start the merge.")));
+    props.onError(failureMessage(result, gt`Could not start the merge.`));
   };
 
   return (
     <>
       <DialogPanel>
         <p className="text-sm">
-          {gt(
-            "Upstream {tag} is not yet merged into main. The merge runs in its own worktree. Nothing is pushed.",
-            { tag },
-          )}
+          {gt`Upstream ${{ tag }} is not yet merged into main. The merge runs in its own worktree. Nothing is pushed.`}
         </p>
         {deferred ? (
           <p className="text-sm text-muted-foreground">
@@ -547,11 +538,11 @@ export function UpstreamSyncDialog() {
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>
-            {run === null ? gt("Merge upstream") : gt("Merge upstream {tag}", { tag: run.tag })}
+            {run === null ? gt`Merge upstream` : gt`Merge upstream ${{ tag: run.tag }}`}
           </DialogTitle>
           <DialogDescription>
             {run === null
-              ? gt("Start a merge of the latest upstream release.")
+              ? gt`Start a merge of the latest upstream release.`
               : statusLabel(run.status, gt)}
           </DialogDescription>
         </DialogHeader>

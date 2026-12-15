@@ -22,16 +22,16 @@ export function SegmentMonetaryUsage({ limits }: { readonly limits: LimitAccount
   return (
     <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
       {monetary.usedUsd !== undefined ? (
-        <MonetaryRow label={gt("Used", { $context: "money spent" })} value={monetary.usedUsd} />
+        <MonetaryRow label={gt({ context: "money spent" })`Used`} value={monetary.usedUsd} />
       ) : null}
       {monetary.remainingUsd !== undefined ? (
         <MonetaryRow
-          label={gt("Remaining", { $context: "money left" })}
+          label={gt({ context: "money left" })`Remaining`}
           value={monetary.remainingUsd}
         />
       ) : null}
       {monetary.limitUsd !== undefined ? (
-        <MonetaryRow label={gt("Limit", { $context: "spending cap" })} value={monetary.limitUsd} />
+        <MonetaryRow label={gt({ context: "spending cap" })`Limit`} value={monetary.limitUsd} />
       ) : null}
     </div>
   );

@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import { definition } from "@t3tools/source-control-github/shared/definition";
 import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
+import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -18,12 +18,15 @@ function testLayer(
   canPushRepository?: CanPush,
   options?: { readonly includeGitHubDriver?: boolean },
 ) {
-  const instance = { canPushRepository } as SourceControlDriverInstance;
+  const instance = {
+    ...fakeSourceControlDriverInstance("github"),
+    canPushRepository,
+  } as SourceControlDriverInstance;
   const drivers = Layer.succeed(
     SourceControlBuiltInDrivers.SourceControlDrivers,
-    options?.includeGitHubDriver === false
-      ? []
-      : [{ driver: { kind: definition.kind, definition }, instance }],
+    SourceControlBuiltInDrivers.fromInstances(
+      options?.includeGitHubDriver === false ? [] : [instance],
+    ),
   );
   return Layer.effect(UpstreamMergeAccess.UpstreamMergeAccess, UpstreamMergeAccess.make).pipe(
     Layer.provide(drivers),

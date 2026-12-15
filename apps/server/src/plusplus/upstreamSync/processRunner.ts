@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Effect has no process-group spawn; the child must be killed with its whole tree.
+// oxlint-disable effecttsgo/node-builtin-import -- effect has no process-group spawn; the child must be killed with its whole tree.
 import * as NodeChildProcess from "node:child_process";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";

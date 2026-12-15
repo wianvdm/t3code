@@ -140,7 +140,7 @@ describe("contextBridgeSettings.logic", () => {
       expect(buildDefaultSourceOptions("cursor", availableDrivers)).toEqual([
         { driver: "claudeAgent", label: "Claude" },
         { driver: "codex", label: "Codex" },
-        { driver: "cursor", label: "Cursor" },
+        { driver: "cursor", label: "Grok Build" },
       ]);
     });
     it("keeps the stored default source as the only option when no drivers are available", () => {

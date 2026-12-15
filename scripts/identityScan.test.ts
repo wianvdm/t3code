@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - fixtures and temp directories are read with fs.
+// oxlint-disable effecttsgo/node-builtin-import -- fixtures and temp directories are read with fs.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

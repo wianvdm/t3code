@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous hashing shared by server and scripts.
 import * as NodeCrypto from "node:crypto";
 
 import { ADAPTATION_VERSION, INSTRUCTIONS_FORMAT_VERSION, MAX_CORE_BYTES } from "./source.ts";

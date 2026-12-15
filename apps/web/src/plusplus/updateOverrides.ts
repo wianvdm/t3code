@@ -79,8 +79,6 @@ export function releaseMetadataStatusMessage(
   gt: ReturnType<typeof useGT>,
 ): string {
   return AsyncResult.isFailure(release) || AsyncResult.isSuccess(release)
-    ? gt("Could not find the latest {label} release on GitHub Releases. Try again later.", {
-        label,
-      })
-    : gt("Checking releases…");
+    ? gt`Could not find the latest ${{ label }} release on GitHub Releases. Try again later.`
+    : gt`Checking releases…`;
 }

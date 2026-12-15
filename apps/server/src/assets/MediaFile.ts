@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - FileSystem does not expose no-follow
+// oxlint-disable effecttsgo/node-builtin-import -- FileSystem does not expose no-follow
 // or non-blocking open flags, and the response must keep the validated descriptor.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -43,6 +43,10 @@ const realpathLikeFileSystem = (filePath: string) =>
   new Promise<string>((resolve, reject) => {
     NodeFS.realpath(filePath, (error, resolved) => (error ? reject(error) : resolve(resolved)));
   });
+
+/** Null when the path cannot be resolved. */
+export const realPathWithoutNativeResolver = (filePath: string) =>
+  Effect.promise(() => realpathLikeFileSystem(filePath).catch(() => null));
 
 export const openMediaFile = Effect.fn("openMediaFile")(function* (
   filePath: string,

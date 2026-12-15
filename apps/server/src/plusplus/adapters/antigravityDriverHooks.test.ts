@@ -5,7 +5,6 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import type * as PlatformError from "effect/PlatformError";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -14,7 +13,6 @@ import { discoverAntigravitySkills } from "../../provider/Drivers/AntigravitySki
 import {
   AntigravityBridgeSettings,
   antigravityBridgedSkillRoots,
-  antigravityProfileUsageRoots,
   antigravityTierRateModel,
   makeAntigravityDriverHooks,
 } from "./antigravityDriverHooks.ts";
@@ -122,92 +120,6 @@ describe("discoverAntigravitySkills with the bridge reference", () => {
         ["Native skill."],
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-});
-
-describe("antigravityProfileUsageRoots", () => {
-  const scan = (options: {
-    readonly prepare?: (
-      providers: string,
-    ) => Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path>;
-    readonly knownKeys?: ReadonlyArray<string>;
-  }) =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const stateDir = yield* makeTemporaryDirectory();
-      const providers = path.join(stateDir, "providers", "antigravity");
-      yield* (options.prepare ?? makeProfiles)(providers);
-      const host = yield* ProviderHost.ProviderHost;
-      const known = (options.knownKeys ?? []).map((key) =>
-        path.join(providers, key, "antigravity-acp"),
-      );
-      const roots = yield* antigravityProfileUsageRoots({
-        fileSystem,
-        path,
-        host: { ...host, paths: { ...host.paths, stateDir } },
-        roots: known,
-      });
-      return { providers, roots };
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.provideMerge(
-          hostLayer({ ...DEFAULT_SERVER_SETTINGS.contextBridge }),
-          NodeServices.layer,
-        ),
-      ),
-    );
-
-  const makeProfiles = (providers: string) =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      for (const key of ["a", "b"]) {
-        yield* fileSystem.makeDirectory(path.join(providers, key), { recursive: true });
-      }
-    });
-
-  it.effect("lists the acp directory of every profile", () =>
-    Effect.gen(function* () {
-      const { providers, roots } = yield* scan({});
-      const path = yield* Path.Path;
-      assert.sameMembers(
-        [...roots],
-        ["a", "b"].map((key) => path.join(providers, key, "antigravity-acp")),
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("skips roots the scan already holds", () =>
-    Effect.gen(function* () {
-      const { providers, roots } = yield* scan({ knownKeys: ["a"] });
-      const path = yield* Path.Path;
-      assert.deepEqual(roots, [path.join(providers, "b", "antigravity-acp")]);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("returns nothing when the providers directory is missing", () =>
-    Effect.gen(function* () {
-      const { roots } = yield* scan({ prepare: () => Effect.void });
-      assert.deepEqual(roots, []);
-    }),
-  );
-
-  it.effect("fails with scanFailed when the providers path is a file", () =>
-    Effect.gen(function* () {
-      const error = yield* scan({
-        prepare: (providers) =>
-          Effect.gen(function* () {
-            const fileSystem = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            yield* fileSystem.makeDirectory(path.dirname(providers), { recursive: true });
-            yield* fileSystem.writeFileString(providers, "not a directory");
-          }),
-      }).pipe(Effect.flip);
-      assert.strictEqual(error._tag, "UsageReadError");
-      assert.strictEqual("reason" in error && error.reason, "scanFailed");
-    }),
   );
 });
 

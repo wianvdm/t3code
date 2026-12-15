@@ -30,12 +30,9 @@ function UpstreamReleaseRowContent() {
   if (run !== null) {
     return (
       <SettingsRow
-        title={gt("Upstream release")}
-        description={gt("{tag} merge: {status}", {
-          tag: run.tag,
-          status: statusLabel(run.status, gt),
-        })}
-        status={gt("The merge runs in its own worktree. Nothing is pushed.")}
+        title={gt`Upstream release`}
+        description={gt`${{ tag: run.tag }} merge: ${{ status: statusLabel(run.status, gt) }}`}
+        status={gt`The merge runs in its own worktree. Nothing is pushed.`}
         control={
           <Button size="sm" variant="outline" onClick={openUpstreamSyncDialog}>
             <T>View merge progress</T>
@@ -56,12 +53,12 @@ function UpstreamReleaseRowContent() {
     };
     return (
       <SettingsRow
-        title={gt("Upstream release")}
-        description={gt("Upstream release status is unavailable.")}
-        status={gt("The release check failed. Retry to check again.")}
+        title={gt`Upstream release`}
+        description={gt`Upstream release status is unavailable.`}
+        status={gt`The release check failed. Retry to check again.`}
         control={
           <Button size="sm" variant="outline" disabled={isChecking} onClick={handleRetry}>
-            {isChecking ? gt("Checking…") : gt("Check again")}
+            {isChecking ? gt`Checking…` : gt`Check again`}
           </Button>
         }
       />
@@ -71,12 +68,12 @@ function UpstreamReleaseRowContent() {
   const deferMerge = shouldDeferUpstreamMerge(updateState);
   return (
     <SettingsRow
-      title={gt("Upstream release")}
-      description={gt("{tag} is ready to merge", { tag: result.tag })}
+      title={gt`Upstream release`}
+      description={gt`${{ tag: result.tag }} is ready to merge`}
       status={
         deferMerge
-          ? gt("Update the fork app first, then start the merge.")
-          : gt("Merges the release in its own worktree. Nothing is pushed.")
+          ? gt`Update the fork app first, then start the merge.`
+          : gt`Merges the release in its own worktree. Nothing is pushed.`
       }
       control={
         <Button size="sm" variant="outline" disabled={deferMerge} onClick={openUpstreamSyncDialog}>
@@ -97,7 +94,7 @@ export function UpstreamReleaseRow() {
 
   return (
     <>
-      <SettingsRow title={gt("Upstream base")} description={upstreamBaseTag} />
+      <SettingsRow title={gt`Upstream base`} description={upstreamBaseTag} />
       <UpstreamReleaseRowContent />
     </>
   );

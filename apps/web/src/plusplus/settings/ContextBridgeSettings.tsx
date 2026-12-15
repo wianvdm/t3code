@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, type Msg, useGT, useMessages } from "gt-react";
 import { readContextBridgeSettings } from "@t3tools/shared/serverSettings";
 
 import {
@@ -56,20 +56,20 @@ export function ContextBridgeSettingsSection({
     <SettingsSection {...searchableSetting("context-bridge")}>
       <SettingsRow
         {...searchableSetting("context-bridge-enabled")}
-        description={gt("Providers can use another provider's instructions and skills.")}
+        description={gt`Providers can use another provider's instructions and skills.`}
         control={
           <span inert={readOnly} className={readOnly ? "opacity-50" : undefined}>
             <Switch
               checked={contextBridge.enabled}
               onCheckedChange={(enabled) => updateSettings({ contextBridge: { enabled } })}
-              aria-label={gt("Enable context bridge")}
+              aria-label={gt`Enable context bridge`}
             />
           </span>
         }
       />
       <SettingsRow
         {...searchableSetting("context-bridge-default-source")}
-        description={gt("Fallback source when a route is set to Default.")}
+        description={gt`Fallback source when a route is set to Default.`}
         control={
           <Select
             value={defaultSource}
@@ -78,7 +78,7 @@ export function ContextBridgeSettingsSection({
             }}
             disabled={!contextBridge.enabled || readOnly}
           >
-            <SelectTrigger size="sm" className="w-48" aria-label={gt("Default context source")}>
+            <SelectTrigger size="sm" className="w-48" aria-label={gt`Default context source`}>
               <SelectValue>{resolveDriverLabel(defaultSource, availableDrivers)}</SelectValue>
             </SelectTrigger>
             <SelectPopup>
@@ -99,22 +99,25 @@ const BRIDGE_FEATURE_ROWS = [
   {
     feature: "instructions",
     title: msg("Instructions"),
-    description: msg("Where {provider} loads instructions from when the context bridge is on."),
+    description: (provider: string) =>
+      msg`Where ${{ provider }} loads instructions from when the context bridge is on.`,
   },
   {
     feature: "skills",
     title: msg("Skills"),
-    description: msg("Where {provider} loads skills from when the context bridge is on."),
+    description: (provider: string) =>
+      msg`Where ${{ provider }} loads skills from when the context bridge is on.`,
   },
   {
     feature: "hooks",
     title: msg("Hooks"),
-    description: msg("Where {provider} loads hooks from when the context bridge is on."),
+    description: (provider: string) =>
+      msg`Where ${{ provider }} loads hooks from when the context bridge is on.`,
   },
 ] as const satisfies ReadonlyArray<{
   feature: ContextBridgeFeature;
   title: string;
-  description: string;
+  description: (provider: string) => string | Msg;
 }>;
 
 export function ProviderContextBridgeSection({
@@ -138,7 +141,7 @@ export function ProviderContextBridgeSection({
 
   return (
     <SettingsSection
-      title={gt("Context", { $context: "settings section for instruction and skill sources" })}
+      title={gt({ context: "settings section for instruction and skill sources" })`Context`}
       inert={readOnly}
       aria-disabled={readOnly || undefined}
       className={readOnly ? "opacity-50 select-none" : undefined}
@@ -153,7 +156,7 @@ export function ProviderContextBridgeSection({
           <SettingsRow
             key={feature}
             title={title}
-            description={m(description, { provider: resolveDriverLabel(driver, availableDrivers) })}
+            description={m(description(resolveDriverLabel(driver, availableDrivers)))}
             control={
               <Select
                 value={value}
@@ -167,9 +170,9 @@ export function ProviderContextBridgeSection({
                 }}
                 disabled={!contextBridge.enabled || unsupported}
               >
-                <SelectTrigger size="sm" aria-label={gt("{feature} source", { feature: title })}>
+                <SelectTrigger size="sm" aria-label={gt`${{ feature: title }} source`}>
                   <SelectValue>
-                    {unsupported ? gt("Not supported") : resolveOptionLabel(routeOptions, value)}
+                    {unsupported ? gt`Not supported` : resolveOptionLabel(routeOptions, value)}
                   </SelectValue>
                 </SelectTrigger>
                 {!unsupported && (

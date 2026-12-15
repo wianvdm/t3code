@@ -45,7 +45,7 @@ function LastSuccessfulCheck(props: {
   readonly value: TokenEfficiencyStatus["lastSuccessfulCheckAt"];
 }) {
   const gt = useGT();
-  if (props.value === null) return gt("Never", { $context: "last successful check time" });
+  if (props.value === null) return gt({ context: "last successful check time" })`Never`;
   return (
     <T>
       <Var>
@@ -92,24 +92,19 @@ function EnvironmentProvenance(props: {
       };
       setRequestFailure(
         error instanceof Error
-          ? gt("Refresh failed. {detail} {source} revision {revision} stays active.", {
-              ...active,
-              detail: withTerminalPunctuation(error.message),
-            })
-          : gt("Refresh failed. {source} revision {revision} stays active.", active),
+          ? gt`Refresh failed. ${{ detail: withTerminalPunctuation(error.message) }} ${{ source: active.source }} revision ${{ revision: active.revision }} stays active.`
+          : gt`Refresh failed. ${{ source: active.source }} revision ${{ revision: active.revision }} stays active.`,
       );
     }
     setRefreshing(false);
   };
 
   if (view === null) {
-    let message = gt("Loading token-efficiency provenance on {environment}…", {
-      environment: label,
-    });
+    let message = gt`Loading token-efficiency provenance on ${{ environment: label }}…`;
     if (result._tag === "Failure") {
       message = isTokenEfficiencyUnsupportedError(Cause.squash(result.cause))
-        ? gt("Not supported on {environment}", { environment: label })
-        : gt("Unavailable on {environment}", { environment: label });
+        ? gt`Not supported on ${{ environment: label }}`
+        : gt`Unavailable on ${{ environment: label }}`;
     }
     return (
       <Text textRole="footnote" className="px-2 text-foreground-muted">
@@ -131,15 +126,8 @@ function EnvironmentProvenance(props: {
       {props.showEnvironmentLabel ? <Text className="font-t3-medium">{label}</Text> : null}
       <Text textRole="footnote">
         {active.source === "bundled" && active.upstreamCommit !== undefined
-          ? gt("{source} · Revision {revision} · Pinned {pinned}", {
-              source: sourceLabel(active.source),
-              revision: shortRevision(active.blobSha),
-              pinned: shortRevision(active.upstreamCommit),
-            })
-          : gt("{source} · Revision {revision}", {
-              source: sourceLabel(active.source),
-              revision: shortRevision(active.blobSha),
-            })}
+          ? gt`${{ source: sourceLabel(active.source) }} · Revision ${{ revision: shortRevision(active.blobSha) }} · Pinned ${{ pinned: shortRevision(active.upstreamCommit) }}`
+          : gt`${{ source: sourceLabel(active.source) }} · Revision ${{ revision: shortRevision(active.blobSha) }}`}
       </Text>
       <Text textRole="footnote" className="text-foreground-muted">
         <T>
@@ -162,18 +150,18 @@ function EnvironmentProvenance(props: {
       ) : null}
       <View className="flex-row flex-wrap gap-2">
         <Button
-          label={refreshing ? gt("Refreshing…") : gt("Refresh now")}
+          label={refreshing ? gt`Refreshing…` : gt`Refresh now`}
           size="compact"
           disabled={!canRefresh || refreshing}
           loading={refreshing}
           onPress={() => void refreshNow()}
         />
         <Button
-          label={gt("View instructions")}
+          label={gt`View instructions`}
           size="compact"
           onPress={() =>
             Dialog.alert(
-              gt("Token-efficiency instructions"),
+              gt`Token-efficiency instructions`,
               `${view.instructions}\n\n${ATTRIBUTION_TEXT}`,
             )
           }

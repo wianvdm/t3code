@@ -2502,6 +2502,7 @@ const readResolverRecord = Effect.fn("upstream-sync.readResolverRecord")(functio
 ) {
   const fs = yield* FileSystem.FileSystem;
   const text = yield* fs.readFileString(yield* resolverRecordPath(cwd)).pipe(
+    Effect.tapError((cause) => Effect.logDebug("Reading the resolver record failed.", { cause })),
     Effect.mapError(
       () =>
         new UpstreamSyncError({

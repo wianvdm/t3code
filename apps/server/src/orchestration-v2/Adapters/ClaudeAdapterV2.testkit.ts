@@ -1064,11 +1064,9 @@ function layerClaudeProviderAdapterRegistryReplay(
         layerClaudeAgentSdkReplay(transcript, options),
         IdAllocator.layer,
         ProviderInstallationGate.layer,
-        NodeServices.layer,
-        NodeCrypto.layer,
         layerServerConfig,
-        TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-      ),
+        TestProviderHost.layer(),
+      ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
   );
 }

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - hashes with node:crypto and reports CLI failures through process.exitCode.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes with node:crypto and reports CLI failures through process.exitCode.
 // ++ seam registry (plusplus/seams.json): schema, anchor location, fingerprints and the
 // refresh shared by bootstrap and the sync flow. Rules: plusplus/ARCHITECTURE.md.
 // CLI: `node scripts/seamRegistry.ts check | bootstrap [--upstream-ref <sha>]`.

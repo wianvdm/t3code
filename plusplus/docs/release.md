@@ -378,7 +378,7 @@ matters on resume and re-run. Confirm the strict tag against the newest dry-run 
   action names. Re-run runs `resolve`, then `verify`, and never prepares again. A halt in `resolve` leaves `prepare` as
   the last completed phase, so Resume returns to `resolve` before `verify`.
 - **Finish.** Finish stays a user action behind a confirmation. It reinstalls dependencies, runs the
-  fast checks (format check, lint, fork boundaries, typecheck) and stops at the first failure, naming
+  fast checks (format check, fork boundaries, then `vp run check` for lint and types) and stops at the first failure, naming
   it with its first error lines. It then commits the merge. CI on the sync PR runs the tests. Push and
   open the sync PR yourself (step 4 below); the app never pushes.
 
@@ -466,6 +466,8 @@ node scripts/upstream-sync.ts finish --tag vX.Y.Z
 - With a verified designation, CI runs the full pipeline including the Windows lane, the `Upstream
   Sync Merge` job re-validates the exact two-parent merge identity against the payload, and the bot
   publishes one hotspot report comment built from the newest matching trusted dry-run artifact.
+- When upstream grows the measured agent context, `Agent context budget` fails until a maintainer
+  adds the `agent-context-increase` label; check the growth comes from upstream before adding it.
 - Require the full `Check`, the Windows lane, and `Agent context budget` green, and review every
   entry under the report's `Unregistered conflicts` and `Unregistered fork deltas` lists before
   merging.

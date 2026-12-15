@@ -1379,6 +1379,457 @@
         "docs/operations/development.md",
         "docs/operations/relay-observability.md"
       ]
+    },
+    {
+      "tag": "v0.1.16",
+      "upstreamRef": "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff",
+      "previousUpstreamRef": "ca81b7b97a1c4b91e5ac25768d0f6629f37732fd",
+      "conflicts": [
+        {
+          "path": ".github/pull_request_template.md",
+          "hunks": 1,
+          "features": ["github-meta"]
+        },
+        {
+          "path": ".github/scripts/check-nightly-release.cjs",
+          "hunks": 2,
+          "features": ["release"]
+        },
+        {
+          "path": ".github/scripts/check-nightly-release.test.cjs",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": ".github/workflows/ci.yml",
+          "hunks": 6,
+          "features": ["github-meta"]
+        },
+        {
+          "path": "apps/desktop/package.json",
+          "hunks": 1,
+          "features": ["branding", "plusplus-workspace", "release"]
+        },
+        {
+          "path": "apps/desktop/scripts/electron-launcher.test.mjs",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": "apps/desktop/src/app/DesktopClerk.test.ts",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": "apps/desktop/src/app/DesktopCliCommand.test.ts",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": "apps/desktop/src/app/DesktopCliShim.test.ts",
+          "hunks": 2,
+          "features": []
+        },
+        {
+          "path": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": "apps/desktop/src/backend/DesktopBackendConfiguration.test.ts",
+          "hunks": 1,
+          "features": ["release"]
+        },
+        {
+          "path": "apps/desktop/src/electron/ElectronProtocol.ts",
+          "hunks": 1,
+          "features": ["branding"]
+        },
+        {
+          "path": "apps/desktop/src/preview/DesktopBrowserHost.test.ts",
+          "hunks": 2,
+          "features": []
+        },
+        {
+          "path": "apps/desktop/src/settings/DesktopAppSettings.test.ts",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": "apps/desktop/src/settings/DesktopClientSettings.test.ts",
+          "hunks": 3,
+          "features": []
+        },
+        {
+          "path": "apps/mobile/gt.config.json",
+          "hunks": 1,
+          "features": ["i18n-overlay"]
+        },
+        {
+          "path": "apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx",
+          "hunks": 1,
+          "features": ["token-efficiency"]
+        },
+        {
+          "path": "apps/mobile/src/features/usage/UsageLimitsPooled.tsx",
+          "hunks": 3,
+          "features": ["usage-limits"]
+        },
+        {
+          "path": "apps/mobile/src/i18n/I18nProvider.tsx",
+          "hunks": 2,
+          "features": ["i18n-overlay"]
+        },
+        {
+          "path": "apps/mobile/src/widgets/subscriptionUsageSnapshot.ts",
+          "hunks": 1,
+          "features": ["usage-limits"]
+        },
+        {
+          "path": "apps/mobile/vite.config.ts",
+          "hunks": 1,
+          "features": ["divergent-tests", "token-efficiency"]
+        },
+        {
+          "path": "apps/server/package.json",
+          "hunks": 1,
+          "features": ["plusplus-workspace", "release", "usage-limits"]
+        },
+        {
+          "path": "apps/server/src/cli/config.ts",
+          "hunks": 1,
+          "features": ["fork-cli"]
+        },
+        {
+          "path": "apps/server/src/mcp/toolkits/core.test.ts",
+          "hunks": 2,
+          "features": []
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
+          "hunks": 146,
+          "features": []
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+          "hunks": 2,
+          "features": ["context-bridge", "contract-sidecar", "token-efficiency"]
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
+          "hunks": 85,
+          "features": []
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
+          "hunks": 2,
+          "features": ["context-bridge", "token-efficiency"]
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
+          "hunks": 5,
+          "features": []
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/RunExecutionService.ts",
+          "hunks": 1,
+          "features": ["token-efficiency"]
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": "apps/server/src/provider/AgentContextBudget.test.ts",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": "apps/server/src/provider/ClaudeProvider.ts",
+          "hunks": 2,
+          "features": ["context-bridge"]
+        },
+        {
+          "path": "apps/server/src/provider/Drivers/AntigravityDriver.ts",
+          "hunks": 2,
+          "features": ["context-bridge"]
+        },
+        {
+          "path": "apps/server/src/provider/Drivers/ClaudeDriver.ts",
+          "hunks": 2,
+          "features": ["context-bridge"]
+        },
+        {
+          "path": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts",
+          "hunks": 3,
+          "features": ["context-bridge"]
+        },
+        {
+          "path": "apps/server/src/provider/Drivers/ClaudeSkills.test.ts",
+          "hunks": 2,
+          "features": []
+        },
+        {
+          "path": "apps/server/src/provider/Drivers/antigravityUsageReader.ts",
+          "hunks": 1,
+          "features": ["usage-limits"]
+        },
+        {
+          "path": "apps/server/src/provider/agentContextBudget.json",
+          "hunks": 1,
+          "features": ["generated"]
+        },
+        {
+          "path": "apps/server/src/provider/antigravityAuthSupport.ts",
+          "hunks": 1,
+          "features": ["context-bridge"]
+        },
+        {
+          "path": "apps/server/src/provider/antigravityUsageLimits.ts",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": "apps/server/src/server.ts",
+          "hunks": 1,
+          "features": ["upstream-sync"]
+        },
+        {
+          "path": "apps/server/src/terminal/Manager.ts",
+          "hunks": 1,
+          "features": ["terminal-session-start"]
+        },
+        {
+          "path": "apps/web/package.json",
+          "hunks": 1,
+          "features": ["release", "usage-limits"]
+        },
+        {
+          "path": "apps/web/src/components/ServerUpdateAction.tsx",
+          "hunks": 2,
+          "features": ["release"]
+        },
+        {
+          "path": "apps/web/src/components/chat/ComposerUsageLimits.tsx",
+          "hunks": 1,
+          "features": ["usage-limits"]
+        },
+        {
+          "path": "apps/web/src/components/chat/ThreadDetailsCard.tsx",
+          "hunks": 1,
+          "features": ["terminal-session-start"]
+        },
+        {
+          "path": "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
+          "hunks": 1,
+          "features": ["terminal-session-start"]
+        },
+        {
+          "path": "apps/web/src/components/chat/ThreadDetailsUsage.tsx",
+          "hunks": 1,
+          "features": ["usage-limits"]
+        },
+        {
+          "path": "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx",
+          "hunks": 1,
+          "features": ["release"]
+        },
+        {
+          "path": "apps/web/src/components/settings/settingsSearch.ts",
+          "hunks": 1,
+          "features": ["context-bridge", "token-efficiency"]
+        },
+        {
+          "path": "apps/web/src/components/sidebar/SidebarChrome.tsx",
+          "hunks": 1,
+          "features": ["upstream-sync"]
+        },
+        {
+          "path": "apps/web/src/components/usage/UsageLimitsPooled.tsx",
+          "hunks": 1,
+          "features": ["usage-limits", "usage-vendor-icons"]
+        },
+        {
+          "path": "docs/operations/05_relay-observability.md",
+          "hunks": 1,
+          "features": ["release"]
+        },
+        {
+          "path": "docs/user/install.md",
+          "hunks": 1,
+          "features": ["fork-docs"]
+        },
+        {
+          "path": "docs/user/remote-access.md",
+          "hunks": 1,
+          "features": ["branding"]
+        },
+        {
+          "path": "docs/user/triage.md",
+          "hunks": 1,
+          "features": ["fork-cli"]
+        },
+        {
+          "path": "evals/package.json",
+          "hunks": 1,
+          "features": ["token-efficiency"]
+        },
+        {
+          "path": "package.json",
+          "hunks": 1,
+          "features": ["i18n-overlay", "plusplus-workspace"]
+        },
+        {
+          "path": "packages/contracts/package.json",
+          "hunks": 1,
+          "features": ["release", "token-efficiency", "upstream-sync"]
+        },
+        {
+          "path": "packages/contracts/src/orchestrationV2.ts",
+          "hunks": 1,
+          "features": ["contract-sidecar"]
+        },
+        {
+          "path": "packages/contracts/src/server.ts",
+          "hunks": 1,
+          "features": ["contract-sidecar", "usage-limits"]
+        },
+        {
+          "path": "packages/contracts/src/settings.ts",
+          "hunks": 2,
+          "features": ["context-bridge", "contract-sidecar"]
+        },
+        {
+          "path": "packages/provider-core/src/server/ProviderAdapter.ts",
+          "hunks": 1,
+          "features": ["token-efficiency"]
+        },
+        {
+          "path": "packages/provider-core/src/server/maintenanceResolver.test.ts",
+          "hunks": 2,
+          "features": []
+        },
+        {
+          "path": "packages/provider-core/src/server/managedProvider.ts",
+          "hunks": 3,
+          "features": ["usage-limits"]
+        },
+        {
+          "path": "packages/provider-core/src/server/usageLimits.ts",
+          "hunks": 1,
+          "features": ["usage-limits"]
+        },
+        {
+          "path": "packages/provider-cursor/src/server/adapter.ts",
+          "hunks": 1,
+          "features": ["context-bridge", "token-efficiency"]
+        },
+        {
+          "path": "packages/provider-cursor/src/server/skills.ts",
+          "hunks": 1,
+          "features": ["context-bridge"]
+        },
+        {
+          "path": "packages/provider-muse/src/server/adapter.ts",
+          "hunks": 1,
+          "features": ["context-bridge", "token-efficiency"]
+        },
+        {
+          "path": "packages/provider-opencode/src/server/adapter.ts",
+          "hunks": 2,
+          "features": ["context-bridge", "token-efficiency"]
+        },
+        {
+          "path": "packages/provider-opencode/src/server/v2/adapter.ts",
+          "hunks": 1,
+          "features": ["context-bridge"]
+        },
+        {
+          "path": "packages/provider-pi/src/server/adapter.ts",
+          "hunks": 4,
+          "features": ["context-bridge", "token-efficiency"]
+        },
+        {
+          "path": "packages/provider-pi/src/server/mcpExtensionSource.ts",
+          "hunks": 1,
+          "features": ["context-bridge"]
+        },
+        {
+          "path": "packages/provider-pi/src/server/mcpInjection.ts",
+          "hunks": 1,
+          "features": ["context-bridge"]
+        },
+        {
+          "path": "packages/shared/src/atomicWrite.test.ts",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": "packages/shared/src/cliRelease.ts",
+          "hunks": 1,
+          "features": ["release"]
+        },
+        {
+          "path": "packages/shared/src/nodeSqliteClient.test.ts",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+          "hunks": 1,
+          "features": ["contract-sidecar"]
+        },
+        {
+          "path": "packages/shared/src/promptLinks.ts",
+          "hunks": 1,
+          "features": ["branding"]
+        },
+        {
+          "path": "packages/shared/src/relayClient.test.ts",
+          "hunks": 3,
+          "features": []
+        },
+        {
+          "path": "scripts/check-changed.ts",
+          "hunks": 2,
+          "features": ["github-meta", "windows-host-fixes"]
+        },
+        {
+          "path": "scripts/i18n-check.ts",
+          "hunks": 1,
+          "features": ["i18n-overlay"]
+        },
+        {
+          "path": "scripts/lib/cached-tests.test.ts",
+          "hunks": 2,
+          "features": []
+        },
+        {
+          "path": "scripts/lib/server-compile-cache.test.ts",
+          "hunks": 1,
+          "features": []
+        },
+        {
+          "path": "scripts/lib/third-party-licenses.ts",
+          "hunks": 1,
+          "features": ["release"]
+        }
+      ],
+      "dropped": [
+        "apps/desktop/scripts/electron-launcher.test.mjs",
+        "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+        "apps/desktop/src/settings/DesktopAppSettings.test.ts",
+        "apps/desktop/src/settings/DesktopClientSettings.test.ts",
+        "apps/server/src/provider/Drivers/ClaudeSkills.test.ts",
+        "packages/shared/src/atomicWrite.test.ts",
+        "packages/shared/src/nodeSqliteClient.test.ts"
+      ]
     }
   ]
 }
