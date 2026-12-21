@@ -57,12 +57,10 @@ const layerTest = Layer.mergeAll(
   TestProviderHost.layer({ cwd: WORKSPACE }),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-const terminalOf = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
+const terminalOf = (runtime: ProviderAdapter.ProviderAdapterSessionRuntime) =>
   runtime.events.pipe(
     Stream.filter(
-      (
-        event,
-      ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+      (event): event is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }> =>
         event.type === "turn.terminal",
     ),
     Stream.runHead,
@@ -136,6 +134,8 @@ const makeHarness = Effect.fn("OpenCode2ProjectInstructions.makeHarness")(functi
     imageJobs: () => Effect.succeed([]),
     readImage: () => Effect.die("not used"),
     usageLimits: () => Effect.undefined,
+    runningScripts: () => Effect.succeed({ data: [] }),
+    cancelScript: () => Effect.void,
     url: "http://test.invalid",
     version: "2.2.6",
     external: false,
@@ -144,6 +144,7 @@ const makeHarness = Effect.fn("OpenCode2ProjectInstructions.makeHarness")(functi
     withConnection: (use) => use(connection),
     forget: Effect.void,
     closeIdle: Effect.void,
+    isRunning: Effect.succeed(true),
     connections: Stream.empty,
   });
   const adapter = yield* OpenCode2Adapter.make(INSTANCE_ID).pipe(

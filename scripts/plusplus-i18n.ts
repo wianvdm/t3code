@@ -124,6 +124,8 @@ interface GenerateCheckResult {
   readonly status: number | null;
   readonly stdout: string;
   readonly stderr: string;
+  readonly error?: Error;
+  readonly signal?: NodeJS.Signals | null;
 }
 
 /**

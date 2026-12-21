@@ -36,10 +36,10 @@ import type * as EffectAcpProtocol from "effect-acp/protocol";
 
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
-  AcpProviderCapabilitiesV2,
+  AcpProviderCapabilities,
   acpScopedNativeId,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
 } from "./adapter.ts";
 
 const DRIVER = ProviderDriverKind.make("acp-project-instructions-test");
@@ -126,7 +126,7 @@ function makeMockRuntime(input: {
   readonly mockAgentPath: string;
   readonly protocolEvents: Queue.Queue<EffectAcpProtocol.AcpProtocolLogEvent>;
   readonly environment?: Readonly<Record<string, string>>;
-}): AcpAdapterV2Flavor["makeRuntime"] {
+}): AcpAdapterFlavor["makeRuntime"] {
   return (runtimeInput) =>
     Effect.gen(function* () {
       const context = yield* Layer.build(
@@ -161,13 +161,13 @@ function makeTurnInput(input: {
   readonly threadId: ThreadId;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly instanceId: ProviderInstanceId;
-  readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly modelSelection: ModelSelection;
   readonly now: DateTime.Utc;
   readonly ordinal: number;
   readonly text: string;
   readonly projectInstructions: ProjectInstructions | undefined;
-}): ProviderAdapter.ProviderAdapterV2TurnInput {
+}): ProviderAdapter.ProviderAdapterTurnInput {
   const suffix = `${input.threadId}:${input.ordinal}`;
   return {
     appThread: {
@@ -232,11 +232,11 @@ const makeDeliveryHarness = Effect.fnUntraced(function* (
   const instanceId = ProviderInstanceId.make("acp-project-instructions-test");
   const threadId = ThreadId.make("thread-acp-project-instructions");
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
-  const adapter = yield* makeAcpAdapterV2({
+  const adapter = yield* makeAcpAdapter({
     instanceId,
     flavor: {
       driver: DRIVER,
-      capabilities: AcpProviderCapabilitiesV2,
+      capabilities: AcpProviderCapabilities,
       supportsCompaction: true,
       interruptPromptOnCancel: true,
       ...(restartRuntimeAfterPromptError === undefined ? {} : { restartRuntimeAfterPromptError }),
@@ -249,7 +249,7 @@ const makeDeliveryHarness = Effect.fnUntraced(function* (
     },
     selfInvocation: yield* resolveSelfInvocation(),
   });
-  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: process.cwd(),

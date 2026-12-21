@@ -18,7 +18,7 @@ afterAll(() => {
 const { createClerkBridgeMock, requestSingleInstanceLockMock, storageAdapter, storageMock } =
   vi.hoisted(() => ({
     createClerkBridgeMock: vi.fn(),
-    requestSingleInstanceLockMock: vi.fn(() => true),
+    requestSingleInstanceLockMock: vi.fn((_additionalData?: Record<string, unknown>) => true),
     storageAdapter: {
       getItem: vi.fn(),
       setItem: vi.fn(),
@@ -36,9 +36,11 @@ vi.mock("@clerk/electron/storage", () => ({
 }));
 import * as FileSystem from "effect/FileSystem";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
+import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopPreReadyFileSystem from "./DesktopPreReadyFileSystem.ts";
@@ -47,6 +49,10 @@ const ignoreWebLinks = DesktopWebLinks.DesktopWebLinks.of({
   receive: () => Effect.void,
   setRendererReady: () => Effect.void,
 });
+
+const ignoreDialog = {
+  showMessageBox: () => Effect.succeed({ response: 1, checkboxChecked: false }),
+} as unknown as ElectronDialog.ElectronDialog["Service"];
 
 const layerDesktopClerk = (
   isDevelopment = true,
@@ -64,9 +70,16 @@ const layerDesktopClerk = (
   listeners = new Map<string, (...args: unknown[]) => void>(),
   stateDir = clerkStateDir,
 ) => {
+  const branding = DesktopEnvironment.resolveDesktopAppBranding({
+    isDevelopment,
+    appVersion: "0.1.15",
+  });
   const environment = DesktopEnvironment.DesktopEnvironment.of({
     stateDir,
     isDevelopment,
+    appVersion: "0.1.15",
+    branding,
+    displayName: branding.displayName,
     appDataDirectory: "/tmp/app-data",
     platform,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
@@ -76,10 +89,11 @@ const layerDesktopClerk = (
       Effect.sync(() => {
         events.push(`setPath:${name}:${value}`);
       }),
-    requestSingleInstanceLock: Effect.sync(() => {
-      events.push("requestSingleInstanceLock");
-      return requestSingleInstanceLockMock();
-    }),
+    requestSingleInstanceLock: (additionalData?: Record<string, unknown>) =>
+      Effect.sync(() => {
+        events.push("requestSingleInstanceLock");
+        return requestSingleInstanceLockMock(additionalData);
+      }),
     quit: Effect.sync(() => {
       events.push("quit");
     }),
@@ -213,7 +227,7 @@ it.effect(
     } as unknown as ElectronWindow.ElectronWindow["Service"];
     return Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
-      yield* clerk.configure;
+      yield* clerk.configure();
       const event = { preventDefault: vi.fn() };
       listeners.get("open-url")!(event, "t3codeplusplus-dev://app/auth/callback?code=clerk-code");
       listeners.get("open-url")!(event, "t3codeplusplus://app/welcome");
@@ -233,7 +247,9 @@ it.effect(
       Effect.scoped,
       Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
+      Effect.provide(DesktopState.layer),
       Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
     );
   },
@@ -256,7 +272,7 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
       "t3codeplusplus://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
     yield* Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
-      yield* clerk.configure;
+      yield* clerk.configure();
       const open = (url: string) => {
         const event = { preventDefault: vi.fn() };
         listeners.get("open-url")!(event, url);
@@ -284,10 +300,12 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
       Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
       Effect.provideService(HostProcess.Arguments, ["t3"]),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
       Effect.provideService(
         ElectronWindow.ElectronWindow,
         {} as ElectronWindow.ElectronWindow["Service"],
       ),
+      Effect.provide(DesktopState.layer),
       Effect.provideService(
         DesktopWebLinks.DesktopWebLinks,
         DesktopWebLinks.DesktopWebLinks.of({

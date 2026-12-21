@@ -18,13 +18,13 @@ const instructions = {
 const makeTurn = (
   nativeId: string | undefined,
   projectInstructions: ProjectInstructions | undefined = instructions,
-): ProviderAdapter.ProviderAdapterV2TurnInput =>
+): ProviderAdapter.ProviderAdapterTurnInput =>
   ({
     providerThread: {
       nativeThreadRef: nativeId === undefined ? null : { nativeId },
     },
     projectInstructions,
-  }) as ProviderAdapter.ProviderAdapterV2TurnInput;
+  }) as ProviderAdapter.ProviderAdapterTurnInput;
 
 const makeHooks = Effect.gen(function* () {
   return yield* makeMuseAdapterHooks(yield* ProviderHost.ProviderHost);

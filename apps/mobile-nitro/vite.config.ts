@@ -18,7 +18,10 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    setupFiles: [
+      "../../packages/shared/src/testing/i18n.ts",
+      "../../packages/plusplus/src/testing/divergentTestsSetup.ts",
+    ],
     include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
-    setupFiles: ["../../packages/plusplus/src/testing/divergentTestsSetup.ts"],
   },
 });

@@ -28,6 +28,7 @@ const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
   appImagePath: "/home/alice/Applications/T3-Code.AppImage",
   executablePath: process.execPath,
   pid: process.pid,
+  t3Home: Option.none(),
 });
 
 const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {}) =>
@@ -40,6 +41,7 @@ const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {
     linuxApplicationsDir: "/home/alice/.local/share/applications",
     desktopLauncherPath: Option.none(),
     appImagePath: Option.some("/home/alice/Applications/T3-Code.AppImage"),
+    configuredT3Home: Option.none(),
     path,
     ...overrides,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);

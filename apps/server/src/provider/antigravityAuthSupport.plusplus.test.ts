@@ -42,9 +42,7 @@ it.layer(NodeServices.layer)("Antigravity context bridge skill ownership", (it) 
         expect(yield* fs.readLink(path.join(profileDirectory, "AGENTS.md"))).toBe(
           path.join(userGemini, "AGENTS.md"),
         );
-        expect(yield* fs.readLink(path.join(profileDirectory, "config", "skills.json"))).toBe(
-          path.join(userGemini, "config", "skills.json"),
-        );
+        expect(yield* fs.exists(path.join(profileDirectory, "config", "skills.json"))).toBe(false);
       }),
   );
 });

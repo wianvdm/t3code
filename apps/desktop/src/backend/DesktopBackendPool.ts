@@ -27,8 +27,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopBackendRecoveryProcess from "./DesktopBackendRecoveryProcess.ts";
-import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
-import * as PlusplusHomeOwnedMessage from "../plusplus/homeOwnedMessage.ts";
+import * as DesktopHomeOwner from "../plusplus/homeOwnedMessage.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
@@ -286,15 +285,18 @@ export const layer = Layer.effect(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
-      onStateDirOwned: () =>
-        DesktopHomeOwner.readLiveHomeOwner().pipe(
-          Effect.flatMap((owner) =>
-            electronDialog.showErrorBox(
-              m(msg("This T3 home is unavailable")),
-              PlusplusHomeOwnedMessage.homeOwnedMessage(owner),
-            ),
+      onStateDirOwned: (run) =>
+        // A WSL primary owns the distro's home, so the desktop home's owner record says nothing about it.
+        (run.runningDistro === undefined
+          ? DesktopHomeOwner.readLiveHomeOwner().pipe(
+              Effect.map((owner) => DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir)),
+              Effect.provideContext(homeOwnerContext),
+            )
+          : Effect.succeed(DesktopHomeOwner.unknownHomeOwnerMessage(run.wslT3Home ?? null))
+        ).pipe(
+          Effect.flatMap((message) =>
+            electronDialog.showErrorBox(m(msg("This T3 home is unavailable")), message),
           ),
-          Effect.provideContext(homeOwnerContext),
           Effect.andThen(electronApp.quit),
         ),
     });

@@ -17,10 +17,10 @@ const instructions = {
 };
 const NATIVE_THREAD = "native-cursor-thread";
 
-const makeTurn = (): ProviderAdapter.ProviderAdapterV2TurnInput =>
+const makeTurn = (): ProviderAdapter.ProviderAdapterTurnInput =>
   ({
     projectInstructions: instructions,
-  }) as ProviderAdapter.ProviderAdapterV2TurnInput;
+  }) as ProviderAdapter.ProviderAdapterTurnInput;
 
 const makeHooks = Effect.gen(function* () {
   return yield* makeCursorAdapterHooks(yield* ProviderHost.ProviderHost);
@@ -82,7 +82,7 @@ describe("joinCursorTurnText", () => {
 describe("Cursor adapter hooks turn lifecycle", () => {
   const compose = (
     hooks: Effect.Success<typeof makeHooks>,
-    turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+    turn: ProviderAdapter.ProviderAdapterTurnInput,
   ) => hooks.composeTurnText(turn, { userText: "hi", runtimeInstructions: undefined });
 
   const runTurn = (

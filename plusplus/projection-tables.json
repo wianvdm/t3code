@@ -22,6 +22,7 @@
   "kept": [
     "orchestration_v2_projection_metadata",
     "orchestration_v2_projection_turn_item_counts",
-    "orchestration_v2_projection_thread_item_counts"
+    "orchestration_v2_projection_thread_item_counts",
+    "orchestration_v2_projection_turn_item_ordinal_buckets"
   ]
 }

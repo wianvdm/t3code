@@ -50,7 +50,6 @@ export { connectionAtomRuntime } from "../connection/runtime";
 export { useLiveRefresh } from "../hooks/useLiveRefresh";
 export { useRelativeTimeState } from "../hooks/useRelativeTimeState";
 export { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../hooks/useSettings";
-export { m } from "../i18n/messages";
 export type { MessageResolver } from "../i18n/messages";
 export { focusTerminalOnNavigation } from "../lib/terminalFocus";
 export { cn, newMessageId, newThreadId } from "../lib/utils";

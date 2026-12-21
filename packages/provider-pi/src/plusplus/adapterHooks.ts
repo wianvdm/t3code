@@ -34,7 +34,7 @@ export function piContextBridgePayload(
 }
 
 interface PiTurn<E, R> {
-  readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
   readonly continuation: boolean;
   readonly request: (record: PiRpcRecord) => Effect.Effect<unknown, E, R>;
 }
@@ -65,7 +65,7 @@ export const makePiAdapterHooks = Effect.fn("PiAdapterHooks.make")(function* (
   const cacheDir = host.paths.providerStatusCacheDir;
 
   const openSession = Effect.fn("PiAdapterHooks.openSession")(function* (
-    input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+    input: ProviderAdapter.ProviderAdapterOpenSessionInput,
     cwd: string,
   ) {
     const sessionId = input.providerSessionId;

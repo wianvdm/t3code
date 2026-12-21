@@ -96,6 +96,7 @@ describe("discoverAntigravitySkills with the bridge reference", () => {
       cwd,
       userHome,
       profileDirectory: path.join(root, "profile"),
+      expandsHome: false,
     });
     return yield* withBridge
       ? discovery.pipe(Effect.provideService(AntigravityBridgeSettings, bridgedToClaude))

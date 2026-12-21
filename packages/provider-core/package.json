@@ -19,6 +19,10 @@
       "types": "./src/server/attachmentPrompt.ts",
       "import": "./src/server/attachmentPrompt.ts"
     },
+    "./server/promptSuggestion": {
+      "types": "./src/server/promptSuggestion.ts",
+      "import": "./src/server/promptSuggestion.ts"
+    },
     "./server/compatibility": {
       "types": "./src/server/compatibility.ts",
       "import": "./src/server/compatibility.ts"
@@ -67,9 +71,9 @@
       "types": "./src/server/instanceIdentity.ts",
       "import": "./src/server/instanceIdentity.ts"
     },
-    "./server/kimiUsage": {
-      "types": "./src/server/kimiUsage.ts",
-      "import": "./src/server/kimiUsage.ts"
+    "./server/lazyAdapter": {
+      "types": "./src/server/lazyAdapter.ts",
+      "import": "./src/server/lazyAdapter.ts"
     },
     "./server/maintenance": {
       "types": "./src/server/maintenance.ts",
@@ -214,6 +218,10 @@
     "./server/usageLimits": {
       "types": "./src/server/usageLimits.ts",
       "import": "./src/server/usageLimits.ts"
+    },
+    "./server/kimiUsage": {
+      "types": "./src/server/kimiUsage.ts",
+      "import": "./src/server/kimiUsage.ts"
     }
   },
   "scripts": {

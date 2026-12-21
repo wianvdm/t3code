@@ -5,8 +5,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as CliError from "effect/cli/CliError";
 
-import { mergeOldForkDatabase } from "../persistence/importOldFork.ts";
-
 // Only the default production home migrates: an explicit base dir, worktree state, or a dev
 // URL is a deliberate installation, and the marker keeps the merge to one attempt. Startup skips
 // the database entirely once a terminal block is recorded, so only `done` proceeds to settings.
@@ -25,6 +23,11 @@ export const mergeOldForkHome = Effect.fn("config.mergeOldForkHome")(function* (
   const sourceExists = yield* fs.exists(sourceHome).pipe(Effect.orElseSucceed(() => false));
   const markerExists = yield* fs.exists(markerPath).pipe(Effect.orElseSucceed(() => false));
   if (!sourceExists || markerExists) return;
+  // Loaded on demand: a static import pulls the ++ persistence graph into cli/config.ts and,
+  // through it, an import cycle that leaves bundled CLI flags uninitialized at startup.
+  const { mergeOldForkDatabase } = yield* Effect.promise(
+    () => import("../persistence/importOldFork.ts"),
+  );
   const outcome = yield* mergeOldForkDatabase({
     sourceHome,
     destinationHome: input.baseDir,

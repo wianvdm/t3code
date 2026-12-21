@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
 import {
@@ -18,7 +18,6 @@ import {
   stackedThreadToast,
   toastManager,
   useLiveRefresh,
-  m,
   appAtomRegistry,
   readDesktopUpdateState,
   readProjects,
@@ -93,6 +92,8 @@ export async function runManualUpstreamCheck(): Promise<void> {
 
   const result = await refreshUpstreamReleaseNow();
   appAtomRegistry.set(upstreamReleaseStateAtom, result);
+
+  const m = await getMessages();
 
   if (result.kind === "unknown") {
     toastManager.add(

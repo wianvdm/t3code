@@ -3,11 +3,11 @@ import {
   withProjectTokenEfficiency,
 } from "@t3tools/plusplus-extensions/tokenEfficiency";
 
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import {
-  m,
   projectOverrideWrites,
+  type MessageResolver,
   type ScopedSettingsTarget,
   type ResolvedSettingsScope,
 } from "../facade";
@@ -38,6 +38,7 @@ export function planTokenEfficiencyPatch(
   scope: ProjectScope,
   environments: Parameters<typeof projectOverrideWrites>[1],
   enabled: boolean,
+  resolve: MessageResolver = mSource,
 ) {
   const serverWrites = projectOverrideWrites(scope, environments, (current) =>
     withProjectTokenEfficiency(current, enabled),
@@ -49,7 +50,7 @@ export function planTokenEfficiencyPatch(
     unavailableReason:
       serverWrites.length > 0
         ? null
-        : m(
+        : resolve(
             msg(
               "Connect the selected checkouts, or update their environments, to save a project override.",
             ),

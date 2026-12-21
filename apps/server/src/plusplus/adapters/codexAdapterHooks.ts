@@ -76,18 +76,18 @@ interface CodexAdapterHooks<IE, IR> {
   readonly ensureThread: (cwd: string | null | undefined) => Effect.Effect<void, IE, IR>;
   /** Syncs the roots, then rejects a turn that mentions a bridged skill the app-server cannot load. */
   readonly onTurn: (
-    turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+    turnInput: ProviderAdapter.ProviderAdapterTurnInput,
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   /** Adds the bridged block and project instructions to the decoded turn/start params. */
   readonly decorateTurnStart: (
     turnStartParams: { additionalContext?: AdditionalContext | undefined },
-    turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+    turnInput: ProviderAdapter.ProviderAdapterTurnInput,
   ) => Effect.Effect<void>;
   /** Restores the current project instructions in the cache a compaction replays. */
   readonly beforeCompact: (
     additionalContextByThread: AdditionalContextByThread,
     threadId: string,
-    turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+    turnInput: ProviderAdapter.ProviderAdapterTurnInput,
   ) => Effect.Effect<void>;
 }
 
@@ -114,7 +114,7 @@ const makeSessionHooks = Effect.fn("CodexAdapterHooks.makeSessionHooks")(functio
   // ever be rejected (never arbitrary $tokens or native-only skills).
   const bridgedSkillNames = yield* Ref.make<ReadonlySet<string> | null>(null);
 
-  const syncBridgedSkillRoots = Effect.fn("CodexAdapterV2.syncBridgedSkillRoots")(function* (
+  const syncBridgedSkillRoots = Effect.fn("CodexAdapter.syncBridgedSkillRoots")(function* (
     cwd: string | null | undefined,
   ) {
     const settings = yield* currentContextBridgeSettings(host);
@@ -212,7 +212,7 @@ const makeSessionHooks = Effect.fn("CodexAdapterHooks.makeSessionHooks")(functio
 
   const rejectUnsupportedBridgedMentions = Effect.fn(
     "CodexAdapterHooks.rejectUnsupportedBridgedMentions",
-  )(function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
+  )(function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
     const isUnsupported = yield* Ref.get(extraRootsUnsupported);
     if (!isUnsupported) return;
     const bridgedNames = yield* Ref.get(bridgedSkillNames);

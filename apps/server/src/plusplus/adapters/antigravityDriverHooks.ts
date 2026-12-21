@@ -122,8 +122,12 @@ export const antigravityBridgedSkillRoots = Effect.fn("AntigravityDriverHooks.br
     });
     if (bridgedRoots === null) return [];
     return [
-      ...bridgedRoots.global.map((directory) => ({ directory, scope: "user" })),
-      ...bridgedRoots.project.map((directory) => ({ directory, scope: "project" })),
+      ...bridgedRoots.global.map((directory) => ({ directory, scope: "user", agentRoot: false })),
+      ...bridgedRoots.project.map((directory) => ({
+        directory,
+        scope: "project",
+        agentRoot: false,
+      })),
     ];
   },
 );

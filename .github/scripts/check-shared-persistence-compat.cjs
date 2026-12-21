@@ -1,7 +1,7 @@
-// ++ shares the SQLite persistence schema with stock T3 Code: either build can
-// open the same database, so the migration manifest and shared migrations must
-// stay the upstream base's. Fails on fork-only migrations or DDL divergence;
-// upstream merges pass because the upstream side may be ahead.
+// ++ shares the SQLite schema with stock T3 Code, so the manifest and shared migrations stay
+// upstream's; fork-only migrations and DDL divergence fail, an upstream base ahead passes. A
+// shared migration may match the synced release instead, since upstream sometimes edits one on
+// main after shipping it.
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -77,7 +77,7 @@ function readForkSide(rootDir) {
   };
 }
 
-function compareSharedPersistence({ upstream, fork }) {
+function compareSharedPersistence({ upstream, fork, synced }) {
   const problems = [];
   const upstreamById = new Map(upstream.manifest.map((entry) => [entry.id, entry]));
   for (const entry of fork.manifest) {
@@ -98,7 +98,7 @@ function compareSharedPersistence({ upstream, fork }) {
     const shared = upstream.files.get(file);
     if (shared === undefined) {
       problems.push(`fork-only migration file ${file}: it is not in the upstream base.`);
-    } else if (shared !== content) {
+    } else if (shared !== content && synced?.files.get(file) !== content) {
       problems.push(
         `DDL divergence in ${file}: the shared migration differs from the upstream base's. ` +
           "Shared migrations are immutable once upstream ships them; merge the change from upstream instead.",
@@ -108,18 +108,19 @@ function compareSharedPersistence({ upstream, fork }) {
   return problems;
 }
 
-function checkSharedPersistence({ treeish, rootDir }) {
+function checkSharedPersistence({ treeish, syncedTreeish, rootDir }) {
   return {
     upstream: readUpstreamSide(treeish, rootDir),
     fork: readForkSide(rootDir),
+    synced: syncedTreeish === undefined ? undefined : readUpstreamSide(syncedTreeish, rootDir),
   };
 }
 
 function main(argv) {
-  const treeish = argv[2];
-  if (treeish === undefined || treeish.startsWith("-")) {
+  const [, , treeish, syncedTreeish] = argv;
+  if (treeish === undefined || treeish.startsWith("-") || syncedTreeish?.startsWith("-")) {
     console.error(
-      "usage: node .github/scripts/check-shared-persistence-compat.cjs <upstream-tree-ish>",
+      "usage: node .github/scripts/check-shared-persistence-compat.cjs <upstream-tree-ish> [<synced-release-tree-ish>]",
     );
     console.error(
       "example: git fetch https://github.com/pingdotgg/t3code main && node .github/scripts/check-shared-persistence-compat.cjs FETCH_HEAD",
@@ -129,8 +130,9 @@ function main(argv) {
   let problems;
   let migrationCount;
   try {
-    const { upstream, fork } = checkSharedPersistence({ treeish, rootDir: process.cwd() });
-    problems = compareSharedPersistence({ upstream, fork });
+    const sides = checkSharedPersistence({ treeish, syncedTreeish, rootDir: process.cwd() });
+    problems = compareSharedPersistence(sides);
+    const { fork } = sides;
     migrationCount = fork.manifest.length;
   } catch (error) {
     console.error(`shared-persistence compatibility check failed to run: ${error.message}`);

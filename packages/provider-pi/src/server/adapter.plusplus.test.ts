@@ -36,7 +36,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { makePiAdapterV2 } from "./adapter.ts";
+import { makePiAdapter } from "./adapter.ts";
 import { type PiRpcRecord } from "./rpc.ts";
 import { piT3ContextBridgeReportPath } from "./mcpInjection.ts";
 import { PI_T3_MCP_EXTENSION_FILENAME } from "./mcpExtensionSource.ts";
@@ -57,7 +57,7 @@ const FAKE_SESSION_FILE = "/fake/.pi/agent/sessions/--workspace--/0001_abc.jsonl
 /** Deliberately outside the valid pid range so a group-kill can never land. */
 const FAKE_PID = 999_999_999;
 
-const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: null,
@@ -195,7 +195,7 @@ const makeFakePi: Effect.Effect<FakePi> = Effect.gen(function* () {
 });
 
 const makeAdapter = Effect.fnUntraced(function* (fake: FakePi) {
-  return yield* makePiAdapterV2({
+  return yield* makePiAdapter({
     instanceId: PI_INSTANCE_ID,
     settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
     environment: {},
@@ -203,7 +203,7 @@ const makeAdapter = Effect.fnUntraced(function* (fake: FakePi) {
 });
 
 const openRuntime = Effect.fnUntraced(function* (
-  adapter: ProviderAdapter.ProviderAdapterV2["Service"],
+  adapter: ProviderAdapter.ProviderAdapter["Service"],
 ) {
   const runtime = yield* adapter.openSession({
     threadId: THREAD_ID,
@@ -211,12 +211,12 @@ const openRuntime = Effect.fnUntraced(function* (
     modelSelection: modelSelection("default"),
     runtimePolicy,
   });
-  const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+  const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   yield* runtime.events.pipe(
     Stream.runForEach((event) => Queue.offer(emitted, event)),
     Effect.forkScoped,
   );
-  const takeEvent = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+  const takeEvent = (predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean) =>
     Effect.gen(function* () {
       while (true) {
         const event = yield* Queue.take(emitted);
@@ -254,7 +254,7 @@ const makeAppThread = Effect.fnUntraced(function* () {
 });
 
 const startTurn = Effect.fnUntraced(function* (
-  runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
   providerThread: OrchestrationV2ProviderThread,
   runOrdinal: number,
   projectInstructions?: ProjectInstructions,
@@ -286,10 +286,10 @@ const startTurn = Effect.fnUntraced(function* (
 
 const runTurn = Effect.fnUntraced(function* (
   fake: FakePi,
-  runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
   takeEvent: (
-    predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
-  ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2Event>,
+    predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean,
+  ) => Effect.Effect<ProviderAdapter.ProviderAdapterEvent>,
   providerThread: OrchestrationV2ProviderThread,
   runOrdinal: number,
   projectInstructions?: ProjectInstructions,
@@ -313,14 +313,14 @@ const projectInstructionArguments = (fake: FakePi) => {
   });
 };
 
-const ensureThread = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
+const ensureThread = (runtime: ProviderAdapter.ProviderAdapterSessionRuntime) =>
   runtime.ensureThread({
     threadId: THREAD_ID,
     modelSelection: modelSelection("default"),
     runtimePolicy,
   });
 
-describe("PiAdapterV2 ++", () => {
+describe("PiAdapter ++", () => {
   it.effect("removes the session-scoped bridge files when the session closes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

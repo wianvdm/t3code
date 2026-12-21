@@ -29,7 +29,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { OpenCodeSettings } from "../settings.ts";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import { makeOpenCodeAdapterV2 } from "./adapter.ts";
+import { makeOpenCodeAdapter } from "./adapter.ts";
 import {
   bridgedSkillNames,
   scanBridgedSkillRoots,
@@ -99,19 +99,19 @@ const makeHarness = Effect.fn("OpenCodeProjectInstructions.makeHarness")(functio
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
   const threadId = ThreadId.make(`thread-opencode-${suffix}`);
   const modelSelection = { instanceId, model: "anthropic/claude-sonnet", options: [] };
-  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: "/workspace",
   });
-  const adapter = yield* makeOpenCodeAdapterV2({
+  const adapter = yield* makeOpenCodeAdapter({
     instanceId,
     settings: OPEN_CODE_TEST_SETTINGS,
     environment: {},
   }).pipe(
     Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
       connectToOpenCodeServer: () => Effect.succeed({ url: "http://test.invalid", external: true }),
-      createOpenCodeSdkClient: () => client,
+      createOpenCodeSdkClient: () => Effect.succeed(client),
     } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
   );
   const runtime = yield* adapter.openSession({

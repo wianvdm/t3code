@@ -23,10 +23,10 @@ const encodedInstructions = Buffer.from(instructions.text, "utf8").toString("bas
 
 const openInput = {
   providerSessionId: SESSION_ID,
-} as ProviderAdapter.ProviderAdapterV2OpenSessionInput;
+} as ProviderAdapter.ProviderAdapterOpenSessionInput;
 
 const turnInput = (projectInstructions?: typeof instructions) =>
-  ({ projectInstructions }) as ProviderAdapter.ProviderAdapterV2TurnInput;
+  ({ projectInstructions }) as ProviderAdapter.ProviderAdapterTurnInput;
 
 const openHooks = Effect.gen(function* () {
   const host = yield* ProviderHost.ProviderHost;

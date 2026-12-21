@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 
 import { CURSOR_PROVIDER } from "./facade.ts";
 
-type TurnInput = ProviderAdapter.ProviderAdapterV2TurnInput;
+type TurnInput = ProviderAdapter.ProviderAdapterTurnInput;
 
 interface TurnDelivery {
   readonly nativeThreadId: string;

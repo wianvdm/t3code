@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS, ProviderDriverKind } from "@t3tools/contracts";
 import type { ProjectInstructions } from "@t3tools/provider-core/server/projectInstructions";
-import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { noCompatibilityPolicy } from "@t3tools/provider-core/server/compatibility";
 import * as Effect from "effect/Effect";
@@ -180,7 +180,7 @@ describe("ACP adapter hooks context bridge", () => {
       const hooks = yield* makeHooks;
       const turn = {
         runtimePolicy: { cwd: "/workspace" },
-      } as ProviderAdapterV2TurnInput;
+      } as ProviderAdapterTurnInput;
 
       assert.equal(yield* hooks.bridgedContext(turn), "");
     }).pipe(Effect.provide(layerTest)),

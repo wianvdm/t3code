@@ -30,7 +30,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProjectInstructions } from "@t3tools/provider-core/server/projectInstructions";
-import { makeCursorAdapterV2 } from "./adapter.ts";
+import { makeCursorAdapter } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 
 const testLayer = Layer.mergeAll(
@@ -41,7 +41,7 @@ const testLayer = Layer.mergeAll(
 const instanceId = ProviderInstanceId.make("cursor");
 const threadId = ThreadId.make("thread-cursor-project-instructions");
 const modelSelection = { instanceId, model: "composer-2.5" };
-const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: null,
@@ -105,11 +105,11 @@ const makeTurnInput = Effect.fnUntraced(function* (input: {
   };
 });
 
-describe("CursorAdapterV2 project instructions ++", () => {
+describe("CursorAdapter project instructions ++", () => {
   it.effect("delivers only on change or compaction without changing user text", () =>
     Effect.gen(function* () {
       const sent: string[] = [];
-      const adapter = yield* makeCursorAdapterV2({ instanceId, environment: {} }).pipe(
+      const adapter = yield* makeCursorAdapter({ instanceId, environment: {} }).pipe(
         Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: () =>
@@ -225,7 +225,7 @@ describe("CursorAdapterV2 project instructions ++", () => {
     Effect.gen(function* () {
       const sent: string[] = [];
       const runEnds: Array<Deferred.Deferred<"finished" | "cancelled">> = [];
-      const adapter = yield* makeCursorAdapterV2({ instanceId, environment: {} }).pipe(
+      const adapter = yield* makeCursorAdapter({ instanceId, environment: {} }).pipe(
         Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: () =>
@@ -268,7 +268,7 @@ describe("CursorAdapterV2 project instructions ++", () => {
         modelSelection,
         runtimePolicy,
       });
-      const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
       yield* runtime.events.pipe(
         Stream.runForEach((event) => Queue.offer(emitted, event)),
         Effect.forkScoped,
@@ -327,7 +327,7 @@ describe("CursorAdapterV2 project instructions ++", () => {
     Effect.gen(function* () {
       const sent: string[] = [];
       let rejectSend = true;
-      const adapter = yield* makeCursorAdapterV2({ instanceId, environment: {} }).pipe(
+      const adapter = yield* makeCursorAdapter({ instanceId, environment: {} }).pipe(
         Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: () =>
@@ -407,7 +407,7 @@ describe("CursorAdapterV2 project instructions ++", () => {
   it.effect("keeps accepted delivery committed when the Cursor run fails", () =>
     Effect.gen(function* () {
       const sent: string[] = [];
-      const adapter = yield* makeCursorAdapterV2({ instanceId, environment: {} }).pipe(
+      const adapter = yield* makeCursorAdapter({ instanceId, environment: {} }).pipe(
         Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: () =>
@@ -491,7 +491,7 @@ describe("CursorAdapterV2 project instructions ++", () => {
     () =>
       Effect.gen(function* () {
         const sent: string[] = [];
-        const adapter = yield* makeCursorAdapterV2({ instanceId, environment: {} }).pipe(
+        const adapter = yield* makeCursorAdapter({ instanceId, environment: {} }).pipe(
           Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
             assertComplete: Effect.void,
             open: () =>
@@ -533,7 +533,7 @@ describe("CursorAdapterV2 project instructions ++", () => {
           modelSelection,
           runtimePolicy,
         });
-        const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         yield* runtime.events.pipe(
           Stream.runForEach((event) => Queue.offer(emitted, event)),
           Effect.forkScoped,
@@ -590,13 +590,13 @@ describe("CursorAdapterV2 project instructions ++", () => {
           prefix: "t3-cursor-bridged-context-",
         });
         yield* fileSystem.writeFileString(path.join(cwd, "CLAUDE.md"), BRIDGED_INSTRUCTIONS);
-        const bridgedRuntimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const bridgedRuntimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd,
         });
         const sent: string[] = [];
-        const adapter = yield* makeCursorAdapterV2({ instanceId, environment: {} }).pipe(
+        const adapter = yield* makeCursorAdapter({ instanceId, environment: {} }).pipe(
           Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
             assertComplete: Effect.void,
             open: () =>

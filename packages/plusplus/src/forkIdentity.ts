@@ -85,8 +85,8 @@ export interface ForkRelease {
 }
 
 /** Page until the channel matches; nightlies can push preview/stable releases past the first page. */
-export function forkCliReleaseIndexPageUrl(page: number): string {
-  return `https://api.github.com/repos/${FORK_REPOSITORY}/releases?per_page=100&page=${page}`;
+export function forkCliReleaseIndexPageUrl(page: number, pageSize = 100): string {
+  return `https://api.github.com/repos/${FORK_REPOSITORY}/releases?per_page=${pageSize}&page=${page}`;
 }
 
 /** Draft assets are not downloadable. Stable discovery accepts only fork plusplus tags. */

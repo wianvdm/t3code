@@ -6,7 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import type { ProjectInstructions } from "@t3tools/plusplus/projectInstructions";
-import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -128,7 +128,7 @@ describe("OpenCode adapter hooks skill synchronization", () => {
         const hooks = yield* makeHooks;
         const turnInput = {
           projectInstructions: PROJECT_INSTRUCTIONS,
-        } as ProviderAdapterV2TurnInput;
+        } as ProviderAdapterTurnInput;
 
         const result = yield* hooks
           .prepareTurn({ directory: tempRoot, turnInput })

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "upstreamRef": "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff",
+  "upstreamRef": "7d83e0cad934e53da313b1e4e410695d9706669d",
   "features": {
     "branding": {
       "title": "Fork branding",
@@ -264,7 +264,7 @@
               "        # --no-renames lists a rename as its old and new path: renaming a file out",
               "        # of a package changes that package just like editing it. It also keeps",
               "        # git from fetching file contents to score renames.",
-              "        git diff --name-only --no-renames \"$base\" HEAD > \"$RUNNER_TEMP/changed-paths\" \\",
+              "        git diff --name-only --no-renames -z \"$base\" HEAD > \"$RUNNER_TEMP/changed-paths\" \\",
               "          || fail_open \"Could not diff against ${base}.\"",
               "        # A detector failure here fails the job; it never falls back healthy.",
               "        echo \"fail_open=false\" >> \"$GITHUB_OUTPUT\"",
@@ -278,7 +278,7 @@
           "reason": "Fork outputs read by the fork jobs in ci.yml.",
           "issue": 172,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:cbc25a6c6f39699f"
+          "fingerprint": "sha256:a953f0a606fee0cb"
         }
       ]
     },
@@ -389,17 +389,17 @@
           "mechanism": "hook",
           "op": {
             "kind": "insertStatement",
-            "text": "\nconst resolveStableCommit = (options) =>\n  resolveStableReleaseCommit(options, resolveLatestNightlyCommit);",
-            "position": "after"
+            "text": "const resolveStableCommit = (options) =>\n  resolveStableReleaseCommit(options, resolveLatestNightlyCommit);\n",
+            "position": "before"
           },
           "anchor": {
             "node": {
-              "symbol": "resolveLatestNightlyCommit",
+              "symbol": "readNightlyPointer",
               "kind": "FunctionDeclaration",
-              "text": "async function resolveLatestNightlyCommit"
+              "text": "async function readNightlyPointer"
             }
           },
-          "fingerprint": "sha256:88b90ede68b99a6d"
+          "fingerprint": "sha256:dc4acbe62d960f4f"
         },
         {
           "id": "release.nightly-stable-resolver-export",
@@ -507,7 +507,7 @@
           "reason": "The fork drops the mobile_native gate and prunes registry dependencies from scoped Windows checks.",
           "issue": 180,
           "permanent": true,
-          "fingerprint": "sha256:c83a9788c2ce2cee"
+          "fingerprint": "sha256:adb61fbb93b73613"
         },
         {
           "id": "github-meta.ci-changes-decision-policy",
@@ -515,7 +515,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "// Required through its own check name in branch protection, so it stays out of Check's needs (plusplus/ARCHITECTURE.md, \"PR guard\").\nconst SEPARATELY_REQUIRED_JOBS = [\"fork_boundaries\"];\n\n// The Check job's contract: every required CI job except `check` itself, and the\n// `changes` gates that explain its skip. gates: null means the job always\n// runs and can never skip. Kept in sync with ci.yml by ci-changes.test.cjs.\nconst EXPECTED_JOBS = {\n  changes: { gates: null },\n  lint: { gates: null },\n  build: { gates: [\"build\", \"typecheck\", \"desktop_launch\"] },\n  test: { gates: [\"test\"] },\n  test_web: { gates: [\"test_web\"] },\n  test_server: { gates: [\"test_server\"] },\n  rust: { gates: [\"rust\"] },\n  release_smoke: { gates: [\"release_smoke\"] },\n  shared_persistence_compat: { gates: null },\n  windows: { gates: [\"windows\"] },\n  sync: { gates: [\"upstream_sync\"] },\n  divergent_tests: { gates: [\"upstream_sync\"] },\n};\n\n// Fail-closed result policy shared by CI's Check job (--check-results) and\n// scripts/check-changed.ts. `needs` is GitHub's toJSON(needs); returns one\n// problem per violation. A success is valid whatever its gates said: a server\n// shard detects before skipping its test steps, so it succeeds with gates off.\nfunction checkJobResults(needs) {\n  const jobs = Object.entries(needs ?? {});\n  if (jobs.length === 0) return [\"needs is empty: no job results to check\"];\n  const problems = [];\n  for (const job of Object.keys(EXPECTED_JOBS)) {\n    if (!(job in needs)) problems.push(`${job}: missing from needs`);\n  }\n  for (const [job] of jobs) {\n    if (!(job in EXPECTED_JOBS)) problems.push(`${job}: not an expected CI job`);\n  }\n  const gates = needs.changes?.outputs ?? {};\n  for (const [job, entry] of jobs) {\n    const expected = EXPECTED_JOBS[job];\n    if (!expected) continue;\n    const result = entry?.result;\n    if (result === \"success\") {\n      // changes may succeed after a fetch/diff fallback, but a fail-open\n      // detection is never a healthy run: Check requires the explicit all-clear.\n      if (job === \"changes\" && gates.fail_open !== \"false\") {\n        problems.push(`changes: fail_open is ${JSON.stringify(gates.fail_open)}, expected \"false\"`);\n      }\n      // An invalid or unproven upstream-sync claim (#50) forces full CI and can\n      // never merge green: Check requires this explicit all-clear too.\n      if (job === \"changes\" && gates.sync_designation_error !== \"false\") {\n        problems.push(\n          `changes: sync_designation_error is ${JSON.stringify(\n            gates.sync_designation_error,\n          )}, expected \"false\"`,\n        );\n      }\n      continue;\n    }\n    if (result === \"skipped\") {\n      if (expected.gates === null) problems.push(`${job}: skipped, but it always runs`);\n      else if (!expected.gates.every((gate) => gates[gate] === \"false\")) {\n        problems.push(\n          `${job}: skipped, but not every gate it represents (${expected.gates.join(\", \")}) is \"false\"`,\n        );\n      }\n      continue;\n    }\n    problems.push(`${job}: result ${JSON.stringify(result ?? null)} never merges`);\n  }\n  return problems;\n}\n\n// Windows lane invariant: the Electron shell imports only client-runtime's\n// authorization/connection/environment/platform/rpc entry points, which never\n// load its provider or source-control registries. Both Windows traversals drop\n// those edges; Linux CI keeps the full graph.\nfunction windowsDeps(pkg) {\n  return pkg.name === \"@t3tools/client-runtime\"\n    ? pkg.deps.filter((dep) => !CLIENT_RUNTIME_REGISTRY_DEP.test(dep))\n    : pkg.deps;\n}\n\n// Names in the Windows dependency closure of @t3tools/desktop, including\n// desktop itself. deps already excludes build-only edges.\nfunction desktopClosure(packages) {\n  const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));\n  const closure = new Set([\"@t3tools/desktop\"]);\n  const queue = [\"@t3tools/desktop\"];\n  while (queue.length > 0) {\n    const pkg = byName.get(queue.pop());\n    if (!pkg) continue;\n    for (const dep of windowsDeps(pkg)) {\n      if (!closure.has(dep)) {\n        closure.add(dep);\n        queue.push(dep);\n      }\n    }\n  }\n  return closure;\n}\n\nfunction propagateDependents(packages, seed, depsOf) {\n  const result = new Set(seed);\n  let grew = true;\n  while (grew) {\n    grew = false;\n    for (const pkg of packages) {\n      if (!result.has(pkg.name) && depsOf(pkg).some((dep) => result.has(dep))) {\n        result.add(pkg.name);\n        grew = true;\n      }\n    }\n  }\n  return result;\n}\n\n// Sync designation states from the ci-changes action: \"none\" (no claim),\n// \"designated\" (verified upstream-sync), \"invalid\" (claimed but unproven or a\n// resolver/API failure). Anything but \"none\" forces the full run.\nconst SYNC_DESIGNATIONS = new Set([\"none\", \"designated\", \"invalid\"]);\n\nfunction decide(files, packages, full, sync = \"none\") {\n  if (!SYNC_DESIGNATIONS.has(sync)) {\n    throw new Error(\n      `Invalid --sync designation ${JSON.stringify(sync)}. Expected none, designated, or invalid.`,\n    );\n  }\n  const all = new Set(packages.map((pkg) => pkg.name));\n  let affected = new Set();\n  let everything = full || files === null || sync !== \"none\";\n  let rust = false;\n\n  for (const file of files ?? []) {\n    if (RUST.test(file)) rust = true;\n    if (BOUNDARY_INFRASTRUCTURE.has(file)) {\n      everything = true;\n      console.error(`Boundary infrastructure runs everything: ${file}`);\n      continue;\n    }\n    const owners = ownersOf(file, packages);\n    if (owners === null) {\n      everything = true;\n      console.error(`Runs everything: ${file}`);\n    } else {\n      for (const owner of owners) affected.add(owner);\n    }\n  }\n\n  // Release smoke reads scripts/ itself, not what the scripts tests read.\n  let scriptsChanged = everything;\n  let windowsAffected = all;\n  if (everything) {\n    affected = all;\n  } else {\n    // The Windows gate propagates over the pruned graph; see windowsDeps.\n    windowsAffected = propagateDependents(packages, affected, windowsDeps);\n    affected = propagateDependents(packages, affected, (pkg) => pkg.deps);\n    scriptsChanged = affected.has(\"@t3tools/scripts\");\n    for (const [name, deps] of Object.entries(TEST_ONLY_DEPS)) {\n      if (deps.some((dep) => affected.has(dep))) affected.add(name);\n    }\n  }\n\n  const tested = packages.filter(\n    (pkg) => pkg.hasTest && !OWN_TEST_JOB.has(pkg.name) && affected.has(pkg.name),\n  );\n  const has = (name) => affected.has(name);\n  const desktopLaunch =\n    everything ||\n    files.some(\n      (file) => !/\\.test\\.tsx?$/.test(file) && DESKTOP_LAUNCH.some((pattern) => pattern.test(file)),\n    );\n\n  // Scoped Windows verification: the desktop distribution and the release\n  // scripts that package it. scriptsChanged was captured before TEST_ONLY_DEPS\n  // added scripts as a test-only dependent, so unrelated web/mobile changes do\n  // not start Windows merely because scripts tests read those sources.\n  const windows = everything || windowsAffected.has(\"@t3tools/desktop\") || scriptsChanged;\n  const closure = windows ? desktopClosure(packages) : null;\n  const windowsPackages = windows\n    ? packages\n        .filter(\n          (pkg) =>\n            pkg.hasTest &&\n            affected.has(pkg.name) &&\n            (pkg.name === \"@t3tools/scripts\" || closure.has(pkg.name)),\n        )\n        .map((pkg) => pkg.dir)\n    : [];\n\n  return {\n    affected: [...affected].sort(),\n    outputs: {\n      typecheck: affected.size > 0,\n      build: has(\"@t3tools/desktop\") || has(\"t3\") || has(\"@t3tools/web\") || desktopLaunch,\n      desktop_launch: desktopLaunch,\n      test: tested.length > 0,\n      // Empty means every package the Test job covers.\n      test_packages: everything ? \"\" : tested.map((pkg) => pkg.name).join(\" \"),\n      test_web: has(\"@t3tools/web\"),\n      test_server: has(\"t3\"),\n      rust: everything || rust,\n      release_smoke: scriptsChanged,\n      windows,\n      windows_packages: windowsPackages.join(\" \"),\n      upstream_sync: sync !== \"none\",\n      sync_designation_error: sync === \"invalid\",\n    },\n  };\n}"
+            "with": "// Required through its own check name in branch protection, so it stays out of Check's needs (plusplus/ARCHITECTURE.md, \"PR guard\").\nconst SEPARATELY_REQUIRED_JOBS = [\"fork_boundaries\"];\n\n// The Check job's contract: every required CI job except `check` itself, and the\n// `changes` gates that explain its skip. gates: null means the job always\n// runs and can never skip. Kept in sync with ci.yml by ci-changes.test.cjs.\nconst EXPECTED_JOBS = {\n  changes: { gates: null },\n  lint: { gates: null },\n  build: { gates: [\"build\", \"typecheck\", \"desktop_launch\"] },\n  test: { gates: [\"test\"] },\n  test_web: { gates: [\"test_web\"] },\n  test_server: { gates: [\"test_server\"] },\n  rust: { gates: [\"rust\"] },\n  release_smoke: { gates: [\"release_smoke\"] },\n  shared_persistence_compat: { gates: null },\n  windows: { gates: [\"windows\"] },\n  sync: { gates: [\"upstream_sync\"] },\n  divergent_tests: { gates: [\"upstream_sync\"] },\n};\n\n// Fail-closed result policy shared by CI's Check job (--check-results) and\n// scripts/check-changed.ts. `needs` is GitHub's toJSON(needs); returns one\n// problem per violation. A success is valid whatever its gates said: a server\n// shard detects before skipping its test steps, so it succeeds with gates off.\nfunction checkJobResults(needs) {\n  const jobs = Object.entries(needs ?? {});\n  if (jobs.length === 0) return [\"needs is empty: no job results to check\"];\n  const problems = [];\n  for (const job of Object.keys(EXPECTED_JOBS)) {\n    if (!(job in needs)) problems.push(`${job}: missing from needs`);\n  }\n  for (const [job] of jobs) {\n    if (!(job in EXPECTED_JOBS)) problems.push(`${job}: not an expected CI job`);\n  }\n  const gates = needs.changes?.outputs ?? {};\n  for (const [job, entry] of jobs) {\n    const expected = EXPECTED_JOBS[job];\n    if (!expected) continue;\n    const result = entry?.result;\n    if (result === \"success\") {\n      // changes may succeed after a fetch/diff fallback, but a fail-open\n      // detection is never a healthy run: Check requires the explicit all-clear.\n      if (job === \"changes\" && gates.fail_open !== \"false\") {\n        problems.push(`changes: fail_open is ${JSON.stringify(gates.fail_open)}, expected \"false\"`);\n      }\n      // An invalid or unproven upstream-sync claim (#50) forces full CI and can\n      // never merge green: Check requires this explicit all-clear too.\n      if (job === \"changes\" && gates.sync_designation_error !== \"false\") {\n        problems.push(\n          `changes: sync_designation_error is ${JSON.stringify(\n            gates.sync_designation_error,\n          )}, expected \"false\"`,\n        );\n      }\n      continue;\n    }\n    if (result === \"skipped\") {\n      if (expected.gates === null) problems.push(`${job}: skipped, but it always runs`);\n      else if (!expected.gates.every((gate) => gates[gate] === \"false\")) {\n        problems.push(\n          `${job}: skipped, but not every gate it represents (${expected.gates.join(\", \")}) is \"false\"`,\n        );\n      }\n      continue;\n    }\n    problems.push(`${job}: result ${JSON.stringify(result ?? null)} never merges`);\n  }\n  return problems;\n}\n\n// Windows lane invariant: the Electron shell imports only client-runtime's\n// authorization/connection/environment/platform/rpc entry points, which never\n// load its provider or source-control registries. Both Windows traversals drop\n// those edges; Linux CI keeps the full graph.\nfunction windowsDeps(pkg) {\n  return pkg.name === \"@t3tools/client-runtime\"\n    ? pkg.deps.filter((dep) => !CLIENT_RUNTIME_REGISTRY_DEP.test(dep))\n    : pkg.deps;\n}\n\n// Names in the Windows dependency closure of @t3tools/desktop, including\n// desktop itself. deps already excludes build-only edges.\nfunction desktopClosure(packages) {\n  const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));\n  const closure = new Set([\"@t3tools/desktop\"]);\n  const queue = [\"@t3tools/desktop\"];\n  while (queue.length > 0) {\n    const pkg = byName.get(queue.pop());\n    if (!pkg) continue;\n    for (const dep of windowsDeps(pkg)) {\n      if (!closure.has(dep)) {\n        closure.add(dep);\n        queue.push(dep);\n      }\n    }\n  }\n  return closure;\n}\n\nfunction propagateDependents(packages, seed, depsOf) {\n  const result = new Set(seed);\n  let grew = true;\n  while (grew) {\n    grew = false;\n    for (const pkg of packages) {\n      if (!result.has(pkg.name) && depsOf(pkg).some((dep) => result.has(dep))) {\n        result.add(pkg.name);\n        grew = true;\n      }\n    }\n  }\n  return result;\n}\n\n// Sync designation states from the ci-changes action: \"none\" (no claim),\n// \"designated\" (verified upstream-sync), \"invalid\" (claimed but unproven or a\n// resolver/API failure). Anything but \"none\" forces the full run.\nconst SYNC_DESIGNATIONS = new Set([\"none\", \"designated\", \"invalid\"]);\n\nfunction decide(files, packages, full, sync = \"none\") {\n  if (!SYNC_DESIGNATIONS.has(sync)) {\n    throw new Error(\n      `Invalid --sync designation ${JSON.stringify(sync)}. Expected none, designated, or invalid.`,\n    );\n  }\n  const all = new Set(packages.map((pkg) => pkg.name));\n  const roots = new Map(packages.map((pkg) => [pkg.dir, pkg]));\n  let affected = new Set();\n  let everything = full || files === null || sync !== \"none\";\n  let rust = false;\n\n  for (const file of files ?? []) {\n    if (RUST.test(file)) rust = true;\n    if (BOUNDARY_INFRASTRUCTURE.has(file)) {\n      everything = true;\n      console.error(`Boundary infrastructure runs everything: ${file}`);\n      continue;\n    }\n    const owners = ownersOf(file, roots);\n    if (owners === null) {\n      everything = true;\n      console.error(`Runs everything: ${file}`);\n    } else {\n      for (const owner of owners) affected.add(owner);\n    }\n  }\n\n  // Release smoke reads scripts/ itself, not what the scripts tests read.\n  let scriptsChanged = everything;\n  let windowsAffected = all;\n  if (everything) {\n    affected = all;\n  } else {\n    // The Windows gate propagates over the pruned graph; see windowsDeps.\n    windowsAffected = propagateDependents(packages, affected, windowsDeps);\n    affected = propagateDependents(packages, affected, (pkg) => pkg.deps);\n    scriptsChanged = affected.has(\"@t3tools/scripts\");\n    for (const [name, deps] of Object.entries(TEST_ONLY_DEPS)) {\n      if (deps.some((dep) => affected.has(dep))) affected.add(name);\n    }\n  }\n\n  const tested = packages.filter(\n    (pkg) => pkg.hasTest && !OWN_TEST_JOB.has(pkg.name) && affected.has(pkg.name),\n  );\n  const has = (name) => affected.has(name);\n  const desktopLaunch =\n    everything ||\n    files.some(\n      (file) => !/\\.test\\.tsx?$/.test(file) && DESKTOP_LAUNCH.some((pattern) => pattern.test(file)),\n    );\n\n  // Scoped Windows verification: the desktop distribution and the release\n  // scripts that package it. scriptsChanged was captured before TEST_ONLY_DEPS\n  // added scripts as a test-only dependent, so unrelated web/mobile changes do\n  // not start Windows merely because scripts tests read those sources.\n  const windows = everything || windowsAffected.has(\"@t3tools/desktop\") || scriptsChanged;\n  const closure = windows ? desktopClosure(packages) : null;\n  const windowsPackages = windows\n    ? packages\n        .filter(\n          (pkg) =>\n            pkg.hasTest &&\n            affected.has(pkg.name) &&\n            (pkg.name === \"@t3tools/scripts\" || closure.has(pkg.name)),\n        )\n        .map((pkg) => pkg.dir)\n    : [];\n\n  return {\n    affected: [...affected].sort(),\n    outputs: {\n      typecheck: affected.size > 0,\n      build: has(\"@t3tools/desktop\") || has(\"t3\") || has(\"@t3tools/web\") || desktopLaunch,\n      desktop_launch: desktopLaunch,\n      test: tested.length > 0,\n      // Empty means every package the Test job covers.\n      test_packages: everything ? \"\" : tested.map((pkg) => pkg.name).join(\" \"),\n      test_web: has(\"@t3tools/web\"),\n      test_server: has(\"t3\"),\n      rust: everything || rust,\n      release_smoke: scriptsChanged,\n      windows,\n      windows_packages: windowsPackages.join(\" \"),\n      upstream_sync: sync !== \"none\",\n      sync_designation_error: sync === \"invalid\",\n    },\n  };\n}"
           },
           "anchor": {
             "node": {
@@ -527,7 +527,7 @@
           "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
           "issue": 180,
           "permanent": true,
-          "fingerprint": "sha256:93582a73dfd16920"
+          "fingerprint": "sha256:31bb094822c2db6a"
         },
         {
           "id": "github-meta.ci-changes-main",
@@ -535,7 +535,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "// The Check job's entry point: applies the shared policy to toJSON(needs) in\n// RESULTS. Runs from a sparse checkout, so it must not read the workspace.\nfunction checkResults() {\n  const raw = process.env.RESULTS;\n  if (typeof raw !== \"string\" || raw.trim() === \"\") {\n    console.error(\"check-results: RESULTS is empty or unset\");\n    process.exit(1);\n  }\n  let needs;\n  try {\n    needs = JSON.parse(raw);\n  } catch (error) {\n    console.error(`check-results: RESULTS is not valid JSON: ${error.message}`);\n    process.exit(1);\n  }\n  for (const [job, entry] of Object.entries(needs)) console.log(`${job}: ${entry?.result}`);\n  const problems = checkJobResults(needs);\n  for (const problem of problems) console.error(problem);\n  if (problems.length > 0) process.exit(1);\n}\n\nfunction main() {\n  const args = process.argv.slice(2);\n  if (args.includes(\"--check-results\")) return checkResults();\n  const pathsIndex = args.indexOf(\"--paths\");\n  const syncIndex = args.indexOf(\"--sync\");\n  const sync = syncIndex === -1 ? \"none\" : args[syncIndex + 1];\n  const files =\n    pathsIndex === -1\n      ? null\n      : fs\n          .readFileSync(args[pathsIndex + 1], \"utf8\")\n          .split(\"\\n\")\n          .filter(Boolean);\n  const { affected, outputs } = decide(files, readWorkspace(), args.includes(\"--full\"), sync);\n\n  console.error(`Affected packages: ${affected.join(\", \") || \"none\"}`);\n  for (const [key, value] of Object.entries(outputs)) console.log(`${key}=${value}`);\n}"
+            "with": "// The Check job's entry point: applies the shared policy to toJSON(needs) in\n// RESULTS. Runs from a sparse checkout, so it must not read the workspace.\nfunction checkResults() {\n  const raw = process.env.RESULTS;\n  if (typeof raw !== \"string\" || raw.trim() === \"\") {\n    console.error(\"check-results: RESULTS is empty or unset\");\n    process.exit(1);\n  }\n  let needs;\n  try {\n    needs = JSON.parse(raw);\n  } catch (error) {\n    console.error(`check-results: RESULTS is not valid JSON: ${error.message}`);\n    process.exit(1);\n  }\n  for (const [job, entry] of Object.entries(needs)) console.log(`${job}: ${entry?.result}`);\n  const problems = checkJobResults(needs);\n  for (const problem of problems) console.error(problem);\n  if (problems.length > 0) process.exit(1);\n}\n\nfunction main() {\n  const args = process.argv.slice(2);\n  if (args.includes(\"--check-results\")) return checkResults();\n  const pathsIndex = args.indexOf(\"--paths\");\n  const syncIndex = args.indexOf(\"--sync\");\n  const sync = syncIndex === -1 ? \"none\" : args[syncIndex + 1];\n  // NUL-separated (`git diff -z`): newline-separated output quotes unusual paths.\n  const files =\n    pathsIndex === -1\n      ? null\n      : fs\n          .readFileSync(args[pathsIndex + 1], \"utf8\")\n          .split(\"\\0\")\n          .filter(Boolean);\n  const { affected, outputs } = decide(files, readWorkspace(), args.includes(\"--full\"), sync);\n\n  console.error(`Affected packages: ${affected.join(\", \") || \"none\"}`);\n  for (const [key, value] of Object.entries(outputs)) console.log(`${key}=${value}`);\n}"
           },
           "anchor": {
             "node": {
@@ -547,7 +547,7 @@
           "reason": "loaded standalone by sparse checkouts and the upstream launcher fixture",
           "issue": 180,
           "permanent": true,
-          "fingerprint": "sha256:503a826d332a0716"
+          "fingerprint": "sha256:12b728f59dd2131a"
         },
         {
           "id": "github-meta.ci-changes-exports",
@@ -694,7 +694,7 @@
       ]
     },
     ".github/workflows/ci.yml": {
-      "delta": [372, 173],
+      "delta": [375, 172],
       "seams": [
         {
           "id": "github-meta.fork-ci",
@@ -831,6 +831,9 @@
               "      - name: Check generated Linear GraphQL operations",
               "        run: vp run --filter @t3tools/issue-tracker-linear generate --check",
               "",
+              "      - name: Check generated HTML preview assets",
+              "        run: vp run html-render:generate --check",
+              "",
               "      - name: Check i18n catalogs",
               "        run: vp run i18n:check",
               "",
@@ -921,6 +924,10 @@
               "      - name: Verify preload bundle output",
               "        if: ${{ !cancelled() && steps.build.outcome == 'success' }}",
               "        run: node apps/desktop/scripts/verify-preload-bundle.mjs",
+              "",
+              "      - name: Check the web app's startup chunk budget",
+              "        if: ${{ !cancelled() && steps.build.outcome == 'success' }}",
+              "        run: node apps/web/scripts/verify-eager-chunks.ts",
               "",
               "      - name: Scan built output for upstream identity",
               "        if: ${{ !cancelled() && steps.build.outcome == 'success' }}",
@@ -1283,7 +1290,7 @@
               "        # One process per file spends ~2s starting before its tests run; one file per vCPU overlaps that.",
               "        run: >-",
               "          vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4",
-              "          --uncached apps/server/integration/transferBudgetV2.integration.test.ts",
+              "          --uncached apps/server/benchmarks/transferBudgetV2.integration.test.ts",
               "          --verify-hits 1 apps/server",
               "",
               "      # Upstream sync PRs: the cached per-file tasks skip unchanged files and cannot",
@@ -1321,7 +1328,7 @@
               "          path: node_modules/.vitest-cache",
               "          key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
               "",
-              "      # integration/transferBudgetV2.integration.test.ts writes the report; exactly one shard",
+              "      # benchmarks/transferBudgetV2.integration.test.ts writes the report; exactly one shard",
               "      # produces these files. Gating the upload on their presence keeps a",
               "      # single `thread-transfer-results` artifact per run, which is the name",
               "      # thread-transfer-report.yml resolves.",
@@ -1446,14 +1453,18 @@
               "      - name: Checkout",
               "        uses: actions/checkout@v6",
               "",
-              "      - name: Fetch the upstream base",
-              "        run: git fetch --depth 1 https://github.com/pingdotgg/t3code main",
+              "      # Upstream main may edit a migration after shipping it, so a shared",
+              "      # migration that matches the synced release (the registry's upstreamRef) passes too.",
+              "      - name: Fetch the upstream base and the synced release",
+              "        run: |",
+              "          git fetch --depth 1 https://github.com/pingdotgg/t3code main:refs/upstream/main",
+              "          git fetch --depth 1 https://github.com/pingdotgg/t3code \"$(node -p 'require(\"./plusplus/seams.json\").upstreamRef')\":refs/upstream/synced",
               "",
               "      - name: Test the compatibility gate",
               "        run: node --test .github/scripts/check-shared-persistence-compat.test.cjs",
               "",
               "      - name: Check shared-persistence compatibility",
-              "        run: node .github/scripts/check-shared-persistence-compat.cjs FETCH_HEAD",
+              "        run: node .github/scripts/check-shared-persistence-compat.cjs refs/upstream/main refs/upstream/synced",
               "",
               "  # Advisory until a designated sync PR (#50) passes it (plusplus/ARCHITECTURE.md,",
               "  # \"PR guard\"). Checker and dependencies come from the trusted base checkout; the",
@@ -1689,7 +1700,7 @@
           "reason": "Fork runners (no Blacksmith), fork-only jobs that gate Check, and upstream-sync lanes; needs cannot cross workflow files, so they stay here.",
           "issue": 172,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:16e604420398ebdb"
+          "fingerprint": "sha256:cf0f9f1d65d8761d"
         }
       ]
     },
@@ -2138,7 +2149,7 @@
             "key": "dependencies"
           },
           "reason": "The desktop ++ identity module reads @t3tools/plusplus/forkIdentity.",
-          "fingerprint": "sha256:3e41d6f843c3f374"
+          "fingerprint": "sha256:20df385cffe46278"
         }
       ]
     },
@@ -2215,19 +2226,19 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "PlusplusHomeOwnedMessage.homeOwnedMessage(owner)"
+            "with": "PlusplusHomeOwnedMessage.homeOwnedMessage"
           },
           "anchor": {
             "node": {
               "symbol": "startLocalBackend",
-              "kind": "CallExpression",
-              "text": "DesktopHomeOwner.homeOwnedMessage(owner)"
+              "kind": "PropertyAccessExpression",
+              "text": "DesktopHomeOwner.homeOwnedMessage"
             }
           },
           "reason": "The fork publishes no npm CLI, so this recovery message permanently points to fork CLI releases instead of upstream's `npx t3@latest` hint.",
           "issue": 108,
           "permanent": true,
-          "fingerprint": "sha256:9de0fcf138c57e35"
+          "fingerprint": "sha256:a8817cb95726ba83"
         }
       ]
     },
@@ -2279,9 +2290,9 @@
       "reason": "Platform skip: The packaged-path cases and relative-state-directory Clerk test are skipped on Windows."
     },
     "apps/desktop/src/app/DesktopCliCommand.test.ts": {
-      "delta": [6, 2],
+      "delta": [8, 3],
       "legacy": true,
-      "reason": "Platform skip: POSIX symlink and colon-separated PATH install-flow tests are skipped on Windows; explicit win32 launcher tests remain active."
+      "reason": "Platform skip: POSIX symlink and colon-separated PATH install-flow tests, and the WSL-only distro install test that runs POSIX paths in sh, are skipped on Windows; explicit win32 launcher tests remain active."
     },
     "apps/desktop/src/app/DesktopCliShim.test.ts": {
       "delta": [8, 3],
@@ -2520,12 +2531,12 @@
           "anchor": {
             "node": {
               "symbol": "make",
-              "kind": "ObjectLiteralExpression",
-              "text": "branding, displayName, appUserModelId:"
+              "kind": "ShorthandPropertyAssignment",
+              "text": "branding"
             }
           },
           "reason": "The environment exposes the resolved variant to asset and user-data behavior.",
-          "fingerprint": "sha256:86c7a8f2242236c5"
+          "fingerprint": "sha256:9f0b8b04fe0e80ba"
         },
         {
           "id": "branding.desktop-environment-app-user-model-id",
@@ -2594,7 +2605,7 @@
       ]
     },
     "apps/desktop/src/app/DesktopLifecycle.ts": {
-      "delta": [3, 1],
+      "delta": [6, 1],
       "seams": [
         {
           "id": "branding.desktop-lifecycle-import",
@@ -2620,19 +2631,19 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "DesktopIdentity.filterAppLinkArguments(args.slice(1), appLinkPrefix)"
+            "with": "DesktopIdentity.filterAppLinkArguments(\n        yield* HostProcess.Arguments,\n        appLinkPrefix,\n      )"
           },
           "anchor": {
             "node": {
               "symbol": "make",
-              "kind": "CallExpression",
-              "text": "args.slice(1).filter"
+              "kind": "YieldExpression",
+              "text": "yield* HostProcess.Arguments"
             }
           },
           "reason": "Relaunch must not replay either stock or fork app links.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:ab63f7dd0e2ace7b"
+          "fingerprint": "sha256:47d8b88ebd99e94b"
         }
       ]
     },
@@ -2743,7 +2754,7 @@
       ]
     },
     "apps/desktop/src/app/DesktopUserData.ts": {
-      "delta": [8, 1],
+      "delta": [11, 0],
       "seams": [
         {
           "id": "branding.desktop-user-data-import",
@@ -2788,44 +2799,26 @@
           "feature": "branding",
           "mechanism": "override",
           "op": {
-            "kind": "replaceNode",
-            "with": "DesktopIdentity.resolveDesktopUserDataNames(input.desktopVariant)"
+            "kind": "insertStatement",
+            "text": "if (\n      !input.isDevelopment &&\n      DesktopIdentity.shouldSkipDesktopUserDataMigration(input.desktopVariant)\n    ) {\n      const path = yield* Path.Path;\n      const { current } = DesktopIdentity.resolveDesktopUserDataNames(input.desktopVariant);\n      return path.join(input.appDataDirectory, current);\n    }",
+            "position": "before"
           },
           "anchor": {
             "node": {
               "symbol": "resolveUserDataPath",
-              "kind": "ObjectLiteralExpression",
-              "text": "current: \"t3code-v2\""
+              "kind": "VariableStatement",
+              "text": "const fs = yield* FileSystem.FileSystem"
             }
           },
-          "reason": "Fork production profiles never reuse the official profile names.",
+          "reason": "Fork profiles return before official-profile migration; development keeps upstream's override and legacy-folder lookup.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:63bdf2cc5a331dde"
-        },
-        {
-          "id": "branding.desktop-user-data-migration",
-          "feature": "branding",
-          "mechanism": "hook",
-          "op": {
-            "kind": "insertStatement",
-            "text": "// The fork never migrates the official app's Chromium profile or safeStorage keys.\n    if (DesktopIdentity.shouldSkipDesktopUserDataMigration(input.desktopVariant)) {\n      return destinationPath;\n    }",
-            "position": "after"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "resolveUserDataPath",
-              "kind": "IfStatement",
-              "text": "if (input.isDevelopment)"
-            }
-          },
-          "reason": "The fork returns its destination before upstream's official-profile migration.",
-          "fingerprint": "sha256:36ec340873ad16f0"
+          "fingerprint": "sha256:80df55a423910f9e"
         }
       ]
     },
     "apps/desktop/src/backend/DesktopBackendConfiguration.test.ts": {
-      "delta": [32, 28],
+      "delta": [35, 32],
       "seams": [
         {
           "id": "release.windows-lane-wsl-probe-test-skip",
@@ -2833,62 +2826,44 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "// quarantine: #156 the real probe finds wsl.exe on a Windows host and spawns.\n  it.skipIf(HostProcess.Platform.defaultValue() === \"win32\")(\n    \"resolvePrimaryLabel is runSync-safe against the real WSL availability probe\",\n    async () => {\n      // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- This test intentionally replicates the sync IPC handler's runSync path to catch a regression to async-only resolution; it.effect would mask it.\n      const runtime = ManagedRuntime.make(\n        layerBackendConfiguration().pipe(\n          Layer.provideMerge(layerServerExposure),\n          Layer.provideMerge(DesktopAppSettings.layerTest()),\n          Layer.provideMerge(DesktopWslServerTree.layerTest()),\n          Layer.provideMerge(DesktopWslEnvironment.layer),\n          Layer.provideMerge(DesktopManagedPolicy.layerTest()),\n          Layer.provideMerge(\n            Layer.succeed(\n              ChildProcessSpawner.ChildProcessSpawner,\n              ChildProcessSpawner.make(() =>\n                Effect.die(\"spawner should not be used while probing WSL availability\"),\n              ),\n            ),\n          ),\n          Layer.provideMerge(layerEnvironment(\"/tmp/t3-wsl-isavailable\", { platform: \"win32\" })),\n          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),\n        ),\n      );\n      try {\n        const configuration = await runtime.runPromise(\n          DesktopBackendConfiguration.DesktopBackendConfiguration,\n        );\n        // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- Same reason: this is the synchronous resolution the IPC handler performs.\n        const label = Effect.runSync(configuration.resolvePrimaryLabel);\n        assert.equal(typeof label, \"string\");\n      } finally {\n        await runtime.dispose();\n      }\n    },\n  );"
+            "with": "it.skipIf(HostProcess.Platform.defaultValue() === \"win32\")(\n    \"resolvePrimaryLabel is runSync-safe against the real WSL availability probe\",\n    async () => {\n      // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- This test intentionally replicates the sync IPC handler's runSync path to catch a regression to async-only resolution; it.effect would mask it.\n      const runtime = ManagedRuntime.make(\n        layerBackendConfiguration().pipe(\n          Layer.provideMerge(layerServerExposure),\n          Layer.provideMerge(DesktopAppSettings.layerTest()),\n          Layer.provideMerge(DesktopWslServerTree.layerTest()),\n          Layer.provideMerge(DesktopWslEnvironment.layer),\n          Layer.provideMerge(DesktopManagedPolicy.layerTest()),\n          Layer.provideMerge(\n            Layer.succeed(\n              ChildProcessSpawner.ChildProcessSpawner,\n              ChildProcessSpawner.make(() =>\n                Effect.die(\"spawner should not be used while probing WSL availability\"),\n              ),\n            ),\n          ),\n          Layer.provideMerge(layerEnvironment(\"/tmp/t3-wsl-isavailable\", { platform: \"win32\" })),\n          // A WINDIR with no wsl.exe keeps the probe off the host's real System32 on Windows.\n          Layer.provideMerge(\n            Layer.succeed(HostProcess.Environment, { WINDIR: \"/tmp/t3-wsl-isavailable/Windows\" }),\n          ),\n          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),\n        ),\n      );\n      try {\n        const configuration = await runtime.runPromise(\n          DesktopBackendConfiguration.DesktopBackendConfiguration,\n        );\n        // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- Same reason: this is the synchronous resolution the IPC handler performs.\n        const label = Effect.runSync(configuration.resolvePrimaryLabel);\n        assert.equal(typeof label, \"string\");\n      } finally {\n        await runtime.dispose();\n      }\n    },\n  )"
           },
           "anchor": {
             "node": {
               "symbol": "$file",
-              "kind": "ExpressionStatement",
+              "kind": "CallExpression",
               "text": "\"resolvePrimaryLabel is runSync-safe against the real WSL availability probe\""
             }
           },
           "reason": "Platform skip: release.windows-lane-wsl-probe-test-skip skips the real WSL availability probe on Windows hosts, where wsl.exe exists and spawns; upstream runs this test on Linux only. Tracked by #156.",
           "issue": 156,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:7bc0bfbf0f9e89c0"
+          "fingerprint": "sha256:7834358f8be171ce"
         }
       ]
     },
     "apps/desktop/src/backend/DesktopBackendPool.ts": {
-      "delta": [2, 1],
+      "delta": [1, 1],
       "seams": [
         {
           "id": "fork-installer.desktop-backend-pool-import",
           "feature": "fork-installer",
-          "mechanism": "hook",
-          "op": {
-            "kind": "insertImport",
-            "from": "../plusplus/homeOwnedMessage.ts",
-            "names": ["PlusplusHomeOwnedMessage"],
-            "statement": "import * as PlusplusHomeOwnedMessage from \"../plusplus/homeOwnedMessage.ts\";"
-          },
-          "anchor": {
-            "import": {
-              "from": "./DesktopHomeOwner.ts"
-            }
-          },
-          "reason": "The home-owned dialog uses the ++ install guidance.",
-          "fingerprint": "sha256:7cb47525539140d4"
-        },
-        {
-          "id": "fork-installer.desktop-backend-pool-home-owned-message",
-          "feature": "fork-installer",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "PlusplusHomeOwnedMessage.homeOwnedMessage(owner)"
+            "with": "import * as DesktopHomeOwner from \"../plusplus/homeOwnedMessage.ts\";"
           },
           "anchor": {
             "node": {
-              "symbol": "layer",
-              "kind": "CallExpression",
-              "text": "DesktopHomeOwner.homeOwnedMessage(owner)"
+              "symbol": "$file",
+              "kind": "ImportDeclaration",
+              "text": "./DesktopHomeOwner.ts"
             }
           },
-          "reason": "The fork publishes no npm CLI, so the permanent message points to fork releases.",
+          "reason": "The fork facade wraps both home-owner recovery messages with fork CLI releases while preserving owner lookup.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:af15c732da958f33"
+          "fingerprint": "sha256:7cb47525539140d4"
         }
       ]
     },
@@ -3022,7 +2997,7 @@
       "reason": "Platform skip: The server-tab download-path test and the human-download forwarding cases, which use POSIX download paths, are skipped on Windows."
     },
     "apps/desktop/src/shell/DesktopShellEnvironment.test.ts": {
-      "delta": [100, 94],
+      "delta": [105, 99],
       "legacy": true,
       "reason": "Windows Tests runs this file: runShellEnvironment allocates the default temporary directory before withProcessEnv strips TEMP/TMPDIR because Windows os.tmpdir has no fallback; upstream allocates it lazily inside the stripped environment. The darwin CLI-dir fallback case is skipped there: its POSIX PATH splits on the temp HOME's drive colon."
     },
@@ -3176,28 +3151,27 @@
       ]
     },
     "apps/mobile-nitro/vite.config.ts": {
-      "delta": [3, 0],
+      "delta": [6, 1],
       "seams": [
         {
           "id": "divergent-tests.mobile-nitro-setup",
           "feature": "divergent-tests",
           "mechanism": "override",
           "op": {
-            "kind": "insertProperty",
-            "text": "setupFiles: [\"../../packages/plusplus/src/testing/divergentTestsSetup.ts\"]",
-            "position": "after"
+            "kind": "replaceNode",
+            "with": "[\n      \"../../packages/shared/src/testing/i18n.ts\",\n      \"../../packages/plusplus/src/testing/divergentTestsSetup.ts\",\n    ]"
           },
           "anchor": {
             "node": {
               "symbol": "$file",
-              "kind": "ObjectLiteralExpression",
-              "text": "environment: \"node\""
+              "kind": "ArrayLiteralExpression",
+              "text": "testing/i18n.ts"
             }
           },
           "reason": "Skips the listed divergent upstream tests here, as every other app's test project does.",
           "issue": 167,
           "permanent": true,
-          "fingerprint": "sha256:bd1a59ce92900244"
+          "fingerprint": "sha256:7e32f2cf4ed0525d"
         },
         {
           "id": "divergent-tests.mobile-nitro-task-env",
@@ -3235,6 +3209,7 @@
               "../mobile-nitro/src/**/*.{ts,tsx}",
               "../../packages/client-runtime/src/**/*.{ts,tsx}",
               "../../packages/shared/src/**/*.{ts,tsx}",
+              "!../../packages/{client-runtime,shared}/src/**/*.test.{ts,tsx}",
               "!**/*.test.{ts,tsx}",
               "!../mobile-nitro/src/**/*.test.{ts,tsx}",
               "!src/plusplus/**"
@@ -3244,7 +3219,7 @@
             "key": "src"
           },
           "reason": "The main scan skips src/plusplus; the ++ gt config scans it into the overlay.",
-          "fingerprint": "sha256:ba17c591e120fe06"
+          "fingerprint": "sha256:72543fa3db6d4bf6"
         }
       ]
     },
@@ -3264,12 +3239,12 @@
             "key": "dependencies"
           },
           "reason": "Web and mobile import the ++ usage wrappers from the extensions package.",
-          "fingerprint": "sha256:670593530e9ad0fe"
+          "fingerprint": "sha256:ebf9002ec815b946"
         }
       ]
     },
     "apps/mobile/src/features/connection/pairing.ts": {
-      "delta": [2, 2],
+      "delta": [5, 2],
       "seams": [
         {
           "id": "branding.mobile-pairing-reader-import",
@@ -3294,19 +3269,19 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "readPairingAppLink(trimmed) !== null"
+            "with": "\n      MOBILE_PAIRING_DEEP_LINK_PROTOCOLS.has(url.protocol) ||\n      readPairingAppLink(trimmed) !== null\n    "
           },
           "anchor": {
             "node": {
               "symbol": "extractPairingUrlFromQrPayload",
-              "kind": "BinaryExpression",
-              "text": "url.protocol === \"t3code:\""
+              "kind": "CallExpression",
+              "text": "MOBILE_PAIRING_DEEP_LINK_PROTOCOLS.has(url.protocol)"
             }
           },
           "reason": "Mobile accepts both stock and ++ pair-link families through the shared reader.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:318ed2ab38ae4499"
+          "fingerprint": "sha256:f259cc5b14be96f2"
         }
       ]
     },
@@ -3328,7 +3303,7 @@
             }
           },
           "reason": "The project settings mount needs its ++ component import.",
-          "fingerprint": "sha256:588e367542c1cc13"
+          "fingerprint": "sha256:e3b0c44298fc1c14"
         },
         {
           "id": "token-efficiency.mobile-projects-mount",
@@ -3627,7 +3602,7 @@
         }
       ]
     },
-    "apps/mobile/src/i18n/I18nProvider.tsx": {
+    "apps/mobile/src/i18n/initializeI18n.ts": {
       "delta": [3, 1],
       "seams": [
         {
@@ -3720,7 +3695,7 @@
           "mechanism": "config",
           "op": {
             "kind": "replaceNode",
-            "with": "[\n            \"../../packages/shared/src/testing/longTempDir.ts\",\n            \"../../packages/shared/src/testing/providerEnv.ts\",\n            \"../../packages/shared/src/testing/gitEnv.ts\",\n            \"../../packages/plusplus/src/testing/divergentTestsSetup.ts\",\n          ]"
+            "with": "[\n            \"./src/i18n/testing.ts\",\n            \"../../packages/shared/src/testing/longTempDir.ts\",\n            \"../../packages/shared/src/testing/providerEnv.ts\",\n            \"../../packages/shared/src/testing/gitEnv.ts\",\n            \"../../packages/plusplus/src/testing/divergentTestsSetup.ts\",\n          ]"
           },
           "anchor": {
             "node": {
@@ -3730,7 +3705,7 @@
             }
           },
           "reason": "The mobile unit project loads the setup file that skips tests listed in divergentTests.",
-          "fingerprint": "sha256:8c8efa9134a8897e"
+          "fingerprint": "sha256:97cf829b36e2c5d7"
         },
         {
           "id": "divergent-tests.mobile-react-setup",
@@ -3738,7 +3713,7 @@
           "mechanism": "config",
           "op": {
             "kind": "replaceNode",
-            "with": "{\n          name: \"react\",\n          include: reactTests,\n          // Native components mock React Native and render through react-dom in these tests.\n          environment: \"jsdom\",\n          setupFiles: [\n            \"../../packages/shared/src/testing/providerEnv.ts\",\n            \"../../packages/shared/src/testing/gitEnv.ts\",\n            \"../../packages/plusplus/src/testing/divergentTestsSetup.ts\",\n          ],\n        }"
+            "with": "{\n          name: \"react\",\n          include: reactTests,\n          // Native components mock React Native and render through react-dom in these tests.\n          environment: \"jsdom\",\n          setupFiles: [\n            \"./src/i18n/testing.ts\",\n            \"../../packages/shared/src/testing/providerEnv.ts\",\n            \"../../packages/shared/src/testing/gitEnv.ts\",\n            \"../../packages/plusplus/src/testing/divergentTestsSetup.ts\",\n          ],\n        }"
           },
           "anchor": {
             "node": {
@@ -3748,12 +3723,12 @@
             }
           },
           "reason": "The mobile react project loads the setup file that skips tests listed in divergentTests.",
-          "fingerprint": "sha256:d590ab447afc1261"
+          "fingerprint": "sha256:b3b145035fcf367f"
         }
       ]
     },
-    "apps/server/integration/wireTransferBenchmark.integration.test.ts": {
-      "delta": [6, 0],
+    "apps/server/benchmarks/wireTransferBenchmark.integration.test.ts": {
+      "delta": [9, 0],
       "seams": [
         {
           "id": "plusplus-rpc.wire-benchmark-upstream-sync-import",
@@ -3767,13 +3742,13 @@
           },
           "anchor": {
             "import": {
-              "from": "../src/persistence/Sqlite.ts"
+              "from": "../src/ws.ts"
             }
           },
           "reason": "++ service fixture: the benchmark builds Ws.layer with an explicit service list, and the ++ WebSocket handlers require these services.",
           "issue": 178,
           "permanent": true,
-          "fingerprint": "sha256:45ce8aab2de5f3c2"
+          "fingerprint": "sha256:b36dde2bdb2fe0bc"
         },
         {
           "id": "plusplus-rpc.wire-benchmark-token-efficiency-import",
@@ -3787,13 +3762,13 @@
           },
           "anchor": {
             "import": {
-              "from": "../src/persistence/Sqlite.ts"
+              "from": "../src/ws.ts"
             }
           },
           "reason": "++ service fixture: the benchmark builds Ws.layer with an explicit service list, and the ++ WebSocket handlers require these services.",
           "issue": 178,
           "permanent": true,
-          "fingerprint": "sha256:45ce8aab2de5f3c2"
+          "fingerprint": "sha256:b36dde2bdb2fe0bc"
         },
         {
           "id": "plusplus-rpc.wire-benchmark-merge-access-import",
@@ -3807,13 +3782,13 @@
           },
           "anchor": {
             "import": {
-              "from": "../src/persistence/Sqlite.ts"
+              "from": "../src/ws.ts"
             }
           },
           "reason": "++ service fixture: the benchmark builds Ws.layer with an explicit service list, and the ++ WebSocket handlers require these services.",
           "issue": 178,
           "permanent": true,
-          "fingerprint": "sha256:45ce8aab2de5f3c2"
+          "fingerprint": "sha256:b36dde2bdb2fe0bc"
         },
         {
           "id": "plusplus-rpc.wire-benchmark-service-mocks",
@@ -3821,19 +3796,19 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),\n        Layer.mock(UpstreamMergeAccess.UpstreamMergeAccess)({ check: Effect.succeed(false) }),\n        Layer.mock(TokenEfficiencySnapshotService.TokenEfficiencySnapshotService)({}),\n        Layer.mock(UpstreamSyncService.UpstreamSyncService)({})"
+            "with": "connection.middleware,\n              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.\n              Layer.mock(UpstreamMergeAccess.UpstreamMergeAccess)({ check: Effect.succeed(false) }),\n              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.\n              Layer.mock(TokenEfficiencySnapshotService.TokenEfficiencySnapshotService)({}),\n              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.\n              Layer.mock(UpstreamSyncService.UpstreamSyncService)({})"
           },
           "anchor": {
             "node": {
               "symbol": "runModeBenchmark",
-              "kind": "CallExpression",
-              "text": "Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({})"
+              "kind": "PropertyAccessExpression",
+              "text": "connection.middleware"
             }
           },
           "reason": "++ service fixture: the benchmark builds Ws.layer with an explicit service list, and the ++ WebSocket handlers require these services.",
           "issue": 178,
           "permanent": true,
-          "fingerprint": "sha256:da3a67b82111cf0f"
+          "fingerprint": "sha256:74ca94af34303f15"
         }
       ]
     },
@@ -3853,7 +3828,7 @@
             "key": "dependencies"
           },
           "reason": "Server modules import the ++ base package.",
-          "fingerprint": "sha256:dce1050f9d9f990f"
+          "fingerprint": "sha256:c12e1a7e5ae0e082"
         },
         {
           "id": "usage-limits.server-extensions-dependency",
@@ -3868,7 +3843,7 @@
             "key": "devDependencies"
           },
           "reason": "Server usage reporting imports the ++ extensions package.",
-          "fingerprint": "sha256:ab82567e87aa5703"
+          "fingerprint": "sha256:f9190ed783e22e32"
         }
       ]
     },
@@ -3914,7 +3889,7 @@
       ]
     },
     "apps/server/src/binCli.ts": {
-      "delta": [2, 0],
+      "delta": [3, 1],
       "seams": [
         {
           "id": "fork-cli.commands-import",
@@ -3923,15 +3898,34 @@
           "op": {
             "kind": "insertImport",
             "from": "./plusplus/cliCommands.ts",
-            "names": ["plusPlusCommands"]
+            "names": ["plusPlusSubcommandEntries", "PlusPlusSubcommand"],
+            "statement": "import { plusPlusSubcommandEntries, type PlusPlusSubcommand } from \"./plusplus/cliCommands.ts\";"
           },
           "anchor": {
             "import": {
-              "from": "./cli/servicePreflight.ts"
+              "from": "./outboundHttp.ts"
             }
           },
-          "reason": "The old-fork import commands live in the ++ command list.",
-          "fingerprint": "sha256:7b2c8d329bbfdd16"
+          "reason": "The old-fork import commands register as lazy descriptors from a module with no runtime imports.",
+          "fingerprint": "sha256:39ac7b0dd13c6116"
+        },
+        {
+          "id": "fork-cli.commands-union",
+          "feature": "fork-cli",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "typeof helpCommand\n  | PlusPlusSubcommand"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "LoadedCliSubcommand",
+              "kind": "TypeQuery",
+              "text": "typeof helpCommand"
+            }
+          },
+          "reason": "The ++ commands are loaded subcommands, so the lazy descriptor type admits them.",
+          "fingerprint": "sha256:1a85e42fa2f3020c"
         },
         {
           "id": "fork-cli.commands-register",
@@ -3939,17 +3933,17 @@
           "mechanism": "hook",
           "op": {
             "kind": "replaceNode",
-            "with": "doctorCommand,\n      ...plusPlusCommands"
+            "with": "const entries = [...makeSubcommandEntries(cloudEnabled), ...plusPlusSubcommandEntries];"
           },
           "anchor": {
             "node": {
-              "symbol": "makeCli",
-              "kind": "Identifier",
-              "text": "doctorCommand"
+              "symbol": "buildCli",
+              "kind": "VariableStatement",
+              "text": "const entries"
             }
           },
-          "reason": "The ++ commands retain their position after the upstream doctor command.",
-          "fingerprint": "sha256:adabf725eaf59827"
+          "reason": "The ++ commands join upstream's lazy descriptor list, so nothing ++ loads unless its subcommand runs.",
+          "fingerprint": "sha256:12f580bed79c0458"
         }
       ]
     },
@@ -4333,17 +4327,17 @@
             }
           },
           "reason": "The ++ toolkits join the upstream MCP tool layer without changing its registrations; this also registers thread handover.",
-          "fingerprint": "sha256:cc14ab5fa988c938"
+          "fingerprint": "sha256:875efd22cececa68"
         }
       ]
     },
     "apps/server/src/mcp/linkOrigin.test.ts": {
-      "delta": [4, 1],
+      "delta": [3, 0],
       "legacy": true,
       "reason": "++ service fixture: The shared MCP thread toolkit requires ThreadHandoverService; upstream link-origin tests provide Layer.mock(ThreadHandoverService)({}) because they never invoke handover."
     },
     "apps/server/src/mcp/toolkits/core.test.ts": {
-      "delta": [2, 0],
+      "delta": [3, 0],
       "legacy": true,
       "reason": "++ service fixture: Four shared MCP thread-toolkit layers provide Layer.mock(ThreadHandoverService)({}), required by the ++ thread toolkit even where handover is not invoked."
     },
@@ -4388,17 +4382,12 @@
         }
       ]
     },
-    "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts": {
-      "delta": [8, 3],
-      "legacy": true,
-      "reason": "++ service fixture: Upstream Claude adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
-    },
-    "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts": {
+    "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts": {
       "delta": [2, 0],
       "legacy": true,
       "reason": "++ service fixture: Upstream Claude replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
-    "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts": {
+    "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts": {
       "delta": [41, 5],
       "seams": [
         {
@@ -4430,7 +4419,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeClaudeAdapterV2",
+              "symbol": "makeClaudeAdapter",
               "kind": "VariableDeclaration",
               "text": "serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService)"
             }
@@ -4449,7 +4438,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeClaudeAdapterV2",
+              "symbol": "makeClaudeAdapter",
               "kind": "CallExpression",
               "text": "discoverClaudeSkills("
             }
@@ -4469,7 +4458,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeClaudeAdapterV2",
+              "symbol": "makeClaudeAdapter",
               "kind": "VariableDeclaration",
               "text": "lastKnownOpaqueTasks = yield* Ref.make("
             }
@@ -4489,7 +4478,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeClaudeAdapterV2",
+              "symbol": "makeClaudeAdapter",
               "kind": "VariableDeclaration",
               "text": "hadPersistedRoster = (remembered?.pendingBackgroundTasks?.length ?? 0) > 0"
             }
@@ -4509,7 +4498,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeClaudeAdapterV2",
+              "symbol": "makeClaudeAdapter",
               "kind": "ObjectLiteralExpression",
               "text": "...backgroundTaskLaunch(input.activeContext, task.nativeItemId), ...task"
             }
@@ -4529,7 +4518,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeClaudeAdapterV2",
+              "symbol": "makeClaudeAdapter",
               "kind": "ObjectLiteralExpression",
               "text": "...backgroundTaskLaunch(input.activeContext, message.tool_use_id), ...claudePendingBackgroundTask("
             }
@@ -4590,13 +4579,13 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeClaudeAdapterV2",
+              "symbol": "makeClaudeAdapter",
               "kind": "ObjectLiteralExpression",
               "text": "agentFeedback: turnInput.agentFeedback ?? \"off\""
             }
           },
           "reason": "Each turn resolves current bridge settings and project instructions immediately before query construction.",
-          "fingerprint": "sha256:b29343775fd04fbb"
+          "fingerprint": "sha256:d8b252ad14681601"
         },
         {
           "id": "token-efficiency.claude-effective-query-key",
@@ -4605,33 +4594,28 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "yield* claudeEffectiveQueryKey({\n            base: claudeEffectiveQueryPolicyKey(\n              queryPolicy,\n              mcpOverrides,\n              turnInput.runtimePolicy.workspace,\n            ),\n            projectInstructions: turnInput.projectInstructions,\n            queryContext,\n            nativeThreadId,\n            backgroundBusy: liveProcessRunsBackgroundWork,\n          })"
+            "with": "yield* claudeEffectiveQueryKey({\n            base: claudeEffectiveQueryPolicyKey(\n              queryPolicy,\n              { ...mcpOverrides, environmentKey },\n              turnInput.runtimePolicy.workspace,\n            ),\n            projectInstructions: turnInput.projectInstructions,\n            queryContext,\n            nativeThreadId,\n            backgroundBusy: liveProcessRunsBackgroundWork,\n          })"
           },
           "anchor": {
             "node": {
-              "symbol": "makeClaudeAdapterV2",
+              "symbol": "makeClaudeAdapter",
               "kind": "CallExpression",
-              "text": "claudeEffectiveQueryPolicyKey( queryPolicy, mcpOverrides, turnInput.runtimePolicy.workspace"
+              "text": "claudeEffectiveQueryPolicyKey( queryPolicy, { ...mcpOverrides, environmentKey }, turnInput.runtimePolicy.workspace"
             }
           },
           "reason": "Project instruction changes must reuse a busy native process while still changing the key when replacement is safe.",
           "issue": 179,
           "permanent": true,
-          "fingerprint": "sha256:30b1bd592eb3fd00"
+          "fingerprint": "sha256:0252cfa85307f051"
         }
       ]
     },
-    "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts": {
-      "delta": [7, 3],
-      "legacy": true,
-      "reason": "++ service fixture: Upstream Codex adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
-    },
-    "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts": {
+    "apps/server/src/orchestration-v2/Adapters/CodexAdapter.testkit.ts": {
       "delta": [2, 0],
       "legacy": true,
       "reason": "++ service fixture: Upstream Codex replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
-    "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts": {
+    "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts": {
       "delta": [7, 0],
       "seams": [
         {
@@ -4664,7 +4648,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCodexAdapterV2",
+              "symbol": "makeCodexAdapter",
               "kind": "VariableStatement",
               "text": "const mcpSessions = yield* McpProviderSessions.McpProviderSessions"
             }
@@ -4684,7 +4668,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCodexAdapterV2",
+              "symbol": "makeCodexAdapter",
               "kind": "IfStatement",
               "text": "if (adapterOptions.compatibility !== undefined) yield* ensureInitialized"
             }
@@ -4704,13 +4688,13 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCodexAdapterV2",
+              "symbol": "makeCodexAdapter",
               "kind": "CallExpression",
               "text": "rejectIfRetired.pipe("
             }
           },
           "reason": "Skill roots sync after initialize and before thread/start.",
-          "fingerprint": "sha256:1a233212a234ba01"
+          "fingerprint": "sha256:31b031d175e22a36"
         },
         {
           "id": "context-bridge.codex-adapter-hooks-turn",
@@ -4724,7 +4708,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCodexAdapterV2",
+              "symbol": "makeCodexAdapter",
               "kind": "IfStatement",
               "text": "appThreadByNativeThread.set(threadId, turnInput.threadId)"
             }
@@ -4744,13 +4728,13 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCodexAdapterV2",
+              "symbol": "makeCodexAdapter",
               "kind": "VariableStatement",
               "text": "const turnStartParams = yield* buildCodexTurnStartParams("
             }
           },
           "reason": "The bridged block and project instructions join the decoded turn/start context.",
-          "fingerprint": "sha256:3027357ca8a0f163"
+          "fingerprint": "sha256:b62580fd8bd280e4"
         },
         {
           "id": "token-efficiency.codex-adapter-hooks-compact",
@@ -4764,7 +4748,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCodexAdapterV2",
+              "symbol": "makeCodexAdapter",
               "kind": "ExpressionStatement",
               "text": "new Map(current).set(threadId, { turnInput })"
             }
@@ -4773,11 +4757,6 @@
           "fingerprint": "sha256:db65aef277a6e886"
         }
       ]
-    },
-    "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts": {
-      "delta": [5, 4],
-      "legacy": true,
-      "reason": "++ service fixture: Upstream Claude automatic-delivery fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
     },
     "apps/server/src/orchestration-v2/RunExecutionService.ts": {
       "delta": [3, 0],
@@ -4882,7 +4861,7 @@
       ]
     },
     "apps/server/src/peer/PeerForwarding.test.ts": {
-      "delta": [5, 1],
+      "delta": [5, 0],
       "legacy": true,
       "reason": "++ service fixture: Peer-forwarding fixtures provide Layer.mock(ThreadHandoverService)({}) for the ++ thread toolkit."
     },
@@ -4950,7 +4929,7 @@
       ]
     },
     "apps/server/src/provider/AgentContextBudget.test.ts": {
-      "delta": [4, 0],
+      "delta": [6, 0],
       "legacy": true,
       "reason": "++ service fixture: The shared toolHandlerServices layer mocks UpstreamSyncService and ThreadHandoverService required by ++ MCP toolkit construction."
     },
@@ -5194,11 +5173,11 @@
             "node": {
               "symbol": "AntigravityDriver",
               "kind": "CallExpression",
-              "text": "discoverAntigravitySkills({ cwd, userHome, profileDirectory }).pipe("
+              "text": "}).pipe( Effect.provideService(FileSystem.FileSystem, fileSystem), Effect.provideService(Path.Path, path), Effect.flatMap((skills) => provider.snapshotForCwd(cwd, skills))"
             }
           },
           "reason": "Workspace skill discovery sees the bridge settings.",
-          "fingerprint": "sha256:7670e445f6e21311"
+          "fingerprint": "sha256:681fd7752c847f13"
         }
       ]
     },
@@ -5221,7 +5200,7 @@
             }
           },
           "reason": "Antigravity's ++ lifecycle hooks live in apps/server/src/plusplus/adapters/antigravityDriverHooks.ts.",
-          "fingerprint": "sha256:d86dbb2d49e573ee"
+          "fingerprint": "sha256:e3b0c44298fc1c14"
         },
         {
           "id": "context-bridge.antigravity-skills-hooks-roots",
@@ -5241,7 +5220,7 @@
             }
           },
           "reason": "Bridged roots scan first (global, then project) and win name collisions, as before.",
-          "fingerprint": "sha256:355dca748b54c915"
+          "fingerprint": "sha256:6757331d6ed667da"
         }
       ]
     },
@@ -5596,11 +5575,11 @@
             "node": {
               "symbol": "antigravityRateModel",
               "kind": "VariableStatement",
-              "text": "const base = model.replace("
+              "text": "const base ="
             }
           },
           "reason": "Tiered Antigravity model names price at their base model's list price.",
-          "fingerprint": "sha256:61cba38f703c4793"
+          "fingerprint": "sha256:d54f2da2e4c15862"
         },
         {
           "id": "usage-limits.antigravity-rate-model-export",
@@ -5620,7 +5599,7 @@
             }
           },
           "reason": "antigravityTierRateModel stays importable from this module (antigravityUsageReader.test.ts imports it here).",
-          "fingerprint": "sha256:19000a7e91e82cb9"
+          "fingerprint": "sha256:e476cf4d8b9bb30e"
         }
       ]
     },
@@ -5634,53 +5613,13 @@
           "anchor": {
             "file": true
           },
-          "fingerprint": "sha256:7def2dc96fe70dee"
+          "fingerprint": "sha256:10fe3e52afa803ce"
         }
       ]
     },
     "apps/server/src/provider/antigravityAuthSupport.ts": {
-      "delta": [14, 3],
+      "delta": [9, 5],
       "seams": [
-        {
-          "id": "context-bridge.antigravity-link-skills-input",
-          "feature": "context-bridge",
-          "group": "antigravity-session",
-          "mechanism": "hook",
-          "op": {
-            "kind": "replaceNode",
-            "with": "readonly platform: NodeJS.Platform;\n  readonly linkSkills: boolean;"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "linkAntigravityUserConfig",
-              "kind": "PropertySignature",
-              "text": "readonly platform: NodeJS.Platform;"
-            }
-          },
-          "reason": "linkSkills is false when the context bridge owns the profile skill directories.",
-          "fingerprint": "sha256:917db7bce40dda6d"
-        },
-        {
-          "id": "context-bridge.antigravity-link-skills-loop",
-          "feature": "context-bridge",
-          "group": "antigravity-session",
-          "mechanism": "override",
-          "op": {
-            "kind": "replaceNode",
-            "with": "[\n    ...(input.linkSkills\n      ? ([\n          [links[0], targets[0], directoryType],\n          [links[1], targets[1], directoryType],\n        ] as const)\n      : []),\n    // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.\n    ...(input.platform === \"win32\"\n      ? []\n      : antigravityUserConfigFiles.map(\n          (segments) =>\n            [\n              path.join(input.profileDirectory, ...segments),\n              path.join(userGemini, ...segments),\n              \"file\",\n            ] as const,\n        )),\n  ]"
-          },
-          "anchor": {
-            "node": {
-              "symbol": "linkAntigravityUserConfig",
-              "kind": "ArrayLiteralExpression",
-              "text": "[links[0], targets[0], directoryType],\n    [links[1], targets[1], directoryType]"
-            }
-          },
-          "reason": "The two upstream skill tuples become one conditional spread; no additive op can conditionally omit existing array elements.",
-          "issue": 182,
-          "expires": "2027-06-30",
-          "fingerprint": "sha256:4905923108bf748a"
-        },
         {
           "id": "context-bridge.antigravity-link-user-skills-input",
           "feature": "context-bridge",
@@ -5701,25 +5640,46 @@
           "fingerprint": "sha256:c4110bc9bcc6a082"
         },
         {
+          "id": "context-bridge.antigravity-link-user-skills-sync",
+          "feature": "context-bridge",
+          "group": "antigravity-session",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const skillsSync =\n    input.linkUserSkills === false\n      ? (\"profile-owned\" as const)\n      : yield* syncAntigravityUserSkillsConfig({\n          profileDirectory: geminiHome,\n          userHome,\n        });"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "prepareAntigravityProfile",
+              "kind": "VariableStatement",
+              "text": "const skillsSync = yield* syncAntigravityUserSkillsConfig({ profileDirectory: geminiHome, userHome, });"
+            }
+          },
+          "reason": "The bridge owns the profile skills when it routes skills, so the global skills.json that upstream writes is not synced.",
+          "issue": 182,
+          "expires": "2027-06-30",
+          "fingerprint": "sha256:1f9e4152bb0848c9"
+        },
+        {
           "id": "context-bridge.antigravity-link-user-skills-call",
           "feature": "context-bridge",
           "group": "antigravity-session",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "{\n    profileDirectory: geminiHome,\n    userHome,\n    platform,\n    linkSkills: input.linkUserSkills !== false,\n  }"
+            "with": "input.linkUserSkills !== false && skillsSync !== \"synced\""
           },
           "anchor": {
             "node": {
               "symbol": "prepareAntigravityProfile",
-              "kind": "ObjectLiteralExpression",
-              "text": "{ profileDirectory: geminiHome, userHome, platform }"
+              "kind": "BinaryExpression",
+              "text": "skillsSync !== \"synced\""
             }
           },
-          "reason": "The default preserves upstream linking; insertProperty cannot reproduce the formatter's multiline object literal.",
+          "reason": "Upstream already links or retires the skill directories through linkSkillDirectories; the bridge forces it false when it owns them.",
           "issue": 182,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:bf59d4ad36f87287"
+          "fingerprint": "sha256:f95a1f04e622d5d8"
         }
       ]
     },
@@ -6104,7 +6064,7 @@
       ]
     },
     "apps/server/src/ws.test.ts": {
-      "delta": [6, 0],
+      "delta": [9, 0],
       "legacy": true,
       "reason": "++ service fixture: layerUnusedConfigRpcServices mocks UpstreamMergeAccess, TokenEfficiencySnapshotService, and UpstreamSyncService required by ++ WebSocket RPC construction."
     },
@@ -6174,7 +6134,7 @@
           "mechanism": "hook",
           "op": {
             "kind": "replaceNode",
-            "with": "[WS_METHODS.sourceControlStar]: (input) => sourceControlSignIn.star(input),\n        [WS_METHODS.plusplusUpstreamMergeAccess]: () => upstreamMergeAccess.check"
+            "with": "[WS_METHODS.sourceControlStar]: (input) => sourceControlSignIn.star(input),\n          [WS_METHODS.plusplusUpstreamMergeAccess]: () => upstreamMergeAccess.check"
           },
           "anchor": {
             "node": {
@@ -6299,6 +6259,7 @@
               "src/**/*.{ts,tsx}",
               "../../packages/client-runtime/src/**/*.{ts,tsx}",
               "../../packages/shared/src/**/*.{ts,tsx}",
+              "!../../packages/{client-runtime,shared}/src/**/*.test.{ts,tsx}",
               "!**/*.test.{ts,tsx}",
               "!src/plusplus/**"
             ]
@@ -6307,7 +6268,7 @@
             "key": "src"
           },
           "reason": "The main scan skips src/plusplus; the ++ gt config scans it into the overlay.",
-          "fingerprint": "sha256:8bebee56cbb69687"
+          "fingerprint": "sha256:18bff898c4cad0e4"
         }
       ]
     },
@@ -6327,7 +6288,7 @@
             "key": "dependencies"
           },
           "reason": "Web and mobile import the ++ usage wrappers from the extensions package.",
-          "fingerprint": "sha256:e6ecb2e1e42d90f4"
+          "fingerprint": "sha256:80f8491b949f8aa7"
         }
       ]
     },
@@ -6366,7 +6327,7 @@
               "text": "<SidebarProvider"
             }
           },
-          "fingerprint": "sha256:f7009afdd7630e08"
+          "fingerprint": "sha256:9c10236ef14c7638"
         }
       ]
     },
@@ -6415,7 +6376,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "<ThreadDetailsPanel\n                  anchor={threadPanelPopoverAnchorRef}\n                  handle={threadPanelPopoverHandle}\n                  forceNewWorktree={multipleModelSelections !== null}\n                  environmentId={detailsEnvironmentId}\n                  threadId={detailsThreadId}\n                  projectId={detailsProjectId}\n                  worktreePath={detailsWorktreePath}\n                  isServerThread={isServerThread}\n                  {...(draftId ? { draftId } : {})}\n                  composerDraftTarget={composerDraftTarget}\n                  activeProjectName={activeProject?.title}\n                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}\n                  preferredScriptId={\n                    activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null\n                  }\n                  keybindings={keybindings}\n                  availableEditors={availableEditors}\n                  showOpenInPicker={showOpenInPicker}\n                  openInShortcutEnabled={\n                    !(\n                      rightPanelOpen &&\n                      renderedRightPanelSurface?.kind === \"file\" &&\n                      renderedRightPanelSurface.attachment === undefined\n                    )\n                  }\n                  gitCwd={gitCwd}\n                  workspaceMutationId={workspaceRevision.revision}\n                  isGitRepo={isGitRepo}\n                  offersWorkspaceModes={workspaceModesOffered}\n                  envLocked={envLocked}\n                  availableEnvironments={logicalProjectEnvironments}\n                  autoEnvironmentLabel={autoEnvironmentLabel}\n                  onAutoEnvironment={\n                    draftId &&\n                    !envLocked &&\n                    canAutoBalanceEnvironments &&\n                    loadBalancingSettings.loadBalancingEnabled\n                      ? onAutoEnvironmentStable\n                      : undefined\n                  }\n                  {...(canChangeEnvironment\n                    ? { onEnvironmentChange: onEnvironmentChangeStable }\n                    : {})}\n                  onEnvModeChange={onEnvModeChangeStable}\n                  envMode={envMode}\n                  {...(canOverrideServerThreadEnvMode\n                    ? {\n                        activeThreadBranchOverride: activeThreadBranch,\n                        onActiveThreadBranchOverrideChange: setPendingServerThreadBranch,\n                      }\n                    : {})}\n                  startFromOrigin={startFromOrigin}\n                  onStartFromOriginChange={onStartFromOriginChange}\n                  {...(canCheckoutPullRequestIntoThread\n                    ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }\n                    : {})}\n                  onComposerFocusRequest={scheduleComposerFocusStable}\n                  {...(isGitRepo ? { onOpenChanges: openChangesFromThreadPanelStable } : {})}\n                  onRunProjectScript={runProjectScriptStable}\n                  onAddProjectScript={saveProjectScriptStable}\n                  onUpdateProjectScript={updateProjectScriptStable}\n                  onDeleteProjectScript={deleteProjectScriptStable}\n                  isStoppingBackgroundWork={isStoppingBackgroundWork}\n                  onStopBackgroundWork={handleStopBackgroundWorkStable}\n                  usage={{\n                    providerInstanceId: activeProviderInstanceId,\n                    model: activeUsageModel,\n                    providers: providerStatuses,\n                    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,\n                    contextWindow: activeContextWindow,\n                  }}\n                  taskList={detailsTaskList}\n                />"
+            "with": "<ThreadDetailsPanel\n                  anchor={threadPanelPopoverAnchorRef}\n                  handle={threadPanelPopoverHandle}\n                  forceNewWorktree={multipleModelSelections !== null}\n                  environmentId={detailsEnvironmentId}\n                  threadId={detailsThreadId}\n                  projectId={detailsProjectId}\n                  worktreePath={detailsWorktreePath}\n                  isServerThread={isServerThread}\n                  {...(draftId ? { draftId } : {})}\n                  composerDraftTarget={composerDraftTarget}\n                  activeProjectName={activeProject?.title}\n                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}\n                  preferredScriptId={\n                    activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null\n                  }\n                  keybindings={keybindings}\n                  availableEditors={availableEditors}\n                  showOpenInPicker={showOpenInPicker}\n                  openInShortcutEnabled={\n                    !(\n                      rightPanelOpen &&\n                      renderedRightPanelSurface?.kind === \"file\" &&\n                      renderedRightPanelSurface.attachment === undefined\n                    )\n                  }\n                  gitCwd={gitCwd}\n                  workspaceMutationId={workspaceRevision.revision}\n                  isGitRepo={isGitRepo}\n                  offersWorkspaceModes={workspaceModesOffered}\n                  envLocked={workspaceLocked}\n                  machineLocked={machineLocked}\n                  availableEnvironments={logicalProjectEnvironments}\n                  autoEnvironmentLabel={autoEnvironmentLabel}\n                  onAutoEnvironment={\n                    draftId &&\n                    !machineLocked &&\n                    canAutoBalanceEnvironments &&\n                    loadBalancingSettings.loadBalancingEnabled\n                      ? onAutoEnvironmentStable\n                      : undefined\n                  }\n                  {...(canChangeEnvironment\n                    ? { onEnvironmentChange: onEnvironmentChangeStable }\n                    : {})}\n                  onEnvModeChange={onEnvModeChangeStable}\n                  envMode={envMode}\n                  {...(canOverrideServerThreadEnvMode\n                    ? {\n                        activeThreadBranchOverride: activeThreadBranch,\n                        onActiveThreadBranchOverrideChange: setPendingServerThreadBranch,\n                      }\n                    : {})}\n                  startFromOrigin={startFromOrigin}\n                  onStartFromOriginChange={onStartFromOriginChange}\n                  {...(canCheckoutPullRequestIntoThread\n                    ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }\n                    : {})}\n                  onComposerFocusRequest={scheduleComposerFocusStable}\n                  {...(isGitRepo ? { onOpenChanges: openChangesFromThreadPanelStable } : {})}\n                  onRunProjectScript={runProjectScriptStable}\n                  onAddProjectScript={saveProjectScriptStable}\n                  onUpdateProjectScript={updateProjectScriptStable}\n                  onDeleteProjectScript={deleteProjectScriptStable}\n                  isStoppingBackgroundWork={isStoppingBackgroundWork}\n                  onStopBackgroundWork={handleStopBackgroundWorkStable}\n                  usage={{\n                    providerInstanceId: activeProviderInstanceId,\n                    model: activeUsageModel,\n                    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,\n                    contextWindow: activeContextWindow,\n                  }}\n                  taskList={detailsTaskList}\n                />"
           },
           "anchor": {
             "node": {
@@ -6427,7 +6388,7 @@
           "reason": "Background-work stopping props cross the upstream ThreadDetailsPanel boundary and JSX attributes have no additive property op.",
           "issue": 178,
           "permanent": true,
-          "fingerprint": "sha256:6f8d156b32c8e0cf"
+          "fingerprint": "sha256:37d4156cfdd800c1"
         },
         {
           "id": "terminal-session-start.chat-view-process-mount",
@@ -6445,7 +6406,7 @@
               "text": "PullRequestThreadDialogHost"
             }
           },
-          "fingerprint": "sha256:fbf7adaefc57e967"
+          "fingerprint": "sha256:6ba47e9d39c108b9"
         }
       ]
     },
@@ -6759,7 +6720,7 @@
       ]
     },
     "apps/web/src/components/chat/ThreadDetailsPanel.tsx": {
-      "delta": [21, 3],
+      "delta": [25, 7],
       "seams": [
         {
           "id": "terminal-session-start.thread-details-import",
@@ -6794,7 +6755,7 @@
             }
           },
           "reason": "Background-work stopping props cross this upstream component boundary through interface declaration merging.",
-          "fingerprint": "sha256:bdc3910e2a2fdee7"
+          "fingerprint": "sha256:14c4989c9de50ca4"
         },
         {
           "id": "terminal-session-start.thread-details-process-mount",
@@ -6802,7 +6763,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "usage:\n            visible.usage || (density === \"full\" && !props.draftId) ? (\n              <>\n                <ThreadDetailsProcessesSlot\n                  density={density}\n                  draftId={props.draftId}\n                  environmentId={props.environmentId}\n                  threadId={props.threadId}\n                  isStoppingBackgroundWork={props.isStoppingBackgroundWork}\n                  onStopBackgroundWork={props.onStopBackgroundWork}\n                />\n                {visible.usage ? (\n                  <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} />\n                ) : null}\n              </>\n            ) : null"
+            "with": "usage:\n            visible.usage || (density === \"full\" && !props.draftId) ? (\n              <>\n                <ThreadDetailsProcessesSlot\n                  density={density}\n                  draftId={props.draftId}\n                  environmentId={props.environmentId}\n                  threadId={props.threadId}\n                  isStoppingBackgroundWork={props.isStoppingBackgroundWork}\n                  onStopBackgroundWork={props.onStopBackgroundWork}\n                />\n                {visible.usage ? (\n                  <ThreadDetailsUsage\n                    {...props.usage}\n                    environmentId={props.environmentId}\n                    cwd={props.gitCwd}\n                  />\n                ) : null}\n              </>\n            ) : null"
           },
           "anchor": {
             "node": {
@@ -6814,7 +6775,7 @@
           "reason": "Processes must remain immediately before Usage; addJsxChild only inserts at a fragment's boundaries.",
           "issue": 178,
           "permanent": true,
-          "fingerprint": "sha256:8caf744de3caf895"
+          "fingerprint": "sha256:bb3d03789179a9bc"
         }
       ]
     },
@@ -6873,7 +6834,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "import {\n  type LimitPace,\n  type LimitPoolWindow,\n  paceOf,\n  paceRemainingPercent,\n  remainingPercent,\n  usageLimitDisplayPercent,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
+            "with": "import {\n  type LimitPace,\n  type LimitPoolMember,\n  type LimitPoolWindow,\n  paceOf,\n  paceRemainingPercent,\n  remainingPercent,\n  usageLimitDisplayPercent,\n} from \"@t3tools/plusplus-extensions/usageReporting\";"
           },
           "anchor": {
             "import": {
@@ -6884,7 +6845,7 @@
           "reason": "Call sites need the ++ variants that count usage accounts and monetary usage; only the module specifier changes.",
           "issue": 94,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:2a001a05620d6825"
+          "fingerprint": "sha256:81a0553d67da84c7"
         },
         {
           "id": "usage-limits.thread-details-usage-copy-import",
@@ -6927,7 +6888,7 @@
               "text": "threadStatusLine"
             }
           },
-          "fingerprint": "sha256:dd1d81fbdcf29749"
+          "fingerprint": "sha256:96482b9852a3e4e4"
         },
         {
           "id": "terminal-session-start.lifecycle-stopping-state",
@@ -6945,7 +6906,7 @@
               "text": "threadStatusLine"
             }
           },
-          "fingerprint": "sha256:dd1d81fbdcf29749"
+          "fingerprint": "sha256:96482b9852a3e4e4"
         }
       ]
     },
@@ -7216,7 +7177,7 @@
               "text": "canAddProvider"
             }
           },
-          "fingerprint": "sha256:e9cd52ce34b29873"
+          "fingerprint": "sha256:b890d8184d3ae82a"
         }
       ]
     },
@@ -7402,7 +7363,7 @@
           "reason": "++ needs upstream's grouped, offline-aware writes for a sidecar key planScopedSettingsPatch rejects as unscopable; copying the body is forbidden.",
           "issue": 73,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:0253d76d90c830c5"
+          "fingerprint": "sha256:a89144eee908dfd2"
         }
       ]
     },
@@ -7504,7 +7465,7 @@
           "reason": "++ needs upstream's scope checks, failure toasts and dropped-key detection; copying the hook is forbidden.",
           "issue": 73,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:8ced83e8f666ab9b"
+          "fingerprint": "sha256:4f834c13ccd78c4f"
         }
       ]
     },
@@ -7717,7 +7678,7 @@
           "mechanism": "mount",
           "op": {
             "kind": "replaceNode",
-            "with": "<SegmentMonetaryUsage limits={account.limits} />\n      <div className=\"flex flex-col gap-1 border-t border-border/60 pt-2.5\">\n        <Row\n          label={\n            showUsed\n              ? gt({ context: \"consumed usage\" })`Used`\n              : gt({ context: \"remaining usage\" })`Left`\n          }\n        >\n          {displayed}%\n        </Row>\n        {window.resetsAt ? (\n          <Row label={gt({ context: \"when the usage window resets\" })`Resets`}>\n            {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}\n            {resetsIn ? ` · ${resetsIn}` : \"\"}\n          </Row>\n        ) : null}\n        {timeLeft !== null ? (\n          <Row label={gt`Even pace`}>\n            {showUsed\n              ? gt`${{ elapsed: usageLimitDisplayPercent(timeLeft, true) }}% used by now`\n              : gt`${{ timeLeft }}% left by now`}\n          </Row>\n        ) : null}\n        {reset && reset.restoresPercent > 0 ? (\n          <Row label={gt({ context: \"a reset credit restores part of the pool\" })`Restores`}>\n            {gt`+${{ percent: reset.restoresPercent }}% of pool`}\n          </Row>\n        ) : null}\n      </div>"
+            "with": "<SegmentMonetaryUsage limits={account.limits} />\n      <dl className=\"flex flex-col gap-1 border-t border-border/60 pt-2.5\">\n        <Row\n          label={\n            showUsed\n              ? gt({ context: \"consumed usage\" })`Used`\n              : gt({ context: \"remaining usage\" })`Left`\n          }\n        >\n          {displayed}%\n        </Row>\n        {window.resetsAt ? (\n          <Row label={gt({ context: \"when the usage window resets\" })`Resets`}>\n            {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}\n            {resetsIn ? ` · ${resetsIn}` : \"\"}\n          </Row>\n        ) : null}\n        {timeLeft !== null ? (\n          <Row label={gt`Even pace`}>\n            {showUsed\n              ? gt`${{ elapsed: usageLimitDisplayPercent(timeLeft, true) }}% used by now`\n              : gt`${{ timeLeft }}% left by now`}\n          </Row>\n        ) : null}\n        {reset && reset.restoresPercent > 0 ? (\n          <Row label={gt({ context: \"a reset credit restores part of the pool\" })`Restores`}>\n            {gt`+${{ percent: reset.restoresPercent }}% of pool`}\n          </Row>\n        ) : null}\n      </dl>"
           },
           "anchor": {
             "node": {
@@ -7727,7 +7688,7 @@
             }
           },
           "reason": "The account popover includes monetary usage between identity and rate-limit details.",
-          "fingerprint": "sha256:b80a8348de709b87"
+          "fingerprint": "sha256:61f01c838909a3e5"
         },
         {
           "id": "usage-vendor-icons.pooled-window-card",
@@ -7944,7 +7905,7 @@
             }
           },
           "reason": "The triage command reads the installed fork CLI identity.",
-          "fingerprint": "sha256:5ee8211a6cdb1b03"
+          "fingerprint": "sha256:edb9fc51e1e7cb27"
         },
         {
           "id": "fork-cli.use-start-triage-command",
@@ -8072,7 +8033,7 @@
             }
           },
           "reason": "The non-React desktop update read uses the app registry.",
-          "fingerprint": "sha256:d33734ec859a13f8"
+          "fingerprint": "sha256:e3b0c44298fc1c14"
         },
         {
           "id": "release.desktop-update-reader-import",
@@ -8089,7 +8050,7 @@
             }
           },
           "reason": "The ++ update module owns the outside-render desktop update read.",
-          "fingerprint": "sha256:d33734ec859a13f8"
+          "fingerprint": "sha256:e3b0c44298fc1c14"
         },
         {
           "id": "release.desktop-update-reader",
@@ -8134,7 +8095,7 @@
           "reason": "Keeps upstream's export without a fork caller, so unused-export checks stay quiet.",
           "issue": 93,
           "permanent": true,
-          "fingerprint": "sha256:774d17b34873bfef"
+          "fingerprint": "sha256:160c378a72f967ae"
         }
       ]
     },
@@ -8157,7 +8118,7 @@
             }
           },
           "reason": "Fork version comparison and manual update commands live in the ++ update module.",
-          "fingerprint": "sha256:88b8976981916234"
+          "fingerprint": "sha256:e3b0c44298fc1c14"
         },
         {
           "id": "release.version-skew-channel-comparison",
@@ -8235,7 +8196,7 @@
           "mechanism": "config",
           "op": {
             "kind": "replaceNode",
-            "with": "[\n      \"../../packages/shared/src/testing/longTempDir.ts\",\n      \"../../packages/shared/src/testing/providerEnv.ts\",\n      \"../../packages/shared/src/testing/gitEnv.ts\",\n      \"../../packages/plusplus/src/testing/divergentTestsSetup.ts\",\n    ]"
+            "with": "[\n      \"./test/i18n.ts\",\n      \"../../packages/shared/src/testing/longTempDir.ts\",\n      \"../../packages/shared/src/testing/providerEnv.ts\",\n      \"../../packages/shared/src/testing/gitEnv.ts\",\n      \"../../packages/plusplus/src/testing/divergentTestsSetup.ts\",\n    ]"
           },
           "anchor": {
             "node": {
@@ -8245,7 +8206,7 @@
             }
           },
           "reason": "The web unit project loads the setup file that skips tests listed in divergentTests.",
-          "fingerprint": "sha256:a787f0c40095f199"
+          "fingerprint": "sha256:b61db8004b5411c7"
         },
         {
           "id": "divergent-tests.web-browser-setup",
@@ -8346,18 +8307,18 @@
             "lines": [
               "- **Push delivery failing:** Inspect `relay.apns_deliveries.process_signed_job` or `relay.fcm.process` errors—an expired APNs key or FCM service account fails every job.",
               "- **Traffic dropped:** Check `https://relay.t3.codes/health` first.",
-              "- **Tunnel cleanup stopped / deletions failing:** Check `relay.managed_endpoint_reaper.sweep` spans and Cloudflare API errors. To pause cleanup, set `RELAY_TUNNEL_CLEANUP_MODE` to `off` or `dry-run` for the stage and deploy the relay from `infra/relay` yourself; the mode is read at deploy time, and nothing in CI changes it for you.",
+              "- **Tunnel cleanup stopped / stalled / deletions failing:** The 1-minute sweep lists expired tunnels and queues their deletion on `RelayTunnelReleaseQueue`; the queue consumer deletes them. Check `relay.managed_endpoint_reaper.sweep` spans (`enqueued`, listing time), `relay.managed_endpoint_reaper.release_batch` spans (`deleted`, `failed`, `rateLimited`), and Cloudflare API errors. Jobs that keep failing land in `RelayTunnelReleaseDeadLetterQueue`. To pause cleanup, set `RELAY_TUNNEL_CLEANUP_MODE` to `off` or `dry-run` and `RELAY_LEGACY_TUNNEL_CLEANUP_MODE` to `off` for the stage and deploy the relay from `infra/relay` yourself; the modes are read at deploy time, nothing in CI changes them for you, and the consumer then drops jobs already queued.",
               "- **Database queries waiting / CPU high / Hyperdrive clients waiting:** The 5-minute cron records primary CPU (from PlanetScale's metrics endpoint) and Hyperdrive pool peaks (from Cloudflare GraphQL Analytics) on `relay.database_health.sample`. Brief bursts of waiting clients are normal, so the Hyperdrive alert pages only when every reading in 15 min shows queueing. Sustained waiting clients with CPU well below 100% means Hyperdrive's origin connection limit in [`db.ts`](../../infra/relay/src/db.ts) is too low. CPU pinned near 100% means the queries are the problem: raising the limit only adds load. Hyperdrive goes directly to Postgres; PlanetScale advises against putting a PgBouncer behind it.",
               "- **Database metrics missing:** The PlanetScale service token in `PLANETSCALE_METRICS_TOKEN_ID` / `PLANETSCALE_METRICS_TOKEN` (org permission `read_metrics_endpoints`) expires after 90 days. Create a new one, update both GitHub secrets, and redeploy. `relay.database_health.planetscale_failed` and `hyperdrive_failed` on the sample span, with a matching warning log, show which source broke."
             ]
           },
           "anchor": {
-            "text": "**Tunnel cleanup stopped / deletions failing:**"
+            "text": "**Tunnel cleanup stopped / stalled / deletions failing:**"
           },
           "reason": "Fork relay cleanup is changed by manual stage deploys, not CI.",
           "issue": 172,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:62e59e7b1ef6e696"
+          "fingerprint": "sha256:508e1ae27aa2e196"
         }
       ]
     },
@@ -8563,7 +8524,7 @@
       ]
     },
     "evals/README.md": {
-      "delta": [2, 0],
+      "delta": [3, 0],
       "seams": [
         {
           "id": "token-efficiency.eval-row",
@@ -8573,6 +8534,7 @@
             "kind": "replaceText",
             "lines": [
               "| [pr-content](pr-content/)                 | Whether PR generation describes the diff when project instructions try to redirect it.               |",
+              "| [prompt-suggestions](prompt-suggestions/) | Whether Tab predicts a human follow-up and stays quiet during routine PR updates.                    |",
               "| [voice-cleanup](voice-cleanup/)           | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.             |",
               "| [test-signal](test-signal/)               | Whether a cheap model running the test-signal check flags low-signal tests.                          |",
               "| [workflow-authoring](workflow-authoring/) | Whether a model writes a working workflow file from the `t3-workflows` skill alone.                  |",
@@ -8587,7 +8549,7 @@
           "reason": "The eval index links the initial token-efficiency behavior comparison.",
           "issue": 132,
           "expires": "2027-06-30",
-          "fingerprint": "sha256:5f56a83059b50c05"
+          "fingerprint": "sha256:05e4c0910231f490"
         }
       ]
     },
@@ -8682,7 +8644,7 @@
             "key": "scripts"
           },
           "reason": "The eval package exposes the token-efficiency runner without adding dependencies.",
-          "fingerprint": "sha256:4aea22f6b68d4264"
+          "fingerprint": "sha256:7778383cc59a20ad"
         }
       ]
     },
@@ -8766,7 +8728,7 @@
           "anchor": {
             "key": "scripts"
           },
-          "fingerprint": "sha256:b3d0467dfb10c618"
+          "fingerprint": "sha256:e6cc6afab2376687"
         },
         {
           "id": "i18n-overlay.generate-script",
@@ -8780,7 +8742,7 @@
           "anchor": {
             "key": "scripts"
           },
-          "fingerprint": "sha256:b3d0467dfb10c618"
+          "fingerprint": "sha256:e6cc6afab2376687"
         },
         {
           "id": "i18n-overlay.check-script",
@@ -8794,7 +8756,69 @@
           "anchor": {
             "key": "scripts"
           },
-          "fingerprint": "sha256:b3d0467dfb10c618"
+          "fingerprint": "sha256:e6cc6afab2376687"
+        }
+      ]
+    },
+    "packages/client-runtime/package.json": {
+      "delta": [1, 0],
+      "seams": [
+        {
+          "id": "plusplus-workspace.client-runtime-dependency",
+          "feature": "plusplus-workspace",
+          "mechanism": "config",
+          "op": {
+            "kind": "setKey",
+            "path": "dependencies.@t3tools/plusplus",
+            "value": "workspace:*"
+          },
+          "anchor": {
+            "key": "dependencies"
+          },
+          "reason": "Client-runtime imports the fork repository identity from the ++ base package.",
+          "fingerprint": "sha256:dad3a95b2c8acb33"
+        }
+      ]
+    },
+    "packages/client-runtime/src/githubStarPrompt.ts": {
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "branding.github-star-prompt-repository-import",
+          "feature": "branding",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/forkIdentity",
+            "names": ["FORK_REPOSITORY"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/contracts"
+            }
+          },
+          "reason": "The GitHub star prompt points users at the fork repository.",
+          "fingerprint": "sha256:e42e3109f7d695f0"
+        },
+        {
+          "id": "branding.github-star-prompt-repository",
+          "feature": "branding",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "FORK_REPOSITORY"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "GITHUB_STAR_PROMPT_REPOSITORY",
+              "kind": "StringLiteral",
+              "text": "pingdotgg/t3code"
+            }
+          },
+          "reason": "The GitHub star prompt points users at the fork repository.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:54140e3ca22ae6af"
         }
       ]
     },
@@ -8813,11 +8837,11 @@
           },
           "anchor": {
             "import": {
-              "from": "@t3tools/contracts"
+              "from": "gt-i18n"
             }
           },
           "reason": "The browser setup command derives from the fork CLI identity.",
-          "fingerprint": "sha256:77af010e344b6ff8"
+          "fingerprint": "sha256:1b1747dcc1a726b9"
         },
         {
           "id": "branding.browser-setup-command",
@@ -9051,7 +9075,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "({ taskId, description, parentTaskId, startedAt, plusplus }) => ({\n    taskId,\n    ...(description === undefined ? {} : { description }),\n    ...(parentTaskId === undefined ? {} : { parentTaskId }),\n    ...(startedAt === undefined ? {} : { startedAt }),\n    ...(plusplus === undefined ? {} : { plusplus }),\n    kind: \"background_task\",\n  })"
+            "with": "({ taskId, runId, description, parentTaskId, startedAt, plusplus }) => ({\n    taskId,\n    ...(runId === undefined ? {} : { runId }),\n    ...(description === undefined ? {} : { description }),\n    ...(parentTaskId === undefined ? {} : { parentTaskId }),\n    ...(startedAt === undefined ? {} : { startedAt }),\n    ...(plusplus === undefined ? {} : { plusplus }),\n    kind: \"background_task\",\n  })"
           },
           "anchor": {
             "node": {
@@ -9063,7 +9087,7 @@
           "reason": "The background-task fallback preserves the start timestamp and ++ sidecar.",
           "issue": 179,
           "permanent": true,
-          "fingerprint": "sha256:8baa761de7b9e49f"
+          "fingerprint": "sha256:607aa3f7adcc6977"
         }
       ]
     },
@@ -9328,7 +9352,7 @@
             }
           },
           "reason": "The context bridge schemas are declared directly above ServerSettings, so an upstream edit to that struct's opening line can collide with them.",
-          "fingerprint": "sha256:6b2e1312762e6050"
+          "fingerprint": "sha256:04a93d5a30216d3b"
         },
         {
           "id": "context-bridge.settings-field",
@@ -9420,7 +9444,7 @@
             }
           },
           "reason": "Issue #178 moves the TerminalSummary start field schema into ++ contracts.",
-          "fingerprint": "sha256:43f3e2f06b1c8a06"
+          "fingerprint": "sha256:760be8e00d4e9c95"
         },
         {
           "id": "terminal-session-start.summary-field",
@@ -9481,7 +9505,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeAcpAdapterV2",
+              "symbol": "makeAcpAdapter",
               "kind": "VariableStatement",
               "text": "const promptInstructionStates = yield* Ref.make"
             }
@@ -9501,7 +9525,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeAcpAdapterV2",
+              "symbol": "makeAcpAdapter",
               "kind": "ExpressionStatement",
               "text": "yield* setActiveSessionSetup(candidate)"
             }
@@ -9521,7 +9545,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeAcpAdapterV2",
+              "symbol": "makeAcpAdapter",
               "kind": "VariableStatement",
               "text": "const runtimeInstructions = buildRuntimeInstructions("
             }
@@ -9541,7 +9565,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeAcpAdapterV2",
+              "symbol": "makeAcpAdapter",
               "kind": "ObjectLiteralExpression",
               "text": "pullRequestLinking:"
             }
@@ -9561,7 +9585,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeAcpAdapterV2",
+              "symbol": "makeAcpAdapter",
               "kind": "IfStatement",
               "text": "if (sendRuntimeInstructions)"
             }
@@ -9581,7 +9605,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeAcpAdapterV2",
+              "symbol": "makeAcpAdapter",
               "kind": "ObjectLiteralExpression",
               "text": "runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined"
             }
@@ -9601,7 +9625,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeAcpAdapterV2",
+              "symbol": "makeAcpAdapter",
               "kind": "ExpressionStatement",
               "text": "yield* Ref.set(activeSessionId, null)"
             }
@@ -9621,7 +9645,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeAcpAdapterV2",
+              "symbol": "makeAcpAdapter",
               "kind": "ExpressionStatement",
               "text": "Ref.update(promptRuntimeInstructions"
             }
@@ -9667,24 +9691,18 @@
           "feature": "usage-limits",
           "mechanism": "config",
           "op": {
-            "kind": "replaceText",
-            "lines": [
-              "      \"import\": \"./src/server/instanceIdentity.ts\"",
-              "    },",
-              "    \"./server/kimiUsage\": {",
-              "      \"types\": \"./src/server/kimiUsage.ts\",",
-              "      \"import\": \"./src/server/kimiUsage.ts\"",
-              "    },",
-              "    \"./server/maintenance\": {",
-              "      \"types\": \"./src/server/maintenance.ts\",",
-              "      \"import\": \"./src/server/maintenance.ts\""
-            ]
+            "kind": "setKey",
+            "path": ["exports", "./server/kimiUsage"],
+            "value": {
+              "types": "./src/server/kimiUsage.ts",
+              "import": "./src/server/kimiUsage.ts"
+            }
           },
           "anchor": {
-            "text": "\"./server/maintenance\": {"
+            "key": "exports"
           },
           "reason": "Providers read Kimi usage through the provider-core facade.",
-          "fingerprint": "sha256:9ecdf76a8c7b81c0"
+          "fingerprint": "sha256:741dbf96f2b5aed3"
         },
         {
           "id": "usage-limits.provider-core-open-router-export",
@@ -9794,7 +9812,7 @@
             }
           },
           "reason": "The shared turn-input contract uses the ++ project-instruction type.",
-          "fingerprint": "sha256:140bf0ad6d5acdf7"
+          "fingerprint": "sha256:a975820fbd9e79d7"
         },
         {
           "id": "token-efficiency.turn-input-field",
@@ -9806,7 +9824,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "ProviderAdapterV2TurnInput",
+              "symbol": "ProviderAdapterTurnInput",
               "kind": "PropertySignature",
               "text": "readonly appContext?:"
             }
@@ -9896,19 +9914,19 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, \"cwd\" | \"workspace\"> | undefined;\n  readonly bridgedContext?: string | undefined;\n  readonly projectInstructions?: string | undefined;"
+            "with": "readonly runtimePolicy?: Pick<ProviderAdapterRuntimePolicy, \"cwd\" | \"workspace\"> | undefined;\n  readonly bridgedContext?: string | undefined;\n  readonly projectInstructions?: string | undefined;"
           },
           "anchor": {
             "node": {
               "symbol": "buildRuntimeInstructions",
               "kind": "PropertySignature",
-              "text": "runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy"
+              "text": "runtimePolicy?: Pick<ProviderAdapterRuntimePolicy"
             }
           },
           "reason": "Adapters pass the bridged context and project instructions in this object literal, so the parameter type must accept both.",
           "issue": 175,
           "permanent": true,
-          "fingerprint": "sha256:773748e1ac7f8d59"
+          "fingerprint": "sha256:5a6e57a2cf1216f4"
         },
         {
           "id": "context-bridge.runtime-instructions-append",
@@ -10015,7 +10033,7 @@
             }
           },
           "reason": "managedProvider.ts imports retainPublishedUsageAccounts from ./usageLimits.ts; the ++ implementation lives in packages/plusplus.",
-          "fingerprint": "sha256:8a1854daee203511"
+          "fingerprint": "sha256:17556a13bbde6e6e"
         }
       ]
     },
@@ -10052,7 +10070,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCursorAdapterV2",
+              "symbol": "makeCursorAdapter",
               "kind": "VariableStatement",
               "text": "const host = yield* ProviderHost.ProviderHost"
             }
@@ -10072,7 +10090,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCursorAdapterV2",
+              "symbol": "makeCursorAdapter",
               "kind": "ExpressionStatement",
               "text": "yield* Ref.update(interruptedPrompt, (current) => current?.agent === context.run.agentId"
             }
@@ -10092,7 +10110,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCursorAdapterV2",
+              "symbol": "makeCursorAdapter",
               "kind": "ExpressionStatement",
               "text": "input.context.finalized = true"
             }
@@ -10107,11 +10125,11 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "discoverCursorSkills(\n                cwd,\n                adapterOptions.environment,\n                yield* cursorHooks.contextBridgeSettings,\n              )"
+            "with": "discoverCursorSkills(\n              cwd,\n              adapterOptions.environment,\n              yield* cursorHooks.contextBridgeSettings,\n            )"
           },
           "anchor": {
             "node": {
-              "symbol": "makeCursorAdapterV2",
+              "symbol": "makeCursorAdapter",
               "kind": "CallExpression",
               "text": "discoverCursorSkills(cwd, adapterOptions.environment)"
             }
@@ -10133,7 +10151,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCursorAdapterV2",
+              "symbol": "makeCursorAdapter",
               "kind": "ObjectLiteralExpression",
               "text": "harness: \"Cursor\", model: turnInput.modelSelection.model, runtimePolicy: turnInput.runtimePolicy"
             }
@@ -10152,7 +10170,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCursorAdapterV2",
+              "symbol": "makeCursorAdapter",
               "kind": "ConditionalExpression",
               "text": "sendRuntimeInstructions ? userText.length === 0"
             }
@@ -10174,7 +10192,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCursorAdapterV2",
+              "symbol": "makeCursorAdapter",
               "kind": "VariableStatement",
               "text": "const agent = yield* openAgent({ operation: \"resume\", agentId, storeCwd: turnInput.providerThread"
             }
@@ -10194,7 +10212,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCursorAdapterV2",
+              "symbol": "makeCursorAdapter",
               "kind": "VariableStatement",
               "text": "const sdkRun = yield* agent.session .send({ message,"
             }
@@ -10214,7 +10232,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeCursorAdapterV2",
+              "symbol": "makeCursorAdapter",
               "kind": "ExpressionStatement",
               "text": "yield* forgetConversation(agent.nativeThreadId)"
             }
@@ -10442,7 +10460,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeMuseAdapterV2",
+              "symbol": "makeMuseAdapter",
               "kind": "VariableStatement",
               "text": "const agentScope = yield* AgentScope"
             }
@@ -10462,7 +10480,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeMuseAdapterV2",
+              "symbol": "makeMuseAdapter",
               "kind": "ExpressionStatement",
               "text": "type: \"compaction\""
             }
@@ -10482,7 +10500,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeMuseAdapterV2",
+              "symbol": "makeMuseAdapter",
               "kind": "VariableStatement",
               "text": "const declined = yield* request(\"session/compact\""
             }
@@ -10502,7 +10520,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeMuseAdapterV2",
+              "symbol": "makeMuseAdapter",
               "kind": "VariableStatement",
               "text": "const extraWorkspaceRoots = yield* Effect.forEach"
             }
@@ -10522,7 +10540,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeMuseAdapterV2",
+              "symbol": "makeMuseAdapter",
               "kind": "ObjectLiteralExpression",
               "text": "harness: \"Muse Code\""
             }
@@ -10542,7 +10560,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeMuseAdapterV2",
+              "symbol": "makeMuseAdapter",
               "kind": "IfStatement",
               "text": "if (result.turnId !== nativeId)"
             }
@@ -10571,11 +10589,6 @@
           "fingerprint": "sha256:52949a742c41f70b"
         }
       ]
-    },
-    "packages/provider-opencode/src/server/adapter.test.ts": {
-      "delta": [3, 0],
-      "legacy": true,
-      "reason": "++ service fixture: makeOpenCodeRuntimeHarness and the prompt-admission-race and initial-stop ProviderHost literals need the settings.get stub required by context-bridge.opencode-adapter-hooks-capture; only adapter construction through those three fixtures fails without it."
     },
     "packages/provider-opencode/src/server/adapter.ts": {
       "delta": [4, 0],
@@ -10610,7 +10623,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeOpenCodeAdapterV2",
+              "symbol": "makeOpenCodeAdapter",
               "kind": "VariableStatement",
               "text": "const host = yield* ProviderHost.ProviderHost"
             }
@@ -10630,7 +10643,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeOpenCodeAdapterV2",
+              "symbol": "makeOpenCodeAdapter",
               "kind": "VariableStatement",
               "text": "const turn: ActiveOpenCodeTurn = { isRoot: true,"
             }
@@ -10650,7 +10663,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makeOpenCodeAdapterV2",
+              "symbol": "makeOpenCodeAdapter",
               "kind": "VariableStatement",
               "text": "const { variant, ...payloadWithoutVariant } = inputPayload"
             }
@@ -10925,7 +10938,7 @@
             }
           },
           "reason": "Pi's ++ lifecycle hooks live in packages/provider-pi/src/plusplus/adapterHooks.ts.",
-          "fingerprint": "sha256:7067e84ca3cf3a22"
+          "fingerprint": "sha256:3ea7e080dce3eb1f"
         },
         {
           "id": "context-bridge.pi-adapter-hooks-capture",
@@ -10939,7 +10952,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makePiAdapterV2",
+              "symbol": "makePiAdapter",
               "kind": "VariableStatement",
               "text": "const mcpSessions = yield* McpProviderSessions.McpProviderSessions"
             }
@@ -10959,7 +10972,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makePiAdapterV2",
+              "symbol": "makePiAdapter",
               "kind": "VariableStatement",
               "text": "const mcpSession = yield* mcpSessions.read(input.threadId)"
             }
@@ -10979,7 +10992,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makePiAdapterV2",
+              "symbol": "makePiAdapter",
               "kind": "CallExpression",
               "text": "materializePiT3McpExtension(host.paths.providerStatusCacheDir)"
             }
@@ -10999,13 +11012,13 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makePiAdapterV2",
+              "symbol": "makePiAdapter",
               "kind": "ObjectLiteralExpression",
               "text": "runtimeMode: input.runtimePolicy.runtimeMode"
             }
           },
           "reason": "The extension writes the bridge report where the server expects it.",
-          "fingerprint": "sha256:19518a22205f83cb"
+          "fingerprint": "sha256:7fa747fab44ccc24"
         },
         {
           "id": "context-bridge.pi-adapter-hooks-close",
@@ -11019,7 +11032,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makePiAdapterV2",
+              "symbol": "makePiAdapter",
               "kind": "IfStatement",
               "text": "Pi session closed during rollback"
             }
@@ -11039,7 +11052,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makePiAdapterV2",
+              "symbol": "makePiAdapter",
               "kind": "ExpressionStatement",
               "text": "contextWindow = null"
             }
@@ -11059,7 +11072,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makePiAdapterV2",
+              "symbol": "makePiAdapter",
               "kind": "IfStatement",
               "text": "if (!continuation) yield* applySelection(turnInput.modelSelection)"
             }
@@ -11079,7 +11092,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makePiAdapterV2",
+              "symbol": "makePiAdapter",
               "kind": "ExpressionStatement",
               "text": "switchedTo = yield* sessionFileInCwd("
             }
@@ -11099,7 +11112,7 @@
           },
           "anchor": {
             "node": {
-              "symbol": "makePiAdapterV2",
+              "symbol": "makePiAdapter",
               "kind": "VariableStatement",
               "text": "const forkData = yield* lifecycleRequest("
             }
@@ -11272,7 +11285,7 @@
             }
           },
           "reason": "A bridged session embeds its payload into the shared extension source.",
-          "fingerprint": "sha256:a73ceaca297f18f0"
+          "fingerprint": "sha256:77218d9c5fb52216"
         }
       ]
     },
@@ -11463,12 +11476,12 @@
             "key": "dependencies"
           },
           "reason": "Shared facades import the ++ base package.",
-          "fingerprint": "sha256:26b8bcb04f4020c7"
+          "fingerprint": "sha256:e153e7a50487a787"
         }
       ]
     },
     "packages/shared/src/cliRelease.ts": {
-      "delta": [53, 34],
+      "delta": [55, 38],
       "seams": [
         {
           "id": "release.cli-release-fork-identity-import",
@@ -11665,7 +11678,27 @@
           "reason": "The release index URL reads the fork repository from ++.",
           "issue": 176,
           "permanent": true,
-          "fingerprint": "sha256:06b52088f62e4609"
+          "fingerprint": "sha256:af4f926577439475"
+        },
+        {
+          "id": "release.cli-release-download-page",
+          "feature": "release",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "export function desktopDownloadPage(_channel: \"latest\" | \"nightly\"): string {\n  return CLI_RELEASES_PAGE_URL;\n}"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "FunctionDeclaration",
+              "text": "function desktopDownloadPage"
+            }
+          },
+          "reason": "The manual update page is the fork releases page, not t3.codes.",
+          "issue": 176,
+          "permanent": true,
+          "fingerprint": "sha256:79c43ec5f6691212"
         },
         {
           "id": "release.cli-release-newest-version",
@@ -11770,6 +11803,29 @@
         }
       ]
     },
+    "packages/shared/src/markdownLinks.ts": {
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "github-meta.markdown-links-math-types",
+          "feature": "github-meta",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "remark-math",
+            "names": ["remark-math"],
+            "statement": "// oxlint-disable-next-line unicorn/require-module-specifiers -- loads remark-math's mdast types for the inlineMath check below\nimport type {} from \"remark-math\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "micromark-util-decode-string"
+            }
+          },
+          "reason": "markdownLinks.ts compares against the inlineMath node type but never loads remark-math's mdast augmentation; the fork's per-package typecheck of @t3tools/terminal-ghostty includes this file without it.",
+          "fingerprint": "sha256:f7b25ea5af8dc0e7"
+        }
+      ]
+    },
     "packages/shared/src/orchestrationV2PendingBackgroundWork.ts": {
       "delta": [7, 0],
       "seams": [
@@ -11797,22 +11853,21 @@
         {
           "id": "contract-sidecar.pending-work-item-started-at",
           "feature": "contract-sidecar",
-          "mechanism": "override",
+          "mechanism": "hook",
           "op": {
-            "kind": "replaceNode",
-            "with": "{\n    taskId,\n    ...(description === undefined ? {} : { description }),\n    // Clients find the turn item by this key when the task id is not the item's.\n    ...(taskId === (item.nativeItemRef?.nativeId || String(item.id))\n      ? {}\n      : { nativeItemId: String(item.id) }),\n    ...pendingBackgroundItemStartedAtFields(item),\n  }"
+            "kind": "insertProperty",
+            "text": "...pendingBackgroundItemStartedAtFields(item)",
+            "position": "after"
           },
           "anchor": {
             "node": {
               "symbol": "pendingTaskFromTurnItem",
               "kind": "ObjectLiteralExpression",
-              "text": "taskId, ...(description === undefined"
+              "text": "taskId, ...(item.runId == null"
             }
           },
           "reason": "Tasks inferred from a turn item carry the item's own start, so server, web, mobile and client-runtime all read it.",
-          "issue": 175,
-          "permanent": true,
-          "fingerprint": "sha256:ce50a53932155a74"
+          "fingerprint": "sha256:e48a38a7985f4d92"
         },
         {
           "id": "contract-sidecar.pending-work-pr-watch-started-at",
@@ -11833,7 +11888,7 @@
           "reason": "Pull request watch monitors carry the watch's start; the keys never overlap the monitor's own.",
           "issue": 175,
           "permanent": true,
-          "fingerprint": "sha256:67fcf95ed17abd8d"
+          "fingerprint": "sha256:96885b176721b3d4"
         },
         {
           "id": "contract-sidecar.pending-work-export-helpers",
@@ -11854,7 +11909,7 @@
           "reason": "The ++ Processes-panel derivation reuses upstream's task shaping; copying it is forbidden.",
           "issue": 175,
           "permanent": true,
-          "fingerprint": "sha256:5826bc7636e41bd1"
+          "fingerprint": "sha256:f00c991019701e71"
         }
       ]
     },
@@ -12288,7 +12343,7 @@
       ]
     },
     "pnpm-lock.yaml": {
-      "delta": [68, 0],
+      "delta": [71, 0],
       "seams": [
         {
           "id": "generated.pnpm-lock",
@@ -12298,7 +12353,7 @@
             "file": true
           },
           "reason": "Regenerated by upstream-sync's offline lockfile install (`pnpm install --offline --lockfile-only`) after the ++ workspace manifest changes. Take upstream, then regenerate.",
-          "fingerprint": "sha256:5521c33e7bffcb69"
+          "fingerprint": "sha256:47320c727accbb66"
         }
       ]
     },
@@ -12346,7 +12401,7 @@
               "from": "./build-desktop-artifact.ts"
             }
           },
-          "fingerprint": "sha256:01e58e6439dfc2f3"
+          "fingerprint": "sha256:b111ecd6b749c062"
         },
         {
           "id": "release.cli-archive-version-check",
@@ -12369,7 +12424,7 @@
       ]
     },
     "scripts/build-desktop-artifact.ts": {
-      "delta": [70, 47],
+      "delta": [95, 48],
       "seams": [
         {
           "id": "release.desktop-build-publish-import",
@@ -12827,9 +12882,9 @@
           "feature": "release",
           "mechanism": "hook",
           "op": {
-            "kind": "addArgument",
-            "text": "options.variant",
-            "position": "after"
+            "kind": "insertStatement",
+            "text": "const createBuildConfigWithVariant = (\n    platform: Parameters<typeof createBuildConfig>[0],\n    target: Parameters<typeof createBuildConfig>[1],\n    version: Parameters<typeof createBuildConfig>[2],\n    signed: Parameters<typeof createBuildConfig>[3],\n    mockUpdates: Parameters<typeof createBuildConfig>[4],\n    mockUpdateServerPort: Parameters<typeof createBuildConfig>[5],\n    macPasskeySigning: Parameters<typeof createBuildConfig>[6],\n    wslRuntimeBundled: Parameters<typeof createBuildConfig>[7],\n    arch: Parameters<typeof createBuildConfig>[8],\n    officeUnpack: Parameters<typeof createBuildConfig>[10],\n  ) =>\n    createBuildConfig(\n      platform,\n      target,\n      version,\n      signed,\n      mockUpdates,\n      mockUpdateServerPort,\n      macPasskeySigning,\n      wslRuntimeBundled,\n      arch,\n      options.variant,\n      officeUnpack,\n    );",
+            "position": "before"
           },
           "anchor": {
             "node": {
@@ -12838,8 +12893,26 @@
               "text": "createBuildConfig("
             }
           },
-          "reason": "Desktop artifact builds pass their selected variant to electron-builder configuration.",
-          "fingerprint": "sha256:f9e6c5f40704746b"
+          "reason": "The wrapper inserts the variant after arch while preserving upstream office unpack arguments.",
+          "fingerprint": "sha256:20b48de32d958eb5"
+        },
+        {
+          "id": "release.desktop-build-config-variant-callee",
+          "feature": "release",
+          "mechanism": "hook",
+          "op": {
+            "kind": "replaceNode",
+            "with": "createBuildConfigWithVariant"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "buildDesktopArtifactUnlocked",
+              "kind": "Identifier",
+              "text": "createBuildConfig"
+            }
+          },
+          "reason": "The variant wrapper adapts the createBuildConfig call without reordering upstream arguments.",
+          "fingerprint": "sha256:ae30076c6d412341"
         },
         {
           "id": "branding.desktop-build-executable-name",
@@ -13054,7 +13127,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "plusplusGenerateCheck(app, () =>\n    NodeChildProcess.spawnSync(\n      process.execPath,\n      [\"node_modules/gt/bin/main.js\", \"generate\", \"--check\"],\n      { cwd: NodePath.join(root, app), encoding: \"utf8\" },\n    ),\n  )"
+            "with": "plusplusGenerateCheck(app, () =>\n    NodeChildProcess.spawnSync(\n      process.execPath,\n      [\"node_modules/gt/bin/main.js\", \"generate\", \"--check\"],\n      { cwd, encoding: \"utf8\" },\n    ),\n  )"
           },
           "anchor": {
             "node": {
@@ -13066,7 +13139,7 @@
           "reason": "The generated catalog must tolerate ++ overlay keys and the stale upstream keys the fork's source no longer produces; a read cannot be added to.",
           "issue": 177,
           "permanent": true,
-          "fingerprint": "sha256:893644b85f3441da"
+          "fingerprint": "sha256:24da4507321795a6"
         }
       ]
     },
@@ -13852,7 +13925,7 @@
       ]
     },
     "scripts/lib/cached-tests.test.ts": {
-      "delta": [91, 85],
+      "delta": [97, 91],
       "legacy": true,
       "reason": "Platform skip: POSIX shell-command and task-cache integration tests are skipped on Windows."
     },
@@ -14030,7 +14103,7 @@
           "mechanism": "config",
           "op": {
             "kind": "replaceNode",
-            "with": "[\n      NodeURL.fileURLToPath(\n        new URL(\"./packages/shared/src/testing/longTempDir.ts\", import.meta.url),\n      ),\n      NodeURL.fileURLToPath(\n        new URL(\"./packages/shared/src/testing/providerEnv.ts\", import.meta.url),\n      ),\n      NodeURL.fileURLToPath(new URL(\"./packages/shared/src/testing/gitEnv.ts\", import.meta.url)),\n      NodeURL.fileURLToPath(\n        new URL(\"./packages/plusplus/src/testing/divergentTestsSetup.ts\", import.meta.url),\n      ),\n    ]"
+            "with": "[\n      NodeURL.fileURLToPath(\n        new URL(\"./packages/shared/src/testing/longTempDir.ts\", import.meta.url),\n      ),\n      NodeURL.fileURLToPath(\n        new URL(\"./packages/shared/src/testing/providerEnv.ts\", import.meta.url),\n      ),\n      NodeURL.fileURLToPath(new URL(\"./packages/shared/src/testing/gitEnv.ts\", import.meta.url)),\n      NodeURL.fileURLToPath(new URL(\"./packages/shared/src/testing/i18n.ts\", import.meta.url)),\n      NodeURL.fileURLToPath(\n        new URL(\"./packages/plusplus/src/testing/divergentTestsSetup.ts\", import.meta.url),\n      ),\n    ]"
           },
           "anchor": {
             "node": {
@@ -14040,7 +14113,7 @@
             }
           },
           "reason": "The root test project loads the setup file that skips tests listed in divergentTests.",
-          "fingerprint": "sha256:1ba9b0ead6805670"
+          "fingerprint": "sha256:ed19a9e2163d504b"
         }
       ]
     }
@@ -14050,13 +14123,13 @@
       "feature": "usage-limits",
       "upstream": "packages/shared/src/usageLimits.ts",
       "plusplus": "packages/plusplus-extensions/src/usageReporting.ts",
-      "fingerprint": "sha256:c9b26e96d7f30f47"
+      "fingerprint": "sha256:2f2259d15027329a"
     },
     {
       "feature": "fork-docs",
       "upstream": "docs/user/install.md",
       "plusplus": "plusplus/docs/install.md",
-      "fingerprint": "sha256:951e5cc9c226b607"
+      "fingerprint": "sha256:407b1ce1bc324dd4"
     },
     {
       "feature": "fork-docs",
@@ -14068,7 +14141,7 @@
       "feature": "release",
       "upstream": ".github/workflows/release.yml",
       "plusplus": ".github/workflows/plusplus-release.yml",
-      "fingerprint": "sha256:e1f836aad15f7907"
+      "fingerprint": "sha256:9c86460dbbbba306"
     },
     {
       "feature": "release",
@@ -14080,7 +14153,7 @@
       "feature": "release",
       "upstream": "docs/operations/03_release.md",
       "plusplus": "plusplus/docs/release.md",
-      "fingerprint": "sha256:3c2cf31d60743a96"
+      "fingerprint": "sha256:d1ca53de888347a2"
     },
     {
       "feature": "fork-docs",
@@ -14104,13 +14177,13 @@
       "feature": "fork-docs",
       "upstream": "docs/operations/00_development.md",
       "plusplus": "plusplus/docs/development.md",
-      "fingerprint": "sha256:9f34b05da3a9d1f5"
+      "fingerprint": "sha256:be5c93087cb2f9a3"
     },
     {
       "feature": "fork-docs",
       "upstream": "docs/user/updating.md",
       "plusplus": "plusplus/docs/updating.md",
-      "fingerprint": "sha256:52fd0b9c2843c12a"
+      "fingerprint": "sha256:187c310cfdfd4f8c"
     },
     {
       "feature": "usage-limits",
@@ -14122,7 +14195,7 @@
       "feature": "release",
       "upstream": "infra/relay/README.md",
       "plusplus": "plusplus/docs/relay.md",
-      "fingerprint": "sha256:1a4b44527b4461e2"
+      "fingerprint": "sha256:9dc929e692dc6bb7"
     }
   ],
   "workflows": {
@@ -14177,8 +14250,8 @@
     {
       "file": "apps/server/src/cli/update.test.ts",
       "title": "authenticates each release page until the requested channel is found",
-      "fingerprint": "sha256:dbc03d5314247758",
-      "seam": "release.cli-release-newest-version"
+      "fingerprint": "sha256:9f1b7ccdece57de0",
+      "seam": "release.cli-release-index"
     },
     {
       "file": "apps/server/src/cli/pair.test.ts",
@@ -14219,8 +14292,14 @@
     {
       "file": "apps/desktop/src/app/DesktopClerk.test.ts",
       "title": "provider auth deep links navigate and reveal the running desktop without handling Clerk URLs",
-      "fingerprint": "sha256:b3d937ee867bf6d1",
+      "fingerprint": "sha256:eadfb7f3def31155",
       "seam": "branding.electron-protocol-development-scheme"
+    },
+    {
+      "file": "apps/desktop/src/app/DesktopClerk.test.ts",
+      "title": "DesktopClerk > prompts to switch channels when another channel hits second-instance",
+      "fingerprint": "sha256:936534b176135d37",
+      "seam": "branding.electron-protocol-production-scheme"
     },
     {
       "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
@@ -14237,13 +14316,13 @@
     {
       "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
       "title": "DesktopPreReadyPlatform > prepares a missing Linux desktop entry before startup yields",
-      "fingerprint": "sha256:303f8f1e80bc0ec0",
+      "fingerprint": "sha256:1eb785d524c25dc0",
       "seam": "branding.desktop-early-startup-linux-entry"
     },
     {
       "file": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
       "title": "DesktopPreReadyPlatform > prepares a stale Linux desktop entry before startup yields",
-      "fingerprint": "sha256:303f8f1e80bc0ec0",
+      "fingerprint": "sha256:1eb785d524c25dc0",
       "seam": "branding.desktop-early-startup-linux-entry"
     },
     {
@@ -14337,12 +14416,6 @@
       "seam": "release.version-skew-manual-command"
     },
     {
-      "file": "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
-      "title": "ProjectionStoreV2 > a pull request watch keeps a finished thread working until it ends",
-      "fingerprint": "sha256:47ded31454cf98ae",
-      "seam": "contract-sidecar.pending-work-pr-watch-started-at"
-    },
-    {
       "file": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
       "title": "planClaudeSkillDispatch > separates punctuation typed after the last mention from the command name",
       "fingerprint": "sha256:b36cf8df08a727f6",
@@ -14365,6 +14438,18 @@
       "title": "newerRelease > is null when already on the newest release",
       "fingerprint": "sha256:1c8915a7d2b2f3bb",
       "seam": "release.cli-release-newest-version"
+    },
+    {
+      "file": "apps/server/src/policy/ManagedPolicy.test.ts",
+      "title": "ManagedPolicy.load > covers every manageable setting, limit, and driver in the current policy baseline",
+      "fingerprint": "sha256:015c48bcd74fa589",
+      "seam": "context-bridge.settings-field"
+    },
+    {
+      "file": "apps/server/stories/ThreadLifecycle.story.ts",
+      "title": "Spec: Thread Lifecycle (Settle and Archive) > keeps a finished thread working in its shell while a PR watch is active",
+      "fingerprint": "sha256:67f2701aecab046b",
+      "seam": "contract-sidecar.pending-work-pr-watch-started-at"
     }
   ],
   "identityAllowList": [
@@ -14418,7 +14503,7 @@
     "apps/mobile/src/features/pull-requests/pullRequestList.test.ts",
     "apps/mobile/src/features/settings/environment-maintenance.test.ts",
     "apps/mobile/src/lib/markdownDocument.test.ts",
-    "apps/server/integration/wireTransferBenchmark.integration.test.ts",
+    "apps/server/benchmarks/wireTransferBenchmark.integration.test.ts",
     "apps/server/package.json",
     "apps/server/scripts/acp-mock-agent.ts",
     "apps/server/src/cli/update.plusplus.test.ts",
@@ -14427,7 +14512,7 @@
     "apps/server/src/mcp/linkOrigin.plusplus.test.ts",
     "apps/server/src/mcp/linkOrigin.test.ts",
     "apps/server/src/mcp/toolkits/pullRequests/handlers.test.ts",
-    "apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts",
+    "apps/server/src/orchestration-v2/Adapters/AcpAdapter.test.ts",
     "apps/server/src/orchestration-v2/ContextHandoffBudget.test.ts",
     "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts",
     "apps/server/src/orchestration-v2/Orchestrator.pull-request-fold.test.ts",
@@ -14439,7 +14524,6 @@
     "apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.test.ts",
     "apps/server/src/orchestration-v2/pullRequestWatch.test.ts",
     "apps/server/src/orchestration-v2/runtimeLayer.test.ts",
-    "apps/server/src/orchestration-v2/story/ThreadCommands.ts",
     "apps/server/src/peer/PeerForwarding.test.ts",
     "apps/server/src/plusplus/upstreamSync/UpstreamSyncService.test.ts",
     "apps/server/src/plusplus/upstreamSync/preflight.test.ts",
@@ -14452,6 +14536,8 @@
     "apps/server/src/vcs/GitVcsDriver.test.ts",
     "apps/server/src/vcs/GitVcsDriverCore.test.ts",
     "apps/server/src/vcs/VcsStatusBroadcaster.test.ts",
+    "apps/server/stories/ThreadLifecycle.story.ts",
+    "apps/server/testkit/story/ThreadCommands.ts",
     "apps/web/src/components/ChatMarkdown.browser.test.tsx",
     "apps/web/src/components/ChatView.browser.test.tsx",
     "apps/web/src/components/CommandPalette.composition.browser.test.tsx",
@@ -14487,9 +14573,11 @@
     "docs/user/workflows.md",
     "evals/mcp-tool-use/README.md",
     "evals/pr-content/run.ts",
+    "evals/prompt-suggestions/cases.ts",
     "evals/thread-titles/cases.ts",
     "infra/relay/src/mobileTelemetry/monitoring.ts",
     "infra/relay/src/monitoring.ts",
+    "infra/state-key/alchemy.run.ts",
     "infra/task-cache/scripts/install-ci.ts",
     "infra/task-cache/src/runHook.test.ts",
     "oxlint-plugin-t3code/rules/no-test-timeout-or-unreasoned-skip.test.ts",
@@ -14501,7 +14589,6 @@
     "packages/client-runtime/src/pullRequestQuery.test.ts",
     "packages/client-runtime/src/sourceControlClients.test.ts",
     "packages/client-runtime/src/state/orchestrationV2Projection.test.ts",
-    "packages/client-runtime/src/state/shell-sync.test.ts",
     "packages/client-runtime/src/state/shellReducer.test.ts",
     "packages/client-runtime/src/threadPullRequests.test.ts",
     "packages/client-runtime/src/threadRowPreviewThreads.ts",

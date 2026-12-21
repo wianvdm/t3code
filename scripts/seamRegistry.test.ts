@@ -24,6 +24,7 @@ import {
   parseSeamRegistry,
   readFileAt,
   refreshRegistry,
+  serializeJson,
   serializeRegistry,
   snapshotWorkingTree,
   upsertSyncEntry,
@@ -1099,6 +1100,16 @@ describe("schema v2 decoders", () => {
       assert.strictEqual(serializeRegistry(yield* parseSeamRegistry(text)), text);
     }),
   );
+
+  it("keeps a last array member inline when it fits in exactly 100 columns", () => {
+    // 2 indent + `"values": ` (10) + 88 for the array, with no trailing comma on a last member.
+    const values = ["x".repeat(25), "y".repeat(25), "z".repeat(26)];
+    const inline = `[${values.map((value) => JSON.stringify(value)).join(", ")}]`;
+    assert.strictEqual(2 + 10 + inline.length, 100);
+    assert.strictEqual(serializeJson({ values }), `{\n  "values": ${inline}\n}\n`);
+    const followed = serializeJson({ values, next: 1 });
+    assert.include(followed, `  "values": [\n`);
+  });
 
   it.effect("keeps a v1 registry readable, with or without the new keys", () =>
     Effect.gen(function* () {

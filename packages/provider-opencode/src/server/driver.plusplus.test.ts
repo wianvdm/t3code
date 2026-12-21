@@ -345,16 +345,17 @@ const openCode1WorkspaceRuntime = {
   runOpenCodeCommand: () => Effect.succeed({ stdout: "1.18.32\n", stderr: "", code: 0 }),
   startOpenCodeServerProcess: () => reachedServer("start"),
   connectToOpenCodeServer: () => Effect.succeed({ url: "http://127.0.0.1:4096" }),
-  createOpenCodeSdkClient: () => ({
-    command: {
-      list: () =>
-        Promise.resolve({
-          data: [
-            { name: "init", description: "guided AGENTS.md setup", source: "command", hints: [] },
-          ],
-        }),
-    },
-  }),
+  createOpenCodeSdkClient: () =>
+    Effect.succeed({
+      command: {
+        list: () =>
+          Promise.resolve({
+            data: [
+              { name: "init", description: "guided AGENTS.md setup", source: "command", hints: [] },
+            ],
+          }),
+      },
+    }),
   loadOpenCodeInventory: () =>
     Effect.fail(
       new OpenCodeRuntime.OpenCodeRuntimeError({ operation: "inventory", detail: "not served" }),
