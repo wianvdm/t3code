@@ -1,5 +1,5 @@
 import { appendRuntimeContext } from "@t3tools/plusplus/runtimeInstructions";
-import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderHost } from "@t3tools/provider-core/server/ProviderHost";
 import {
   bridgedInstructionsForTurn,
@@ -30,10 +30,7 @@ export const makeOpenCodeAdapterHooks = (host: ProviderHost["Service"]) => {
   const projectInstructionsByTurn = new WeakMap<object, string>();
 
   return {
-    openTurn(
-      turn: object,
-      turnInput: Pick<ProviderAdapterV2TurnInput, "projectInstructions">,
-    ): void {
+    openTurn(turn: object, turnInput: Pick<ProviderAdapterTurnInput, "projectInstructions">): void {
       const projectInstructions = turnInput.projectInstructions?.text;
       if (projectInstructions !== undefined) {
         projectInstructionsByTurn.set(turn, projectInstructions);
@@ -57,7 +54,7 @@ export const makeOpenCodeAdapterHooks = (host: ProviderHost["Service"]) => {
     }),
     prepareTurn: Effect.fnUntraced(function* (input: {
       readonly directory: string;
-      readonly turnInput: ProviderAdapterV2TurnInput;
+      readonly turnInput: ProviderAdapterTurnInput;
     }) {
       // Skills sync runs only for skill mentions; this warning path is every turn.
       const bridgedContext = yield* bridgedInstructionsForTurn({

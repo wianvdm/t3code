@@ -1,5 +1,5 @@
 import { TOKEN_EFFICIENCY_LINKS } from "@t3tools/plusplus-extensions/tokenEfficiency";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 
 import {
   SettingsRow,
@@ -27,6 +27,7 @@ export function TokenEfficiencySettings() {
 
 function TokenEfficiencySettingsContent() {
   const gt = useGT();
+  const m = useMessages();
   const { scope, environments, connectedEnvironments, targets } = useSettingsScope();
   const run = useRunScopedPlan();
   const writeAllowed = useScopedSettingsWriteAllowed();
@@ -62,7 +63,7 @@ function TokenEfficiencySettingsContent() {
             disabled={!writeAllowed || !scopeSupportsToggle}
             onCheckedChange={(enabled) => {
               if (!scopeSupportsToggle) return;
-              run(environments, (current) => planTokenEfficiencyPatch(scope, current, enabled));
+              run(environments, (current) => planTokenEfficiencyPatch(scope, current, enabled, m));
             }}
           />
         }

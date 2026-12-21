@@ -1,8 +1,8 @@
 import { formatUsd } from "@t3tools/shared/usageFormat";
 import { readMonetaryUsage, type LimitAccount } from "@t3tools/plusplus-extensions/usageReporting";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/plusplus/facade";
+import type { MessageResolver } from "~/plusplus/facade";
 
 export type MonetaryUsage = NonNullable<LimitAccount["limits"]["monetaryUsage"]>;
 
@@ -15,7 +15,10 @@ export function monetaryUsageOf(limits: LimitAccount["limits"]): MonetaryUsage |
     : monetary;
 }
 
-export function monetaryUsageText(monetary: MonetaryUsage, resolve: MessageResolver = m): string {
+export function monetaryUsageText(
+  monetary: MonetaryUsage,
+  resolve: MessageResolver = mSource,
+): string {
   return [
     monetary.usedUsd !== undefined
       ? resolve(msg`${{ amount: formatUsd(monetary.usedUsd) }} used`)

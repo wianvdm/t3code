@@ -1,4 +1,4 @@
-import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderHost } from "@t3tools/provider-core/server/ProviderHost";
 import { bridgedInstructionsForTurn } from "@t3tools/provider-core/server/contextBridgeRuntime";
 import { makeProjectInstructionsDeliveryTracker } from "@t3tools/provider-core/server/projectInstructions";
@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 
 const MUSE_DRIVER = "muse";
 
-type MuseTurnInput = Pick<ProviderAdapterV2TurnInput, "providerThread" | "projectInstructions">;
+type MuseTurnInput = Pick<ProviderAdapterTurnInput, "providerThread" | "projectInstructions">;
 
 const nativeSessionId = (turnInput: MuseTurnInput) => {
   const nativeId = turnInput.providerThread.nativeThreadRef?.nativeId;

@@ -27,7 +27,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
-import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Layer from "effect/Layer";

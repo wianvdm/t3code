@@ -389,10 +389,11 @@ it.effect("SQL shells use the latest subagent owner for duplicate provider-threa
         plusplus: { startedAt: DateTime.formatIso(item.startedAt!) },
         kind: "subagent",
         providerInstanceId,
+        runId: item.runId,
       },
     ];
     yield* assertOwners(threadId, owned);
-    yield* assertOwners(otherThreadId, owned);
+    yield* assertOwners(otherThreadId, [{ ...owned[0]!, runId: otherRun.id }]);
     yield* store.apply({
       id: EventId.make("event:duplicate-provider-thread-owner:stopped"),
       type: "turn-item.updated",

@@ -27,7 +27,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProjectInstructions } from "@t3tools/provider-core/server/projectInstructions";
 import { MuseSettings } from "../settings.ts";
-import { makeMuseAdapterV2 } from "./adapter.ts";
+import { makeMuseAdapter } from "./adapter.ts";
 import type { MuseSdkHost } from "./sdk.ts";
 
 const testLayer = Layer.mergeAll(
@@ -39,7 +39,7 @@ const instanceId = ProviderInstanceId.make("muse");
 const threadId = ThreadId.make("thread-muse-project-instructions");
 const modelSelection = { instanceId, model: MUSE_DEFAULT_MODEL };
 const museSettings = Schema.decodeSync(MuseSettings)({ enabled: true });
-const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: null,
@@ -198,11 +198,11 @@ function runtimeText(call: NativeCall): string {
 }
 
 type FakeMuse = ReturnType<typeof makeFakeMuse>;
-type MuseAdapter = Effect.Success<ReturnType<typeof makeMuseAdapterV2>>;
+type MuseAdapter = Effect.Success<ReturnType<typeof makeMuseAdapter>>;
 
 function makeAdapterWithHosts(hosts: ReadonlyArray<FakeMuse>) {
   let hostIndex = 0;
-  return makeMuseAdapterV2({
+  return makeMuseAdapter({
     instanceId,
     settings: museSettings,
     environment: { PATH: "/fake/bin" },
@@ -233,9 +233,9 @@ const openRuntime = Effect.fnUntraced(function* (input: {
 });
 
 const startMuseTurn = Effect.fnUntraced(function* (input: {
-  readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly fake: FakeMuse;
-  readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
 }) {
   yield* input.runtime.startTurn(input.turn);
   const call = input.fake.calls.findLast((call) => call.method === "turn/start");
@@ -244,7 +244,7 @@ const startMuseTurn = Effect.fnUntraced(function* (input: {
 });
 
 const completeMuseTurn = Effect.fnUntraced(function* (input: {
-  readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly fake: FakeMuse;
   readonly call: NativeCall;
 }) {
@@ -261,11 +261,11 @@ const completeMuseTurn = Effect.fnUntraced(function* (input: {
   assert.strictEqual(terminal.status, "completed");
 });
 
-describe("MuseAdapterV2 project instructions ++", () => {
+describe("MuseAdapter project instructions ++", () => {
   it.effect("delivers only on change or compaction without changing user text", () =>
     Effect.gen(function* () {
       const fake = makeFakeMuse();
-      const adapter = yield* makeMuseAdapterV2({
+      const adapter = yield* makeMuseAdapter({
         instanceId,
         settings: museSettings,
         environment: { PATH: "/fake/bin" },
@@ -277,7 +277,7 @@ describe("MuseAdapterV2 project instructions ++", () => {
         modelSelection,
         runtimePolicy,
       });
-      const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
       yield* runtime.events.pipe(
         Stream.runForEach((event) => Queue.offer(emitted, event)),
         Effect.forkScoped,

@@ -19,9 +19,9 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as TestConsole from "effect/testing/TestConsole";
-import { CliError, Command } from "effect/cli";
+import { CliError } from "effect/cli";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import { OldForkImportError } from "../persistence/importOldFork.ts";
 import {
@@ -32,7 +32,7 @@ import {
   RetryOldForkMergeDestinationMissingError,
 } from "./importOldFork.ts";
 
-const runCli = (args: ReadonlyArray<string>) => Command.runWith(cli, { version: "0.0.0" })(args);
+const runCli = (args: ReadonlyArray<string>) => runCliWith(args, { version: "0.0.0" });
 
 const provideCliTestLayers = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.provide(

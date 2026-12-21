@@ -1804,6 +1804,2680 @@
           }
         ]
       }
+    },
+    {
+      "tag": "v0.1.17",
+      "upstreamRef": "7d83e0cad934e53da313b1e4e410695d9706669d",
+      "rates": {
+        "unit": {
+          "hit": 96,
+          "total": 168
+        },
+        "event": {
+          "hit": 120,
+          "total": 2336
+        },
+        "sync": {
+          "hit": 1,
+          "total": 1
+        }
+      },
+      "stops": [
+        {
+          "stop": 2,
+          "path": ".github/actions/ci-changes/action.yml",
+          "reason": "github-meta.ci-changes-outputs: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": ".github/scripts/check-nightly-release.cjs",
+          "reason": "release.nightly-stable-resolver-wrap: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": ".github/scripts/check-nightly-release.test.cjs",
+          "reason": "Non-vitest test: node:test covers ++ stable-release resolution and release-workflow guards; the Vitest-only divergentTests gate cannot list these cases."
+        },
+        {
+          "stop": 2,
+          "path": ".github/scripts/ci-changes.cjs",
+          "reason": "github-meta.ci-changes-windows-registry-dependency: both sides changed token 1; github-meta.ci-changes-decision-policy: replacement does not parse as one node; github-meta.ci-changes-main: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": ".github/workflows/ci.yml",
+          "reason": "github-meta.fork-ci: both sides changed the number of tokens"
+        },
+        {
+          "stop": 1,
+          "path": "apps/desktop/src/app/DesktopApp.ts",
+          "reason": "fork-installer.desktop-bootstrap-home-owned-message: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/app/DesktopClerk.test.ts",
+          "reason": "Platform skip: The packaged-path cases and relative-state-directory Clerk test are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/app/DesktopCliCommand.test.ts",
+          "reason": "Platform skip: POSIX symlink and colon-separated PATH install-flow tests are skipped on Windows; explicit win32 launcher tests remain active."
+        },
+        {
+          "stop": 2,
+          "path": "apps/desktop/src/app/DesktopEnvironment.ts",
+          "reason": "branding.desktop-environment-return-variant: anchor structure changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/desktop/src/app/DesktopLifecycle.ts",
+          "reason": "branding.desktop-lifecycle-app-link-filter: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/desktop/src/app/DesktopUserData.ts",
+          "reason": "branding.desktop-user-data-names: ancestor path changed upstream; branding.desktop-user-data-migration: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/desktop/src/backend/DesktopBackendConfiguration.test.ts",
+          "reason": "release.windows-lane-wsl-probe-test-skip: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 1,
+          "path": "apps/desktop/src/backend/DesktopBackendPool.ts",
+          "reason": "fork-installer.desktop-backend-pool-home-owned-message: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/preview/DesktopBrowserHost.test.ts",
+          "reason": "Platform skip: The server-tab download-path test and the human-download forwarding cases, which use POSIX download paths, are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/shell/DesktopShellEnvironment.test.ts",
+          "reason": "Windows Tests runs this file: runShellEnvironment allocates the default temporary directory before withProcessEnv strips TEMP/TMPDIR because Windows os.tmpdir has no fallback; upstream allocates it lazily inside the stripped environment. The darwin CLI-dir fallback case is skipped there: its POSIX PATH splits on the temp HOME's drive colon."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/updates/updatesTestHarness.ts",
+          "reason": "Windows Tests runs this file: the shared update test harness normalises the native resources path separators the Windows lane produces before matching upstream's POSIX package-type path."
+        },
+        {
+          "stop": 2,
+          "path": "apps/mobile-nitro/vite.config.ts",
+          "reason": "divergent-tests.mobile-nitro-setup: anchor structure changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/mobile/gt.config.json",
+          "reason": "i18n-overlay.mobile-gt-scan-exclude: both sides changed the same value"
+        },
+        {
+          "stop": 1,
+          "path": "apps/mobile/src/features/connection/pairing.ts",
+          "reason": "branding.mobile-pairing-reader: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/mobile/src/i18n/I18nProvider.tsx",
+          "reason": "i18n-overlay.mobile-loader-merge: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "apps/mobile/vite.config.ts",
+          "reason": "divergent-tests.mobile-unit-setup: both sides changed the number of tokens; divergent-tests.mobile-react-setup: both sides changed token 4"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/integration/wireTransferBenchmark.integration.test.ts",
+          "reason": "upstream deleted a file that carries seams"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/binCli.ts",
+          "reason": "fork-cli.commands-register: anchor lost: rung 3 has ambiguous: 3 matches"
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/mcp/McpHttpServer.ts",
+          "reason": "upstream-sync.mcp-toolkits-register: anchor structure changed upstream"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/mcp/linkOrigin.test.ts",
+          "reason": "++ service fixture: The shared MCP thread toolkit requires ThreadHandoverService; upstream link-origin tests provide Layer.mock(ThreadHandoverService)({}) because they never invoke handover."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/mcp/toolkits/core.test.ts",
+          "reason": "++ service fixture: Four shared MCP thread-toolkit layers provide Layer.mock(ThreadHandoverService)({}), required by the ++ thread toolkit even where handover is not invoked."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
+          "reason": "++ service fixture: Upstream Claude adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts",
+          "reason": "++ service fixture: Upstream Claude replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+          "reason": "upstream deleted a file that carries seams"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
+          "reason": "++ service fixture: Upstream Codex adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts",
+          "reason": "++ service fixture: Upstream Codex replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
+          "reason": "upstream deleted a file that carries seams"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
+          "reason": "++ service fixture: Upstream Claude automatic-delivery fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/orchestration-v2/RunExecutionService.ts",
+          "reason": "token-efficiency.run-execution-turn-input: ancestor path changed upstream"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/peer/PeerForwarding.test.ts",
+          "reason": "++ service fixture: Peer-forwarding fixtures provide Layer.mock(ThreadHandoverService)({}) for the ++ thread toolkit."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/provider/AgentContextBudget.test.ts",
+          "reason": "++ service fixture: The shared toolHandlerServices layer mocks UpstreamSyncService and ThreadHandoverService required by ++ MCP toolkit construction."
+        },
+        {
+          "stop": 4,
+          "path": "apps/server/src/provider/agentContextBudget.json",
+          "reason": "fork delta in a generated file with no regenerator; merge it by hand"
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/terminal/Manager.ts",
+          "reason": "terminal-session-start.manager-stamp: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/ws.test.ts",
+          "reason": "++ service fixture: layerUnusedConfigRpcServices mocks UpstreamMergeAccess, TokenEfficiencySnapshotService, and UpstreamSyncService required by ++ WebSocket RPC construction."
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/gt.config.json",
+          "reason": "i18n-overlay.web-gt-scan-exclude: both sides changed the same value"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/AppSidebarLayout.tsx",
+          "reason": "upstream-sync.sidebar-dialog-mount: anchor structure changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/ChatView.tsx",
+          "reason": "terminal-session-start.chat-view-details-props: both sides changed token 2"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
+          "reason": "terminal-session-start.thread-details-props: upstream inserted at the same point; terminal-session-start.thread-details-process-mount: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/settings/ProviderInstanceCard.tsx",
+          "reason": "context-bridge.provider-instance-mount: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/settings/SettingsPanels.tsx",
+          "reason": "upstream-sync.about-release-check: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/settings/useScopedSettings.ts",
+          "reason": "token-efficiency.web-export-run-scoped-plan: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
+          "reason": "release.sidebar-update-pill-upstream-check: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/usage/UsageLimitsPooled.tsx",
+          "reason": "usage-limits.web-pooled-popover: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/state/npmRelease.ts",
+          "reason": "release.npm-release-failure-message-public: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/vite.config.ts",
+          "reason": "divergent-tests.web-unit-setup: both sides changed the number of tokens"
+        },
+        {
+          "stop": 1,
+          "path": "docs/operations/05_relay-observability.md",
+          "reason": "release.relay-manual-tunnel-cleanup: anchor lost: rung 1 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "evals/README.md",
+          "reason": "token-efficiency.eval-row: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": "packages/contracts/src/orchestrationV2.ts",
+          "reason": "contract-sidecar.pending-background-task-fallback: both sides changed token 1"
+        },
+        {
+          "stop": 2,
+          "path": "packages/contracts/src/settings.ts",
+          "reason": "context-bridge.settings-schemas: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts",
+          "reason": "Platform skip: This Linux/POSIX ACP registry suite is skipped on Windows."
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-core/package.json",
+          "reason": "usage-limits.provider-core-kimi-export: both sides changed the number of tokens"
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-core/src/server/ProviderAdapter.ts",
+          "reason": "token-efficiency.turn-input-field: anchor only found by rung 2"
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-core/src/server/maintenanceResolver.test.ts",
+          "reason": "Windows Tests runs this file: Windows command/path assertions and fixtures match the required Windows lane; upstream's POSIX commands and paths fail there."
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-core/src/server/runtimeInstructions.ts",
+          "reason": "context-bridge.runtime-instructions-inputs: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-opencode/src/server/adapter.test.ts",
+          "reason": "++ service fixture: makeOpenCodeRuntimeHarness and the prompt-admission-race and initial-stop ProviderHost literals need the settings.get stub required by context-bridge.opencode-adapter-hooks-capture; only adapter construction through those three fixtures fails without it."
+        },
+        {
+          "stop": 2,
+          "path": "packages/shared/src/cliRelease.ts",
+          "reason": "release.cli-release-index: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 1,
+          "path": "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+          "reason": "contract-sidecar.pending-work-item-started-at: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "scripts/build-desktop-artifact.ts",
+          "reason": "release.desktop-build-config-variant-argument: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "scripts/i18n-check.ts",
+          "reason": "i18n-overlay.check-reconcile: ancestor path changed upstream"
+        },
+        {
+          "stop": 3,
+          "path": "scripts/lib/cached-tests.test.ts",
+          "reason": "Platform skip: POSIX shell-command and task-cache integration tests are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "scripts/lib/server-compile-cache.test.ts",
+          "reason": "Platform skip: The whole delta skips the macOS/Linux packaging-hook tests on Windows."
+        },
+        {
+          "stop": 2,
+          "path": "vite.config.ts",
+          "reason": "divergent-tests.root-setup: both sides changed the number of tokens"
+        },
+        {
+          "stop": 4,
+          "path": "pnpm-lock.yaml",
+          "reason": "pnpm install exited with code 1: Error: ERR_PNPM_PACKAGE_MANIFEST_SERIALIZATION_ERROR × finding workspace projects ╰─▶ Failed to parse C:\\Users\\Wian\\Documents\\wim.gg\\t3code-upstream-sync-v0.1.17\\packages\\provider-core\\package.json: key must be a string at line 74 column 1"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/AntigravityDriver.ts",
+          "reason": "group antigravity-session: 3 seams halted in apps/server/src/provider/Drivers/AntigravityDriver.ts, apps/server/src/provider/antigravityAuthSupport.ts: context-bridge.antigravity-driver-hooks-sync: upstream inserted at the same point; context-bridge.antigravity-link-skills-loop: both sides changed the number of tokens; context-bridge.antigravity-link-user-skills-call: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/antigravityAuthSupport.ts",
+          "reason": "group antigravity-session: 3 seams halted in apps/server/src/provider/Drivers/AntigravityDriver.ts, apps/server/src/provider/antigravityAuthSupport.ts: context-bridge.antigravity-driver-hooks-sync: upstream inserted at the same point; context-bridge.antigravity-link-skills-loop: both sides changed the number of tokens; context-bridge.antigravity-link-user-skills-call: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/AntigravityDriver.ts",
+          "reason": "group antigravity-skill-discovery: 1 seams halted in apps/server/src/provider/Drivers/AntigravityDriver.ts: context-bridge.antigravity-driver-hooks-skills: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/AntigravitySkills.ts",
+          "reason": "group antigravity-skill-discovery: 1 seams halted in apps/server/src/provider/Drivers/AntigravityDriver.ts: context-bridge.antigravity-driver-hooks-skills: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/antigravityUsageReader.ts",
+          "reason": "group antigravity-rate-model: 1 seams halted in apps/server/src/provider/Drivers/antigravityUsageReader.ts: usage-limits.antigravity-rate-model-tier: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-acp/src/server/adapter.ts",
+          "reason": "group acp-adapter-hooks: 8 seams halted in packages/provider-acp/src/server/adapter.ts: context-bridge.acp-adapter-hooks-capture: anchor only found by rung 2; token-efficiency.acp-adapter-hooks-replace-session: anchor only found by rung 2; context-bridge.acp-adapter-hooks-bridge: anchor only found by rung 2; context-bridge.acp-adapter-hooks-bridge-property: anchor only found by rung 2; token-efficiency.acp-adapter-hooks-project: anchor only found by rung 2; token-efficiency.acp-adapter-hooks-project-result: anchor only found by rung 2; token-efficiency.acp-adapter-hooks-teardown: anchor only found by rung 2; token-efficiency.acp-adapter-hooks-commit: anchor only found by rung 2"
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-cursor/src/server/adapter.ts",
+          "reason": "group cursor-adapter-hooks: 9 seams halted in packages/provider-cursor/src/server/adapter.ts: context-bridge.cursor-adapter-hooks-capture: anchor only found by rung 2; token-efficiency.cursor-adapter-hooks-summary: anchor only found by rung 2; token-efficiency.cursor-adapter-hooks-turn-end: anchor only found by rung 2; context-bridge.cursor-adapter-hooks-skills: anchor only found by rung 2; context-bridge.cursor-adapter-hooks-runtime: anchor only found by rung 2; token-efficiency.cursor-adapter-hooks-turn-text: anchor only found by rung 2; token-efficiency.cursor-adapter-hooks-turn-begin: anchor only found by rung 2; token-efficiency.cursor-adapter-hooks-compact-sent: anchor only found by rung 2; token-efficiency.cursor-adapter-hooks-rollback: anchor only found by rung 2"
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-muse/src/server/adapter.ts",
+          "reason": "group muse-adapter-hooks: 6 seams halted in packages/provider-muse/src/server/adapter.ts: context-bridge.muse-adapter-hooks-capture: anchor only found by rung 2; token-efficiency.muse-adapter-hooks-compaction-item: anchor only found by rung 2; token-efficiency.muse-adapter-hooks-compact: anchor only found by rung 2; context-bridge.muse-adapter-hooks-turn: anchor only found by rung 2; context-bridge.muse-adapter-hooks-instructions: anchor only found by rung 2; token-efficiency.muse-adapter-hooks-commit: anchor only found by rung 2"
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-opencode/src/server/adapter.ts",
+          "reason": "group opencode-adapter-hooks: 3 seams halted in packages/provider-opencode/src/server/adapter.ts: context-bridge.opencode-adapter-hooks-capture: anchor only found by rung 2; token-efficiency.opencode-adapter-hooks-turn: anchor only found by rung 2; context-bridge.opencode-adapter-hooks-prompt: anchor only found by rung 2"
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-pi/src/server/adapter.ts",
+          "reason": "group pi-adapter-hooks: 9 seams halted in packages/provider-pi/src/server/adapter.ts: context-bridge.pi-adapter-hooks-capture: anchor only found by rung 2; context-bridge.pi-adapter-hooks-session: anchor only found by rung 2; context-bridge.pi-adapter-hooks-extension: anchor only found by rung 2; context-bridge.pi-adapter-hooks-launch: anchor only found by rung 3; context-bridge.pi-adapter-hooks-close: anchor only found by rung 2; token-efficiency.pi-adapter-hooks-resume: anchor only found by rung 2; token-efficiency.pi-adapter-hooks-turn: anchor only found by rung 2; token-efficiency.pi-adapter-hooks-rollback-switch: anchor only found by rung 2; token-efficiency.pi-adapter-hooks-rollback-fork: anchor only found by rung 2"
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-pi/src/server/driver.ts",
+          "reason": "group pi-driver-hooks: 1 seams halted in packages/provider-pi/src/server/driver.ts: usage-limits.pi-driver-hooks-capture: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "packages/shared/src/serverSettings.ts",
+          "reason": "group server-settings-sidecar: 1 seams halted in packages/shared/src/serverSettings.ts: contract-sidecar.server-settings-fields: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "packages/source-control-github/src/server/driver.ts",
+          "reason": "group github-can-push: 1 seams halted in packages/source-control-github/src/server/driver.ts: upstream-merge-access.github-can-push: upstream inserted at the same point"
+        }
+      ],
+      "gateHalts": [
+        {
+          "stop": 2,
+          "path": ".github/actions/ci-changes/action.yml",
+          "reason": "github-meta.ci-changes-outputs: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": ".github/scripts/check-nightly-release.cjs",
+          "reason": "release.nightly-stable-resolver-wrap: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": ".github/scripts/check-nightly-release.test.cjs",
+          "reason": "Non-vitest test: node:test covers ++ stable-release resolution and release-workflow guards; the Vitest-only divergentTests gate cannot list these cases."
+        },
+        {
+          "stop": 2,
+          "path": ".github/scripts/ci-changes.cjs",
+          "reason": "github-meta.ci-changes-windows-registry-dependency: both sides changed token 1; github-meta.ci-changes-decision-policy: replacement does not parse as one node; github-meta.ci-changes-main: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": ".github/workflows/ci.yml",
+          "reason": "github-meta.fork-ci: both sides changed the number of tokens"
+        },
+        {
+          "stop": 1,
+          "path": "apps/desktop/src/app/DesktopApp.ts",
+          "reason": "fork-installer.desktop-bootstrap-home-owned-message: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/app/DesktopClerk.test.ts",
+          "reason": "Platform skip: The packaged-path cases and relative-state-directory Clerk test are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/app/DesktopCliCommand.test.ts",
+          "reason": "Platform skip: POSIX symlink and colon-separated PATH install-flow tests are skipped on Windows; explicit win32 launcher tests remain active."
+        },
+        {
+          "stop": 2,
+          "path": "apps/desktop/src/app/DesktopEnvironment.ts",
+          "reason": "branding.desktop-environment-return-variant: anchor structure changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/desktop/src/app/DesktopLifecycle.ts",
+          "reason": "branding.desktop-lifecycle-app-link-filter: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/desktop/src/app/DesktopUserData.ts",
+          "reason": "branding.desktop-user-data-names: ancestor path changed upstream; branding.desktop-user-data-migration: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/desktop/src/backend/DesktopBackendConfiguration.test.ts",
+          "reason": "release.windows-lane-wsl-probe-test-skip: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 1,
+          "path": "apps/desktop/src/backend/DesktopBackendPool.ts",
+          "reason": "fork-installer.desktop-backend-pool-home-owned-message: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/preview/DesktopBrowserHost.test.ts",
+          "reason": "Platform skip: The server-tab download-path test and the human-download forwarding cases, which use POSIX download paths, are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/shell/DesktopShellEnvironment.test.ts",
+          "reason": "Windows Tests runs this file: runShellEnvironment allocates the default temporary directory before withProcessEnv strips TEMP/TMPDIR because Windows os.tmpdir has no fallback; upstream allocates it lazily inside the stripped environment. The darwin CLI-dir fallback case is skipped there: its POSIX PATH splits on the temp HOME's drive colon."
+        },
+        {
+          "stop": 3,
+          "path": "apps/desktop/src/updates/updatesTestHarness.ts",
+          "reason": "Windows Tests runs this file: the shared update test harness normalises the native resources path separators the Windows lane produces before matching upstream's POSIX package-type path."
+        },
+        {
+          "stop": 2,
+          "path": "apps/mobile-nitro/vite.config.ts",
+          "reason": "divergent-tests.mobile-nitro-setup: anchor structure changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/mobile/gt.config.json",
+          "reason": "i18n-overlay.mobile-gt-scan-exclude: both sides changed the same value"
+        },
+        {
+          "stop": 1,
+          "path": "apps/mobile/src/features/connection/pairing.ts",
+          "reason": "branding.mobile-pairing-reader: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/mobile/src/i18n/I18nProvider.tsx",
+          "reason": "i18n-overlay.mobile-loader-merge: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "apps/mobile/vite.config.ts",
+          "reason": "divergent-tests.mobile-unit-setup: both sides changed the number of tokens; divergent-tests.mobile-react-setup: both sides changed token 4"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/integration/wireTransferBenchmark.integration.test.ts",
+          "reason": "upstream deleted a file that carries seams"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/binCli.ts",
+          "reason": "fork-cli.commands-register: anchor lost: rung 3 has ambiguous: 3 matches"
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/mcp/McpHttpServer.ts",
+          "reason": "upstream-sync.mcp-toolkits-register: anchor structure changed upstream"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/mcp/linkOrigin.test.ts",
+          "reason": "++ service fixture: The shared MCP thread toolkit requires ThreadHandoverService; upstream link-origin tests provide Layer.mock(ThreadHandoverService)({}) because they never invoke handover."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/mcp/toolkits/core.test.ts",
+          "reason": "++ service fixture: Four shared MCP thread-toolkit layers provide Layer.mock(ThreadHandoverService)({}), required by the ++ thread toolkit even where handover is not invoked."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
+          "reason": "++ service fixture: Upstream Claude adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts",
+          "reason": "++ service fixture: Upstream Claude replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+          "reason": "upstream deleted a file that carries seams"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
+          "reason": "++ service fixture: Upstream Codex adapter fixtures provide TestProviderHost, which the ++ lifecycle hooks require during adapter construction; ++ cases live in the sibling."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts",
+          "reason": "++ service fixture: Upstream Codex replay fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
+          "reason": "upstream deleted a file that carries seams"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
+          "reason": "++ service fixture: Upstream Claude automatic-delivery fixtures provide TestProviderHost, which the ++ adapter lifecycle hooks require during construction."
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/orchestration-v2/RunExecutionService.ts",
+          "reason": "token-efficiency.run-execution-turn-input: ancestor path changed upstream"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/peer/PeerForwarding.test.ts",
+          "reason": "++ service fixture: Peer-forwarding fixtures provide Layer.mock(ThreadHandoverService)({}) for the ++ thread toolkit."
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/provider/AgentContextBudget.test.ts",
+          "reason": "++ service fixture: The shared toolHandlerServices layer mocks UpstreamSyncService and ThreadHandoverService required by ++ MCP toolkit construction."
+        },
+        {
+          "stop": 4,
+          "path": "apps/server/src/provider/agentContextBudget.json",
+          "reason": "fork delta in a generated file with no regenerator; merge it by hand"
+        },
+        {
+          "stop": 2,
+          "path": "apps/server/src/terminal/Manager.ts",
+          "reason": "terminal-session-start.manager-stamp: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": "apps/server/src/ws.test.ts",
+          "reason": "++ service fixture: layerUnusedConfigRpcServices mocks UpstreamMergeAccess, TokenEfficiencySnapshotService, and UpstreamSyncService required by ++ WebSocket RPC construction."
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/gt.config.json",
+          "reason": "i18n-overlay.web-gt-scan-exclude: both sides changed the same value"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/AppSidebarLayout.tsx",
+          "reason": "upstream-sync.sidebar-dialog-mount: anchor structure changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/ChatView.tsx",
+          "reason": "terminal-session-start.chat-view-details-props: both sides changed token 2"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
+          "reason": "terminal-session-start.thread-details-props: upstream inserted at the same point; terminal-session-start.thread-details-process-mount: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/settings/ProviderInstanceCard.tsx",
+          "reason": "context-bridge.provider-instance-mount: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/settings/SettingsPanels.tsx",
+          "reason": "upstream-sync.about-release-check: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/settings/useScopedSettings.ts",
+          "reason": "token-efficiency.web-export-run-scoped-plan: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
+          "reason": "release.sidebar-update-pill-upstream-check: ancestor path changed upstream"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/components/usage/UsageLimitsPooled.tsx",
+          "reason": "usage-limits.web-pooled-popover: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/src/state/npmRelease.ts",
+          "reason": "release.npm-release-failure-message-public: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "apps/web/vite.config.ts",
+          "reason": "divergent-tests.web-unit-setup: both sides changed the number of tokens"
+        },
+        {
+          "stop": 1,
+          "path": "docs/operations/05_relay-observability.md",
+          "reason": "release.relay-manual-tunnel-cleanup: anchor lost: rung 1 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "evals/README.md",
+          "reason": "token-efficiency.eval-row: both sides changed the number of tokens"
+        },
+        {
+          "stop": 2,
+          "path": "packages/contracts/src/orchestrationV2.ts",
+          "reason": "contract-sidecar.pending-background-task-fallback: both sides changed token 1"
+        },
+        {
+          "stop": 2,
+          "path": "packages/contracts/src/settings.ts",
+          "reason": "context-bridge.settings-schemas: upstream inserted at the same point"
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts",
+          "reason": "Platform skip: This Linux/POSIX ACP registry suite is skipped on Windows."
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-core/package.json",
+          "reason": "usage-limits.provider-core-kimi-export: both sides changed the number of tokens"
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-core/src/server/ProviderAdapter.ts",
+          "reason": "token-efficiency.turn-input-field: anchor only found by rung 2"
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-core/src/server/maintenanceResolver.test.ts",
+          "reason": "Windows Tests runs this file: Windows command/path assertions and fixtures match the required Windows lane; upstream's POSIX commands and paths fail there."
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-core/src/server/runtimeInstructions.ts",
+          "reason": "context-bridge.runtime-instructions-inputs: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 3,
+          "path": "packages/provider-opencode/src/server/adapter.test.ts",
+          "reason": "++ service fixture: makeOpenCodeRuntimeHarness and the prompt-admission-race and initial-stop ProviderHost literals need the settings.get stub required by context-bridge.opencode-adapter-hooks-capture; only adapter construction through those three fixtures fails without it."
+        },
+        {
+          "stop": 2,
+          "path": "packages/shared/src/cliRelease.ts",
+          "reason": "release.cli-release-index: replacement is another kind of node than upstream changed"
+        },
+        {
+          "stop": 1,
+          "path": "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+          "reason": "contract-sidecar.pending-work-item-started-at: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 2,
+          "path": "scripts/build-desktop-artifact.ts",
+          "reason": "release.desktop-build-config-variant-argument: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "scripts/i18n-check.ts",
+          "reason": "i18n-overlay.check-reconcile: ancestor path changed upstream"
+        },
+        {
+          "stop": 3,
+          "path": "scripts/lib/cached-tests.test.ts",
+          "reason": "Platform skip: POSIX shell-command and task-cache integration tests are skipped on Windows."
+        },
+        {
+          "stop": 3,
+          "path": "scripts/lib/server-compile-cache.test.ts",
+          "reason": "Platform skip: The whole delta skips the macOS/Linux packaging-hook tests on Windows."
+        },
+        {
+          "stop": 2,
+          "path": "vite.config.ts",
+          "reason": "divergent-tests.root-setup: both sides changed the number of tokens"
+        },
+        {
+          "stop": 4,
+          "path": "pnpm-lock.yaml",
+          "reason": "pnpm install exited with code 1: Error: ERR_PNPM_PACKAGE_MANIFEST_SERIALIZATION_ERROR × finding workspace projects ╰─▶ Failed to parse C:\\Users\\Wian\\Documents\\wim.gg\\t3code-upstream-sync-v0.1.17\\packages\\provider-core\\package.json: key must be a string at line 74 column 1"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/AntigravityDriver.ts",
+          "reason": "group antigravity-session: 3 seams halted in apps/server/src/provider/Drivers/AntigravityDriver.ts, apps/server/src/provider/antigravityAuthSupport.ts: context-bridge.antigravity-driver-hooks-sync: upstream inserted at the same point; context-bridge.antigravity-link-skills-loop: both sides changed the number of tokens; context-bridge.antigravity-link-user-skills-call: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/antigravityAuthSupport.ts",
+          "reason": "group antigravity-session: 3 seams halted in apps/server/src/provider/Drivers/AntigravityDriver.ts, apps/server/src/provider/antigravityAuthSupport.ts: context-bridge.antigravity-driver-hooks-sync: upstream inserted at the same point; context-bridge.antigravity-link-skills-loop: both sides changed the number of tokens; context-bridge.antigravity-link-user-skills-call: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/AntigravityDriver.ts",
+          "reason": "group antigravity-skill-discovery: 1 seams halted in apps/server/src/provider/Drivers/AntigravityDriver.ts: context-bridge.antigravity-driver-hooks-skills: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/AntigravitySkills.ts",
+          "reason": "group antigravity-skill-discovery: 1 seams halted in apps/server/src/provider/Drivers/AntigravityDriver.ts: context-bridge.antigravity-driver-hooks-skills: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "apps/server/src/provider/Drivers/antigravityUsageReader.ts",
+          "reason": "group antigravity-rate-model: 1 seams halted in apps/server/src/provider/Drivers/antigravityUsageReader.ts: usage-limits.antigravity-rate-model-tier: anchor lost: rung 3 has no match"
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-acp/src/server/adapter.ts",
+          "reason": "group acp-adapter-hooks: 8 seams halted in packages/provider-acp/src/server/adapter.ts: context-bridge.acp-adapter-hooks-capture: anchor only found by rung 2; token-efficiency.acp-adapter-hooks-replace-session: anchor only found by rung 2; context-bridge.acp-adapter-hooks-bridge: anchor only found by rung 2; context-bridge.acp-adapter-hooks-bridge-property: anchor only found by rung 2; token-efficiency.acp-adapter-hooks-project: anchor only found by rung 2; token-efficiency.acp-adapter-hooks-project-result: anchor only found by rung 2; token-efficiency.acp-adapter-hooks-teardown: anchor only found by rung 2; token-efficiency.acp-adapter-hooks-commit: anchor only found by rung 2"
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-cursor/src/server/adapter.ts",
+          "reason": "group cursor-adapter-hooks: 9 seams halted in packages/provider-cursor/src/server/adapter.ts: context-bridge.cursor-adapter-hooks-capture: anchor only found by rung 2; token-efficiency.cursor-adapter-hooks-summary: anchor only found by rung 2; token-efficiency.cursor-adapter-hooks-turn-end: anchor only found by rung 2; context-bridge.cursor-adapter-hooks-skills: anchor only found by rung 2; context-bridge.cursor-adapter-hooks-runtime: anchor only found by rung 2; token-efficiency.cursor-adapter-hooks-turn-text: anchor only found by rung 2; token-efficiency.cursor-adapter-hooks-turn-begin: anchor only found by rung 2; token-efficiency.cursor-adapter-hooks-compact-sent: anchor only found by rung 2; token-efficiency.cursor-adapter-hooks-rollback: anchor only found by rung 2"
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-muse/src/server/adapter.ts",
+          "reason": "group muse-adapter-hooks: 6 seams halted in packages/provider-muse/src/server/adapter.ts: context-bridge.muse-adapter-hooks-capture: anchor only found by rung 2; token-efficiency.muse-adapter-hooks-compaction-item: anchor only found by rung 2; token-efficiency.muse-adapter-hooks-compact: anchor only found by rung 2; context-bridge.muse-adapter-hooks-turn: anchor only found by rung 2; context-bridge.muse-adapter-hooks-instructions: anchor only found by rung 2; token-efficiency.muse-adapter-hooks-commit: anchor only found by rung 2"
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-opencode/src/server/adapter.ts",
+          "reason": "group opencode-adapter-hooks: 3 seams halted in packages/provider-opencode/src/server/adapter.ts: context-bridge.opencode-adapter-hooks-capture: anchor only found by rung 2; token-efficiency.opencode-adapter-hooks-turn: anchor only found by rung 2; context-bridge.opencode-adapter-hooks-prompt: anchor only found by rung 2"
+        },
+        {
+          "stop": 1,
+          "path": "packages/provider-pi/src/server/adapter.ts",
+          "reason": "group pi-adapter-hooks: 9 seams halted in packages/provider-pi/src/server/adapter.ts: context-bridge.pi-adapter-hooks-capture: anchor only found by rung 2; context-bridge.pi-adapter-hooks-session: anchor only found by rung 2; context-bridge.pi-adapter-hooks-extension: anchor only found by rung 2; context-bridge.pi-adapter-hooks-launch: anchor only found by rung 3; context-bridge.pi-adapter-hooks-close: anchor only found by rung 2; token-efficiency.pi-adapter-hooks-resume: anchor only found by rung 2; token-efficiency.pi-adapter-hooks-turn: anchor only found by rung 2; token-efficiency.pi-adapter-hooks-rollback-switch: anchor only found by rung 2; token-efficiency.pi-adapter-hooks-rollback-fork: anchor only found by rung 2"
+        },
+        {
+          "stop": 2,
+          "path": "packages/provider-pi/src/server/driver.ts",
+          "reason": "group pi-driver-hooks: 1 seams halted in packages/provider-pi/src/server/driver.ts: usage-limits.pi-driver-hooks-capture: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "packages/shared/src/serverSettings.ts",
+          "reason": "group server-settings-sidecar: 1 seams halted in packages/shared/src/serverSettings.ts: contract-sidecar.server-settings-fields: upstream inserted at the same point"
+        },
+        {
+          "stop": 2,
+          "path": "packages/source-control-github/src/server/driver.ts",
+          "reason": "group github-can-push: 1 seams halted in packages/source-control-github/src/server/driver.ts: upstream-merge-access.github-can-push: upstream inserted at the same point"
+        }
+      ],
+      "signals": {
+        "convergence": [
+          {
+            "kind": "override-anchor",
+            "path": "apps/desktop/src/app/DesktopLifecycle.ts",
+            "feature": "branding",
+            "detail": "override branding.desktop-lifecycle-app-link-filter: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/mobile/src/features/connection/pairing.ts",
+            "feature": "branding",
+            "detail": "override branding.mobile-pairing-reader: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/server/src/provider/antigravityAuthSupport.ts",
+            "feature": "context-bridge",
+            "detail": "override context-bridge.antigravity-link-skills-loop: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/server/src/provider/antigravityAuthSupport.ts",
+            "feature": "context-bridge",
+            "detail": "override context-bridge.antigravity-link-user-skills-call: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/provider-core/src/server/runtimeInstructions.ts",
+            "feature": "context-bridge",
+            "detail": "override context-bridge.runtime-instructions-inputs: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/provider-cursor/src/server/adapter.ts",
+            "feature": "context-bridge",
+            "detail": "override context-bridge.cursor-adapter-hooks-skills: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/contracts/src/orchestrationV2.ts",
+            "feature": "contract-sidecar",
+            "detail": "override contract-sidecar.pending-background-task-fallback: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+            "feature": "contract-sidecar",
+            "detail": "override contract-sidecar.pending-work-export-helpers: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+            "feature": "contract-sidecar",
+            "detail": "override contract-sidecar.pending-work-item-started-at: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+            "feature": "contract-sidecar",
+            "detail": "override contract-sidecar.pending-work-pr-watch-started-at: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/mobile-nitro/vite.config.ts",
+            "feature": "divergent-tests",
+            "detail": "override divergent-tests.mobile-nitro-setup: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/desktop/src/app/DesktopApp.ts",
+            "feature": "fork-installer",
+            "detail": "override fork-installer.desktop-bootstrap-home-owned-message: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/desktop/src/backend/DesktopBackendPool.ts",
+            "feature": "fork-installer",
+            "detail": "override fork-installer.desktop-backend-pool-home-owned-message: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": ".github/actions/ci-changes/action.yml",
+            "feature": "github-meta",
+            "detail": "override github-meta.ci-changes-outputs: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": ".github/scripts/ci-changes.cjs",
+            "feature": "github-meta",
+            "detail": "override github-meta.ci-changes-decision-policy: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": ".github/scripts/ci-changes.cjs",
+            "feature": "github-meta",
+            "detail": "override github-meta.ci-changes-main: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": ".github/scripts/ci-changes.cjs",
+            "feature": "github-meta",
+            "detail": "override github-meta.ci-changes-windows-registry-dependency: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": ".github/workflows/ci.yml",
+            "feature": "github-meta",
+            "detail": "override github-meta.fork-ci: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/mobile/src/i18n/I18nProvider.tsx",
+            "feature": "i18n-overlay",
+            "detail": "override i18n-overlay.mobile-loader-merge: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "scripts/i18n-check.ts",
+            "feature": "i18n-overlay",
+            "detail": "override i18n-overlay.check-reconcile: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/desktop/src/backend/DesktopBackendConfiguration.test.ts",
+            "feature": "release",
+            "detail": "override release.windows-lane-wsl-probe-test-skip: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/state/npmRelease.ts",
+            "feature": "release",
+            "detail": "override release.npm-release-failure-message-public: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "docs/operations/05_relay-observability.md",
+            "feature": "release",
+            "detail": "override release.relay-manual-tunnel-cleanup: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/shared/src/cliRelease.ts",
+            "feature": "release",
+            "detail": "override release.cli-release-index: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/ChatView.tsx",
+            "feature": "terminal-session-start",
+            "detail": "override terminal-session-start.chat-view-details-props: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
+            "feature": "terminal-session-start",
+            "detail": "override terminal-session-start.thread-details-process-mount: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/settings/scopedSettings.ts",
+            "feature": "token-efficiency",
+            "detail": "override token-efficiency.web-export-project-override-writes: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/settings/useScopedSettings.ts",
+            "feature": "token-efficiency",
+            "detail": "override token-efficiency.web-export-run-scoped-plan: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "evals/README.md",
+            "feature": "token-efficiency",
+            "detail": "override token-efficiency.eval-row: anchor changed"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "packages/provider-cursor/src/server/adapter.ts",
+            "feature": "token-efficiency",
+            "detail": "override token-efficiency.cursor-adapter-hooks-turn-text: anchor missing"
+          },
+          {
+            "kind": "override-anchor",
+            "path": "apps/web/src/components/chat/ThreadDetailsUsage.tsx",
+            "feature": "usage-limits",
+            "detail": "override usage-limits.thread-details-usage-import: anchor changed"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/examples/cloudflare-federated-api/src/Store.ts",
+            "detail": "upstream adds export Catalog; ++ already exports it from scripts/plusplus-i18n.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/ai/src/Host.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy-test/src/Alchemy.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy-test/src/Api.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy-test/src/Bun.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy-test/src/Core.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy-test/src/Runner.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy-test/src/Vitest.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Alchemist/Runtime.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Alchemist/State.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Cli/SigilRenderer.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Contributions.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Events.ts",
+            "detail": "upstream adds export failureMessage; ++ already exports it from apps/web/src/plusplus/upstreamSync/upstreamSyncState.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Interaction.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Local/LocalProvider.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Local/RpcProviderProxy.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Local/RpcServerEnvironment.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Local/RpcSpawner.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Plan.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Stack.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Telemetry.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Workers/RpcWebSocketClient.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Workers/Workerd/RpcWebSocket.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/alchemy/src/Workflows.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/aws/src/StepFunctions/Asl/Program.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare-runtime/src/core/PluginContext.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare-runtime/src/core/globals/Storage.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare-runtime/src/core/internal/Port.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare-runtime/src/core/remote-bindings/Access.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare-runtime/src/core/remote-bindings/RemoteWorker.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare-runtime/src/core/remote-bindings/RemoteWorker.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare-test-tools/src/e2e/Framework.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare-test-tools/src/e2e/Options.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare-test-tools/src/e2e/Playwright.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare-test-tools/src/e2e/Runtime.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare-test-tools/src/e2e/Server.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare/src/Turnstile/Widget.ts",
+            "detail": "upstream adds export Widget; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare/src/Workers/CloudflareTracer.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare/src/Workers/RpcWebSocket.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/cloudflare/src/Workers/RpcWebSocketClient.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/convex/src/Function.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Aggregate.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Api.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/CatchUp.ts",
+            "detail": "upstream adds export ReplayInput; ++ already exports it from scripts/seamReplay.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/CatchUp.ts",
+            "detail": "upstream adds export ReplayResult; ++ already exports it from scripts/seamReplay.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Command.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Compaction.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Decision.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/EffectUI.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Event.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/ExternalSystem.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Foldkit.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/InMemory.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/InMemoryWorkflows.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Kernel.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Model.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Policy.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Projection.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Decide.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Interpreter.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Kit.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Library.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Cells.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Channels.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Collections.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Decimals.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Effects.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Exits.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Fibers.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Flows.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Folds.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Hashes.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Numbers.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Optics.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Rationals.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Results.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Schemas.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Sinks.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Streams.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Models/Strings.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Paths.ts",
+            "detail": "upstream adds export handlers; ++ already exports it from apps/server/src/plusplus/tokenEfficiency/rpcHandlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Resolve.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Prove/internal/Timeline.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Query.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Rejection.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Relation.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/RequestContext.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Rewrite.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Saga.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Stream.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/Vault.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/src/View.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/test/conformance/modules.ts",
+            "detail": "upstream adds export cases; ++ already exports it from evals/token-efficiency/cases.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/test/fixtures/Sheet.aggregate.ts",
+            "detail": "upstream adds export Tally; ++ already exports it from scripts/upstream-replay.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/test/fixtures/Tally.model.ts",
+            "detail": "upstream adds export Tally; ++ already exports it from scripts/upstream-replay.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/domain/test/models/harness.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/fixtures/sveltekit-spa/src/lib/widgets.ts",
+            "detail": "upstream adds export Widget; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/astro/Astro.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/astro/Astro.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/core/test/helpers.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/effect-ui/EffectUI.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/effect-ui/EffectUI.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/foldkit/Foldkit.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/foldkit/Foldkit.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/nextjs/Nextjs.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/nextjs/aws.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/nextjs/neon.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/nextjs/node.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/nuxt/Nuxt.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/nuxt/Nuxt.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/octane/Octane.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/octane/Octane.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/react-router/ReactRouter.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/react-router/ReactRouter.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/solidstart/SolidStart.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/solidstart/SolidStart.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/sveltekit/SvelteKit.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/sveltekit/SvelteKit.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/tanstack-start/TanStackStart.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/tanstack-start/TanStackStart.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/vinext/aws.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/vinext/node.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/vite/Vite.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/vite/Vite.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/vocs/Vocs.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/vocs/neon.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/vocs/node.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/waku/Waku.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/frontend-frameworks/src/waku/Waku.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/gcp/src/BigLake/Catalog.ts",
+            "detail": "upstream adds export Catalog; ++ already exports it from scripts/plusplus-i18n.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/gcp/src/Compute/internal.ts",
+            "detail": "upstream adds export normalizeRegion; ++ already exports it from scripts/seamRegistry.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/gcp/src/OSLogin/internal.ts",
+            "detail": "upstream adds export fingerprintOf; ++ already exports it from scripts/seamRegistry.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/gcp/src/SasPortal/internal.ts",
+            "detail": "upstream adds export expandPath; ++ already exports it from packages/plusplus/src/contextBridge.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/github/src/BindingHttp.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/github/src/BindingLocal.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/AWS/ApiGateway/Test.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/AWS/DSQL/fixtures/schema.ts",
+            "detail": "upstream adds export Widget; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/AWS/EC2/VpcTest.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/AWS/Organizations/OrganizationLease.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Cloudflare/Website/fixtures/sveltekit-spa-app/src/routes/widgets/+page.ts",
+            "detail": "upstream adds export Widget; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Cloudflare/Workers/fixtures/drizzle-workflow/schema.ts",
+            "detail": "upstream adds export Widget; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Cluster/fixtures/aws/tally.ts",
+            "detail": "upstream adds export Tally; ++ already exports it from scripts/upstream-replay.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Cluster/fixtures/docker/tally.ts",
+            "detail": "upstream adds export Tally; ++ already exports it from scripts/upstream-replay.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Cluster/fixtures/external/tally.ts",
+            "detail": "upstream adds export Tally; ++ already exports it from scripts/upstream-replay.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Cluster/fixtures/fly/tally.ts",
+            "detail": "upstream adds export Tally; ++ already exports it from scripts/upstream-replay.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Cluster/fixtures/gcp/tally.ts",
+            "detail": "upstream adds export Tally; ++ already exports it from scripts/upstream-replay.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Cluster/fixtures/hetzner/tally.ts",
+            "detail": "upstream adds export Tally; ++ already exports it from scripts/upstream-replay.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Cluster/fixtures/kubernetes/tally.ts",
+            "detail": "upstream adds export Tally; ++ already exports it from scripts/upstream-replay.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Fly/fixtures/signal-overlap.ts",
+            "detail": "upstream adds export cases; ++ already exports it from evals/token-efficiency/cases.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Planetscale/MySQL/fixtures/schema.ts",
+            "detail": "upstream adds export Widget; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Planetscale/Postgres/fixtures/schema.ts",
+            "detail": "upstream adds export Widget; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/integration-tests/test/Rivet/fixtures/tally.ts",
+            "detail": "upstream adds export Tally; ++ already exports it from scripts/upstream-replay.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/node-utils/test/fixtures/cases.ts",
+            "detail": "upstream adds export cases; ++ already exports it from evals/token-efficiency/cases.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/pkg/src/Registry/KVCache.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/redis/src/Client.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/alchemy/packages/redis/src/Protocol.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ai/openai/src/OpenAiTranscriptionModel.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ai/openai/src/OpenAiTranscriptionModel.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ai/openrouter/src/OpenRouterTranscriptionModel.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ai/openrouter/src/OpenRouterTranscriptionModel.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/benchmark/hostperf/cases.ts",
+            "detail": "upstream adds export cases; ++ already exports it from evals/token-efficiency/cases.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/PathFilter.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/Supervisor.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ai/TranscriptionModel.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ai/internal/mcpStatefulRuntime.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/testing/TestTerminal.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/testing/TestTerminal.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/Command.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/Mount.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/Query.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/Renderer.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/Route.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/Router.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/RouterStack.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/Subscription.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/Validation.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/BrowserHost.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/BrowserRouter.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/HtmlScheduler.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/HtmlScheduler.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/internal/documentHead.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/internal/documentServices.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/internal/globalEvents.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/HtmlPlay.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/HtmlScene.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/TestAnimationFrames.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/TestAnimationFrames.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/TestFiles.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/TestFiles.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/TestGlobalEvents.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/TestGlobalEvents.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/TestHtmlHost.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/TestHtmlHost.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/TestImages.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/TestImages.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/TestMediaQueries.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/html/testing/TestMediaQueries.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/internal/child.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/internal/headRun.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/internal/hostEvents.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/internal/hydrateRun.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/internal/lazy.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/internal/mountArgs.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/internal/partsRun.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/internal/recorder.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/internal/routeRun.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/internal/stateRestore.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/internal/storyRules.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/internal/transitionRun.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/kit/internal/combobox.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/testing/Case.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/testing/Locator.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/testing/Play.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/testing/Scene.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/testing/Story.ts",
+            "detail": "upstream adds export CheckOptions; ++ already exports it from scripts/check-fork-boundaries.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/testing/Story.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/testing/TestHost.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/ui/testing/TestQuery.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/workflow/Activity.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/src/workflow/internal/activity.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/test/ui/browser/run.mts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/effect/test/ui/fixtures/users.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/tools/bundle/test/fixtures/protocol-keys.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/devtools/src/DevTools.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/devtools/src/DevToolsHeadless.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/devtools/src/Inspector.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/devtools/src/internal/history.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/devtools/src/internal/inspector.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/devtools/src/internal/layer.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/devtools/src/internal/mcp.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/devtools/src/internal/server.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/devtools/src/internal/tools.ts",
+            "detail": "upstream adds export handlers; ++ already exports it from apps/server/src/plusplus/tokenEfficiency/rpcHandlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/devtools/src/internal/workbench.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/devtools/src/node/DevToolsServer.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/devtools/test/browser/run.mts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/src/NativeHost.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/src/NativeHttpClient.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/src/NativeRouter.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/src/internal/networking.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/src/internal/refresh.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/src/kit/PlatformColor.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/src/node/internal/transformer.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/src/testing/TestDevice.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/src/testing/TestDevice.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/test/utils/FakeAnimated.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/test/utils/FakeDevice.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/test/utils/FakeDevice.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/native/test/utils/FakeFabric.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/opentui/src/OpenTuiHost.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/opentui/src/OpenTuiHost.ts",
+            "detail": "upstream adds export run; ++ already exports it from scripts/seamRegistry.test.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/opentui/src/testing/OpenTuiPlay.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/opentui/src/testing/OpenTuiTest.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/opentui/src/testing/TestOpenTuiEvents.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": ".repos/effect/packages/ui/opentui/src/testing/TestOpenTuiEvents.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/desktop/src/backend/DesktopHomeOwner.ts",
+            "detail": "upstream adds export homeOwnedMessage; ++ already exports it from apps/desktop/src/plusplus/homeOwnedMessage.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/mobile-nitro/src/connection/environmentOwnedData.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/auth/mcpOAuthHttp.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/cloud/CloudLink.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/diagnostics/HistoryReads.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/homeWidgets.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/mcp/toolkits/homeWidgets/handlers.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.testkit.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/Adapters/CursorAdapter.testkit.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/Adapters/MuseAdapter.testkit.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/Adapters/PiAdapter.testkit.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/DelegateLaunches.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/WorktreeBranchSync.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/orchestration-v2/WorktreeBranchSync.ts",
+            "detail": "upstream adds export layerWith; ++ already exports it from apps/server/src/orchestration-v2/ThreadHandoverService.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/preview/ThreadBrowser.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/preview/http.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/provider/ProviderAutoUpdate.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/provider/ProviderInstallationGate.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/provider/ProviderInstallationGate.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/relay/AgentAwarenessRelay.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/sourceControl/AgentSourceControlEnvironment.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/src/usage/CodexSampleUsage.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/testkit/CommandOutputRecorder.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/testkit/ProjectionReplay.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/testkit/ProviderTurnStartFixtures.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/testkit/story/Calls.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/testkit/story/Report.ts",
+            "detail": "upstream adds export renderReport; ++ already exports it from scripts/check-fork-boundaries.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/testkit/story/Runner.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "apps/server/testkit/story/StubAdapter.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "evals/prompt-suggestions/cases.ts",
+            "detail": "upstream adds export cases; ++ already exports it from evals/token-efficiency/cases.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "infra/relay/testkit/story/Report.ts",
+            "detail": "upstream adds export renderReport; ++ already exports it from scripts/check-fork-boundaries.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "infra/relay/testkit/story/Runner.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/state/assetUrlMinter.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/state/clientState.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/state/environmentServers.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/state/environmentSessions.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/state/environmentShells.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/state/environmentThreads.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/state/projectFaviconUrls.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/state/pullRequestRefreshes.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/state/sharedSubscriptions.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/state/threadCommandQueue.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/state/threadVisits.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/src/state/vcsStatuses.ts",
+            "detail": "upstream adds export layer; ++ already exports it from apps/server/src/mcp/toolkits/upstreamSync/handlers.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/client-runtime/testkit/story/Runner.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/provider-opencode/src/server/v2/OpenCode2Client.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/shared/src/usageLimitsCopy.ts",
+            "detail": "upstream adds export collectExternalUsageLinks; ++ already exports it from packages/plusplus-extensions/src/usageReporting.ts"
+          },
+          {
+            "kind": "export-name",
+            "path": "packages/source-control-github/src/server/gitHubAgentEnvironment.ts",
+            "detail": "upstream adds export make; ++ already exports it from apps/server/src/plusplus/UpstreamMergeAccess.ts"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "branding",
+            "detail": "34 upstream commit(s) touch its files: d8e0775 c567c1a fb92696 da1c492 e0730f3 +29 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "context-bridge",
+            "detail": "121 upstream commit(s) touch its files: dd83590 d81faae 3786c7d 901ad8c 4ead2c4 +116 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "contract-sidecar",
+            "detail": "65 upstream commit(s) touch its files: dd83590 d81faae 07d7df3 e0730f3 b7c5f86 +60 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "divergent-tests",
+            "detail": "11 upstream commit(s) touch its files: 700fd3b da1c492 4a22bb1 398e5fc b5c28fa +6 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "fork-cli",
+            "detail": "11 upstream commit(s) touch its files: dd83590 d81faae 47dde5f eb734fb 98f871f +6 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "fork-docs",
+            "detail": "7 upstream commit(s) touch its files: da1c492 47dde5f d0a4419 9949262 56b981c +2 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "fork-installer",
+            "detail": "3 upstream commit(s) touch its files: 02a304a 335a33e f6eb980"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "generated",
+            "detail": "43 upstream commit(s) touch its files: 0674346 327c0df b56597e da1c492 b79546f +38 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "github-meta",
+            "detail": "11 upstream commit(s) touch its files: 625b37e 12eadf2 d46fdba 7e60156 3e00dc8 +6 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "i18n-overlay",
+            "detail": "4 upstream commit(s) touch its files: da1c492 1e8619e 494e65f 0bfb0ba"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "plusplus-rpc",
+            "detail": "32 upstream commit(s) touch its files: dd83590 d81faae 41b0bcb e0730f3 b8c023b +27 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "plusplus-workspace",
+            "detail": "23 upstream commit(s) touch its files: c567c1a fb92696 da1c492 b79546f e0730f3 +18 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "release",
+            "detail": "39 upstream commit(s) touch its files: f0e0f17 080d15d f306052 327c0df 700fd3b +34 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "remote-ssh",
+            "detail": "5 upstream commit(s) touch its files: c27edc9 cb2754a 6ba4bfb 5836201 3e50000"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "terminal-session-start",
+            "detail": "44 upstream commit(s) touch its files: 7fbee5f 50f3520 aafbbc2 f9a82a9 da1c492 +39 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "token-efficiency",
+            "detail": "117 upstream commit(s) touch its files: dd83590 d81faae 4f7134c 3786c7d 901ad8c +112 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "upstream-merge-access",
+            "detail": "23 upstream commit(s) touch its files: 41b0bcb e0730f3 b8c023b 5828375 2becd98 +18 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "upstream-sync",
+            "detail": "58 upstream commit(s) touch its files: dd83590 d81faae e0730f3 e84f109 259b0c0 +53 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "usage-limits",
+            "detail": "83 upstream commit(s) touch its files: a3f1d1a 50f3520 fb92696 aafbbc2 f9a82a9 +78 more"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "usage-vendor-icons",
+            "detail": "5 upstream commit(s) touch its files: 37a5312 b1f3cc0 8a6dda0 e081e5a 349fb6f"
+          },
+          {
+            "kind": "registry-commits",
+            "feature": "windows-host-fixes",
+            "detail": "7 upstream commit(s) touch its files: 625b37e 12eadf2 d46fdba 3e00dc8 494e65f +2 more"
+          }
+        ],
+        "drift": [
+          {
+            "upstream": ".github/workflows/release.yml",
+            "plusplus": ".github/workflows/plusplus-release.yml",
+            "state": "changed"
+          },
+          {
+            "upstream": "docs/operations/00_development.md",
+            "plusplus": "plusplus/docs/development.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "docs/operations/03_release.md",
+            "plusplus": "plusplus/docs/release.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "docs/user/install.md",
+            "plusplus": "plusplus/docs/install.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "docs/user/updating.md",
+            "plusplus": "plusplus/docs/updating.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "infra/relay/README.md",
+            "plusplus": "plusplus/docs/relay.md",
+            "state": "changed"
+          },
+          {
+            "upstream": "packages/shared/src/usageLimits.ts",
+            "plusplus": "packages/plusplus-extensions/src/usageReporting.ts",
+            "state": "changed"
+          }
+        ]
+      }
     }
   ]
 }

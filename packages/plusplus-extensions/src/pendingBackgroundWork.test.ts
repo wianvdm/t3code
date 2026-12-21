@@ -101,6 +101,7 @@ describe("deriveOngoingThreadBackgroundWork", () => {
         taskId: "cmd-old",
         description: "old watcher",
         kind: "command",
+        runId: "run-1",
         startedAt: "2026-04-20T00:00:03.000Z",
         plusplus: { startedAt: "2026-04-20T00:00:03.000Z" },
       },
@@ -116,7 +117,9 @@ describe("deriveOngoingThreadBackgroundWork", () => {
       ],
       runs: [run("run-1", 1, "completed"), run("run-2", 2, "running")],
     });
-    expect(tasks).toEqual([{ taskId: "cmd-old", description: "old watcher", kind: "command" }]);
+    expect(tasks).toEqual([
+      { taskId: "cmd-old", description: "old watcher", kind: "command", runId: "run-1" },
+    ]);
   });
 
   it("excludes items owned by a rolled-back run even when no run is active", () => {

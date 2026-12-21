@@ -24,6 +24,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -40,10 +41,12 @@ import * as ProjectInstructions from "../plusplus/tokenEfficiency/ProjectInstruc
 import * as TokenEfficiencySnapshotService from "../plusplus/tokenEfficiency/TokenEfficiencySnapshotService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as ThreadViewers from "./ThreadViewers.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 const enabledProjectId = ProjectId.make("project-token-efficiency-enabled");
@@ -140,21 +143,21 @@ type StartInput = Omit<
 >;
 interface CapturedTurn {
   readonly method: "start" | "compact";
-  readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly input: ProviderAdapter.ProviderAdapterTurnInput;
 }
 
 const capturingSession = (captured: Array<CapturedTurn>) =>
   ({
     events: Stream.never,
-    startTurn: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+    startTurn: (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
       Effect.sync(() => {
         captured.push({ method: "start", input: turnInput });
       }),
-    compactThread: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+    compactThread: (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
       Effect.sync(() => {
         captured.push({ method: "compact", input: turnInput });
       }),
-  }) as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
 
 const makeLayer = (
   settings: Ref.Ref<ServerSettingsValue>,
@@ -185,8 +188,13 @@ const makeLayer = (
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
           allocate: () => Effect.succeed(1),
         }),
-        Layer.mock(EventSink.EventSinkV2)({}),
+        Layer.mock(EventSink.EventSinkV2)({
+          writeIfRunCurrent: () => Effect.succeed({ committed: false, storedEvents: [] }),
+        }),
         Layer.mock(ThreadCommandExecutor.ThreadCommandExecutor)({}),
+        Layer.mock(DelegateLaunches.DelegateLaunches)({ finish: () => Effect.void }),
+        ThreadViewers.layer,
+        NodeServices.layer,
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
         Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
           ingestNormalized: () => Effect.succeed([]),

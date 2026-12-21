@@ -1,5 +1,5 @@
 import type { ProviderDriverKind } from "@t3tools/contracts";
-import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderHost } from "@t3tools/provider-core/server/ProviderHost";
 import { bridgedInstructionsForTurn } from "@t3tools/provider-core/server/contextBridgeRuntime";
 import { makeProjectInstructionsDeliveryTracker } from "@t3tools/provider-core/server/projectInstructions";
@@ -20,7 +20,7 @@ export const makeAcpAdapterHooks = Effect.fnUntraced(function* (
       if (sessionId !== null) yield* tracker.forget(sessionId);
     }),
     bridgedContext: Effect.fnUntraced(function* (
-      turnInput: Pick<ProviderAdapterV2TurnInput, "runtimePolicy">,
+      turnInput: Pick<ProviderAdapterTurnInput, "runtimePolicy">,
     ) {
       return yield* bridgedInstructionsForTurn({
         host,
@@ -32,7 +32,7 @@ export const makeAcpAdapterHooks = Effect.fnUntraced(function* (
       prompt: Array<EffectAcpSchema.ContentBlock>,
       input: {
         readonly sessionId: string;
-        readonly projectInstructions: ProviderAdapterV2TurnInput["projectInstructions"];
+        readonly projectInstructions: ProviderAdapterTurnInput["projectInstructions"];
         readonly nativeSlashCommand: boolean;
         readonly compacted: boolean;
         readonly runtimeInstructions: string | undefined;

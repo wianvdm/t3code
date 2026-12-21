@@ -3,9 +3,9 @@ import {
   type ProviderDriverKind,
   PROVIDER_DISPLAY_NAMES,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver, type ProviderInstanceEntry } from "~/plusplus/facade";
+import type { MessageResolver, ProviderInstanceEntry } from "~/plusplus/facade";
 
 export type ContextBridgeFeature = "instructions" | "skills" | "hooks";
 
@@ -87,7 +87,7 @@ export function buildRouteOptions(
   rowDriver: string,
   defaultSource: string,
   availableDrivers: ReadonlyArray<DriverOption>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<RouteOption> {
   const defaultSourceLabel = resolveDriverLabel(defaultSource, availableDrivers);
   const options: RouteOption[] = [

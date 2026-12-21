@@ -3,13 +3,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProjectInstructions } from "@t3tools/provider-core/server/projectInstructions";
 import { KiroSettings } from "@t3tools/provider-kiro/settings";
-import { makeKiroAdapterV2 } from "@t3tools/provider-kiro/testing";
+import { makeKiroAdapter } from "@t3tools/provider-kiro/testing";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as DateTime from "effect/DateTime";
@@ -24,8 +24,8 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 
-import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapterV2.testkit.ts";
-import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
+import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 
 const INSTRUCTIONS = {
   id: "flavor-instructions-v1",
@@ -78,7 +78,7 @@ function makeMockRuntime(input: {
   readonly wrapRuntime?: (
     runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
   ) => AcpSessionRuntime.AcpSessionRuntime["Service"];
-}): AcpAdapterV2Flavor["makeRuntime"] {
+}): AcpAdapterFlavor["makeRuntime"] {
   return (runtimeInput) =>
     Effect.gen(function* () {
       const context = yield* Layer.build(
@@ -111,7 +111,7 @@ function makeMockRuntime(input: {
 }
 
 const awaitTerminal = Effect.fnUntraced(function* (
-  runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
 ) {
   const terminal = yield* runtime.events.pipe(
     Stream.filter((event) => event.type === "turn.terminal"),
@@ -121,9 +121,9 @@ const awaitTerminal = Effect.fnUntraced(function* (
 });
 
 const runTurn = Effect.fnUntraced(function* (input: {
-  readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly protocolEvents: Queue.Queue<EffectAcpProtocol.AcpProtocolLogEvent>;
-  readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
 }) {
   yield* input.runtime.startTurn(input.turnInput);
   yield* awaitTerminal(input.runtime);
@@ -134,14 +134,14 @@ const runTurn = Effect.fnUntraced(function* (input: {
 });
 
 function turnWithInstructions(
-  base: ProviderAdapter.ProviderAdapterV2TurnInput,
+  base: ProviderAdapter.ProviderAdapterTurnInput,
   projectInstructions: ProjectInstructions,
-): ProviderAdapter.ProviderAdapterV2TurnInput {
+): ProviderAdapter.ProviderAdapterTurnInput {
   return { ...base, projectInstructions };
 }
 
 const runtimePolicy = (cwd = process.cwd()) =>
-  ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: "approval-required",
     interactionMode: "default",
     cwd,
@@ -158,7 +158,7 @@ describe("ACP flavor project instructions", () => {
       const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
       const compactRequests = yield* Ref.make<Array<unknown>>([]);
       const instanceId = ProviderInstanceId.make("kiro-project-instructions");
-      const adapter = yield* makeKiroAdapterV2({
+      const adapter = yield* makeKiroAdapter({
         instanceId,
         settings: yield* decodeKiroSettings({ enabled: true }),
         environment: {},

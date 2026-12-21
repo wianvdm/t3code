@@ -38,6 +38,10 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
       "provider auth deep links navigate and reveal the running desktop without handling Clerk URLs",
   },
   {
+    file: "apps/desktop/src/app/DesktopClerk.test.ts",
+    title: "DesktopClerk > prompts to switch channels when another channel hits second-instance",
+  },
+  {
     file: "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
     title:
       "DesktopLinuxUrlHandler > writes the handler entry, refreshes the MIME cache, and claims the scheme default",
@@ -124,10 +128,6 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
     title: "versionSkew > updates only the proven install and safely quotes its paths",
   },
   {
-    file: "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
-    title: "ProjectionStoreV2 > a pull request watch keeps a finished thread working until it ends",
-  },
-  {
     file: "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
     title:
       "planClaudeSkillDispatch > separates punctuation typed after the last mention from the command name",
@@ -144,5 +144,15 @@ export const divergentTests: ReadonlyArray<{ readonly file: string; readonly tit
   {
     file: "apps/mobile-nitro/src/features/settings/environmentUpdate.logic.test.ts",
     title: "newerRelease > is null when already on the newest release",
+  },
+  {
+    file: "apps/server/src/policy/ManagedPolicy.test.ts",
+    title:
+      "ManagedPolicy.load > covers every manageable setting, limit, and driver in the current policy baseline",
+  },
+  {
+    file: "apps/server/stories/ThreadLifecycle.story.ts",
+    title:
+      "Spec: Thread Lifecycle (Settle and Archive) > keeps a finished thread working in its shell while a PR watch is active",
   },
 ];

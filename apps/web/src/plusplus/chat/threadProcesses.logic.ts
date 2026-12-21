@@ -16,9 +16,9 @@ import {
 } from "@t3tools/plusplus-extensions/pendingBackgroundWork";
 import { isPullRequestWatchTask as isUpstreamPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
-import { msg, type Msg } from "gt-react";
+import { mSource, msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/plusplus/facade";
+import type { MessageResolver } from "~/plusplus/facade";
 
 /**
  * Processes shows only live work: a starting session, or a shell with a running subprocess.
@@ -85,7 +85,7 @@ export function threadProcessesStopAvailable(input: {
 
 export function threadProcessTaskLabel(
   task: OrchestrationV2PendingBackgroundTask,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const description = task.description?.trim();
   return description && description.length > 0 ? description : resolve(TASK_KIND_LABELS[task.kind]);
@@ -104,7 +104,7 @@ export function isPullRequestWatchTask(
 /** Kind label for the hover detail; forward-compatible unknown kinds read as background tasks. */
 export function threadProcessTaskKindLabel(
   kind: OrchestrationV2PendingBackgroundTask["kind"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return resolve(
     TASK_KIND_LABELS[kind as keyof typeof TASK_KIND_LABELS] ?? TASK_KIND_LABELS.background_task,
@@ -123,7 +123,7 @@ const TASK_STATUS_LABELS: Partial<Record<OrchestrationV2TurnItemStatus, string |
  */
 export function threadProcessTaskStatusLabel(
   row: ThreadProcessTaskRow,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const item = row.item?.item;
   const active = msg({ context: "background process status" })`Active`;
@@ -198,7 +198,7 @@ export function deriveThreadProcessTaskRows<Item extends PendingBackgroundWorkTu
     readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "status">>;
     readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ThreadProcessTaskRow> {
   const candidatesByTaskId = pendingBackgroundTurnItemsByTaskId({
     turnItems: input.turnItems,

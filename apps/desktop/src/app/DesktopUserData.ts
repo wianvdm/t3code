@@ -36,15 +36,27 @@ export class DesktopUserDataInitializationError extends Schema.TaggedError<Deskt
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: {
     readonly appDataDirectory: string;
+    readonly userDataDirectoryOverride?: string | undefined;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
     readonly desktopVariant?: DesktopIdentity.DesktopVariant;
   }) {
+    if (
+      !input.isDevelopment &&
+      DesktopIdentity.shouldSkipDesktopUserDataMigration(input.desktopVariant)
+    ) {
+      const path = yield* Path.Path;
+      const { current } = DesktopIdentity.resolveDesktopUserDataNames(input.desktopVariant);
+      return path.join(input.appDataDirectory, current);
+    }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    if (input.isDevelopment && input.userDataDirectoryOverride !== undefined) {
+      return path.resolve(input.userDataDirectoryOverride);
+    }
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
-      : DesktopIdentity.resolveDesktopUserDataNames(input.desktopVariant);
+      : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
     const destinationPath = path.join(input.appDataDirectory, names.current);
     const legacyPath = path.join(input.appDataDirectory, names.legacy);
     const inspect = (resourcePath: string) =>
@@ -57,10 +69,6 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
         );
     if (input.isDevelopment) {
       return (yield* inspect(legacyPath)) ? legacyPath : destinationPath;
-    }
-    // The fork never migrates the official app's Chromium profile or safeStorage keys.
-    if (DesktopIdentity.shouldSkipDesktopUserDataMigration(input.desktopVariant)) {
-      return destinationPath;
     }
     // Chromium databases require their own profile for each running version.
     if (input.platform !== "win32") return destinationPath;

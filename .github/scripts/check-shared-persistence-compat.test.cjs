@@ -84,6 +84,13 @@ test("reports DDL divergence in a shared migration", () => {
   assert.match(problems[0], /DDL divergence in .*001_One\.ts/);
 });
 
+test("passes a shared migration upstream main edited after the synced release", () => {
+  const upstream = side([shared], { [sharedFile]: "CREATE TABLE one (faster)" });
+  const synced = side([shared], { [sharedFile]: "CREATE TABLE one" });
+  const fork = side([shared], { [sharedFile]: "CREATE TABLE one" });
+  assert.deepEqual(compareSharedPersistence({ upstream, fork, synced }), []);
+});
+
 test("reports manifest divergence at a shared id", () => {
   const upstream = side([shared], { [sharedFile]: "CREATE TABLE one" });
   const fork = side([{ id: 1, name: "Uno" }], { [sharedFile]: "CREATE TABLE one" });

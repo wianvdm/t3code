@@ -1183,7 +1183,9 @@ export function upsertSyncEntry(history: SyncHistory, entry: SyncHistoryEntry): 
 
 const isPrimitive = (value: unknown): boolean => typeof value !== "object" || value === null;
 
-function formatJsonValue(value: unknown, depth: number, prefixWidth: number): string {
+// `reservedWidth` is what shares the line with an inline array: the key prefix and, unless the
+// member is last, its trailing comma.
+function formatJsonValue(value: unknown, depth: number, reservedWidth: number): string {
   if (isPrimitive(value)) return JSON.stringify(value);
   const indent = "  ".repeat(depth);
   const childIndent = "  ".repeat(depth + 1);
@@ -1191,16 +1193,20 @@ function formatJsonValue(value: unknown, depth: number, prefixWidth: number): st
     if (value.length === 0) return "[]";
     if (value.every(isPrimitive)) {
       const inline = `[${value.map((item) => JSON.stringify(item)).join(", ")}]`;
-      if (indent.length + prefixWidth + inline.length + 1 <= JSON_PRINT_WIDTH) return inline;
+      if (indent.length + reservedWidth + inline.length <= JSON_PRINT_WIDTH) return inline;
     }
-    const items = value.map((item) => `${childIndent}${formatJsonValue(item, depth + 1, 0)}`);
+    const items = value.map((item, index) => {
+      const commaWidth = index === value.length - 1 ? 0 : 1;
+      return `${childIndent}${formatJsonValue(item, depth + 1, commaWidth)}`;
+    });
     return `[\n${items.join(",\n")}\n${indent}]`;
   }
   const entries = Object.entries(value as Record<string, unknown>);
   if (entries.length === 0) return "{}";
-  const members = entries.map(([key, child]) => {
+  const members = entries.map(([key, child], index) => {
     const prefix = `${JSON.stringify(key)}: `;
-    return `${childIndent}${prefix}${formatJsonValue(child, depth + 1, prefix.length)}`;
+    const commaWidth = index === entries.length - 1 ? 0 : 1;
+    return `${childIndent}${prefix}${formatJsonValue(child, depth + 1, prefix.length + commaWidth)}`;
   });
   return `{\n${members.join(",\n")}\n${indent}}`;
 }
