@@ -41,7 +41,7 @@ function Subject({
     runView: mergeRunView(source, review, gt),
   };
   return (
-    <div>
+    <div className="flex h-dvh w-60 items-end pb-2">
       <button type="button" className="fixed right-0 bottom-0">
         Outside
       </button>
@@ -197,18 +197,25 @@ it("keeps an existing run visible when access becomes unknown", async () => {
 });
 
 it("keeps the header fixed and the expanded body within the available height", async () => {
-  await page.viewport(1280, 500);
+  await page.viewport(1440, 700);
   await using screen = await render(<FixtureSubject name="found" />);
   await openPanel();
   const dialog = page.getByRole("dialog", { name: "Upstream merge" }).element();
+  const triggerBounds = trigger().element().getBoundingClientRect();
+  const initialDialogBounds = dialog.getBoundingClientRect();
+  expect(initialDialogBounds.left).toBeGreaterThanOrEqual(triggerBounds.right);
+  expect(initialDialogBounds.bottom).toBeCloseTo(triggerBounds.bottom, 0);
   const body = dialog.querySelector<HTMLElement>("[data-slot='merge-panel-body']");
   expect(body).not.toBeNull();
   const initialContentHeight = body!.scrollHeight;
   await userEvent.click(screen.getByRole("button", { name: "More" }));
   await vi.waitFor(() => {
     const bounds = dialog.getBoundingClientRect();
+    expect(bounds.left).toBeGreaterThanOrEqual(triggerBounds.right);
     expect(bounds.top).toBeGreaterThanOrEqual(0);
-    expect(bounds.bottom).toBeLessThanOrEqual(500);
+    expect(bounds.bottom).toBeLessThanOrEqual(700);
+    expect(bounds.bottom).toBeLessThanOrEqual(initialDialogBounds.bottom + 2);
+    expect(bounds.bottom).toBeGreaterThanOrEqual(initialDialogBounds.bottom - 2);
     expect(body!.scrollHeight).toBeGreaterThan(initialContentHeight);
   });
   expect(body!.scrollHeight).toBeGreaterThan(body!.clientHeight);

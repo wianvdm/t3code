@@ -1,6 +1,6 @@
 import { useLocation } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 
 import { cn } from "~/plusplus/facade";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/plusplus/facade.upstreamMerge";
@@ -9,6 +9,21 @@ import { toneDotClass } from "./mergeCopy";
 import { useMerge, useMergeCommand } from "./mergeState";
 import type { MergeCommand, MergeHandle } from "./mergeState";
 import type { Tone } from "./mergeView.logic";
+
+const NARROW_PANEL_QUERY = "(max-width: 700px)";
+
+function subscribeToNarrowPanel(onChange: () => void) {
+  const media = window.matchMedia(NARROW_PANEL_QUERY);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function useNarrowPanel(): boolean {
+  return useSyncExternalStore(
+    subscribeToNarrowPanel,
+    () => window.matchMedia(NARROW_PANEL_QUERY).matches,
+  );
+}
 
 const toneBorder: Readonly<Record<Tone, string>> = {
   idle: "border-transparent",
@@ -29,6 +44,7 @@ export function MergeButtonView({
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+  const narrow = useNarrowPanel();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const sentSeenRun = useRef<string | null>(null);
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -100,17 +116,21 @@ export function MergeButtonView({
           </button>
         }
       />
-      <PopoverPopup
-        side="top"
-        align="end"
-        width="md"
-        padding="none"
-        sideOffset={0}
-        aria-label={gt`Upstream merge`}
-        className="max-[700px]:fixed max-[700px]:inset-0 max-[700px]:h-dvh max-[700px]:w-screen max-[700px]:max-w-none"
-      >
-        <MergePanel merge={merge} onClose={() => setOpen(false)} />
-      </PopoverPopup>
+      {open ? (
+        <PopoverPopup
+          side="right"
+          align="end"
+          width="md"
+          padding="none"
+          sideOffset={0}
+          keepMounted={!narrow}
+          collisionAvoidance={{ side: "shift", align: "none", fallbackAxisSide: "none" }}
+          aria-label={gt`Upstream merge`}
+          className="max-[700px]:fixed max-[700px]:inset-0 max-[700px]:h-dvh max-[700px]:w-screen max-[700px]:max-w-none"
+        >
+          <MergePanel merge={merge} onClose={() => setOpen(false)} />
+        </PopoverPopup>
+      ) : null}
     </Popover>
   );
 }
