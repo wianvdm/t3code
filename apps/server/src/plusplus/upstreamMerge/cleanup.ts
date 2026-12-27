@@ -34,6 +34,7 @@ class StageFailure extends Schema.TaggedError<StageFailure>()("StageFailure", {
   code: Schema.Literals(["folder", "git", "ai", "timeout"]),
   lines: Schema.Array(Schema.String),
   lockedPath: Schema.optionalKey(Schema.String),
+  cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
 const stageFailure = (
@@ -41,6 +42,14 @@ const stageFailure = (
   lines: ReadonlyArray<string>,
   lockedPath?: string,
 ) => new StageFailure({ code, lines, ...(lockedPath === undefined ? {} : { lockedPath }) });
+
+const causedFailure = (cause: unknown, failure: StageFailure) =>
+  new StageFailure({
+    code: failure.code,
+    lines: failure.lines,
+    ...(failure.lockedPath === undefined ? {} : { lockedPath: failure.lockedPath }),
+    cause,
+  });
 
 const operationFailed = (message: string) =>
   new MergeFailure({ code: "operation_failed", message });
@@ -125,13 +134,17 @@ const make = Effect.gen(function* () {
       : normalizedLeft === normalizedRight;
   };
 
+  // Inline helpers share the spans of inspect, remove, clear and resumeDeletes.
   const pathExists = Effect.fnUntraced(
     function* (target: string) {
       if (yield* fileSystem.exists(target)) return true;
       return Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option));
     },
     Effect.mapError((cause: unknown) =>
-      stageFailure("folder", [`Could not inspect a merge path: ${errorText(cause)}`]),
+      causedFailure(
+        cause,
+        stageFailure("folder", [`Could not inspect a merge path: ${errorText(cause)}`]),
+      ),
     ),
   );
 
@@ -148,7 +161,9 @@ const make = Effect.gen(function* () {
         allowNonZeroExit: true,
         writesSharedConfig,
       })
-      .pipe(Effect.mapError((cause) => stageFailure("git", errorLines(cause))));
+      .pipe(
+        Effect.mapError((cause) => causedFailure(cause, stageFailure("git", errorLines(cause)))),
+      );
   });
 
   const refExists = Effect.fnUntraced(function* (
@@ -176,7 +191,10 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.mapError((cause) =>
-          stageFailure("folder", errorLines(cause), quotedPath(errorText(cause)) ?? target),
+          causedFailure(
+            cause,
+            stageFailure("folder", errorLines(cause), quotedPath(errorText(cause)) ?? target),
+          ),
         ),
       );
     if (result.code === 0) return;
@@ -240,7 +258,10 @@ const make = Effect.gen(function* () {
       .removeWorktree({ cwd: folder.checkout, path: folder.path, force: true })
       .pipe(
         Effect.mapError((cause) =>
-          stageFailure("folder", errorLines(cause), quotedPath(errorText(cause)) ?? folder.path),
+          causedFailure(
+            cause,
+            stageFailure("folder", errorLines(cause), quotedPath(errorText(cause)) ?? folder.path),
+          ),
         ),
       );
   });
@@ -250,7 +271,11 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<Leftovers.Registration, StageFailure> {
     return yield* leftovers
       .registration(folder)
-      .pipe(Effect.mapError((cause) => stageFailure("folder", errorLines(cause), folder.path)));
+      .pipe(
+        Effect.mapError((cause) =>
+          causedFailure(cause, stageFailure("folder", errorLines(cause), folder.path)),
+        ),
+      );
   });
 
   const removeInPlace = Effect.fnUntraced(function* (
@@ -271,7 +296,14 @@ const make = Effect.gen(function* () {
     const after = yield* currentRegistration(folder);
     if (!exists && after === "none") return;
     if (exists && after === "none") return yield* removeWithWorker(folder.path);
-    if (Result.isFailure(removed)) return yield* removed.failure;
+    if (Result.isFailure(removed)) {
+      if (exists && after !== "none") {
+        yield* removeWithWorker(folder.path);
+        yield* dropRegistration(folder, after);
+        return;
+      }
+      return yield* removed.failure;
+    }
     if (exists) {
       return yield* stageFailure(
         "folder",
@@ -306,10 +338,13 @@ const make = Effect.gen(function* () {
     const renamed = yield* fileSystem.rename(folder.path, aside).pipe(
       Effect.retry(RENAME_RETRY),
       Effect.mapError((cause) =>
-        stageFailure(
-          "folder",
-          [`Could not rename '${folder.path}': ${errorText(cause)}`],
-          quotedPath(errorText(cause)) ?? folder.path,
+        causedFailure(
+          cause,
+          stageFailure(
+            "folder",
+            [`Could not rename '${folder.path}': ${errorText(cause)}`],
+            quotedPath(errorText(cause)) ?? folder.path,
+          ),
         ),
       ),
       Effect.result,
@@ -327,7 +362,11 @@ const make = Effect.gen(function* () {
     const prefix = `${path.basename(folder.path)}.removing-${runId}`;
     const names = yield* fileSystem
       .readDirectory(parent)
-      .pipe(Effect.mapError((cause) => stageFailure("folder", errorLines(cause), folder.path)));
+      .pipe(
+        Effect.mapError((cause) =>
+          causedFailure(cause, stageFailure("folder", errorLines(cause), folder.path)),
+        ),
+      );
     for (const name of names) {
       const numbered =
         name.startsWith(`${prefix}-`) && /^\d+$/u.test(name.slice(prefix.length + 1));
@@ -392,11 +431,17 @@ const make = Effect.gen(function* () {
     run: Run,
     stage: NonNullable<Run["removal"]>["stage"],
   ): Effect.fn.Return<Run, MergeFailure> {
-    return yield* store.change(run.runId, { status: ["removing"] }, (current) =>
-      current.removal === undefined
-        ? current
-        : { ...current, removal: { ...current.removal, stage } },
-    );
+    return yield* store.change(run.runId, { status: ["removing"] }, (current) => {
+      if (current.removal === undefined) return current;
+      const { lockedPath: _lockedPath, ...withoutOldLock } = current.removal;
+      return {
+        ...current,
+        removal: {
+          ...(stage === "stop-work" ? withoutOldLock : current.removal),
+          stage,
+        },
+      };
+    });
   });
 
   const saveLockedPath = Effect.fnUntraced(function* (
@@ -426,6 +471,23 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const containedElsewhere = Effect.fnUntraced(function* (
+    folder: Leftovers.MergeFolder,
+    sha: string,
+  ): Effect.fn.Return<boolean, StageFailure> {
+    const result = yield* execute(folder, [
+      "for-each-ref",
+      "--contains",
+      sha,
+      "--format=%(refname)",
+    ]);
+    if (result.exitCode !== 0) return yield* stageFailure("git", outputLines(result));
+    const excluded = new Set([`refs/heads/${folder.branch}`, folder.tagRef]);
+    return result.stdout
+      .split(/\r?\n/u)
+      .some((ref) => ref.trim() !== "" && !excluded.has(ref.trim()));
+  });
+
   const guard = Effect.fnUntraced(function* (
     run: Run,
     reason: RemovalReason,
@@ -433,7 +495,9 @@ const make = Effect.gen(function* () {
     const folder = yield* leftovers
       .mergeFolder(run.worktreePath)
       .pipe(
-        Effect.mapError((cause) => stageFailure("folder", errorLines(cause), run.worktreePath)),
+        Effect.mapError((cause) =>
+          causedFailure(cause, stageFailure("folder", errorLines(cause), run.worktreePath)),
+        ),
       );
     if (
       folder === null ||
@@ -456,7 +520,11 @@ const make = Effect.gen(function* () {
     }
     const owned = yield* leftovers
       .ownsGitMetadata(folder)
-      .pipe(Effect.mapError((cause) => stageFailure("folder", errorLines(cause), folder.path)));
+      .pipe(
+        Effect.mapError((cause) =>
+          causedFailure(cause, stageFailure("folder", errorLines(cause), folder.path)),
+        ),
+      );
     if (!owned) {
       return yield* stageFailure("folder", [
         `The metadata in '${folder.path}' belongs to another repository; move that folder away and try again.`,
@@ -469,7 +537,16 @@ const make = Effect.gen(function* () {
     }
     const baseRef = `refs/remotes/origin/${config.baseBranch}`;
     const reachable = yield* execute(folder, ["merge-base", "--is-ancestor", sha, baseRef]);
-    if (reachable.exitCode === 0) return folder;
+    if (reachable.exitCode === 0) {
+      if (run.outside === true) return folder;
+      const tip = yield* branchTip(folder);
+      if (tip === null || tip === sha) return folder;
+      if ((yield* unreachableCommit(folder, tip)) === null) return folder;
+      if (yield* containedElsewhere(folder, tip)) return folder;
+      return yield* stageFailure("git", [
+        `The merge branch now holds commit '${tip}', which is not in 'origin/${config.baseBranch}' or another ref. Put it on another branch and try again.`,
+      ]);
+    }
     if (reachable.exitCode === 1) {
       return yield* stageFailure("git", [
         `Commit '${sha}' is not reachable from 'origin/${config.baseBranch}'.`,
@@ -583,11 +660,32 @@ const make = Effect.gen(function* () {
         return yield* operationFailed(`'${fresh.path}' is not an owned upstream merge folder.`);
       }
       let unreachable: string | null = null;
+      let detachedUnreachable: string | null = null;
       if (!confirmed) {
         const sha = yield* branchTip(folder);
         if (sha !== null) unreachable = yield* unreachableCommit(folder, sha);
+        if (fresh.registered) {
+          const head = yield* leftovers
+            .worktreeHead(folder)
+            .pipe(
+              Effect.mapError((cause) =>
+                causedFailure(cause, stageFailure("git", errorLines(cause))),
+              ),
+            );
+          if (head != null && !/^0+$/u.test(head) && head !== sha) {
+            if (
+              (yield* unreachableCommit(folder, head)) !== null &&
+              !(yield* containedElsewhere(folder, head))
+            ) {
+              detachedUnreachable = head;
+            }
+          }
+        }
       }
-      if (!confirmed && (fresh.realFiles.count > 0 || unreachable !== null)) {
+      if (
+        !confirmed &&
+        (fresh.realFiles.count > 0 || unreachable !== null || detachedUnreachable !== null)
+      ) {
         const count = fresh.realFiles.count;
         const files =
           count > 0
@@ -597,9 +695,13 @@ const make = Effect.gen(function* () {
           unreachable === null
             ? ""
             : `Its branch holds commit ${unreachable}, which is not in origin/${config.baseBranch}. `;
+        const detached =
+          detachedUnreachable === null
+            ? ""
+            : `Its detached HEAD holds commit ${detachedUnreachable}, which is in neither origin/${config.baseBranch} nor another ref. `;
         return yield* new MergeFailure({
           code: "has_files",
-          message: `${files}${commit}Confirm with ${count} to remove it.`,
+          message: `${files}${commit}${detached}Confirm with ${count} to remove it.`,
         });
       }
       yield* clearWork(fresh);
@@ -622,11 +724,12 @@ const make = Effect.gen(function* () {
     );
     if (Option.isNone(entries)) return;
     for (const entry of entries.value) {
-      const match = /^(.+-upstream-sync-v\d+\.\d+\.\d+)(\.removing-.+)$/u.exec(entry.name);
+      const match = /^(.+)-upstream-sync-(v\d+\.\d+\.\d+)(\.removing-.+)$/u.exec(entry.name);
       if (match === null || entry.type !== "Directory") continue;
-      const base = match[1]!;
-      if (!base.startsWith(`${path.basename(workspaceRoot)}-upstream-sync-`)) continue;
-      const suffix = match[2]!;
+      const checkout = match[1]!;
+      if (checkout !== path.basename(workspaceRoot)) continue;
+      const base = `${checkout}-upstream-sync-${match[2]!}`;
+      const suffix = match[3]!;
       const bareWorker = BARE_WORKER_ASIDE.test(suffix);
       if (!bareWorker && !RUN_ASIDE.test(suffix) && !CONDEMNED_ASIDE.test(suffix)) continue;
       const original = path.join(parent, base);
