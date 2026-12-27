@@ -92,6 +92,9 @@ export const indentLines = (lines: ReadonlyArray<string>): string =>
 
 export const upstreamReleaseRef = (tag: string): string => `${UPSTREAM_RELEASE_REF_PREFIX}${tag}`;
 
+// A detached child leads its own process group, which a kill of the script's group misses.
+const IN_SCRIPT_PROCESS_GROUP = { detached: false } as const;
+
 export const runProcess = Effect.fn("upstream-sync.runProcess")(function* (
   cwd: string,
   invocation: {
@@ -103,6 +106,7 @@ export const runProcess = Effect.fn("upstream-sync.runProcess")(function* (
   const { args } = invocation;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const command = ChildProcess.make(invocation.command, args, {
+    ...IN_SCRIPT_PROCESS_GROUP,
     cwd,
     stdin: "ignore",
     env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", ...invocation.env },
@@ -148,9 +152,30 @@ export const git = Effect.fn("upstream-sync.git")(function* (
   return result.stdout;
 });
 
+// The address as stored: `git remote get-url` applies `url.*.insteadOf`, which hides a fork clone
+// whose fetches are redirected.
+export const storedOriginUrl = Effect.fn("upstream-sync.storedOriginUrl")(function* (cwd: string) {
+  // A fetch uses the first of several addresses, where `--get` would report the last.
+  const args = ["config", "--get-all", "remote.origin.url"];
+  const result = yield* runGit(cwd, args);
+  if (result.exitCode === 0) return result.stdout.split("\n", 1)[0]!.trim();
+  if (result.exitCode !== CONFIG_KEY_MISSING_EXIT_CODE) {
+    return yield* new GitCommandError({ args, ...result });
+  }
+  // Outside a repository `git config` also reports the key as missing; this fails there instead.
+  yield* git(cwd, ["rev-parse", "--git-dir"]);
+  return yield* new UpstreamSyncError({
+    message: `This checkout has no origin remote. Expected ${EXPECTED_REMOTES.origin}.`,
+  });
+});
+
+export const REGISTRY_TOO_NEW_MESSAGE =
+  "This checkout needs a newer version of T3 Code to merge upstream releases: update the app, then try again.";
+
 export const WORKFLOWS_DIRECTORY = ".github/workflows";
 export const NO_REGISTRY_WORKFLOWS: RegistryWorkflows = { disabled: [], allowed: [] };
 const PATH_CHUNK_SIZE = 100;
+const CONFIG_KEY_MISSING_EXIT_CODE = 1;
 export const INDEX_ABSENT = "absent";
 export const GATE_FAILED_STOP = 4;
 
@@ -176,6 +201,7 @@ export const gitBytes = Effect.fn("upstream-sync.gitBytes")(function* (
   const child = yield* spawner
     .spawn(
       ChildProcess.make("git", args, {
+        ...IN_SCRIPT_PROCESS_GROUP,
         cwd,
         stdin: Stream.make(new TextEncoder().encode(input)),
         env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },

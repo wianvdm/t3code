@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -33,7 +34,6 @@ import * as Checks from "./checks.ts";
 import * as Cleanup from "./cleanup.ts";
 import * as Decisions from "./decisions.ts";
 import * as Facts from "./facts.ts";
-import * as Folder from "./folder.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
   AiModule,
@@ -50,8 +50,6 @@ import {
   RunStore,
   ShipModule,
 } from "./modules.ts";
-import * as ReleaseStub from "./release.ts";
-import * as Rules from "./rules.ts";
 import { createRun } from "./runMachine.ts";
 import { MergeState } from "./runStore.ts";
 import * as Ship from "./ship.ts";
@@ -61,6 +59,7 @@ import { snapshotOf } from "./view.ts";
 const PROJECT_ID = ProjectId.make("project-1");
 const RUN_ID = "run-1";
 const TAG = "v1.2.3";
+const NEWER = "v1.2.4";
 const NOW = "2026-01-01T00:00:00.000Z";
 const SHA = "a".repeat(40);
 const INPUT = { runId: RUN_ID };
@@ -172,6 +171,11 @@ interface WorldOptions {
   readonly access?: Access;
   readonly configError?: string;
   readonly mergeBase?: string;
+  /** What a check saves right after the service reads the release for the first time. */
+  readonly releaseAfterFirstRead?: Release;
+  /** Exit code of the lookup for the merge branch. */
+  readonly branch?: Effect.Effect<number>;
+  readonly files?: Partial<FileSystem.FileSystem>;
   readonly behaviour?: Behaviour;
   /** Uses the modules of the server build, which are not built yet. */
   readonly stubs?: true;
@@ -247,7 +251,7 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
   });
   const state = MergeState.of({
     runs: open,
-    release: Ref.get(release),
+    release: Ref.getAndUpdate(release, (now) => options.releaseAfterFirstRead ?? now),
     changeRelease: (f) => Ref.updateAndGet(release, f),
     showRelease: (next) => Ref.update(shown, (before) => [...before, next]),
     showAccess: (next) => record(`showAccess ${next}`, Effect.void),
@@ -285,11 +289,14 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
     Layer.succeed(ReleaseModule, {
       check: (project) =>
         record("release.check", behaviour.releaseCheck?.(project) ?? Effect.succeed(READY)),
-      setOffer: (project, _tag, to) =>
-        Effect.succeed({
+      setOffer: (project, tag, to) => {
+        const others = project.release.skipped.filter((skipped) => skipped !== tag);
+        return Effect.succeed({
           ...project.release,
           attention: to === "show" ? ("new" as const) : ("quiet" as const),
-        }),
+          ...(to !== "later" && { skipped: to === "skip" ? [...others, tag] : others }),
+        });
+      },
       fixBlocker: (project) =>
         record("release.fixBlocker", behaviour.fixBlocker?.(project) ?? Effect.succeed(READY)),
       cancelFix: (project) => record("release.cancelFix", Effect.succeed(project.release)),
@@ -363,9 +370,14 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
     }),
   );
   const layerStubs = Layer.mergeAll(
-    ReleaseStub.layer,
-    Folder.layer,
-    Rules.layer,
+    Layer.succeed(ReleaseModule, {
+      check: notBuilt,
+      setOffer: notBuilt,
+      fixBlocker: notBuilt,
+      cancelFix: notBuilt,
+    }),
+    Layer.succeed(FolderModule, { validate: notBuilt }),
+    Layer.succeed(RulesModule, { run: notBuilt, rebuild: notBuilt }),
     Decisions.layer,
     Checks.layer,
     Ai.layer,
@@ -378,6 +390,21 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
   });
 
   const layerLogger = Logger.layer([logger], { mergeWithExisting: false });
+
+  const gitResult = (exitCode: number, stdout: string, stderr = "") => ({
+    exitCode: exitCode as GitVcsDriver.ExecuteGitResult["exitCode"],
+    stdout,
+    stderr,
+    stdoutTruncated: false,
+    stderrTruncated: false,
+  });
+  const branchLookup = Effect.map(options.branch ?? Effect.succeed(1), (exitCode) =>
+    gitResult(exitCode, "", exitCode > 1 ? "fatal: no repository\n" : ""),
+  );
+  const layerFiles = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(FileSystem.FileSystem, (real) => ({ ...real, ...options.files })),
+  ).pipe(Layer.provideMerge(NodeServices.layer));
 
   const layer = Service.layer.pipe(
     Layer.provide(options.stubs === true ? layerStubs : layerFakes),
@@ -393,22 +420,18 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
         Layer.succeed(UpstreamMergeAccessState, { access: Ref.get(access) }),
         Layer.succeed(ProjectService.ProjectService, projectsAt("/checkout")),
         Layer.succeed(GitVcsDriver.GitVcsDriver, {
-          execute: () =>
-            Effect.succeed({
-              exitCode: (options.mergeBase === ""
-                ? 1
-                : 0) as GitVcsDriver.ExecuteGitResult["exitCode"],
-              stdout: options.mergeBase ?? "merge-base\n",
-              stderr: "",
-              stdoutTruncated: false,
-              stderrTruncated: false,
-            }),
+          execute: ({ args }) =>
+            args[0] === "show-ref"
+              ? branchLookup
+              : Effect.succeed(
+                  gitResult(options.mergeBase === "" ? 1 : 0, options.mergeBase ?? "merge-base\n"),
+                ),
         } as Pick<
           GitVcsDriver.GitVcsDriver["Service"],
           "execute"
         > as GitVcsDriver.GitVcsDriver["Service"]),
         SecureRandom.layerWebCrypto,
-        NodeServices.layer,
+        layerFiles,
       ),
     ),
     Layer.provideMerge(layerLogger),
@@ -482,6 +505,109 @@ it.effect("start refuses a release without a merge base before it closes the fin
     expect(refusal.code).toBe("blocked");
     expect(yield* world.runs).toEqual([DONE]);
     expect(yield* world.calls).not.toContain("ai.stop");
+  }),
+);
+
+const UNREADABLE = PlatformError.systemError({
+  _tag: "PermissionDenied",
+  module: "FileSystem",
+  method: "access",
+  description: "permission denied",
+});
+const IN_THE_WAY = "A folder or branch of an earlier merge is in the way. Check the release again.";
+const takenNames = [
+  {
+    name: "the folder is there",
+    options: { files: { exists: () => Effect.succeed(true) } },
+    code: "blocked",
+    message: IN_THE_WAY,
+  },
+  {
+    name: "a link without a target is there",
+    options: { files: { readLink: () => Effect.succeed("gone") } },
+    code: "blocked",
+    message: IN_THE_WAY,
+  },
+  {
+    name: "the branch is there",
+    options: { branch: Effect.succeed(0) },
+    code: "blocked",
+    message: IN_THE_WAY,
+  },
+  {
+    name: "the folder cannot be checked",
+    options: { files: { exists: () => Effect.fail(UNREADABLE) } },
+    code: "operation_failed",
+    message: "permission denied",
+  },
+  {
+    name: "the branch cannot be checked",
+    options: { branch: Effect.succeed(128) },
+    code: "operation_failed",
+    message: "fatal: no repository",
+  },
+] as const;
+
+it.effect.each(takenNames)("start makes no run when $name", ({ options, code, message }) =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld(options);
+    const refusal = yield* Effect.flip(world.service.start(START, removalThreads(world)));
+
+    expect(refusal.code).toBe(code);
+    expect(refusal.message).toContain(message);
+    expect(yield* world.runs).toEqual([]);
+  }),
+);
+
+it.effect("start takes the names again once closing the finished run has freed them", () =>
+  Effect.gen(function* () {
+    const taken = yield* Ref.make(true);
+    const world = yield* makeWorld({
+      run: DONE,
+      files: { exists: () => Ref.get(taken) },
+      branch: Effect.map(Ref.get(taken), (isTaken) => (isTaken ? 0 : 1)),
+      behaviour: { remove: Effect.as(Ref.set(taken, false), removed("closed")) },
+    });
+    const started = yield* world.service.start(START, removalThreads(world));
+
+    yield* world.called("install");
+    expect(started.branch).toBe(DONE.branch);
+  }),
+);
+
+const NEWER_READY: Release = {
+  ...READY,
+  tag: NEWER,
+  trial: { ...TRIAL, upstreamSha: "newer", estimate: 8 },
+};
+
+it.effect("start takes tag, estimate and pins from one read of the release", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ releaseAfterFirstRead: NEWER_READY });
+    const started = yield* world.service.start(START, removalThreads(world));
+    yield* world.called("install");
+
+    expect(started).toMatchObject({ tag: TAG, estimate: 7, pins: base.pins });
+  }),
+);
+
+it.effect("start is stale when another release is offered by now", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ run: DONE, release: NEWER_READY });
+    const refusal = yield* Effect.flip(world.service.start(START, removalThreads(world)));
+
+    expect(refusal.code).toBe("stale");
+    expect(yield* world.runs).toEqual([DONE]);
+    expect(yield* world.calls).not.toContain("ai.stop");
+  }),
+);
+
+it.effect("start calls a malformed tag invalid, not stale", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld();
+    const start = world.service.start({ ...START, tag: "bad" }, removalThreads(world));
+
+    expect((yield* Effect.flip(start)).code).toBe("invalid_tag");
   }),
 );
 
@@ -871,6 +997,8 @@ it.effect("a hanging archive does not keep the next merge from starting", () =>
     yield* Effect.forkChild(world.service.start(START, { ...removalThreads(world), archive }));
     yield* world.called("hang");
     yield* TestClock.adjust("2 minutes");
+    // Start looks at the real file system first, which the test clock does not wait for.
+    yield* world.called(`create ${TAG}`);
     expect(yield* world.calls).toContain(`create ${TAG}`);
   }),
 );
@@ -1391,6 +1519,64 @@ it.effect("a cancelled repair ends, and an offer set meanwhile is kept", () =>
     yield* world.service.cancelFix({ projectId: PROJECT_ID });
     expect(Exit.isSuccess(yield* Fiber.await(repair))).toBe(true);
     expect(yield* world.release).toEqual({ ...BLOCKED, attention: "quiet" });
+  }),
+);
+
+const QUIET: Release = { ...READY, attention: "quiet" };
+const duringCheck = [
+  {
+    name: "Not now does not hide a newer release",
+    saved: READY,
+    to: "later",
+    checked: { tag: NEWER },
+    expected: { tag: NEWER, attention: "new", skipped: [] },
+  },
+  {
+    name: "Skip does not hide a newer release",
+    saved: READY,
+    to: "skip",
+    checked: { tag: NEWER },
+    expected: { tag: NEWER, attention: "new", skipped: [TAG] },
+  },
+  {
+    name: "Not now is kept for the same release",
+    saved: READY,
+    to: "later",
+    checked: {},
+    expected: { tag: TAG, attention: "quiet", skipped: [] },
+  },
+  {
+    name: "Skip is kept when the check calls the same release news again",
+    saved: QUIET,
+    to: "skip",
+    checked: { attention: "new" },
+    expected: { tag: TAG, attention: "quiet", skipped: [TAG] },
+  },
+  {
+    name: "Show brings a skipped release back",
+    saved: { ...QUIET, skipped: [TAG] },
+    to: "show",
+    checked: {},
+    expected: { tag: TAG, attention: "new", skipped: [] },
+  },
+] as const;
+
+it.effect.each(duringCheck)("during a check, $name", ({ saved, to, checked, expected }) =>
+  Effect.gen(function* () {
+    const answer = yield* Deferred.make<void>();
+    const world = yield* makeWorld({
+      release: saved,
+      behaviour: {
+        releaseCheck: ({ release }) =>
+          Effect.as(Deferred.await(answer), { ...release, ...checked }),
+      },
+    });
+    const check = yield* Effect.forkChild(world.service.checkRelease({ projectId: PROJECT_ID }));
+    yield* world.called("release.check");
+    yield* world.service.setOffer({ ...START, to });
+    yield* Deferred.succeed(answer, undefined);
+    yield* Fiber.join(check);
+    expect(yield* world.release).toMatchObject(expected);
   }),
 );
 

@@ -1,13 +1,22 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import type {
   UpstreamSyncAction,
   UpstreamSyncEvent,
 } from "@t3tools/contracts/plusplus/upstreamSync";
+import { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
 
-import { emitEvents, runGate, say } from "./events.ts";
+import {
+  emitEvents,
+  recordCheckedFiles,
+  runGate,
+  say,
+  scriptEvents,
+  ScriptOutput,
+} from "./events.ts";
 
 const JSONL = { events: "jsonl" } as const;
 const LONG_SEAM_REASON = `  seam   failed\t${"s".repeat(310)} \n trailing  `;
@@ -159,6 +168,76 @@ describe("upstream sync jsonl events", () => {
     Effect.gen(function* () {
       const { stdout } = yield* captureStdout(emitProtocol);
       assert.strictEqual(stdout, EXPECTED_JSONL);
+    }),
+  );
+});
+
+const decodeV2 = Schema.decodeUnknownEffect(Schema.fromJsonString(ScriptEvent));
+
+const emitEveryV2Event = Effect.gen(function* () {
+  yield* scriptEvents.progress({ label: "Merging", done: 1, total: 2 });
+  yield* scriptEvents.item({
+    item: {
+      path: "a.ts",
+      kind: "both-changed",
+      area: "area",
+      title: "title",
+      summary: "summary",
+      inputs: { base: "a", ours: null, theirs: "c" },
+      changes: [],
+      revision: 1,
+    },
+  });
+  yield* scriptEvents.noted({ count: 3 });
+  yield* scriptEvents.trial({
+    baseSha: "a",
+    upstreamSha: "b",
+    commits: 1,
+    filesChanged: 2,
+    filesBoth: 1,
+    estimate: 0,
+    durationMs: 5,
+  });
+  yield* scriptEvents.check({
+    check: { id: "workflow", label: "Upstream workflows", state: "passed", findings: [] },
+  });
+  yield* scriptEvents.committed({ sha: "c", parents: ["a", "b"], tree: "d" });
+  yield* scriptEvents.failed({ code: "git", lines: ["fatal: no"] });
+  yield* scriptEvents.done({});
+  yield* recordCheckedFiles(7);
+  yield* scriptEvents.done({});
+  yield* scriptEvents.done({});
+});
+
+describe("upstream merge v2 events", () => {
+  it.effect("writes lines the contract decodes, with the recorded file count on done", () =>
+    Effect.gen(function* () {
+      const lines: Array<string> = [];
+      yield* emitEveryV2Event.pipe(
+        Effect.provideService(ScriptOutput, (line) => Effect.sync(() => void lines.push(line))),
+      );
+
+      const events = yield* Effect.forEach(lines, (line) => decodeV2(line));
+      assert.deepStrictEqual(
+        events.map((event) => event._tag),
+        [
+          "progress",
+          "item",
+          "noted",
+          "trial",
+          "check",
+          "committed",
+          "failed",
+          "done",
+          "done",
+          "done",
+        ],
+      );
+      assert.deepStrictEqual(events.slice(-3), [
+        { _tag: "done" },
+        { _tag: "done", files: 7 },
+        { _tag: "done" },
+      ]);
     }),
   );
 });

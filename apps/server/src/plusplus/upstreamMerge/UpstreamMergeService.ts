@@ -23,6 +23,7 @@ import {
   type Stop,
   type StopOutput,
   type SubscriptionEvent,
+  Tag,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
@@ -42,6 +43,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -256,7 +258,8 @@ const withoutAiStart = (before: Run, current: Run): Run => {
 
 /**
  * What a job changed since it read `base`, put on `current`. A check or repair takes minutes, and
- * the offer may change meanwhile.
+ * the offer may change meanwhile. `attention` belongs to a tag, so a click on one release must not
+ * reach another.
  */
 const mergeRelease = (base: Release, returned: Release, current: Release): Release => {
   const before: Readonly<Record<string, unknown>> = base;
@@ -266,8 +269,16 @@ const mergeRelease = (base: Release, returned: Release, current: Release): Relea
     .filter((field) => !Equal.equals(before[field], after[field]))
     .map((field) => [field, after[field]]);
   const merged = Object.entries({ ...current, ...Object.fromEntries(changed) });
-  return Object.fromEntries(merged.filter(([, value]) => value !== undefined)) as Release;
+  const release = Object.fromEntries(merged.filter(([, value]) => value !== undefined)) as Release;
+  if (release.tag !== undefined && release.skipped.includes(release.tag)) {
+    return { ...release, attention: "quiet" };
+  }
+  if (returned.tag !== base.tag) return { ...release, attention: returned.attention };
+  if (current.tag !== base.tag) return { ...release, attention: current.attention };
+  return release;
 };
+
+const isReleaseTag = Schema.is(Tag);
 
 /** `fiber` is null when the command left no work to wait for. */
 interface Launched {
@@ -888,6 +899,52 @@ const make = Effect.gen(function* () {
     return { baseSha, upstreamSha, mergeBaseSha } satisfies Pins;
   });
 
+  /**
+   * A folder or branch that is there before its run is someone else's. A rebuild or discard of the
+   * run would delete it.
+   */
+  const requireFreeNames = Effect.fn("UpstreamMergeService.requireFreeNames")(function* (run: Run) {
+    // `exists` follows links, and a link without a target still holds the name.
+    const isLink = fileSystem.readLink(run.worktreePath).pipe(
+      Effect.as(true),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(false),
+      ),
+    );
+    const hasFolder = yield* fileSystem.exists(run.worktreePath).pipe(
+      Effect.flatMap((found) => (found ? Effect.succeed(true) : isLink)),
+      Effect.mapError((error) =>
+        failure("operation_failed", `Could not check the merge folder: ${error.message}`),
+      ),
+    );
+    const branch = yield* git
+      .execute({
+        operation: "UpstreamMergeService.requireFreeNames",
+        cwd: run.forkCheckoutPath,
+        args: ["show-ref", "--verify", "--quiet", `refs/heads/${run.branch}`],
+        allowNonZeroExit: true,
+      })
+      .pipe(
+        Effect.mapError((error) =>
+          failure("operation_failed", `Could not check the merge branch: ${error.message}`),
+        ),
+      );
+    // 0 is found and 1 is not found. Anything else says nothing about the branch.
+    if (branch.exitCode !== 0 && branch.exitCode !== 1) {
+      return yield* failure(
+        "operation_failed",
+        `Could not check the merge branch: ${branch.stderr.trim()}`,
+      );
+    }
+    if (hasFolder || branch.exitCode === 0) {
+      return yield* failure(
+        "blocked",
+        "A folder or branch of an earlier merge is in the way. Check the release again.",
+      );
+    }
+  });
+
   const createAfter = Effect.fnUntraced(function* <R>(
     input: StartInput,
     makeRoom: (run: Run) => Effect.Effect<unknown, MergeFailure, R>,
@@ -895,13 +952,22 @@ const make = Effect.gen(function* () {
     const command = { name: "start", input } as const;
     yield* requireAllowed(command);
     const project = yield* resolveProject(input.projectId);
-    const previous = yield* guardProjectCommand(command);
+    const previous = yield* store.current(project.projectId);
+    // One read: a check that ends now must not put another release behind the checked tag.
     const offered = yield* currentRelease;
+    const refusal = checkProjectCommand(command, { release: offered, run: previous });
+    const isOtherRelease = isReleaseTag(input.tag) && offered.tag !== input.tag;
+    if (refusal?.code === "invalid_tag" && isOtherRelease) {
+      return yield* failure("stale", "Another release is offered now. Look at it again.");
+    }
+    yield* refuse(refusal);
     const pins = yield* readPins(project, offered);
     if (previous !== null) yield* makeRoom(previous);
     const runId = yield* random.uuidV4();
     const now = yield* currentTime;
     const run = createRun({ ...project, runId, tag: input.tag, release: offered, pins, now });
+    // After `makeRoom`, which removes the folder and branch of the previous run.
+    yield* requireFreeNames(run);
     return yield* runLocks.withLock(runId, launchRun(store.create(run), runRules));
   });
 

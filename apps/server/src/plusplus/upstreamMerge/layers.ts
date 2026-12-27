@@ -1,7 +1,11 @@
+import { MergeFailure } from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import type * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 
 import { isProcessAlive, ProjectionStore, type ProjectionStoreV2 } from "../facade.ts";
 import type {
@@ -18,9 +22,11 @@ import * as Facts from "./facts.ts";
 import * as Folder from "./folder.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
 import * as MergeConfig from "./mergeConfig.ts";
-import { notBuilt, type RunStore, Script, ScriptFailed } from "./modules.ts";
+import type { RunStore, Script } from "./modules.ts";
+import * as Process from "./process.ts";
 import * as Release from "./release.ts";
 import * as Rules from "./rules.ts";
+import * as ScriptRunner from "./script.ts";
 import * as Store from "./runStore.ts";
 import * as Ship from "./ship.ts";
 import * as UpstreamMergeService from "./UpstreamMergeService.ts";
@@ -32,6 +38,7 @@ type ModuleServices =
   | MergeConfig.MergeConfig
   | LegacyRuns.LegacyRuns
   | ProcessRunner.ProcessRunner
+  | Process.ProcessRunner
   | GitVcsDriver.GitVcsDriver
   | GitManager.GitManager
   | PullRequestService.PullRequestService
@@ -39,22 +46,76 @@ type ModuleServices =
   | FileSystem.FileSystem
   | Path.Path;
 
-const layerScript = Layer.succeed(Script, {
-  run: Effect.fn("Script.notBuilt")(function* () {
-    return yield* new ScriptFailed({ code: "tool", lines: ["not built yet"] });
-  }),
-});
+const TASKKILL_LIMIT = "10 seconds";
+const END_WAIT_LIMIT = "5 seconds";
+const END_POLL_INTERVAL = "50 millis";
 
-// Without a start time a recorded child that is alive blocks continue and removal.
-const layerChildProcesses = Layer.succeed(Store.ChildProcesses, {
-  isAlive: Effect.fn("ChildProcesses.isAlive")(function* (pid) {
-    return yield* Effect.sync(() => isProcessAlive(pid));
+const signalKill = (pid: number) => {
+  try {
+    process.kill(pid, "SIGKILL");
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const waitUntilGone = (pid: number) =>
+  Effect.sync(() => isProcessAlive(pid)).pipe(
+    Effect.repeat({ schedule: Schedule.spaced(END_POLL_INTERVAL), while: (alive) => alive }),
+    Effect.timeoutOption(END_WAIT_LIMIT),
+    Effect.asVoid,
+  );
+
+/** @public */
+export const layerChildProcesses = Layer.effect(
+  Store.ChildProcesses,
+  Effect.gen(function* () {
+    const runner = yield* Process.ProcessRunner;
+    const platform = yield* HostProcess.Platform;
+    const environment = yield* HostProcess.Environment;
+    const cwd = yield* HostProcess.WorkingDirectory;
+
+    // A failure here shows as the process still being alive afterwards.
+    const taskkill = (pid: number) =>
+      runner
+        .run<never, never>({
+          command: windowsSystem32Path(environment, "taskkill.exe"),
+          args: ["/PID", String(pid), "/T", "/F"],
+          cwd,
+          totalLimit: TASKKILL_LIMIT,
+        })
+        .pipe(Effect.ignore);
+
+    // A recorded child leads its own group on POSIX.
+    const killGroup = (pid: number) =>
+      Effect.sync(() => {
+        if (!signalKill(-pid)) signalKill(pid);
+      });
+
+    const end = Effect.fn("ChildProcesses.end")(function* (pid: number) {
+      // Signals to pid 0 or 1 reach far more than one child.
+      const isChildPid = pid > 1;
+      if (isChildPid) {
+        yield* platform === "win32" ? taskkill(pid) : killGroup(pid);
+        yield* waitUntilGone(pid);
+      }
+      if (!isChildPid || isProcessAlive(pid)) {
+        return yield* new MergeFailure({
+          code: "operation_failed",
+          message: `Could not end process ${pid}.`,
+        });
+      }
+    });
+
+    return Store.ChildProcesses.of({
+      isAlive: Effect.fn("ChildProcesses.isAlive")(function* (pid) {
+        return yield* Effect.sync(() => isProcessAlive(pid));
+      }),
+      processStartedAt: Process.processStartedAt,
+      end,
+    });
   }),
-  processStartedAt: Effect.fn("ChildProcesses.processStartedAt")(function* () {
-    return yield* Effect.succeed(null);
-  }),
-  end: notBuilt,
-});
+);
 
 const layerState = Store.layer.pipe(
   Layer.provide(layerChildProcesses),
@@ -77,5 +138,8 @@ const layerWiredModules: Layer.Layer<
 /** The RPC and MCP handlers also need `AiModule`, for its thread calls. */
 export const layer = UpstreamMergeService.layer.pipe(
   Layer.provideMerge(layerWiredModules),
-  Layer.provide(Layer.mergeAll(layerState, layerScript, MergeConfig.layer, ProjectionStore.layer)),
+  Layer.provide(
+    Layer.mergeAll(layerState, ScriptRunner.layer, MergeConfig.layer, ProjectionStore.layer),
+  ),
+  Layer.provide(Process.layer),
 );

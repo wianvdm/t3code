@@ -8,117 +8,12 @@ import {
   UpstreamSyncEvent,
   type UpstreamSyncStop,
 } from "@t3tools/contracts/plusplus/upstreamSync";
+import type { StopCode } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
 
 import { UpstreamSyncError } from "./core.ts";
 
-const Sha = Schema.String;
-
-const ChangeChoice = Schema.Literals(["upstream", "ours", "both", "custom"]);
-const Choice = Schema.Literals(["upstream", "ours", "both", "custom", "reapply", "rebuild"]);
-
-const Item = Schema.Struct({
-  path: Schema.String,
-  kind: Schema.Literals([
-    "both-changed",
-    "needs-place",
-    "upstream-deleted",
-    "fork-test",
-    "generated",
-  ]),
-  area: Schema.String.check(Schema.isMaxLength(60)),
-  title: Schema.String.check(Schema.isMaxLength(120)),
-  summary: Schema.String.check(Schema.isMaxLength(300)),
-  groupPaths: Schema.optionalKey(Schema.Array(Schema.String)),
-  canRebuild: Schema.optionalKey(Schema.Boolean),
-  upstreamDeleted: Schema.optionalKey(Schema.Boolean),
-  inputs: Schema.Struct({
-    base: Schema.NullOr(Sha),
-    ours: Schema.NullOr(Sha),
-    theirs: Schema.NullOr(Sha),
-  }),
-  changes: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      label: Schema.String,
-      line: Schema.Int,
-      choice: Schema.optionalKey(ChangeChoice),
-      locked: Schema.optionalKey(Schema.Literal(true)),
-    }),
-  ),
-  decision: Schema.optionalKey(
-    Schema.Struct({
-      by: Schema.Literals(["you", "ai", "rule"]),
-      choice: Choice,
-      result: Schema.NullOr(Sha),
-      at: Schema.String,
-      skipped: Schema.optionalKey(
-        Schema.Struct({ whole: Schema.Boolean, labels: Schema.Array(Schema.String) }),
-      ),
-    }),
-  ),
-  assigned: Schema.optionalKey(Schema.Literals(["ai", "you"])),
-  draft: Schema.optionalKey(Sha),
-  locked: Schema.optionalKey(Schema.Literal(true)),
-  revision: Schema.Int,
-});
-
-const Finding = Schema.Struct({
-  path: Schema.optionalKey(Schema.String),
-  line: Schema.optionalKey(Schema.Int),
-  message: Schema.String,
-  userOnly: Schema.optionalKey(Schema.Boolean),
-  commands: Schema.optionalKey(Schema.Array(Schema.String)),
-});
-
-const Check = Schema.Struct({
-  id: Schema.String,
-  label: Schema.String,
-  state: Schema.Literals(["queued", "running", "passed", "failed", "skipped"]),
-  startedAt: Schema.optionalKey(Schema.String),
-  endedAt: Schema.optionalKey(Schema.String),
-  url: Schema.optionalKey(Schema.String),
-  findings: Schema.Array(Finding),
-});
-
-export const StopCode = Schema.Literals([
-  "git",
-  "folder",
-  "install",
-  "tool",
-  "ai",
-  "github",
-  "timeout",
-  "cancelled",
-]);
-export type StopCode = typeof StopCode.Type;
-
-export const ScriptEvent = Schema.Union([
-  Schema.TaggedStruct("progress", {
-    label: Schema.String,
-    done: Schema.optionalKey(Schema.Number),
-    total: Schema.optionalKey(Schema.Number),
-  }),
-  Schema.TaggedStruct("item", { item: Item }),
-  Schema.TaggedStruct("noted", { count: Schema.Number }),
-  Schema.TaggedStruct("trial", {
-    baseSha: Sha,
-    upstreamSha: Sha,
-    commits: Schema.Number,
-    filesChanged: Schema.Number,
-    filesBoth: Schema.Number,
-    estimate: Schema.Number,
-    durationMs: Schema.Number,
-  }),
-  Schema.TaggedStruct("check", { check: Check }),
-  Schema.TaggedStruct("committed", {
-    sha: Sha,
-    parents: Schema.Tuple([Sha, Sha]),
-    tree: Sha,
-  }),
-  Schema.TaggedStruct("done", { files: Schema.optionalKey(Schema.Number) }),
-  Schema.TaggedStruct("failed", { code: StopCode, lines: Schema.Array(Schema.String) }),
-]);
-export type ScriptEvent = typeof ScriptEvent.Type;
+export { ScriptEvent, type StopCode };
 
 type EventInput<Tag extends ScriptEvent["_tag"]> = Omit<
   Extract<ScriptEvent, { readonly _tag: Tag }>,
@@ -142,6 +37,27 @@ export const IsV2Run = Context.Reference<boolean>("t3/scripts/upstreamSync/IsV2R
   defaultValue: () => false,
 });
 
+// `cli.ts` ends every run with `done({})`, so a command leaves its file count here.
+const CheckedFiles = Context.Reference<{ count?: number }>("t3/scripts/upstreamSync/CheckedFiles", {
+  defaultValue: () => ({}),
+});
+
+/** The next `done` of this process then carries `files: count`. */
+export const recordCheckedFiles = (count: number): Effect.Effect<void> =>
+  Effect.flatMap(CheckedFiles, (checked) =>
+    Effect.sync(() => {
+      checked.count = count;
+    }),
+  );
+
+const takeCheckedFiles = Effect.flatMap(CheckedFiles, (checked) =>
+  Effect.sync(() => {
+    const { count } = checked;
+    delete checked.count;
+    return count;
+  }),
+);
+
 const encodeScriptEvent = Schema.encodeSync(Schema.fromJsonString(ScriptEvent));
 
 const emit = (event: ScriptEvent): Effect.Effect<void> =>
@@ -157,7 +73,10 @@ export const scriptEvents = {
   trial: (input: EventInput<"trial">) => emit({ _tag: "trial", ...input }),
   check: (input: EventInput<"check">) => emit({ _tag: "check", ...input }),
   committed: (input: EventInput<"committed">) => emit({ _tag: "committed", ...input }),
-  done: (input: EventInput<"done">) => emit({ _tag: "done", ...input }),
+  done: (input: EventInput<"done">) =>
+    Effect.flatMap(takeCheckedFiles, (count) =>
+      emit({ _tag: "done", ...(count === undefined ? {} : { files: count }), ...input }),
+    ),
   failed: (input: EventInput<"failed">) => emit({ _tag: "failed", ...input }),
 };
 
