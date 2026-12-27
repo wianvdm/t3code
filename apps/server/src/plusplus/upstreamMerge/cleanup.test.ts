@@ -1,0 +1,959 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Temporary repositories and junctions need node:fs.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import { GitCommandError, ProjectId, ThreadId } from "@t3tools/contracts";
+import { MergeFailure, type Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
+
+import { ProjectService } from "../facade.ts";
+import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
+import * as Cleanup from "./cleanup.ts";
+import { LegacyRuns } from "./legacyRuns.ts";
+import { MergeConfig } from "./mergeConfig.ts";
+import { CleanupModule, RunStore } from "./modules.ts";
+import { createRun } from "./runMachine.ts";
+
+const TAG = "v1.2.3";
+const BRANCH = `sync/upstream-${TAG}`;
+const TAG_REF = `refs/upstream-sync/${TAG}`;
+const BASE_REF = "refs/remotes/origin/main";
+const HEAD = "1111111111111111111111111111111111111111";
+const NOW = "2026-01-01T00:00:00.000Z";
+const SENTINEL = "outside the merge folder\n";
+
+const samePath = (left: string, right: string) => {
+  const normalize = (value: string) => {
+    const resolved = NodePath.resolve(value);
+    return NodePath.sep === "\\" ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(left) === normalize(right);
+};
+
+const assertInside = (root: string, target: string) => {
+  const relative = NodePath.relative(root, NodePath.resolve(target));
+  expect(relative).not.toBe("");
+  expect(!relative.startsWith("..") && !NodePath.isAbsolute(relative)).toBe(true);
+};
+
+const unlinkLinks = (root: string, directory: string) => {
+  for (const entry of NodeFS.readdirSync(directory, { withFileTypes: true })) {
+    const target = NodePath.join(directory, entry.name);
+    if (entry.isSymbolicLink()) {
+      assertInside(root, target);
+      NodeFS.unlinkSync(target);
+    } else if (entry.isDirectory()) {
+      unlinkLinks(root, target);
+    }
+  }
+};
+
+const removeTree = (root: string, target: string, sentinel: string) => {
+  assertInside(root, target);
+  if (NodeFS.existsSync(target)) {
+    unlinkLinks(root, target);
+    NodeFS.rmSync(target, { recursive: true, force: true });
+  }
+  expect(NodeFS.readFileSync(sentinel, "utf8")).toBe(SENTINEL);
+};
+
+const makeFixture = Effect.acquireRelease(
+  Effect.sync(() => {
+    const root = NodeFS.realpathSync.native(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cleanup-unit-")),
+    );
+    const checkout = NodePath.join(root, "repo");
+    const folder = `${checkout}-upstream-sync-${TAG}`;
+    const sentinel = NodePath.join(root, "external", "sentinel.txt");
+    NodeFS.mkdirSync(NodePath.join(checkout, ".git"), { recursive: true });
+    NodeFS.mkdirSync(NodePath.dirname(sentinel), { recursive: true });
+    NodeFS.writeFileSync(sentinel, SENTINEL);
+    return { root, checkout, folder, sentinel };
+  }),
+  ({ root, sentinel }) =>
+    Effect.sync(() => {
+      unlinkLinks(root, root);
+      assertInside(NodePath.dirname(root), root);
+      NodeFS.rmSync(root, { recursive: true, force: true });
+      expect(NodeFS.existsSync(sentinel)).toBe(false);
+    }),
+);
+type Fixture = Effect.Success<typeof makeFixture>;
+
+const makeRun = (fixture: Fixture, overrides: Partial<Run> = {}): Run => {
+  const run = createRun({
+    runId: "run-1",
+    projectId: ProjectId.make("project-1"),
+    forkCheckoutPath: fixture.checkout,
+    tag: TAG,
+    release: { state: "ready", tag: TAG, attention: "new", skipped: [] },
+    pins: { baseSha: HEAD, upstreamSha: HEAD, mergeBaseSha: HEAD },
+    now: NOW,
+  });
+  return {
+    ...run,
+    step: "decide",
+    status: "removing",
+    removal: { reason: "discard", stage: "stop-work", from: { step: "decide", status: "waiting" } },
+    ...overrides,
+  };
+};
+
+const realGit = (cwd: string, ...args: ReadonlyArray<string>) =>
+  NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+
+const makeRealHistory = (fixture: Fixture) => {
+  realGit(fixture.checkout, "init", "--initial-branch=main");
+  realGit(fixture.checkout, "config", "user.name", "Cleanup Test");
+  realGit(fixture.checkout, "config", "user.email", "cleanup@example.invalid");
+  realGit(fixture.checkout, "config", "commit.gpgsign", "false");
+  NodeFS.writeFileSync(NodePath.join(fixture.checkout, "history.txt"), "base\n");
+  realGit(fixture.checkout, "add", "history.txt");
+  realGit(fixture.checkout, "commit", "-m", "base");
+  const base = realGit(fixture.checkout, "rev-parse", "HEAD");
+  NodeFS.writeFileSync(NodePath.join(fixture.checkout, "history.txt"), "base\nmerged\n");
+  realGit(fixture.checkout, "commit", "-am", "merged upstream");
+  const merged = realGit(fixture.checkout, "rev-parse", "HEAD");
+  realGit(fixture.checkout, "update-ref", BASE_REF, base);
+  realGit(fixture.checkout, "branch", BRANCH);
+  return { base, merged };
+};
+
+const moveBaseAfterMerge = (fixture: Fixture) => {
+  NodeFS.writeFileSync(NodePath.join(fixture.checkout, "history.txt"), "base\nmerged\nmoved\n");
+  realGit(fixture.checkout, "commit", "-am", "base moves after merging");
+  const moved = realGit(fixture.checkout, "rev-parse", "HEAD");
+  realGit(fixture.checkout, "update-ref", BASE_REF, moved);
+  return moved;
+};
+
+interface HarnessOptions {
+  readonly onSaved?: (run: Run) => Effect.Effect<void>;
+  readonly workerGate?: Effect.Effect<void>;
+  readonly workerFails?: Ref.Ref<boolean>;
+  readonly removeFails?: Ref.Ref<boolean>;
+  readonly projectListFails?: Ref.Ref<boolean>;
+  readonly realGit?: boolean;
+  readonly isExecutable?: boolean;
+  readonly mixedCaseResolve?: boolean;
+}
+
+const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: HarnessOptions = {}) {
+  const current = yield* Ref.make(makeRun(fixture));
+  const saved = yield* Ref.make<ReadonlyArray<Run>>([]);
+  const registrations = yield* Ref.make<ReadonlyMap<string, "registered" | "locked">>(new Map());
+  const refs = yield* Ref.make<ReadonlyMap<string, string>>(
+    new Map([
+      [`refs/heads/${BRANCH}`, HEAD],
+      [TAG_REF, HEAD],
+      [BASE_REF, HEAD],
+    ]),
+  );
+  const reachable = yield* Ref.make<ReadonlySet<string>>(new Set([HEAD]));
+  const gitCalls = yield* Ref.make<ReadonlyArray<ReadonlyArray<string>>>([]);
+  const workerStarted = yield* Deferred.make<void>();
+  const workerFinishes = yield* Effect.forEach(Array.from({ length: 8 }), () =>
+    Deferred.make<void>(),
+  );
+  const workerFinished = workerFinishes[0]!;
+  const workerFinishedAgain = workerFinishes[1]!;
+  const workerCalls = yield* Ref.make(0);
+  const events = yield* Ref.make<ReadonlyArray<string>>([]);
+  const workerFails = options.workerFails ?? (yield* Ref.make(false));
+  const removeFails = options.removeFails ?? (yield* Ref.make(false));
+  const projectListFails = options.projectListFails ?? (yield* Ref.make(false));
+  const processInputs = yield* Ref.make<ReadonlyArray<ProcessRunner.ProcessRunInput>>([]);
+  const basePath = yield* Path.Path;
+  let alternateCase = false;
+  const pathService: Path.Path = {
+    ...basePath,
+    resolve: (...segments) => {
+      const resolved = basePath.resolve(...segments);
+      if (
+        options.mixedCaseResolve !== true ||
+        !segments.some((part) => part.includes(".removing-"))
+      ) {
+        return resolved;
+      }
+      alternateCase = !alternateCase;
+      return alternateCase ? resolved.toUpperCase() : resolved.toLowerCase();
+    },
+  };
+
+  const store: RunStore["Service"] = {
+    get: () => Ref.get(current),
+    current: () => Ref.get(current),
+    byWorktree: () => Effect.succeed(null),
+    create: (run) => Ref.set(current, run).pipe(Effect.as(run)),
+    change: (_runId, _allowed, change) =>
+      Ref.updateAndGet(current, change).pipe(
+        Effect.tap((run) => Ref.update(saved, (runs) => [...runs, run])),
+        Effect.tap((run) =>
+          Ref.update(events, (entries) => [...entries, `saved:${run.removal?.stage ?? "none"}`]),
+        ),
+        Effect.tap((run) => options.onSaved?.(run) ?? Effect.void),
+      ),
+    report: () => Effect.void,
+    putBlob: () => Effect.die("unused"),
+    getBlob: () => Effect.die("unused"),
+    appendOutput: () => Effect.void,
+    trackChild: () => Effect.void,
+    changes: () => Stream.empty,
+  };
+
+  const unexpectedGit = (args: ReadonlyArray<string>) =>
+    new GitCommandError({
+      operation: "cleanup.test",
+      command: `git ${args.join(" ")}`,
+      cwd: fixture.checkout,
+      detail: "unexpected git call",
+    });
+  const result = (exitCode: number, stdout = "", stderr = ""): GitVcsDriver.ExecuteGitResult => ({
+    exitCode: ChildProcessSpawner.ExitCode(exitCode),
+    stdout,
+    stderr,
+    stdoutTruncated: false,
+    stderrTruncated: false,
+  });
+  const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) =>
+    Effect.gen(function* () {
+      const { args } = input;
+      yield* Ref.update(gitCalls, (calls) => [...calls, args]);
+      yield* Ref.update(events, (entries) => [...entries, `git:${args.join(" ")}`]);
+      if (args[0] === "worktree" && args[1] === "list") {
+        const listed = yield* Ref.get(registrations);
+        const records = [...listed].map(([path, state]) =>
+          [
+            `worktree ${path}`,
+            `HEAD ${HEAD}`,
+            `branch refs/heads/${BRANCH}`,
+            ...(state === "locked" ? ["locked"] : []),
+          ].join("\0"),
+        );
+        return result(0, records.length === 0 ? "" : `${records.join("\0\0")}\0\0`);
+      }
+      if (args[0] === "worktree" && args[1] === "unlock") {
+        const target = args.at(-1)!;
+        yield* Ref.update(registrations, (listed) => {
+          const next = new Map(listed);
+          if (next.get(target) === "locked") next.set(target, "registered");
+          return next;
+        });
+        return result(0);
+      }
+      if (args[0] === "branch" && args[1] === "-D") {
+        const name = args.at(-1)!;
+        const existing = (yield* Ref.get(refs)).get(`refs/heads/${name}`);
+        if (existing === undefined) return result(1, "", `error: branch '${name}' not found`);
+        yield* Ref.update(refs, (all) => {
+          const next = new Map(all);
+          next.delete(`refs/heads/${name}`);
+          return next;
+        });
+        return result(0);
+      }
+      if (args[0] === "update-ref" && args[1] === "-d") {
+        yield* Ref.update(refs, (all) => {
+          const next = new Map(all);
+          next.delete(args[2]!);
+          return next;
+        });
+        return result(0);
+      }
+      if (args[0] === "show-ref" && args.includes("--hash")) {
+        const sha = (yield* Ref.get(refs)).get(args.at(-1)!);
+        return sha === undefined ? result(1) : result(0, `${sha}\n`);
+      }
+      if (args[0] === "show-ref") {
+        const exists = (yield* Ref.get(refs)).has(args.at(-1)!);
+        return result(exists ? 0 : 1);
+      }
+      if (args[0] === "merge-base") {
+        if (options.realGit === true) {
+          const executed = NodeChildProcess.spawnSync("git", ["-C", fixture.checkout, ...args], {
+            encoding: "utf8",
+          });
+          return result(executed.status ?? 1, executed.stdout, executed.stderr);
+        }
+        const [sha, base] = args.slice(-2);
+        const all = yield* Ref.get(refs);
+        if (base === undefined || sha === undefined || !all.has(base)) {
+          return result(128, "", `fatal: no ref ${base ?? "unknown"}`);
+        }
+        return result((yield* Ref.get(reachable)).has(sha) ? 0 : 1);
+      }
+      return yield* unexpectedGit(args);
+    });
+
+  const git = {
+    execute,
+    removeWorktree: (input: { readonly path: string }) =>
+      Effect.gen(function* () {
+        yield* Ref.update(events, (entries) => [...entries, `remove:${input.path}`]);
+        if (yield* Ref.get(removeFails)) {
+          return yield* new GitCommandError({
+            operation: "cleanup.test",
+            command: "git worktree remove",
+            cwd: fixture.checkout,
+            detail: "git worktree remove failed",
+            cause: new Error(`Error: EBUSY: resource busy, rename '${input.path}/held.txt'`),
+          });
+        }
+        yield* Ref.update(registrations, (listed) => {
+          const next = new Map(listed);
+          for (const path of next.keys()) if (samePath(path, input.path)) next.delete(path);
+          return next;
+        });
+        removeTree(fixture.root, input.path, fixture.sentinel);
+      }),
+  } as unknown as GitVcsDriver.GitVcsDriver["Service"];
+
+  const runner: ProcessRunner.ProcessRunner["Service"] = {
+    run: (input) =>
+      Effect.gen(function* () {
+        yield* Ref.update(processInputs, (inputs) => [...inputs, input]);
+        const target = input.args.at(-1)!;
+        assertInside(fixture.root, target);
+        const attempt = yield* Ref.updateAndGet(workerCalls, (count) => count + 1);
+        yield* Ref.update(events, (entries) => [...entries, `worker:${target}`]);
+        yield* Deferred.succeed(workerStarted, undefined);
+        yield* options.workerGate ?? Effect.void;
+        const finished = workerFinishes[Math.min(attempt - 1, workerFinishes.length - 1)]!;
+        if (yield* Ref.get(workerFails)) {
+          yield* Deferred.succeed(finished, undefined);
+          return {
+            stdout: "",
+            stderr: `'${target}' is locked`,
+            code: ChildProcessSpawner.ExitCode(1),
+            timedOut: false,
+            stdoutTruncated: false,
+            stderrTruncated: false,
+            stdoutInvalidUtf8: false,
+            stderrInvalidUtf8: false,
+          };
+        }
+        removeTree(fixture.root, target, fixture.sentinel);
+        yield* Deferred.succeed(finished, undefined);
+        return {
+          stdout: "",
+          stderr: "",
+          code: ChildProcessSpawner.ExitCode(0),
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        };
+      }),
+  };
+
+  const layer = Cleanup.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(Path.Path, pathService),
+        Layer.succeed(RunStore, store),
+        Layer.succeed(GitVcsDriver.GitVcsDriver, git),
+        Layer.succeed(ProcessRunner.ProcessRunner, runner),
+        Layer.succeed(LegacyRuns, { read: Effect.succeed({ runs: [], unreadable: [] }) }),
+        Layer.succeed(MergeConfig, { tag: null, baseBranch: "main", error: null }),
+        Layer.succeed(HostProcess.ExecutablePath, "fixture-executable"),
+        Layer.succeed(HostProcess.IsExecutable, options.isExecutable ?? false),
+        Layer.succeed(HostProcess.Environment, { T3_FIXTURE_ENV: "present" }),
+        Layer.succeed(ProjectService.ProjectService, {
+          listShells: () =>
+            Ref.get(projectListFails).pipe(
+              Effect.flatMap((fails) =>
+                fails
+                  ? Effect.fail(
+                      new MergeFailure({
+                        code: "operation_failed",
+                        message: "project list unavailable",
+                      }),
+                    )
+                  : Effect.succeed([{ workspaceRoot: fixture.checkout }]),
+              ),
+            ),
+        } as unknown as ProjectService.ProjectService["Service"]),
+      ),
+    ),
+    Layer.provide(NodeServices.layer),
+  );
+
+  const addFolder = (contents: ReadonlyArray<string> = []) => {
+    NodeFS.mkdirSync(fixture.folder, { recursive: true });
+    for (const name of contents) NodeFS.writeFileSync(NodePath.join(fixture.folder, name), name);
+  };
+
+  return {
+    layer,
+    current,
+    saved,
+    registrations,
+    refs,
+    reachable,
+    gitCalls,
+    workerStarted,
+    workerFinished,
+    workerFinishedAgain,
+    workerFinishes,
+    workerCalls,
+    processInputs,
+    events,
+    workerFails,
+    removeFails,
+    projectListFails,
+    addFolder,
+  };
+});
+type Harness = Effect.Success<ReturnType<typeof makeHarness>>;
+
+const withHarness = <A, E>(
+  body: (context: {
+    readonly fixture: Fixture;
+    readonly harness: Harness;
+  }) => Effect.Effect<A, E, CleanupModule | Scope.Scope>,
+  options: HarnessOptions = {},
+): Effect.Effect<A, E> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture;
+      const harness = yield* makeHarness(fixture, options).pipe(Effect.provide(NodeServices.layer));
+      return yield* body({ fixture, harness }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+it.effect("saves every removal stage before starting its work", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      harness.addFolder(["work.txt"]);
+      yield* Ref.set(harness.registrations, new Map([[fixture.folder, "registered"]]));
+      const cleanup = yield* CleanupModule;
+      const outcome = yield* cleanup.remove(yield* Ref.get(harness.current), "discard");
+      expect(outcome).toMatchObject({ status: "discarded" });
+      expect((yield* Ref.get(harness.saved)).map((run) => run.removal?.stage)).toEqual([
+        "stop-work",
+        "folder",
+        "branch",
+        "verify",
+      ]);
+      const events = yield* Ref.get(harness.events);
+      expect(events.indexOf("saved:folder")).toBeLessThan(
+        events.findIndex((event) => event.startsWith("git:worktree list")),
+      );
+      expect(events.indexOf("saved:branch")).toBeLessThan(
+        events.findIndex((event) => event.startsWith("git:branch -D")),
+      );
+      expect(events.indexOf("saved:verify")).toBeLessThan(
+        events.findIndex(
+          (event, index) =>
+            index > events.indexOf("saved:verify") && event.startsWith("git:show-ref"),
+        ),
+      );
+      expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+    }),
+  ),
+);
+
+it.effect("clear refuses a differing file count without changing anything", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      harness.addFolder(["work.txt"]);
+      const cleanup = yield* CleanupModule;
+      const leftover = yield* cleanup.inspect(fixture.folder);
+      const error = yield* cleanup.clear(leftover, 0).pipe(Effect.flip);
+      expect(error).toMatchObject({ code: "has_files" });
+      expect(error.message).toContain("1");
+      expect(NodeFS.readFileSync(NodePath.join(fixture.folder, "work.txt"), "utf8")).toBe(
+        "work.txt",
+      );
+    }),
+  ),
+);
+
+it.effect("finishes the foreground stages before background deletion", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        harness.addFolder(["work.txt"]);
+        const cleanup = yield* CleanupModule;
+        const outcome = yield* cleanup.remove(yield* Ref.get(harness.current), "discard");
+        expect(outcome).toMatchObject({ status: "discarded" });
+        yield* Deferred.await(harness.workerStarted);
+        expect(NodeFS.existsSync(`${fixture.folder}.removing-run-1`)).toBe(true);
+        expect(yield* Ref.get(harness.current)).toMatchObject({
+          removal: { stage: "verify" },
+        });
+      }),
+    { workerGate: Effect.never },
+  ),
+);
+
+it.effect.each(["foreign", "checkout", "parent", "link", "prefix"] as const)(
+  "refuses to remove a %s path without changing disk or git",
+  (kind) =>
+    withHarness(({ fixture, harness }) =>
+      Effect.gen(function* () {
+        let target = fixture.folder;
+        if (kind === "foreign") {
+          const checkout = NodePath.join(fixture.root, "foreign");
+          target = `${checkout}-upstream-sync-${TAG}`;
+          NodeFS.mkdirSync(NodePath.join(checkout, ".git"), { recursive: true });
+          NodeFS.mkdirSync(target);
+          NodeFS.writeFileSync(NodePath.join(target, "work.txt"), "keep\n");
+        } else if (kind === "checkout") {
+          target = fixture.checkout;
+        } else if (kind === "parent") {
+          target = fixture.root;
+        } else if (kind === "link") {
+          const destination = NodePath.join(fixture.root, "linked-target");
+          NodeFS.mkdirSync(destination);
+          NodeFS.writeFileSync(NodePath.join(destination, "work.txt"), "keep\n");
+          NodeFS.symlinkSync(destination, fixture.folder, "junction");
+        } else {
+          target = `${fixture.folder}-copy`;
+          NodeFS.mkdirSync(target);
+          NodeFS.writeFileSync(NodePath.join(target, "work.txt"), "keep\n");
+        }
+        yield* Ref.update(harness.current, (run) => ({ ...run, worktreePath: target }));
+        const before = yield* Ref.get(harness.refs);
+        const cleanup = yield* CleanupModule;
+        const outcome = yield* cleanup.remove(yield* Ref.get(harness.current), "discard");
+        expect(outcome).toHaveProperty("stopped");
+        expect(NodeFS.existsSync(target)).toBe(true);
+        expect(yield* Ref.get(harness.refs)).toEqual(before);
+        expect(yield* Ref.get(harness.workerCalls)).toBe(0);
+        expect(yield* Ref.get(harness.saved)).toEqual([]);
+        expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+      }),
+    ),
+);
+
+it.effect.each(["stop-work", "folder", "branch", "verify"] as const)(
+  "repeats safely after %s and after success",
+  (stage) =>
+    withHarness(({ fixture, harness }) =>
+      Effect.gen(function* () {
+        harness.addFolder(["work.txt"]);
+        yield* Ref.set(harness.registrations, new Map([[fixture.folder, "locked"]]));
+        if (stage === "branch" || stage === "verify") {
+          removeTree(fixture.root, fixture.folder, fixture.sentinel);
+          yield* Ref.set(harness.registrations, new Map());
+        }
+        if (stage === "verify") {
+          yield* Ref.set(harness.refs, new Map([[BASE_REF, HEAD]]));
+        }
+        yield* Ref.update(harness.current, (run) => ({
+          ...run,
+          removal: { ...run.removal!, stage },
+        }));
+        const cleanup = yield* CleanupModule;
+        const first = yield* cleanup.remove(yield* Ref.get(harness.current), "discard");
+        const second = yield* cleanup.remove(yield* Ref.get(harness.current), "discard");
+        expect(first).toMatchObject({ status: "discarded" });
+        expect(second).toMatchObject({ status: "discarded" });
+        expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+        expect((yield* Ref.get(harness.refs)).has(`refs/heads/${BRANCH}`)).toBe(false);
+        expect((yield* Ref.get(harness.refs)).has(TAG_REF)).toBe(false);
+      }),
+    ),
+);
+
+it.effect("refuses pushed discard until its pull request is closed", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      harness.addFolder(["work.txt"]);
+      yield* Ref.update(harness.current, (run): Run => ({
+        ...run,
+        ship: { stage: "push", pushedSha: HEAD, requiredChecks: [] },
+      }));
+      const cleanup = yield* CleanupModule;
+      const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "discard");
+      expect(refused).toHaveProperty("stopped");
+      expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+      yield* Ref.update(harness.current, (run): Run => ({
+        ...run,
+        ship: { ...run.ship!, stage: "pr-closed" },
+      }));
+      expect(yield* cleanup.remove(yield* Ref.get(harness.current), "discard")).toMatchObject({
+        status: "discarded",
+      });
+    }),
+  ),
+);
+
+it.effect("close uses the real commit reachability direction and accepts a moved base", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        const history = makeRealHistory(fixture);
+        harness.addFolder(["work.txt"]);
+        yield* Ref.set(
+          harness.refs,
+          new Map([
+            [`refs/heads/${BRANCH}`, history.merged],
+            [TAG_REF, history.merged],
+            [BASE_REF, history.base],
+          ]),
+        );
+        yield* Ref.update(harness.current, (run): Run => ({
+          ...run,
+          step: "land",
+          commit: {
+            sha: history.merged,
+            parents: [history.base, history.merged],
+            tree: history.merged,
+          },
+          removal: { reason: "close", stage: "stop-work", from: { step: "land", status: "done" } },
+        }));
+        const cleanup = yield* CleanupModule;
+        const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
+        expect(refused).toHaveProperty("stopped");
+        expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+        expect((yield* Ref.get(harness.refs)).has(`refs/heads/${BRANCH}`)).toBe(true);
+
+        const moved = moveBaseAfterMerge(fixture);
+        yield* Ref.update(harness.refs, (refs) => new Map(refs).set(BASE_REF, moved));
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+          status: "closed",
+        });
+      }),
+    { realGit: true },
+  ),
+);
+
+it.effect("close of an outside merge checks the upstream pin", () =>
+  withHarness(({ harness }) =>
+    Effect.gen(function* () {
+      harness.addFolder([]);
+      const outside = "2222222222222222222222222222222222222222";
+      yield* Ref.update(harness.current, (run): Run => ({
+        ...run,
+        outside: true,
+        pins: { ...run.pins, upstreamSha: outside },
+        commit: { sha: HEAD, parents: [HEAD, HEAD], tree: HEAD },
+        removal: { reason: "close", stage: "stop-work", from: { step: "land", status: "done" } },
+      }));
+      const cleanup = yield* CleanupModule;
+      expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toHaveProperty(
+        "stopped",
+      );
+      yield* Ref.update(harness.reachable, (shas) => new Set(shas).add(outside));
+      expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+        status: "closed",
+      });
+    }),
+  ),
+);
+
+it.effect("rebuild removes an unmerged owned run", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      harness.addFolder([]);
+      yield* Ref.update(harness.current, (run): Run => ({
+        ...run,
+        removal: {
+          reason: "rebuild",
+          stage: "stop-work",
+          from: { step: "rules", status: "stopped" },
+        },
+      }));
+      const cleanup = yield* CleanupModule;
+      expect(yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild")).toEqual({
+        next: "rules",
+        status: "removing",
+      });
+      expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+    }),
+  ),
+);
+
+it.effect("stops after 60 seconds with the working thread id", () =>
+  Effect.gen(function* () {
+    const stopWorkSaved = yield* Deferred.make<void>();
+    yield* withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          harness.addFolder([]);
+          const threadId = ThreadId.make("thread-still-working");
+          yield* Ref.update(harness.current, (run): Run => ({
+            ...run,
+            ai: { threadId, purpose: "items", state: "working", requests: [] },
+          }));
+          const cleanup = yield* CleanupModule;
+          const removing = yield* Effect.forkChild(
+            cleanup.remove(yield* Ref.get(harness.current), "discard"),
+          );
+          yield* Deferred.await(stopWorkSaved);
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("59 seconds");
+          expect(removing.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust("1 second");
+          const outcome = yield* Fiber.join(removing);
+          expect(outcome).toMatchObject({
+            stopped: { code: "timeout", action: "retry", hasOutput: false },
+          });
+          expect("stopped" in outcome ? outcome.stopped.lines.join("\n") : "").toContain(threadId);
+          expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+        }),
+      {
+        onSaved: (run) =>
+          run.removal?.stage === "stop-work"
+            ? Deferred.succeed(stopWorkSaved, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+      },
+    );
+  }),
+);
+
+it.effect("saves the nested locked path and only clean error lines", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      harness.addFolder(["work.txt"]);
+      yield* Ref.set(harness.registrations, new Map([[fixture.folder, "registered"]]));
+      yield* Ref.set(harness.removeFails, true);
+      const cleanup = yield* CleanupModule;
+      const outcome = yield* cleanup.remove(yield* Ref.get(harness.current), "discard");
+      const locked = `${fixture.folder}/held.txt`;
+      expect((yield* Ref.get(harness.current)).removal?.lockedPath).toBe(locked);
+      const lines = "stopped" in outcome ? outcome.stopped.lines : [];
+      expect(lines.some((line) => line.includes("Error: EBUSY"))).toBe(true);
+      expect(lines.every((line) => !line.startsWith("at "))).toBe(true);
+    }),
+  ),
+);
+
+it.effect("clear names an unreachable real commit and accepts it after the base moves", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        const history = makeRealHistory(fixture);
+        harness.addFolder([]);
+        yield* Ref.set(
+          harness.refs,
+          new Map([
+            [`refs/heads/${BRANCH}`, history.merged],
+            [TAG_REF, history.merged],
+            [BASE_REF, history.base],
+          ]),
+        );
+        const cleanup = yield* CleanupModule;
+        const leftover = yield* cleanup.inspect(fixture.folder);
+        const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
+        expect(error.code).toBe("has_files");
+        expect(error.message).toContain(history.merged);
+        expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+
+        const moved = moveBaseAfterMerge(fixture);
+        yield* Ref.update(harness.refs, (refs) => new Map(refs).set(BASE_REF, moved));
+        yield* cleanup.clear(leftover, undefined);
+        expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+        expect((yield* Ref.get(harness.refs)).has(`refs/heads/${BRANCH}`)).toBe(false);
+      }),
+    { realGit: true },
+  ),
+);
+
+it.effect("clear accepts a matching zero count for an unreachable branch", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      harness.addFolder([]);
+      const unreachable = "3333333333333333333333333333333333333333";
+      yield* Ref.update(harness.refs, (refs) =>
+        new Map(refs).set(`refs/heads/${BRANCH}`, unreachable),
+      );
+      const cleanup = yield* CleanupModule;
+      const leftover = yield* cleanup.inspect(fixture.folder);
+      const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
+      expect(error.message).toContain(unreachable);
+      yield* cleanup.clear(leftover, 0);
+      expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+      expect((yield* Ref.get(harness.refs)).has(`refs/heads/${BRANCH}`)).toBe(false);
+    }),
+  ),
+);
+
+it.effect.each(["none", "registered"] as const)(
+  "clear reclaims a missing folder with %s registration and deletes its refs",
+  (registration) =>
+    withHarness(({ fixture, harness }) =>
+      Effect.gen(function* () {
+        if (registration === "registered") {
+          yield* Ref.set(harness.registrations, new Map([[fixture.folder, "locked"]]));
+        }
+        const cleanup = yield* CleanupModule;
+        const leftover = yield* cleanup.inspect(fixture.folder);
+        yield* cleanup.clear(leftover, 0);
+        expect(yield* Ref.get(harness.registrations)).toEqual(new Map());
+        expect((yield* Ref.get(harness.refs)).has(`refs/heads/${BRANCH}`)).toBe(false);
+        expect((yield* Ref.get(harness.refs)).has(TAG_REF)).toBe(false);
+      }),
+    ),
+);
+
+it.effect("logs a failed background delete and resumeDeletes retries it", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      harness.addFolder(["work.txt"]);
+      yield* Ref.set(harness.workerFails, true);
+      const messages: string[] = [];
+      const logger = Logger.make(({ message }) => {
+        messages.push(String(message));
+      });
+      const cleanup = yield* CleanupModule;
+      const outcome = yield* cleanup
+        .remove(yield* Ref.get(harness.current), "discard")
+        .pipe(Effect.withLogger(logger));
+      expect(outcome).toMatchObject({ status: "discarded" });
+      yield* Deferred.await(harness.workerFinished);
+      const aside = `${fixture.folder}.removing-run-1`;
+      expect(messages.some((message) => message.includes(aside))).toBe(true);
+      expect(NodeFS.existsSync(aside)).toBe(true);
+
+      yield* Ref.set(harness.workerFails, false);
+      yield* cleanup.resumeDeletes().pipe(Effect.withLogger(logger));
+      yield* Deferred.await(harness.workerFinishedAgain);
+      expect(NodeFS.existsSync(aside)).toBe(false);
+    }),
+  ),
+);
+
+it.effect("boot deletes only this checkout's condemned asides and keeps a live worker aside", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      harness.addFolder([]);
+      const names = [
+        `${fixture.folder}.removing-run_1`,
+        `${fixture.folder}.removing-run_1-2`,
+        `${fixture.folder}.removing-run_1.removing-abc123`,
+        `${fixture.folder}.removing-run_1-2.removing-abc123`,
+      ];
+      const bare = `${fixture.folder}.removing-abc123`;
+      const foreign = NodePath.join(fixture.root, `other-upstream-sync-${TAG}.removing-run_1`);
+      for (const directory of [...names, bare, foreign]) {
+        NodeFS.mkdirSync(directory);
+        NodeFS.writeFileSync(NodePath.join(directory, "kept-until-owned.txt"), "x");
+      }
+      const cleanup = yield* CleanupModule;
+      yield* cleanup.resumeDeletes();
+      yield* Effect.forEach(harness.workerFinishes.slice(0, names.length), Deferred.await);
+      expect(names.every((directory) => !NodeFS.existsSync(directory))).toBe(true);
+      expect(NodeFS.existsSync(bare)).toBe(true);
+      expect(NodeFS.existsSync(foreign)).toBe(true);
+
+      removeTree(fixture.root, fixture.folder, fixture.sentinel);
+      yield* cleanup.resumeDeletes();
+      yield* Deferred.await(harness.workerFinishes[names.length]!);
+      expect(NodeFS.existsSync(bare)).toBe(false);
+      expect(NodeFS.existsSync(foreign)).toBe(true);
+    }),
+  ),
+);
+
+it.effect("logs one project-list failure and leaves asides for the next start", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      const aside = `${fixture.folder}.removing-run_1`;
+      NodeFS.mkdirSync(aside);
+      yield* Ref.set(harness.projectListFails, true);
+      const messages: string[] = [];
+      const logger = Logger.make(({ message }) => {
+        messages.push(String(message));
+      });
+      const cleanup = yield* CleanupModule;
+      yield* cleanup.resumeDeletes().pipe(Effect.withLogger(logger));
+      expect(
+        messages.filter((message) => message.includes("Could not list projects")),
+      ).toHaveLength(1);
+      expect(NodeFS.existsSync(aside)).toBe(true);
+      expect(yield* Ref.get(harness.workerCalls)).toBe(0);
+
+      yield* Ref.set(harness.projectListFails, false);
+      yield* cleanup.resumeDeletes();
+      yield* Deferred.await(harness.workerFinished);
+      expect(NodeFS.existsSync(aside)).toBe(false);
+    }),
+  ),
+);
+
+it.effect.each([false, true])("spawns the worker with isExecutable=%s", (isExecutable) =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        harness.addFolder([]);
+        const cleanup = yield* CleanupModule;
+        yield* cleanup.remove(yield* Ref.get(harness.current), "discard");
+        yield* Deferred.await(harness.workerFinished);
+        const input = (yield* Ref.get(harness.processInputs))[0]!;
+        const aside = `${fixture.folder}.removing-run-1`;
+        expect(input.command).toBe("fixture-executable");
+        expect(input.args).toEqual(
+          isExecutable
+            ? ["__remove-worktree-contents", aside]
+            : [expect.stringMatching(/bin\.ts$/u), "__remove-worktree-contents", aside],
+        );
+        expect(input.env).toMatchObject({
+          T3_FIXTURE_ENV: "present",
+          ELECTRON_RUN_AS_NODE: "1",
+        });
+      }),
+    { isExecutable },
+  ),
+);
+
+it.effect("retries a checkout whose name contains regexp characters", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      const checkout = NodePath.join(fixture.root, "c++");
+      const folder = `${checkout}-upstream-sync-${TAG}`;
+      NodeFS.mkdirSync(NodePath.join(checkout, ".git"), { recursive: true });
+      yield* Ref.update(harness.current, (run): Run => ({
+        ...run,
+        forkCheckoutPath: checkout,
+        worktreePath: folder,
+      }));
+      const cleanup = yield* CleanupModule;
+      expect(yield* cleanup.remove(yield* Ref.get(harness.current), "discard")).toMatchObject({
+        status: "discarded",
+      });
+    }),
+  ),
+);
+
+it.effect.runIf(NodePath.sep === "\\")(
+  "deduplicates an aside reached through different path casing",
+  () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      yield* withHarness(
+        ({ fixture, harness }) =>
+          Effect.gen(function* () {
+            const aside = `${fixture.folder}.removing-run_1`;
+            NodeFS.mkdirSync(aside);
+            const cleanup = yield* CleanupModule;
+            yield* cleanup.resumeDeletes();
+            yield* Deferred.await(harness.workerStarted);
+            yield* cleanup.resumeDeletes();
+            expect(yield* Ref.get(harness.workerCalls)).toBe(1);
+            yield* Deferred.succeed(release, undefined);
+            yield* Deferred.await(harness.workerFinished);
+            expect(NodeFS.existsSync(aside)).toBe(false);
+          }),
+        { workerGate: Deferred.await(release), mixedCaseResolve: true },
+      );
+    }),
+);
