@@ -158,6 +158,400 @@
   "b0136af10704ba73": ["Upstream ", ["tag"], " jest gotowy do scalenia"],
   "0e15ab79796d2289": "Najpierw zaktualizuj fork, a potem scal upstream.",
   "f9ef06813e910c7c": "Scal upstream",
+  "a03e9995af0c2907": ["Otwórz scalanie upstream: ", ["label"], ", ", ["detail"]],
+  "0475363ab0dea4b0": "Nowy",
+  "5dc761fa370c125b": "Scalanie upstream",
+  "7ac65b9a40747f1d": ["Scal ", ["tag"]],
+  "77e7cde5dc60a337": "Otwórz stronę scalania",
+  "9bc91a58c65a716c": "Ładowanie scalania…",
+  "12d0f1579b612103": "Repozytorium upstream",
+  "018ec6d247e63086": "Scalanie upstream nie jest dostępne dla tego checkoutu.",
+  "1613b8b43efac5f4": "Nie udało się sprawdzić dostępu do GitHub.",
+  "c423ecbff4e483a4": [
+    "Pominąłeś ",
+    ["tag"],
+    ". Nie pojawi się ponownie, dopóki nie wyjdzie nowsze wydanie."
+  ],
+  "3027850b514979e3": "Odrzucić?",
+  "8add5702a29e5e5a": "Odrzucić to scalanie? Nic nie zostanie usunięte, dopóki nie potwierdzisz.",
+  "954b156a06125487": ["Zatrzymano: ", ["step"]],
+  "fe9eeb222ebca418": "Nie udało się usunąć folderu.",
+  "6d787d9d93584b79": "Usuwanie folderu",
+  "b30e2db3051c18a1": "Folder scalania jest usuwany.",
+  "38da0a9a31428de0": "Scalanie zostało odrzucone. Main nigdy nie został zmieniony.",
+  "51343ab00f101e71": "Zatrzymano, można kontynuować",
+  "b42186145daec77f": "Aplikacja została ponownie uruchomiona podczas pracy AI. Wszystkie dotychczasowe decyzje są zapisane.",
+  "7eef607700d432dd": ["Aplikacja została ponownie uruchomiona podczas kroku ", ["step"], "."],
+  "7a07acc8ff4ed932": "Kontynuuj od miejsca zatrzymania.",
+  "26816359581a73fa": "Trwa wykonywanie reguł",
+  "d644e135d19539f5": "Kończenie scalania lokalnie",
+  "e381dae8c8329b19": "Scalono lokalnie",
+  "9cfd89f47a2a2fae": [
+    ["tag"],
+    " jest scalony na tym komputerze. Main nie został jeszcze zmieniony."
+  ],
+  "a196ba7991d2b348": "Zrób push scalania i otwórz pull request.",
+  "4679f37b636e1eb5": [
+    ["you"],
+    ": ty · ",
+    ["ai"],
+    ": AI · ",
+    ["forAi"],
+    ": dla AI · ",
+    ["undecided"],
+    ": bez decyzji"
+  ],
+  "1be068252d14076c": [["you"], ": ty · ", ["ai"], ": AI · ", ["forAi"], ": dla AI"],
+  "504a9b0e08261d6f": [" · Czeka na ciebie: ", ["waiting"]],
+  "196456fc8c04123b": [" · Bez decyzji: ", ["undecided"]],
+  "fdd84b7633150ae6": "Reguły",
+  "00bbfdf5e258e2a7": "Twoje decyzje",
+  "e1a9aced12e88551": "Praca AI",
+  "400332c710cab6ac": "Sprawdzenia",
+  "dcf3017c7b2e7acd": "Push i PR",
+  "4b6f20b50be0e4d7": "Scal z main",
+  "f7513e9f9417793c": ["Sprawdzanie, czy ", ["tag"], " można scalić."],
+  "520f3f306cdb41c7": ["Nie udało się sprawdzić ", ["tag"], "."],
+  "19ca3dc9a3ba45cb": [["tag"], " jest dostępny, ale nie można jeszcze rozpocząć."],
+  "b2e3dc5ed20d576c": [["tag"], " czeka, aż będziesz gotowy."],
+  "7b1e5d0d84aab480": [["tag"], " jest dostępny."],
+  "486c656388ba945a": ["AI zatrzymało się. Pozostało: ", ["items"], "."],
+  "e290961a06d058a6": ["Zatrzymano: ", ["step"], "."],
+  "f023e4e734122b4b": "Scalono z main",
+  "b0a96f157d182669": [["tag"], " został scalony z main poza aplikacją."],
+  "22a8252681b82d12": [["tag"], " jest scalony z main."],
+  "258779203fd4a3e9": "Reguły sprawdzają pliki.",
+  "a7b3858e5a301183": [
+    "Reguły sprawdzają ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " plik."],
+        "few": [["count"], " pliki."],
+        "many": [["count"], " plików."],
+        "other": [["count"], " pliku."]
+      }
+    ]
+  ],
+  "dcb66fb784d5f48e": "Gotowe do przekazania",
+  "b903992a2fd6931e": ["Sprawdź, co trafi do AI: ", ["items"], "."],
+  "557031fe35b7e4d1": "Przekaż je lub wróć i zdecyduj o większej liczbie samodzielnie.",
+  "54958dbffa270a06": "Gotowe do sprawdzeń",
+  "76e3558cdb7d1133": ["Wszystko zdecydowane (", ["items"], ")."],
+  "c5dce7237fbeef96": "Następne są sprawdzenia. Twoje wybory zostaną wtedy zablokowane.",
+  "4adbea47507d3032": ["Gotowe: ", ["count"], " bez decyzji"],
+  "2698da2df591c42b": ["Gotowe: ", ["count"], " dla AI"],
+  "f7a289dc791e4a0d": [
+    "Reguły zakończone. ",
+    ["items"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "wymaga",
+        "few": "wymagają",
+        "many": "wymagają",
+        "other": "wymagają"
+      }
+    ],
+    " decyzji."
+  ],
+  "d5aff2d442e7271e": "Zdecyduj o tych, które są dla ciebie ważne. Resztę może przejąć AI.",
+  "0ebe66afdde4ef16": ["Zdecydowałeś o ", ["you"], " z ", ["total"], " elementów."],
+  "db209a3bb5b7e3a1": [
+    ["items"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "nie ma",
+        "few": "nie mają",
+        "many": "nie mają",
+        "other": "nie mają"
+      }
+    ],
+    " decyzji."
+  ],
+  "5ab3b377733a8b9f": ["Pozostawiłeś ", ["items"], " dla AI."],
+  "2fb1eabf6c7bf2e1": "Następnie przekaż je.",
+  "a5d75faed4256a37": [
+    "Zdecydowałeś o ",
+    ["you"],
+    " z ",
+    ["total"],
+    " elementów i pozostawiłeś ",
+    ["forAi"],
+    " dla AI."
+  ],
+  "b648a9ea50e44805": "Czeka na ciebie: 1 pytanie",
+  "249e62b6d3e4c1fa": "AI ma pytanie.",
+  "a8b773e508c6562d": "Czeka na ciebie: 1 wybór",
+  "ee950b85d77c3126": "AI prosi o ponowne otwarcie jednego z twoich wyborów.",
+  "b768a9f1b70f4b0c": [["reason"], " (", ["path"], ")"],
+  "e3610934b01c1d58": ["Czeka na ciebie: ", ["items"]],
+  "26e1cca34758525b": "AI pracuje dalej. Jeden element czeka na twoją decyzję.",
+  "3e90354a08651544": "Jeden element czeka na twoją decyzję.",
+  "d61c12f502011948": ["Naciśnij Gotowe, gdy ", ["path"], " będzie poprawny."],
+  "7e3adae087af0a94": ["Zdecyduj o ", ["path"], "."],
+  "e306cf9a24eba2c6": ["Dla AI: ", ["count"]],
+  "7e480734218ea4ac": ["AI pracuje. Pozostało dla AI: ", ["items"], "."],
+  "304575dd541c1184": ["AI naprawia ", ["checks"]],
+  "7be0698f538bc669": "Trwa wykonywanie sprawdzeń",
+  "f79d21d0e4104fa0": ["Nieudane: ", ["checks"]],
+  "2b9bb9a723bf910c": ["Nieudane: ", ["checks"], "."],
+  "e27c4baab63adf88": "Napraw je tutaj lub pozwól AI to zrobić.",
+  "28f960f10eccdde2": "Sprawdzenia zaliczone",
+  "a85437ff6c2e58fc": "Wszystkie sprawdzenia przechodzą.",
+  "6c7884150669510b": "Zakończ scalanie na tym komputerze.",
+  "59a3609305e649fb": "Wszystkie elementy mają decyzję.",
+  "d80a0d5f7e2adb32": "Następnie uruchom sprawdzenia.",
+  "bc7e8bfb38e6583f": "Gotowe na PR",
+  "63763fd9bc5fa44c": "Push gałęzi wykonany.",
+  "e810fb96903b03be": "Otwórz pull request.",
+  "ffdc1868bb39d5a3": "CI działa",
+  "0be560a21cf6e7bf": ["PR #", ["pr"], " jest otwarty, a CI działa."],
+  "ec9b49c41c9bff62": ["Nieudane w pull requeście: ", ["checks"]],
+  "06003ceeae37ef89": "PR zamknięty",
+  "d0a32d69a4ab2d68": ["PR #", ["pr"], " został zamknięty."],
+  "cd5ecc149906cb2e": "Gotowe do scalenia",
+  "da89af6db10591a3": "CI jest zielone.",
+  "bb95c058b29db124": ["Scal PR #", ["pr"], " z main."],
+  "41e9564e384c9ca4": "Gotowe do pusha",
+  "73dbb8b6e9bff143": "Commit scalający jest gotowy.",
+  "4fc68ee6d4ef293c": "Zrób push gałęzi scalającej do GitHub.",
+  "a7093f87e972efc7": "Niepotrzebne, wszystko zdecydowane",
+  "399682fdf28c6027": "Sprawdzanie plików",
+  "1983d5dd55db6fea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " plik sprawdzony"],
+        "few": [["count"], " pliki sprawdzone"],
+        "many": [["count"], " plików sprawdzonych"],
+        "other": [["count"], " pliku sprawdzonego"]
+      }
+    ]
+  ],
+  "b5d7d99775d1b5d5": [["you"], " przez ciebie"],
+  "cd139c8134b949ce": ["AI naprawiło ", ["checks"]],
+  "745049b5907419b8": [["ai"], ": AI, ", ["forAi"], ": dla AI"],
+  "afbaa0c15c5884c9": "Wszystkie zaliczone",
+  "5e3f6d35a8bc3638": "Gotowe do uruchomienia",
+  "3c915eab756904dd": ["PR #", ["pr"], ", CI działa"],
+  "abe440421b74b331": ["PR #", ["pr"], ", CI zielone"],
+  "a55ddc582e8fb994": ["PR nr ", ["pr"]],
+  "dcb161bc17fcd7df": "Push gałęzi wykonany",
+  "b4a19585a4d29312": [["tag"], " jest w main"],
+  "d2168a5a36c2513b": [["tag"], " dostępny"],
+  "92f9f60957f285e0": [["tag"], " dostępny"],
+  "7a45de0998be3671": "Nie można jeszcze rozpocząć",
+  "c4b6635d4d971f45": "Nowe wydanie",
+  "b6d1f21e8c31a5fc": "Main się zmienił, więc pull request nie może zostać scalony.",
+  "4d78eea9d826c759": "Krok został zatrzymany.",
+  "ccf31c2f20a8563e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "commit Git",
+        "few": "commity",
+        "many": "commitów",
+        "other": "commita"
+      }
+    ]
+  ],
+  "c0271f22b974b008": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "plik zmieniony po obu stronach",
+        "few": "pliki zmienione po obu stronach",
+        "many": "plików zmienionych po obu stronach",
+        "other": "pliku zmienionego po obu stronach"
+      }
+    ]
+  ],
+  "717ac4093de61fff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "element do zdecydowania",
+        "few": "elementy do zdecydowania",
+        "many": "elementów do zdecydowania",
+        "other": "elementu do zdecydowania"
+      }
+    ]
+  ],
+  "8712c0646b215f86": "Nie. Git nie znajduje wspólnej historii.",
+  "2772796011154f62": "Jeszcze nie. Stary folder scalania przeszkadza.",
+  "2d062f74d168bdc6": "Tak. Wspólna historia sprawdzona, brak starego folderu scalania.",
+  "8224143e2bd78ae5": [["date"], " (SAST). Używasz ", ["previousTag"], "."],
+  "110172f98a9d9384": [
+    "Zmiany od ",
+    ["previousTag"],
+    ": ",
+    [
+      "commitCount",
+      "plural",
+      {
+        "one": [["commitLabel"], " commit Git"],
+        "few": [["commitLabel"], " commity"],
+        "many": [["commitLabel"], " commitów"],
+        "other": [["commitLabel"], " commita"]
+      }
+    ],
+    "; zmieniono ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileLabel"], " plik"],
+        "few": [["fileLabel"], " pliki"],
+        "many": [["fileLabel"], " plików"],
+        "other": [["fileLabel"], " pliku"]
+      }
+    ]
+  ],
+  "95296b2901f02c03": ["Zmieniono też ", ["count"], " z tych plików"],
+  "5d4b16777d8d0444": "Anulowanie…",
+  "837c1b7c9f8e221f": [
+    "Szacunek z próbnego scalania: Git próbował scalić przez około ",
+    ["duration"],
+    " i niczego nie zapisał. Dokładna lista pojawi się po uruchomieniu reguł. Każdy z nich możesz przekazać AI. Rozpoczęcie niczego nie zmienia w main."
+  ],
+  "cb4af4486e8cdd1d": [
+    "Szacunek z próbnego scalania: Git próbował scalić przez około ",
+    ["duration"],
+    " i niczego nie zapisał. Dokładna lista pojawi się po uruchomieniu reguł. Każdy z nich możesz przekazać AI."
+  ],
+  "9e410ca1fdcc5124": ["Zobacz, co zawiera ", ["tag"]],
+  "8c1f6092f70c187c": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileCount"], " plik nadal znajduje się w starym folderze."],
+        "few": [["fileCount"], " pliki nadal znajdują się w starym folderze."],
+        "many": [["fileCount"], " plików nadal znajduje się w starym folderze."],
+        "other": [["fileCount"], " pliku nadal znajduje się w starym folderze."]
+      }
+    ]
+  ],
+  "7bff528653417534": "Rozpocznij scalanie",
+  "f62d447c61173b71": "Zachowywanie tutaj…",
+  "9145a516edab8a43": "Nie teraz",
+  "2614ab7672770705": "Pomijanie…",
+  "723ad4d72ba60652": "Pomiń to wydanie",
+  "09cdd20ef79e5ff3": "Mniej",
+  "642880ce60fbcc01": ["Krok ", ["number"], " z 7: ", ["name"]],
+  "59b59c2eedcad43c": [["tag"], " też jest dostępny. Możesz go scalić po tym."],
+  "12cf5f509ef4466c": "Brakuje tutaj części historii wspólnej z upstream, więc Git odmawia scalenia.",
+  "81fb7ef8c8176318": "Folder odrzuconego scalania nadal tu jest i trzeba go najpierw usunąć.",
+  "a8352ab558c40a3d": "Pobieranie brakującej historii",
+  "2bc5607477e9be51": "Usuwanie starego folderu",
+  "b95e54f164c8e223": "Pobierz brakującą historię",
+  "3053ddc9e5de43e9": "Usuń stary folder",
+  "b08d76138a9ffcfe": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sekunda"],
+        "few": [["count"], " sekundy"],
+        "many": [["count"], " sekund"],
+        "other": [["count"], " sekundy"]
+      }
+    ]
+  ],
+  "cf569fa5c17be3bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " minuta"],
+        "few": [["count"], " minuty"],
+        "many": [["count"], " minut"],
+        "other": [["count"], " minuty"]
+      }
+    ]
+  ],
+  "86df38dc79ddadb3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " godzina"],
+        "few": [["count"], " godziny"],
+        "many": [["count"], " godzin"],
+        "other": [["count"], " godziny"]
+      }
+    ]
+  ],
+  "43b6273a36bbbd78": "Ponowne łączenie…",
+  "163b7f60f07e16a1": "Nie udało się sprawdzić dostępu do GitHub.",
+  "ee83046f685f2a5c": "Opublikowane",
+  "a8be41b9de3db0b0": "Rozmiar",
+  "95b8bc601547a108": "Twój fork",
+  "d99d6df7c6745803": "Po rozpoczęciu",
+  "00a9c5a6da599f11": "Zostaną utworzone osobny folder i gałąź, a reguły sprawdzą pliki. Wątek powstanie dopiero, gdy przekażesz elementy AI.",
+  "06b0cb6f36dbf787": "Czy można scalić?",
+  "069e0ccac0aff159": "Czy scalić teraz?",
+  "9403b3467f339ca4": "Tak, nic nie przeszkadza",
+  "216cb13e51775c2c": "Jeszcze nie",
+  "fb04df6d7a221347": "Rozpoczęcie niczego nie zmienia w main.",
+  "91df64e9a35702c5": "Potwierdź ponownie, aby usunąć folder i te pliki.",
+  "0bc38a22124851a3": "„Nie teraz” zostawia wszystko tutaj. „Pomiń” nie przypomina do nowszego wydania.",
+  "af83fa66360fb673": "„Pomiń” nie przypomina do nowszego wydania.",
+  "aeaff4a195d3748f": "Otwórz stronę scalania",
+  "733cd18990f7105e": "Odrzuć…",
+  "8a532ea41e93e764": "Ładowanie scalania…",
+  "0c2929c8027270be": "Sprawdź teraz",
+  "4b7bd049fac1bb01": "Pominięte wydania",
+  "4fe26fc011745b3d": "Wyświetlanie…",
+  "0bc216d3d94631a2": "Pokaż ponownie",
+  "39655c602bd2a68f": [["tag"], " jest scalony"],
+  "b6755c0d94f6f04b": ["Nie można połączyć się z GitHub. ", ["reason"]],
+  "446d681828f8ad80": [["tag"], " jest scalony. Twój fork jest aktualny."],
+  "e5b6cc4e3b95ea69": ["Twój fork jest na bieżąco z ", ["tag"], "."],
+  "176fe5038ccf3bd1": "Otwórz scalanie upstream",
+  "f1b3633c66af9ae1": "Kroki scalania",
+  "62063d2276e4602c": "Ukryj szczegóły kroku",
+  "ee5407ccd9498a3e": "Pokaż szczegóły kroku",
+  "52bad44875e5f25d": [
+    "Krok ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " z ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "885d2821b08b731f": "Ukryj kroki",
+  "23553f5d808f82a7": "Wszystkie kroki",
+  "f760578595b9525d": "Ukryj szczegóły kroku",
+  "64853758efae5411": "Pokaż szczegóły kroku",
+  "5daaf3ff63fbd978": "Ścieżka scalania upstream",
+  "323615eb78ec9301": "Otwórz w menedżerze plików",
+  "e1609479ef833e4e": "Konflikty",
+  "9a140350034e3b16": "Scalanie upstream",
+  "9128db4bc19102f9": "Wróć do fazy",
+  "6d7ada707cae4c31": "Konflikty",
+  "76c1ac49c69ef7f9": "Otwórz wątek AI",
+  "2da45002bdd3dea9": "Najpierw rozpocznij scalanie. Nie ma jeszcze nic do pokazania.",
   "fb07544e6bc4977f": "Fazy",
   "98f35a7d90093a57": "Nie udało się skopiować polecenia.",
   "3e4009e52983e6cb": ["Kopiuj ", ["command"]],
@@ -239,5 +633,23 @@
   "ff653167d755e11f": "Brak zgłoszonych okien limitów szybkości",
   "3919b19ce28ce6f9": "Wykorzystano",
   "8a2170ce31943198": "Pozostało",
-  "b2ed0922f23dae5a": "Limit"
+  "b2ed0922f23dae5a": "Limit",
+  "0e29aa17df4f6eea": ["Sprawdzono ", ["done"], " z ", ["total"], " plików"],
+  "341f4e7d42c9dc9b": ["z ", ["total"], " plików sprawdzonych"],
+  "f2f503305fd3e4ef": [["elapsed"], " min"],
+  "17152d416321cf84": "Postęp reguł",
+  "c39d9a5e4d925770": "Reguły: sprawdzanie plików",
+  "c4e41392325947a0": "Nic nie czeka na ciebie. Możesz opuścić tę stronę i wrócić.",
+  "241c867be6ae7d6b": "Reguły pobierają wszystko, czego twój fork nigdy nie zmieniał, i przywracają zapisane edycje.",
+  "64e8cc263803129d": "upłynęło",
+  "17c811e2c1975f60": "Bieżący krok",
+  "aa2ad90853635134": "Tag jest lokalny.",
+  "80ac6c53dfa75b1f": "Przygotuj folder scalania",
+  "45397d1d786b5fed": "Sprawdź pliki regułami",
+  "2b9843b0a636d593": "Postęp jest zapisywany na bieżąco.",
+  "be9195b368e24871": "Ponowne budowanie scalania…",
+  "055fd8f6555afc7e": "Odbuduj scalanie",
+  "3f26df4c4183171b": "Ponawianie…",
+  "9134a0c4957d9d5d": "Nie udało się odczytać pełnego wyjścia.",
+  "987ba459c4ef0af3": "Pokaż pełne wyjście"
 }

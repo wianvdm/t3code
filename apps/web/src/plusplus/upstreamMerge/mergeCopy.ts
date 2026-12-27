@@ -1,0 +1,89 @@
+import { part, plural } from "gt-react";
+
+import type { Step } from "@t3tools/contracts/plusplus/upstreamMerge";
+
+import type { Tone, Translate } from "./mergeView.logic";
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+
+export const toneDotClass: Readonly<Record<Tone, string>> = {
+  idle: "bg-muted-foreground/50",
+  new: "bg-info",
+  ready: "bg-info",
+  working: "bg-info",
+  waiting: "bg-warning",
+  failed: "bg-destructive",
+  done: "bg-success",
+};
+
+export function mergeStepName(step: Step, gt: Translate): string {
+  switch (step) {
+    case "rules":
+      return gt`Rules`;
+    case "decide":
+      return gt`Your decisions`;
+    case "ai":
+      return gt`AI`;
+    case "checks":
+      return gt`Checks`;
+    case "commit":
+      return gt`Merged locally`;
+    case "ship":
+      return gt`Push and PR`;
+    case "land":
+      return gt`Merge into main`;
+  }
+}
+
+export function mergeItemCount(count: number, gt: Translate): string {
+  return gt`${plural(
+    { count },
+    {
+      one: part`${{ count }} item`,
+      other: part`${{ count }} items`,
+    },
+  )}`;
+}
+
+export function mergeCheckCount(count: number, gt: Translate): string {
+  return gt`${plural(
+    { count },
+    {
+      one: part`${{ count }} check`,
+      other: part`${{ count }} checks`,
+    },
+  )}`;
+}
+
+export function mergeDuration(durationMs: number, gt: Translate): string {
+  const elapsed = Math.max(0, durationMs);
+  if (elapsed < MINUTE_MS) {
+    const count = Math.round(elapsed / 1000);
+    return gt`${plural(
+      { count },
+      { one: part`${{ count }} second`, other: part`${{ count }} seconds` },
+    )}`;
+  }
+  if (elapsed < HOUR_MS) {
+    const count = Math.round(elapsed / MINUTE_MS);
+    return gt`${plural(
+      { count },
+      { one: part`${{ count }} minute`, other: part`${{ count }} minutes` },
+    )}`;
+  }
+  const count = Math.round(elapsed / HOUR_MS);
+  return gt`${plural(
+    { count },
+    { one: part`${{ count }} hour`, other: part`${{ count }} hours` },
+  )}`;
+}
+
+export function mergeSastDate(value: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Africa/Johannesburg",
+  }).format(new Date(value));
+}

@@ -13,6 +13,8 @@ import {
   TooltipPopup,
   TooltipTrigger,
 } from "~/plusplus/facade";
+import { MergeButton } from "../upstreamMerge/MergeButton";
+import { useUpstreamMergePreview } from "../upstreamMerge/mergeState";
 import { statusLabel } from "../upstreamSync/UpstreamSyncDialog";
 import { openUpstreamSyncDialog, useForkUpstreamSync } from "../upstreamSync/upstreamSyncState";
 import {
@@ -85,6 +87,10 @@ function SidebarUpstreamReleasePillContent() {
 }
 
 export function SidebarUpstreamReleasePill() {
+  const preview = useUpstreamMergePreview();
+  if (preview) {
+    return <MergeButton />;
+  }
   if (!isUpstreamReleaseNotificationBuild) {
     return null;
   }

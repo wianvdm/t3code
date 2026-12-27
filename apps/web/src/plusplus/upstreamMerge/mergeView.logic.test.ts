@@ -1,0 +1,860 @@
+import * as Schema from "effect/Schema";
+import { Snapshot, type Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { initializeGT } from "gt-react/testing";
+import { describe, expect, it } from "vite-plus/test";
+
+import { mergeCheckCount, mergeItemCount, mergeSastDate } from "./mergeCopy";
+import { mergeFixtures, type FixtureName, type MergeFixture } from "./mergeFixtures";
+import {
+  mergeCounts,
+  mergeRunView,
+  mergeView,
+  type MergeSource,
+  type Tone,
+  type Translate,
+} from "./mergeView.logic";
+
+const PLACEHOLDER = Symbol.for("gt-i18n.placeholder");
+
+function render(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value !== "object") return String(value);
+  if (Array.isArray(value)) return value.map(render).join("");
+  const record = value as Record<PropertyKey, unknown>;
+  if (record[PLACEHOLDER] === "fragment") {
+    const strings = record.strings as ReadonlyArray<string>;
+    const holes = record.holes as ReadonlyArray<unknown>;
+    return strings.map((part, index) => `${part}${render(holes[index])}`).join("");
+  }
+  if (record[PLACEHOLDER] === "plural") {
+    const branches = record.branches as Record<string, unknown>;
+    return render(record.value === 1 ? branches.one : branches.other);
+  }
+  return Object.values(record).map(render).join("");
+}
+
+const gt = ((strings: TemplateStringsArray, ...holes: ReadonlyArray<unknown>) =>
+  strings.map((part, index) => `${part}${render(holes[index])}`).join("")) as unknown as Translate;
+
+type Expectation = readonly [
+  screen: FixtureName | "load-failed",
+  tone: Tone,
+  label: string | null,
+  detail: string | null,
+  badge: boolean,
+  headline: string,
+];
+
+const expectations = {
+  "no-access": [
+    "no-access",
+    "idle",
+    null,
+    null,
+    false,
+    "Upstream merge is not available for this checkout.",
+  ],
+  "access-unknown": [
+    "access-unknown",
+    "failed",
+    null,
+    null,
+    false,
+    "Could not check your GitHub access.",
+  ],
+  idle: ["idle", "idle", null, null, false, ""],
+  rest: ["rest", "idle", null, null, false, ""],
+  found: ["found", "new", "v9.9.0 is out", "New release", true, "v9.9.0 is out."],
+  later: [
+    "later",
+    "idle",
+    "Upstream",
+    "v9.9.0 available",
+    false,
+    "v9.9.0 is here when you want it.",
+  ],
+  skipped: [
+    "skipped",
+    "idle",
+    null,
+    null,
+    false,
+    "You skipped v9.9.0. It stays quiet until a newer release comes out.",
+  ],
+  "release-checking": [
+    "release-checking",
+    "new",
+    "v9.9.0 is out",
+    "New release",
+    true,
+    "Checking if v9.9.0 can merge.",
+  ],
+  "release-check-failed": [
+    "release-check-failed",
+    "failed",
+    "v9.9.0 is out",
+    "New release",
+    false,
+    "Could not check v9.9.0.",
+  ],
+  "blocked-history": [
+    "blocked-history",
+    "new",
+    "v9.9.0 is out",
+    "Cannot start yet",
+    true,
+    "v9.9.0 is out, but it cannot start yet.",
+  ],
+  "blocked-folder": [
+    "blocked-folder",
+    "new",
+    "v9.9.0 is out",
+    "Cannot start yet",
+    true,
+    "v9.9.0 is out, but it cannot start yet.",
+  ],
+  "blocked-tools": [
+    "blocked-tools",
+    "new",
+    "v9.9.0 is out",
+    "Cannot start yet",
+    true,
+    "v9.9.0 is out, but it cannot start yet.",
+  ],
+  "blocked-app-outdated": [
+    "blocked-app-outdated",
+    "new",
+    "v9.9.0 is out",
+    "Cannot start yet",
+    true,
+    "v9.9.0 is out, but it cannot start yet.",
+  ],
+  rules: [
+    "rules",
+    "working",
+    "Merge v9.9.0",
+    "Rules are running",
+    false,
+    "Rules are checking 34,198 files.",
+  ],
+  decide: [
+    "decide",
+    "ready",
+    "Merge v9.9.0",
+    "Ready: 2 undecided",
+    false,
+    "You decided 1 of 5 items.",
+  ],
+  "self-decide": [
+    "self-decide",
+    "ready",
+    "Merge v9.9.0",
+    "Ready for the checks",
+    false,
+    "You decided all 5 items.",
+  ],
+  handoff: [
+    "handoff",
+    "ready",
+    "Merge v9.9.0",
+    "Ready to hand over",
+    false,
+    "Check what goes to AI: 3 items.",
+  ],
+  "ai-question": [
+    "ai-question",
+    "waiting",
+    "Merge v9.9.0",
+    "Waiting for you: 1 question",
+    false,
+    "AI has a question.",
+  ],
+  "ai-working": [
+    "ai-working",
+    "working",
+    "Merge v9.9.0",
+    "2 left for AI",
+    false,
+    "AI is working. 2 items left for AI.",
+  ],
+  "ai-reopen": [
+    "ai-reopen",
+    "waiting",
+    "Merge v9.9.0",
+    "Waiting for you: 1 choice",
+    false,
+    "AI asks to reopen one of your choices.",
+  ],
+  "yours-to-decide": [
+    "yours-to-decide",
+    "waiting",
+    "Merge v9.9.0",
+    "Waiting for you: 1 item",
+    false,
+    "AI works on. One item is yours to decide.",
+  ],
+  "ai-stopped": [
+    "ai-stopped",
+    "failed",
+    "Merge v9.9.0",
+    "Stopped: AI",
+    false,
+    "AI stopped with 2 items left.",
+  ],
+  checks: [
+    "checks",
+    "ready",
+    "Merge v9.9.0",
+    "Ready for the checks",
+    false,
+    "Every item is decided.",
+  ],
+  "checks-running": [
+    "checks-running",
+    "working",
+    "Merge v9.9.0",
+    "Checks are running",
+    false,
+    "Checks are running",
+  ],
+  "checks-failed": [
+    "checks-failed",
+    "failed",
+    "Merge v9.9.0",
+    "2 checks failed",
+    false,
+    "2 checks failed.",
+  ],
+  "self-checks": [
+    "self-checks",
+    "failed",
+    "Merge v9.9.0",
+    "2 checks failed",
+    false,
+    "2 checks failed.",
+  ],
+  "ai-fixing-checks": [
+    "ai-fixing-checks",
+    "working",
+    "Merge v9.9.0",
+    "AI is fixing 2 checks",
+    false,
+    "AI is fixing 2 checks",
+  ],
+  "checks-pass": ["checks-pass", "ready", "Merge v9.9.0", "Checks pass", false, "All checks pass."],
+  complete: [
+    "complete",
+    "ready",
+    "Merge v9.9.0",
+    "Merged locally",
+    false,
+    "v9.9.0 is merged on this machine. Main has not changed yet.",
+  ],
+  "self-complete": [
+    "self-complete",
+    "ready",
+    "Merge v9.9.0",
+    "Merged locally",
+    false,
+    "v9.9.0 is merged on this machine. Main has not changed yet.",
+  ],
+  "ship-push": [
+    "ship-push",
+    "ready",
+    "Merge v9.9.0",
+    "Ready to push",
+    false,
+    "The merge commit is ready.",
+  ],
+  "self-ship": [
+    "self-ship",
+    "ready",
+    "Merge v9.9.0",
+    "Ready to push",
+    false,
+    "The merge commit is ready.",
+  ],
+  "push-refused": [
+    "push-refused",
+    "failed",
+    "Merge v9.9.0",
+    "Stopped: Push and PR",
+    false,
+    "error: push refused",
+  ],
+  "ship-pr": ["ship-pr", "ready", "Merge v9.9.0", "Ready for a PR", false, "The branch is pushed."],
+  "pr-refused": [
+    "pr-refused",
+    "failed",
+    "Merge v9.9.0",
+    "Stopped: Push and PR",
+    false,
+    "error: pull request refused",
+  ],
+  "pr-closed": ["pr-closed", "failed", "Merge v9.9.0", "PR closed", false, "PR #42 was closed."],
+  "ship-ci": [
+    "ship-ci",
+    "working",
+    "Merge v9.9.0",
+    "CI is running",
+    false,
+    "PR #42 is open and CI is running.",
+  ],
+  "ci-failed": [
+    "ci-failed",
+    "failed",
+    "Merge v9.9.0",
+    "2 checks failed on the pull request",
+    false,
+    "2 checks failed on the pull request",
+  ],
+  "ship-merge": ["ship-merge", "ready", "Merge v9.9.0", "Ready to merge", false, "CI is green."],
+  "merge-refused": [
+    "merge-refused",
+    "failed",
+    "Merge v9.9.0",
+    "Stopped: Merge into main",
+    false,
+    "error: merge refused",
+  ],
+  "main-moved": [
+    "main-moved",
+    "failed",
+    "Merge v9.9.0",
+    "Stopped: Merge into main",
+    false,
+    "error: main moved",
+  ],
+  merged: [
+    "merged",
+    "done",
+    "Merge v9.9.0",
+    "Merged into main",
+    false,
+    "v9.9.0 is merged into main.",
+  ],
+  "self-merged": [
+    "self-merged",
+    "done",
+    "Merge v9.9.0",
+    "Merged into main",
+    false,
+    "v9.9.0 is merged into main.",
+  ],
+  outside: [
+    "outside",
+    "done",
+    "Merge v9.9.0",
+    "Merged into main",
+    false,
+    "v9.9.0 was merged into main outside the app.",
+  ],
+  stopped: ["stopped", "failed", "Merge v9.9.0", "Stopped: Rules", false, "Rules stopped."],
+  resume: [
+    "resume",
+    "ready",
+    "Merge v9.9.0",
+    "Stopped, ready to continue",
+    false,
+    "The app restarted during Checks.",
+  ],
+  discard: [
+    "discard",
+    "waiting",
+    "Merge v9.9.0",
+    "Discard?",
+    false,
+    "Discard this merge? Nothing is removed until you confirm.",
+  ],
+  "discard-removing": [
+    "discard-removing",
+    "working",
+    "Merge v9.9.0",
+    "Removing the folder",
+    false,
+    "The merge folder is being removed.",
+  ],
+  "discard-gone": [
+    "discard-gone",
+    "done",
+    "Merge v9.9.0",
+    "Discarded",
+    false,
+    "The merge is discarded. Main was never changed.",
+  ],
+  "removal-failed": [
+    "removal-failed",
+    "failed",
+    "Merge v9.9.0",
+    "Stopped: Your decisions",
+    false,
+    "The folder could not be removed.",
+  ],
+  unreadable: ["load-failed", "failed", "Upstream", "Try again", false, "Invalid run file."],
+  newer: ["ship-pr", "ready", "Merge v9.9.0", "Ready for a PR", false, "The branch is pushed."],
+} satisfies Record<FixtureName, Expectation>;
+
+const decodeSnapshot = Schema.decodeUnknownSync(Snapshot);
+
+function source(fixture: MergeFixture, reconnecting = false): MergeSource {
+  return { state: "ready", snapshot: fixture.snapshot, reconnecting };
+}
+
+function view(name: FixtureName) {
+  const fixture = mergeFixtures[name];
+  return mergeView(source(fixture), fixture.review, gt);
+}
+
+function updatedRunFixture(fixture: MergeFixture, update: (run: Run) => Run): MergeFixture {
+  const run = fixture.snapshot.run;
+  if (run === null) throw new Error("Fixture needs a run");
+  return { ...fixture, snapshot: { ...fixture.snapshot, run: update(run) } };
+}
+
+describe("merge fixtures", () => {
+  it("decodes every snapshot with the wire schema", () => {
+    for (const fixture of Object.values(mergeFixtures)) {
+      expect(() => decodeSnapshot(fixture.snapshot)).not.toThrow();
+    }
+  });
+
+  it("groups file counts for the locale on screen", () => {
+    const decided = updatedRunFixture(mergeFixtures.decide, (run) => ({ ...run, files: 34_198 }));
+    const counts = () => [
+      view("rules").headline,
+      mergeView(source(decided), null, gt).steps[0]?.detail,
+    ];
+    expect(counts()).toEqual(["Rules are checking 34,198 files.", "34,198 files checked"]);
+
+    initializeGT({ defaultLocale: "de" });
+    using _english = { [Symbol.dispose]: () => initializeGT({ defaultLocale: "en" }) };
+    expect(counts()).toEqual(["Rules are checking 34.198 files.", "34.198 files checked"]);
+  });
+
+  it("maps every fixture to its exact screen, tone, button and headline", () => {
+    for (const name of Object.keys(expectations) as FixtureName[]) {
+      const [screen, tone, label, detail, badge, headline] = expectations[name];
+      const actual = view(name);
+      expect(actual.screen, name).toBe(screen);
+      expect(actual.tone, name).toBe(tone);
+      expect(actual.headline, name).toBe(headline);
+      expect(actual.button, name).toEqual(
+        label === null || detail === null ? null : { label, detail, badge },
+      );
+    }
+  });
+});
+
+describe("source and visibility precedence", () => {
+  it("never offers Start for unavailable, loading or failed sources", () => {
+    expect(mergeView({ state: "unavailable" }, null, gt)).toMatchObject({
+      screen: "unavailable",
+      button: null,
+      offer: null,
+    });
+    expect(mergeView({ state: "loading" }, null, gt)).toMatchObject({
+      screen: "loading",
+      headline: "Loading the merge…",
+      button: null,
+      offer: null,
+    });
+    expect(
+      mergeView({ state: "failed", error: "Could not load the run." }, null, gt),
+    ).toMatchObject({
+      screen: "load-failed",
+      tone: "failed",
+      headline: "Could not load the run.",
+      button: { label: "Upstream", detail: "Try again", badge: false },
+      offer: null,
+    });
+  });
+
+  it("hides access-denied runs and everything else", () => {
+    const fixture = mergeFixtures.rules;
+    const denied = {
+      ...fixture,
+      snapshot: { ...fixture.snapshot, access: "denied" as const },
+    };
+    expect(mergeView(source(denied), null, gt)).toMatchObject({
+      screen: "no-access",
+      button: null,
+      offer: null,
+      steps: [],
+      unreadable: [],
+    });
+    expect(mergeRunView(source(denied), null, gt)).toBeNull();
+    expect(mergeRunView(source(mergeFixtures.found), null, gt)).toBeNull();
+  });
+
+  it("hides access-unknown offers but preserves an existing run", () => {
+    expect(view("access-unknown")).toMatchObject({
+      button: null,
+      offer: null,
+      accessUnknown: true,
+    });
+    const fixture = mergeFixtures.rules;
+    const unknown = {
+      ...fixture,
+      snapshot: { ...fixture.snapshot, access: "unknown" as const },
+    };
+    expect(mergeView(source(unknown), null, gt)).toMatchObject({
+      screen: "rules",
+      button: view("rules").button,
+      accessUnknown: true,
+    });
+  });
+
+  it("keeps the last screen while reconnecting", () => {
+    const fixture = mergeFixtures.decide;
+    expect(mergeView(source(fixture, true), fixture.review, gt)).toMatchObject({
+      screen: "decide",
+      reconnecting: true,
+      button: view("decide").button,
+    });
+    expect(mergeView(source(mergeFixtures.found, true), null, gt)).toMatchObject({
+      screen: "found",
+      offer: { tag: "v9.9.0", startable: false },
+    });
+  });
+
+  it("only offers Start for a ready release that is not being checked or blocked", () => {
+    expect(view("found").offer).toEqual({ tag: "v9.9.0", startable: true });
+    expect(view("later").offer).toEqual({ tag: "v9.9.0", startable: true });
+    expect(view("release-checking").offer).toEqual({ tag: "v9.9.0", startable: false });
+    expect(view("release-check-failed").offer).toEqual({ tag: "v9.9.0", startable: false });
+    expect(view("blocked-history").offer).toEqual({ tag: "v9.9.0", startable: false });
+    expect(view("skipped").offer).toBeNull();
+  });
+
+  it("fails only for unreadable current-run files and retains other unreadable entries", () => {
+    expect(view("unreadable")).toMatchObject({ screen: "load-failed", offer: null });
+    const oldFile = { path: "/work/state/upstream-sync/old.json", error: "Old file error." };
+    const fixture = mergeFixtures.found;
+    const withOldFile = {
+      ...fixture,
+      snapshot: { ...fixture.snapshot, unreadable: [oldFile] },
+    };
+    expect(mergeView(source(withOldFile), null, gt)).toMatchObject({
+      screen: "found",
+      offer: { tag: "v9.9.0", startable: true },
+      unreadable: [oldFile],
+    });
+  });
+
+  it("does not retarget an active run to a newer release", () => {
+    expect(view("newer")).toMatchObject({
+      screen: "ship-pr",
+      offer: null,
+      newerTag: "v9.10.0",
+      button: { label: "Merge v9.9.0", detail: "Ready for a PR", badge: false },
+    });
+  });
+
+  it("offers a newer release after a done run is seen", () => {
+    const fixture = mergeFixtures.merged;
+    const run = fixture.snapshot.run;
+    if (run === null) throw new Error("Merged fixture needs a run");
+    const newer = {
+      ...fixture,
+      snapshot: {
+        ...fixture.snapshot,
+        run: { ...run, seenAt: "2026-12-27T09:00:00.000Z" },
+        release: { ...fixture.snapshot.release, tag: "v9.10.0", previousTag: run.tag },
+      },
+    };
+    expect(mergeView(source(newer), null, gt)).toMatchObject({
+      screen: "found",
+      button: { label: "v9.10.0 is out", detail: "New release", badge: true },
+      offer: { tag: "v9.10.0", startable: true },
+    });
+    expect(mergeRunView(source(newer), null, gt)).toMatchObject({
+      screen: "merged",
+      button: null,
+      offer: null,
+      newerTag: "v9.10.0",
+    });
+  });
+
+  it("keeps a seen result on screen without a newer offer but hides its button", () => {
+    const fixture = mergeFixtures.merged;
+    const run = fixture.snapshot.run;
+    if (run === null) throw new Error("Merged fixture needs a run");
+    const seen = {
+      ...fixture,
+      snapshot: { ...fixture.snapshot, run: { ...run, seenAt: run.updatedAt } },
+    };
+    expect(mergeView(source(seen), null, gt)).toMatchObject({ screen: "merged", button: null });
+  });
+
+  it("offers a newer tag despite an older skipped tag", () => {
+    const fixture = mergeFixtures.found;
+    const newer = {
+      ...fixture,
+      snapshot: {
+        ...fixture.snapshot,
+        release: { ...fixture.snapshot.release, tag: "v9.10.0", skipped: ["v9.9.0"] },
+      },
+    };
+    expect(mergeView(source(newer), null, gt)).toMatchObject({
+      screen: "found",
+      offer: { tag: "v9.10.0", startable: true },
+    });
+  });
+
+  it("keeps a quiet offer quiet in every offered release state", () => {
+    const names = [
+      "later",
+      "release-checking",
+      "release-check-failed",
+      "blocked-history",
+      "blocked-folder",
+      "blocked-tools",
+      "blocked-app-outdated",
+    ] as const;
+    for (const name of names) {
+      const fixture = mergeFixtures[name];
+      const quiet = {
+        ...fixture,
+        snapshot: {
+          ...fixture.snapshot,
+          release: { ...fixture.snapshot.release, attention: "quiet" as const },
+        },
+      };
+      expect(mergeView(source(quiet), null, gt), name).toMatchObject({
+        screen: name,
+        tone: "idle",
+        button: { label: "Upstream", detail: "v9.9.0 available", badge: false },
+      });
+    }
+  });
+
+  it("rests when the closed run is gone and no release is offered", () => {
+    const fixture = mergeFixtures.idle;
+    const rest = {
+      ...fixture,
+      snapshot: {
+        ...fixture.snapshot,
+        release: { ...fixture.snapshot.release, mergedTag: "v9.9.0" },
+      },
+    };
+    expect(mergeView(source(rest), null, gt)).toMatchObject({
+      screen: "rest",
+      button: null,
+      offer: null,
+    });
+  });
+
+  it("honours review only where that review is valid", () => {
+    expect(view("handoff").screen).toBe("handoff");
+    expect(mergeView(source(mergeFixtures["ai-working"]), "handoff", gt).screen).toBe("ai-working");
+    expect(mergeView(source(mergeFixtures.merged), "discard", gt).screen).toBe("merged");
+    expect(view("discard").screen).toBe("discard");
+  });
+});
+
+describe("counts and steps", () => {
+  it("keeps the item tallies disjoint and excludes rule-settled items", () => {
+    const run = mergeFixtures.decide.snapshot.run;
+    if (run === null) throw new Error("Decide fixture needs a run");
+    expect(mergeCounts(run)).toEqual({
+      total: 5,
+      you: 1,
+      ai: 1,
+      forAi: 1,
+      left: 3,
+      undecided: 2,
+      waiting: 0,
+    });
+    const [first, ...rest] = run.items;
+    if (first === undefined) throw new Error("Decide fixture needs items");
+    const withRule = {
+      ...run,
+      items: [
+        {
+          ...first,
+          decision: {
+            by: "rule" as const,
+            choice: "upstream" as const,
+            result: "sha",
+            at: run.updatedAt,
+          },
+        },
+        ...rest,
+      ],
+    };
+    expect(mergeCounts(withRule)).toEqual({
+      total: 4,
+      you: 1,
+      ai: 1,
+      forAi: 1,
+      left: 2,
+      undecided: 1,
+      waiting: 0,
+    });
+  });
+
+  it("uses pre-handoff, post-handoff and waiting counts at the right steps", () => {
+    expect(view("decide").countsLine).toBe("1 by you · 1 by AI · 1 for AI · 2 undecided");
+    expect(view("ai-working").countsLine).toBe("2 by you · 1 by AI · 2 left for AI");
+    expect(view("yours-to-decide").countsLine).toBe(
+      "2 by you · 1 by AI · 1 left for AI · 1 waiting for you",
+    );
+    expect(view("rules").countsLine).toBeNull();
+    expect(view("discard-gone").countsLine).toBeNull();
+  });
+
+  it("claims no checked files until the rules finish", () => {
+    const running = updatedRunFixture(mergeFixtures.rules, (run) => ({
+      ...run,
+      files: 7,
+      progress: { label: "Checking files" },
+    }));
+    const result = mergeView(source(running), null, gt);
+    expect(result.headline).toBe("Rules are checking files.");
+    expect(result.steps[0]?.detail).toBe("Checking files");
+    for (const name of ["rules", "stopped"] as const) {
+      expect(mergeFixtures[name].snapshot.run?.files).toBeUndefined();
+      expect(view(name).steps[0]?.detail).toBe("Checking files");
+    }
+  });
+
+  it("builds seven named steps with details only on current, done or skipped rows", () => {
+    const steps = view("self-checks").steps;
+    expect(steps.map((step) => step.name)).toEqual([
+      "Rules",
+      "Your decisions",
+      "AI",
+      "Checks",
+      "Merged locally",
+      "Push and PR",
+      "Merge into main",
+    ]);
+    expect(steps.map((step) => step.state)).toEqual([
+      "done",
+      "done",
+      "skipped",
+      "current",
+      "waiting",
+      "waiting",
+      "waiting",
+    ]);
+    expect(steps[0]?.detail).toBe("12 files checked");
+    expect(steps[1]?.detail).toBe("5 by you");
+    expect(steps[2]?.detail).toBe("Not needed, you decided everything");
+    expect(steps[3]?.detail).toBe("2 failed");
+    expect(steps[4]?.detail).toBeNull();
+    expect(view("self-checks").currentStep).toEqual({ number: 4, name: "Checks" });
+    expect(view("found").steps).toEqual([]);
+  });
+
+  it("describes AI fixes and shipping progress", () => {
+    expect(view("ai-fixing-checks").steps[2]?.detail).toBe("AI fixed 2 checks");
+    expect(view("ship-pr").steps[5]?.detail).toBe("Branch pushed");
+    expect(view("ship-ci").steps[5]?.detail).toBe("PR #42, CI is running");
+    expect(view("ship-merge").steps[5]?.detail).toBe("PR #42, CI is green");
+    expect(view("merged").steps[6]?.detail).toBe("v9.9.0 is in main");
+  });
+
+  it("keeps a running local commit in the checks-pass screen until a commit exists", () => {
+    const fixture = updatedRunFixture(mergeFixtures["checks-pass"], (run) => ({
+      ...run,
+      step: "commit",
+      status: "running",
+    }));
+    expect(mergeView(source(fixture), null, gt)).toMatchObject({
+      screen: "checks-pass",
+      tone: "working",
+      headline: "Finishing the merge locally",
+      button: { label: "Merge v9.9.0", detail: "Finishing the merge locally", badge: false },
+      need: null,
+    });
+  });
+
+  it("uses the main-moved explanation when stop lines are absent or empty", () => {
+    const withoutStop = updatedRunFixture(mergeFixtures["ship-merge"], (run) => {
+      if (run.ship === undefined) throw new Error("Ship fixture needs shipping state");
+      return {
+        ...run,
+        status: "stopped",
+        ship: { ...run.ship, stage: "main-moved" },
+      };
+    });
+    const emptyStop = updatedRunFixture(mergeFixtures["main-moved"], (run) => {
+      if (run.stop === undefined) throw new Error("Main-moved fixture needs a stop");
+      return { ...run, stop: { ...run.stop, lines: [] } };
+    });
+    for (const fixture of [withoutStop, emptyStop]) {
+      expect(mergeView(source(fixture), null, gt).headline).toBe(
+        "Main moved, so the pull request cannot be merged.",
+      );
+    }
+  });
+
+  it("marks finished steps done and leaves outside steps without evidence blank", () => {
+    expect(view("merged").steps.every((step) => step.state === "done")).toBe(true);
+    expect(view("outside").steps.every((step) => step.state === "done")).toBe(true);
+    expect(view("self-merged").steps.map((step) => step.state)).toEqual([
+      "done",
+      "done",
+      "skipped",
+      "done",
+      "done",
+      "done",
+      "done",
+    ]);
+
+    const outside = updatedRunFixture(mergeFixtures.outside, (run) => ({ ...run, items: [] }));
+    const steps = mergeView(source(outside), null, gt).steps;
+    expect(steps[1]?.detail).toBeNull();
+    expect(steps[3]?.detail).toBeNull();
+    expect(steps[5]?.detail).toBeNull();
+  });
+
+  it("shortens commit ids in the step detail", () => {
+    const fixture = updatedRunFixture(mergeFixtures.complete, (run) => {
+      if (run.commit === undefined) throw new Error("Complete fixture needs a commit");
+      return { ...run, commit: { ...run.commit, sha: "1234567890abcdef" } };
+    });
+    expect(mergeView(source(fixture), null, gt).steps[4]?.detail).toBe("Commit 1234567890");
+  });
+
+  it("allows discard before push and after a closed PR, never after push or completion", () => {
+    expect(view("decide").canDiscard).toBe(true);
+    expect(view("ship-push").canDiscard).toBe(true);
+    expect(view("ship-pr").canDiscard).toBe(false);
+    expect(view("pr-closed").canDiscard).toBe(true);
+    expect(view("merged").canDiscard).toBe(false);
+    expect(view("discard-removing").canDiscard).toBe(false);
+  });
+
+  it("maps need cards and release errors without losing server copy", () => {
+    expect(view("decide").need).toBe("2 items are undecided.");
+    expect(view("self-decide").need).toBe(
+      "The checks come next. Your choices are locked from then on.",
+    );
+    expect(view("ai-question").need).toBe("Which result should I keep?");
+    expect(view("ai-reopen").need).toBe("src/file-3.ts: May I reconsider this choice?");
+    expect(view("release-check-failed").need).toBe("Could not reach GitHub.");
+    expect(view("blocked-tools").need).toBe("Install the missing merge tools.");
+  });
+});
+
+describe("shared copy", () => {
+  it("pluralises item and check labels", () => {
+    expect([1, 2].map((count) => mergeItemCount(count, gt))).toEqual(["1 item", "2 items"]);
+    expect([1, 2].map((count) => mergeCheckCount(count, gt))).toEqual(["1 check", "2 checks"]);
+  });
+
+  it("formats release dates in the requested locale and SAST", () => {
+    const value = "2026-12-27T08:00:00.000Z";
+    const locale = "fr-FR";
+    expect(mergeSastDate(value, locale)).toBe(
+      new Intl.DateTimeFormat(locale, {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "Africa/Johannesburg",
+      }).format(new Date(value)),
+    );
+  });
+});

@@ -1,0 +1,650 @@
+import { useLocation } from "@tanstack/react-router";
+import type {
+  Blocker,
+  Release,
+  Trial,
+  UnreadableFile,
+} from "@t3tools/contracts/plusplus/upstreamMerge";
+import { part, plural, T, useGT, useLocale, Var } from "gt-react";
+import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+
+import { Button, cn } from "~/plusplus/facade";
+import { useRef, useState } from "react";
+
+import { Spinner } from "~/plusplus/facade.upstreamMerge";
+import type { MergeCommand, MergeHandle } from "./mergeState";
+import { openReview, useMergeCommand, useMergeRetry } from "./mergeState";
+import { mergeDuration, mergeSastDate, toneDotClass } from "./mergeCopy";
+import type { MergeSource, MergeView, Translate } from "./mergeView.logic";
+import { useOpenUpstreamMerge } from "./openUpstreamMerge";
+
+function UnreadableList({ entries }: { readonly entries: ReadonlyArray<UnreadableFile> }) {
+  if (entries.length === 0) return null;
+  return (
+    <ul className="space-y-2 rounded-md border border-destructive/40 p-3 text-xs">
+      {entries.map((entry) => (
+        <li key={`${entry.path}:${entry.error}`} className="space-y-1">
+          <p className="font-mono break-all">{entry.path}</p>
+          <p className="text-destructive">{entry.error}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ConnectionNotices({ view }: { readonly view: MergeView }) {
+  return (
+    <>
+      {view.reconnecting ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          <T>Reconnecting…</T>
+        </p>
+      ) : null}
+      {view.accessUnknown ? (
+        <p role="alert" className="rounded-md border border-warning/50 p-3 text-xs">
+          <T>Could not check your GitHub access.</T>
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function OfferNumbers({ trial }: { readonly trial: Trial }) {
+  const gt = useGT();
+  const locale = useLocale();
+  const number = new Intl.NumberFormat(locale);
+  return (
+    <dl className="grid grid-cols-3 gap-2 text-xs">
+      <div className="rounded-md border border-border p-2">
+        <dt className="text-base leading-tight font-semibold whitespace-nowrap">
+          {number.format(trial.commits)}
+        </dt>
+        <dd className="text-muted-foreground">
+          {gt`${plural({ count: trial.commits }, { one: part`commit`, other: part`commits` })}`}
+        </dd>
+      </div>
+      <div className="rounded-md border border-border p-2">
+        <dt className="text-base leading-tight font-semibold whitespace-nowrap">
+          {number.format(trial.filesBoth)}
+        </dt>
+        <dd className="text-muted-foreground">
+          {gt`${plural({ count: trial.filesBoth }, { one: part`file you both changed`, other: part`files you both changed` })}`}
+        </dd>
+      </div>
+      <div className="rounded-md border border-border p-2">
+        <dt className="text-base leading-tight font-semibold whitespace-nowrap">
+          <T>
+            About <Var>{number.format(trial.estimate)}</Var>
+          </T>
+        </dt>
+        <dd className="text-muted-foreground">
+          {gt`${plural({ count: trial.estimate }, { one: part`item to decide`, other: part`items to decide` })}`}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+function OfferDetails({
+  release,
+  blocker,
+}: {
+  readonly release: Release;
+  readonly blocker: Blocker | undefined;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const number = new Intl.NumberFormat(locale);
+  const trial = release.trial;
+  const canMerge =
+    blocker?.kind === "history"
+      ? gt`No. Git finds no shared history.`
+      : blocker?.kind === "folder"
+        ? gt`Not yet. An old merge folder is in the way.`
+        : gt`Yes. Shared history checked, no old merge folder.`;
+  return (
+    <dl className="space-y-3 border-t border-border pt-3 text-xs">
+      {release.publishedAt !== undefined && release.previousTag !== undefined ? (
+        <div>
+          <dt className="font-medium">
+            <T>Released</T>
+          </dt>
+          <dd className="mt-1 text-muted-foreground">
+            {gt`${{ date: mergeSastDate(release.publishedAt, locale) }} (SAST). You are on ${{ previousTag: release.previousTag }}.`}
+          </dd>
+        </div>
+      ) : null}
+      {trial !== undefined && release.previousTag !== undefined ? (
+        <div>
+          <dt className="font-medium">
+            <T>Size</T>
+          </dt>
+          <dd className="mt-1 text-muted-foreground">
+            {gt`${plural({ commitCount: trial.commits }, { one: part`${{ commitLabel: number.format(trial.commits) }} commit`, other: part`${{ commitLabel: number.format(trial.commits) }} commits` })}, ${plural({ fileCount: trial.filesChanged }, { one: part`${{ fileLabel: number.format(trial.filesChanged) }} file`, other: part`${{ fileLabel: number.format(trial.filesChanged) }} files` })} changed since ${{ previousTag: release.previousTag }}`}
+          </dd>
+        </div>
+      ) : null}
+      {trial !== undefined ? (
+        <div>
+          <dt className="font-medium">
+            <T>Your fork</T>
+          </dt>
+          <dd className="mt-1 text-muted-foreground">
+            {gt`Also changed ${{ count: number.format(trial.filesBoth) }} of those files`}
+          </dd>
+        </div>
+      ) : null}
+      <div>
+        <dt className="font-medium">
+          <T>When you start</T>
+        </dt>
+        <dd className="mt-1 text-muted-foreground">
+          <T>
+            A separate folder and branch are made and rules check the files. No thread until you
+            hand items to AI.
+          </T>
+        </dd>
+      </div>
+      <div>
+        <dt className="font-medium">
+          <T>Can it merge?</T>
+        </dt>
+        <dd className="mt-1 text-muted-foreground">{canMerge}</dd>
+      </div>
+    </dl>
+  );
+}
+
+function blockerReason(blocker: Blocker, gt: Translate): string {
+  if (blocker.kind === "history") {
+    return gt`Part of the history you share with upstream is missing here, so git refuses the merge.`;
+  }
+  if (blocker.kind === "folder") {
+    return gt`The folder of a discarded merge is still here and has to go first.`;
+  }
+  return blocker.message;
+}
+
+function fixLabel(blocker: Blocker, gt: Translate): string {
+  if (blocker.kind === "history") return gt`Get the missing history`;
+  if (blocker.kind === "folder") return gt`Remove the old folder`;
+  return gt`Check again`;
+}
+
+function fixingLabel(blocker: Blocker, gt: Translate): string {
+  if (blocker.kind === "history") return gt`Getting the missing history`;
+  if (blocker.kind === "folder") return gt`Removing the old folder`;
+  return gt`Checking…`;
+}
+
+function OfferVerdict({ blocker }: { readonly blocker: Blocker | undefined }) {
+  const gt = useGT();
+  return (
+    <section className={`rounded-md p-3 ${blocker === undefined ? "bg-info/10" : "bg-warning/10"}`}>
+      <p className="text-xs">
+        <T>Should I merge this now?</T>
+      </p>
+      <p className="mt-1 text-sm font-semibold">
+        {blocker === undefined ? <T>Yes, nothing is in the way</T> : <T>Not yet</T>}
+      </p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {blocker === undefined ? (
+          <T>Starting changes nothing on main.</T>
+        ) : (
+          blockerReason(blocker, gt)
+        )}
+      </p>
+    </section>
+  );
+}
+
+function FixProgress({ blocker }: { readonly blocker: Blocker }) {
+  const progress = blocker.progress;
+  if (progress === undefined) return null;
+  const done = progress.done ?? 0;
+  const total = progress.total ?? 0;
+  return (
+    <div
+      role="progressbar"
+      aria-label={progress.label}
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={done}
+      className="text-xs text-muted-foreground"
+    >
+      {progress.label}
+      {progress.total !== undefined ? ` ${done}/${total}` : null}
+    </div>
+  );
+}
+
+export interface OfferCommands {
+  readonly start: MergeCommand<"start">;
+  readonly setOffer: MergeCommand<"setOffer">;
+  readonly fix: MergeCommand<"fixBlocker">;
+  readonly cancelFix: MergeCommand<"cancelFix">;
+  readonly checkRelease: MergeCommand<"checkRelease">;
+}
+
+export function ReleaseOffer({
+  merge,
+  onClose,
+  commands,
+}: {
+  readonly merge: MergeHandle;
+  readonly onClose: () => void;
+  readonly commands: OfferCommands;
+}) {
+  const gt = useGT();
+  const openPage = useOpenUpstreamMerge();
+  const { start, setOffer, fix, cancelFix, checkRelease } = commands;
+  const [more, setMore] = useState(false);
+  const [startRequested, setStartRequested] = useState(false);
+  const startRequestedRef = useRef(false);
+  const [offerAction, setOfferAction] = useState<"later" | "skip" | null>(null);
+  const [folderFixRequestedTag, setFolderFixRequestedTag] = useState<string | null>(null);
+
+  if (merge.source.state !== "ready" || merge.projectRef === null) return null;
+  const { release } = merge.source.snapshot;
+  const { view } = merge;
+  const { projectId } = merge.projectRef;
+  const tag = release.tag;
+  const blocker = release.blocker;
+  const trial = release.trial;
+  const folderConfirmation =
+    blocker?.kind === "folder" &&
+    folderFixRequestedTag === tag &&
+    blocker.fileCount !== undefined &&
+    blocker.files !== undefined;
+  const fixing = blocker !== undefined && (blocker.fix === "running" || fix.pending);
+  const showVerdict = release.state === "ready" || release.state === "blocked";
+
+  const changeOffer = async (to: "later" | "skip") => {
+    if (tag === undefined) return;
+    setOfferAction(to);
+    const succeeded = await setOffer.run({ projectId, tag, to });
+    setOfferAction(null);
+    if (succeeded) onClose();
+  };
+
+  const startMerge = async () => {
+    if (tag === undefined || startRequestedRef.current) return;
+    startRequestedRef.current = true;
+    setStartRequested(true);
+    const succeeded = await start.run({ projectId, tag });
+    startRequestedRef.current = false;
+    setStartRequested(false);
+    if (!succeeded) return;
+    onClose();
+    openPage();
+  };
+
+  const runFix = async () => {
+    if (blocker === undefined) return;
+    if (blocker.kind === "tools" || blocker.kind === "app-outdated") {
+      await checkRelease.run({ projectId });
+      return;
+    }
+    if (blocker.kind === "folder") setFolderFixRequestedTag(tag ?? null);
+    const confirmFiles = folderConfirmation ? blocker.fileCount : undefined;
+    await fix.run({
+      projectId,
+      kind: blocker.kind,
+      ...(confirmFiles === undefined ? {} : { confirmFiles }),
+    });
+  };
+
+  if (tag === undefined) return null;
+
+  const fixActions =
+    blocker === undefined || release.state !== "blocked" ? null : fixing ? (
+      <>
+        <Button size="xs" disabled>
+          <Spinner size="sm" aria-hidden="true" />
+          {fixingLabel(blocker, gt)}
+        </Button>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={!cancelFix.allowed || cancelFix.pending}
+          onClick={() => void cancelFix.run({ projectId })}
+        >
+          {cancelFix.pending ? gt`Cancelling…` : gt`Cancel`}
+        </Button>
+      </>
+    ) : (
+      <div className="w-full">
+        <Button
+          size="xs"
+          disabled={
+            blocker.kind === "tools" || blocker.kind === "app-outdated"
+              ? !checkRelease.allowed || checkRelease.pending
+              : !fix.allowed || fix.pending
+          }
+          onClick={() => void runFix()}
+        >
+          {(blocker.kind === "tools" || blocker.kind === "app-outdated") && checkRelease.pending
+            ? gt`Checking…`
+            : fixLabel(blocker, gt)}
+        </Button>
+      </div>
+    );
+
+  return (
+    <div className="space-y-3">
+      <div className="space-y-2">
+        {showVerdict ? (
+          <OfferVerdict blocker={release.state === "blocked" ? blocker : undefined} />
+        ) : (
+          <div className="flex items-center gap-2">
+            {view.screen === "release-checking" ? <Spinner size="sm" /> : null}
+            <h2 className="text-sm font-semibold">{view.headline}</h2>
+          </div>
+        )}
+        {view.screen === "release-check-failed" ? (
+          <div className="space-y-2">
+            {release.error !== undefined ? (
+              <p className="text-xs text-destructive">{release.error}</p>
+            ) : null}
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={!checkRelease.allowed || checkRelease.pending}
+              onClick={() => void checkRelease.run({ projectId })}
+            >
+              {checkRelease.pending ? gt`Checking…` : gt`Try again`}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
+      {!folderConfirmation ? fixActions : null}
+      {!folderConfirmation && blocker !== undefined && fixing ? (
+        <FixProgress blocker={blocker} />
+      ) : null}
+
+      {trial !== undefined && showVerdict ? (
+        <>
+          <OfferNumbers trial={trial} />
+          <p className="text-xs text-muted-foreground">
+            {release.state === "blocked"
+              ? gt`Estimate from a trial merge: git tried the merge in about ${{ duration: mergeDuration(trial.durationMs, gt) }} and wrote nothing. The exact list comes after the rules run. You can hand any of them to AI. Starting changes nothing on main.`
+              : gt`Estimate from a trial merge: git tried the merge in about ${{ duration: mergeDuration(trial.durationMs, gt) }} and wrote nothing. The exact list comes after the rules run. You can hand any of them to AI.`}
+          </p>
+        </>
+      ) : null}
+
+      {release.notesUrl !== undefined ? (
+        <a
+          href={release.notesUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-block text-xs text-info underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          {gt`See what is in ${{ tag }}`}
+        </a>
+      ) : null}
+
+      {folderConfirmation ? (
+        <div className="space-y-2 rounded-md border border-warning/50 p-3 text-xs">
+          <p className="font-medium">
+            {gt`${plural({ fileCount: blocker.fileCount ?? 0 }, { one: part`${{ fileCount: blocker.fileCount ?? 0 }} file is still in the old folder.`, other: part`${{ fileCount: blocker.fileCount ?? 0 }} files are still in the old folder.` })}`}
+          </p>
+          <ul className="max-h-32 space-y-1 overflow-y-auto font-mono break-all text-muted-foreground">
+            {blocker.files?.map((path) => (
+              <li key={path}>{path}</li>
+            ))}
+          </ul>
+          <p>
+            <T>Confirm again to remove the folder and these files.</T>
+          </p>
+        </div>
+      ) : null}
+
+      {blocker?.error !== undefined ? (
+        <p role="alert" className="text-xs text-destructive">
+          {blocker.error}
+        </p>
+      ) : null}
+      {fix.error !== null && !(folderConfirmation && fix.error.code === "has_files") ? (
+        <p role="alert" className="text-xs text-destructive">
+          {fix.error.message}
+        </p>
+      ) : null}
+      {start.error !== null ? (
+        <p role="alert" className="text-xs text-destructive">
+          {start.error.message}
+        </p>
+      ) : null}
+      {setOffer.error !== null ? (
+        <p role="alert" className="text-xs text-destructive">
+          {setOffer.error.message}
+        </p>
+      ) : null}
+      {checkRelease.error !== null ? (
+        <p role="alert" className="text-xs text-destructive">
+          {checkRelease.error.message}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap gap-1">
+        {view.offer?.startable === true ? (
+          <Button
+            size="xs"
+            disabled={!start.allowed || start.pending || startRequested}
+            onClick={() => void startMerge()}
+          >
+            {start.pending || startRequested ? <Spinner size="sm" aria-hidden="true" /> : null}
+            {start.pending || startRequested ? gt`Starting…` : gt`Start merge`}
+          </Button>
+        ) : null}
+        {folderConfirmation ? fixActions : null}
+        {release.attention === "new" &&
+        (release.state === "ready" || release.state === "blocked") ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!setOffer.allowed || setOffer.pending}
+            onClick={() => void changeOffer("later")}
+          >
+            {offerAction === "later" ? gt`Keeping it here…` : gt`Not now`}
+          </Button>
+        ) : null}
+        {release.state === "ready" || release.state === "blocked" ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={!setOffer.allowed || setOffer.pending}
+            onClick={() => void changeOffer("skip")}
+          >
+            {offerAction === "skip" ? gt`Skipping…` : gt`Skip this release`}
+          </Button>
+        ) : null}
+      </div>
+
+      {release.attention === "new" && (release.state === "ready" || release.state === "blocked") ? (
+        <p className="text-xs text-muted-foreground">
+          <T>Not now keeps it here. Skip stays quiet until a newer release.</T>
+        </p>
+      ) : release.state === "ready" || release.state === "blocked" ? (
+        <p className="text-xs text-muted-foreground">
+          <T>Skip stays quiet until a newer release.</T>
+        </p>
+      ) : null}
+
+      {release.state === "ready" || release.state === "blocked" ? (
+        <div>
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-expanded={more}
+            onClick={() => setMore((current) => !current)}
+          >
+            {more ? <ChevronUpIcon aria-hidden="true" /> : <ChevronDownIcon aria-hidden="true" />}
+            {more ? gt`Less` : gt`More`}
+          </Button>
+          {more ? <OfferDetails release={release} blocker={blocker} /> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ReleaseOfferState(props: { readonly merge: MergeHandle; readonly onClose: () => void }) {
+  const commands: OfferCommands = {
+    start: useMergeCommand("start"),
+    setOffer: useMergeCommand("setOffer"),
+    fix: useMergeCommand("fixBlocker"),
+    cancelFix: useMergeCommand("cancelFix"),
+    checkRelease: useMergeCommand("checkRelease"),
+  };
+  return <ReleaseOffer {...props} commands={commands} />;
+}
+
+function RunPanel({
+  merge,
+  onClose,
+}: {
+  readonly merge: MergeHandle;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const openPage = useOpenUpstreamMerge();
+  const onMergePage =
+    useLocation({ select: (location) => location.pathname }) === "/upstream-merge";
+  if (merge.source.state !== "ready") return null;
+  const run = merge.source.snapshot.run;
+  if (run === null) return null;
+  const view = merge.runView ?? merge.view;
+  const openMergePage = () => {
+    onClose();
+    openPage();
+  };
+  const discard = () => {
+    openReview("discard");
+    openMergePage();
+  };
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div data-slot="merge-panel-body" className="min-h-0 flex-1 overflow-y-auto">
+        <div className="space-y-3 px-3 py-3">
+          <ConnectionNotices view={view} />
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold">{view.headline}</h2>
+            {view.currentStep !== null ? (
+              <p className="text-xs text-muted-foreground">
+                {gt`Step ${{ number: view.currentStep.number }} of 7: ${{ name: view.currentStep.name }}`}
+              </p>
+            ) : null}
+            {view.countsLine !== null ? <p className="text-xs">{view.countsLine}</p> : null}
+          </div>
+          {view.need !== null ? (
+            <section className="rounded-md border border-warning/50 bg-warning/5 p-3 text-sm">
+              {view.need}
+            </section>
+          ) : null}
+          {view.newerTag !== null ? (
+            <p className="rounded-md border border-info/40 bg-info/5 p-3 text-xs">
+              {gt`${{ tag: view.newerTag }} is also out. You can merge it after this one.`}
+            </p>
+          ) : null}
+          <UnreadableList entries={view.unreadable} />
+        </div>
+      </div>
+      {!onMergePage || (view.screen === "rules" && view.canDiscard) ? (
+        <footer className="flex items-center gap-2 border-t border-border p-3">
+          {!onMergePage ? (
+            <Button size="sm" variant="outline" onClick={openMergePage}>
+              <T>Open merge page</T>
+            </Button>
+          ) : null}
+          {view.screen === "rules" && view.canDiscard ? (
+            <div className="ml-auto">
+              <Button size="sm" variant="ghost" onClick={discard}>
+                <T>Discard…</T>
+              </Button>
+            </div>
+          ) : null}
+        </footer>
+      ) : null}
+    </div>
+  );
+}
+
+function LoadFailure({ source, view }: { readonly source: MergeSource; readonly view: MergeView }) {
+  const retry = useMergeRetry();
+  return (
+    <div className="space-y-3">
+      <h2 className="text-sm font-semibold">{view.headline}</h2>
+      {source.state === "failed" && view.headline !== source.error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {source.error}
+        </p>
+      ) : null}
+      <UnreadableList entries={view.unreadable} />
+      <Button size="sm" variant="outline" onClick={retry}>
+        <T>Try again</T>
+      </Button>
+    </div>
+  );
+}
+
+export function MergePanel({
+  merge,
+  onClose,
+}: {
+  readonly merge: MergeHandle;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const offered = merge.view.offer !== null;
+  const run =
+    merge.source.state === "ready" && merge.source.snapshot.run?.status !== "closed"
+      ? merge.source.snapshot.run
+      : null;
+  const view = offered || run === null ? merge.view : (merge.runView ?? merge.view);
+  const title = merge.view.offer?.tag ?? run?.tag;
+  const loading = merge.source.state === "loading" || view.screen === "loading";
+  const failed = merge.source.state === "failed" || view.screen === "load-failed";
+
+  return (
+    <div className="flex max-h-(--available-height) min-h-0 w-full flex-1 flex-col overflow-hidden bg-popover max-[700px]:h-dvh">
+      <header className="flex items-center gap-2 border-b border-border px-3 py-2">
+        <span
+          aria-hidden="true"
+          className={cn("size-2 shrink-0 rounded-full", toneDotClass[view.tone])}
+        />
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-sm leading-5 font-semibold">
+            {title === undefined ? gt`Upstream` : gt`Merge ${{ tag: title }}`}
+          </h1>
+        </div>
+        <Button size="xs" variant="ghost" onClick={onClose}>
+          <T>Hide</T>
+        </Button>
+      </header>
+      {!offered && run !== null ? (
+        <RunPanel merge={merge} onClose={onClose} />
+      ) : (
+        <div data-slot="merge-panel-body" className="min-h-0 flex-1 overflow-y-auto">
+          <div className="space-y-3 px-3 py-3">
+            <ConnectionNotices view={view} />
+            {loading ? (
+              <p role="status" className="flex items-center gap-2 text-sm">
+                <Spinner size="sm" />
+                <T>Loading the merge…</T>
+              </p>
+            ) : null}
+            {failed ? <LoadFailure source={merge.source} view={view} /> : null}
+            {!loading && !failed && view.screen !== "access-unknown" ? (
+              <>
+                <ReleaseOfferState merge={merge} onClose={onClose} />
+                <UnreadableList entries={view.unreadable} />
+              </>
+            ) : null}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

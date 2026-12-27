@@ -1,0 +1,379 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { Link } from "@tanstack/react-router";
+import { T, useGT } from "gt-react";
+import { CopyIcon, FolderOpenIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
+
+import { buildThreadRouteParams, Button, serverEnvironment, useAtomCommand } from "../facade";
+import {
+  isElectron,
+  shellEnvironment,
+  SidebarInset,
+  Spinner,
+  useCopyToClipboard,
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbText,
+  workspaceAreaProps,
+  WorkspacePageHeader,
+} from "../facade.upstreamMerge";
+import { ConflictList } from "./ConflictList";
+import { toneDotClass } from "./mergeCopy";
+import { openReview, useMerge, useMergeCommand, useMergeRetry } from "./mergeState";
+import type { ConflictSelection, MergeView, ScreenName, StageProps, Tone } from "./mergeView.logic";
+import { SkippedList } from "./SkippedList";
+import { StepList } from "./StepList";
+import { AiStage, Banner as AiBanner } from "./stages/AiStage";
+import { ChecksStage, Banner as ChecksBanner } from "./stages/ChecksStage";
+import { CommitStage, Banner as CommitBanner } from "./stages/CommitStage";
+import { DecideStage, Banner as DecideBanner } from "./stages/DecideStage";
+import { DiscardStage, Banner as DiscardBanner } from "./stages/DiscardStage";
+import { HandoffStage, Banner as HandoffBanner } from "./stages/HandoffStage";
+import { MergedStage, Banner as MergedBanner } from "./stages/MergedStage";
+import { ResumeStage, Banner as ResumeBanner } from "./stages/ResumeStage";
+import { RulesStage, Banner as RulesBanner } from "./stages/RulesStage";
+import { ShipStage, Banner as ShipBanner } from "./stages/ShipStage";
+import { StoppedStage, Banner as StoppedBanner } from "./stages/StoppedStage";
+
+type StageRenderProps = StageProps & ConflictSelection;
+interface StageEntry {
+  readonly stage: ComponentType<StageRenderProps>;
+  readonly banner: ComponentType<StageRenderProps>;
+}
+
+const STOPPED_STAGE: StageEntry = { stage: StoppedStage, banner: StoppedBanner };
+const SCREEN_STAGES: Readonly<Partial<Record<ScreenName, StageEntry>>> = {
+  rules: { stage: RulesStage, banner: RulesBanner },
+  decide: { stage: DecideStage, banner: DecideBanner },
+  "self-decide": { stage: DecideStage, banner: DecideBanner },
+  handoff: { stage: HandoffStage, banner: HandoffBanner },
+  "ai-question": { stage: AiStage, banner: AiBanner },
+  "ai-working": { stage: AiStage, banner: AiBanner },
+  "ai-reopen": { stage: AiStage, banner: AiBanner },
+  "yours-to-decide": { stage: AiStage, banner: AiBanner },
+  "ai-stopped": { stage: AiStage, banner: AiBanner },
+  checks: { stage: ChecksStage, banner: ChecksBanner },
+  "checks-running": { stage: ChecksStage, banner: ChecksBanner },
+  "checks-failed": { stage: ChecksStage, banner: ChecksBanner },
+  "self-checks": { stage: ChecksStage, banner: ChecksBanner },
+  "ai-fixing-checks": { stage: ChecksStage, banner: ChecksBanner },
+  "checks-pass": { stage: ChecksStage, banner: ChecksBanner },
+  complete: { stage: CommitStage, banner: CommitBanner },
+  "self-complete": { stage: CommitStage, banner: CommitBanner },
+  "ship-push": { stage: ShipStage, banner: ShipBanner },
+  "self-ship": { stage: ShipStage, banner: ShipBanner },
+  "push-refused": { stage: ShipStage, banner: ShipBanner },
+  "ship-pr": { stage: ShipStage, banner: ShipBanner },
+  "pr-refused": { stage: ShipStage, banner: ShipBanner },
+  "pr-closed": { stage: ShipStage, banner: ShipBanner },
+  "ship-ci": { stage: ShipStage, banner: ShipBanner },
+  "ci-failed": { stage: ShipStage, banner: ShipBanner },
+  "ship-merge": { stage: ShipStage, banner: ShipBanner },
+  "merge-refused": { stage: ShipStage, banner: ShipBanner },
+  "main-moved": { stage: ShipStage, banner: ShipBanner },
+  merged: { stage: MergedStage, banner: MergedBanner },
+  "self-merged": { stage: MergedStage, banner: MergedBanner },
+  outside: { stage: MergedStage, banner: MergedBanner },
+  discard: { stage: DiscardStage, banner: DiscardBanner },
+  "discard-removing": { stage: DiscardStage, banner: DiscardBanner },
+  "discard-gone": { stage: DiscardStage, banner: DiscardBanner },
+  "removal-failed": { stage: DiscardStage, banner: DiscardBanner },
+  resume: { stage: ResumeStage, banner: ResumeBanner },
+};
+
+function ToneDot({ tone }: { readonly tone: Tone }) {
+  return (
+    <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${toneDotClass[tone]}`} />
+  );
+}
+
+function NoRunHeader() {
+  const gt = useGT();
+  return (
+    <WorkspacePageHeader electron={isElectron} className="border-b">
+      <WorkspaceBreadcrumb ariaLabel={gt`Upstream merge breadcrumb`} className="min-w-0 flex-1">
+        <WorkspaceBreadcrumbItem current>
+          <h1 className="truncate">
+            <WorkspaceBreadcrumbText>
+              <T>Upstream merge</T>
+            </WorkspaceBreadcrumbText>
+          </h1>
+        </WorkspaceBreadcrumbItem>
+      </WorkspaceBreadcrumb>
+    </WorkspacePageHeader>
+  );
+}
+
+function UnreadableEntries({ view }: { readonly view: MergeView }) {
+  if (view.unreadable.length === 0) return null;
+  return (
+    <div role="alert" className="space-y-2 rounded-lg border border-warning/32 p-3 text-sm">
+      {view.unreadable.map((file) => (
+        <div key={`${file.path}:${file.error}`}>
+          <div className="font-mono text-xs break-all">{file.path}</div>
+          <div className="text-muted-foreground">{file.error}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function RunPage({
+  run,
+  view,
+  projectRef,
+}: {
+  readonly run: Run;
+  readonly view: MergeView;
+  readonly projectRef: ScopedProjectRef;
+}) {
+  const gt = useGT();
+  const { copyToClipboard } = useCopyToClipboard();
+  const config = useAtomValue(serverEnvironment.configValueAtom(projectRef.environmentId));
+  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [narrowConflicts, setNarrowConflicts] = useState(false);
+  const hasConflicts = (view.currentStep?.number ?? 1) >= 2 && view.screen !== "discard-gone";
+  const hasFolder = run.status !== "discarded" && run.status !== "closed";
+  const thread = run.ai;
+  const stageProps = { run, view, selectedPath, onSelectPath: setSelectedPath };
+  const stage = SCREEN_STAGES[view.screen] ?? STOPPED_STAGE;
+  const canOpenFolder = config?.availableEditors.includes("file-manager") ?? false;
+
+  return (
+    <>
+      <WorkspacePageHeader
+        electron={isElectron}
+        className="h-auto! min-h-[var(--workspace-topbar-height)]! max-h-none! border-b py-2"
+      >
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="min-w-0 flex-1">
+            <WorkspaceBreadcrumb ariaLabel={gt`Upstream merge breadcrumb`} className="min-w-0">
+              <WorkspaceBreadcrumbItem current>
+                <div className="flex min-w-0 items-center gap-2">
+                  <ToneDot tone={view.tone} />
+                  <h1 className="truncate">
+                    <WorkspaceBreadcrumbText>
+                      {gt`Merge ${{ tag: run.tag }}`}
+                    </WorkspaceBreadcrumbText>
+                  </h1>
+                </div>
+              </WorkspaceBreadcrumbItem>
+            </WorkspaceBreadcrumb>
+            <p className="text-xs text-muted-foreground">{view.headline}</p>
+            {view.countsLine === null ? null : (
+              <p className="text-xs text-muted-foreground">{view.countsLine}</p>
+            )}
+            {view.need === null ? null : (
+              <p className="text-xs text-muted-foreground">{view.need}</p>
+            )}
+            {hasFolder ? (
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <code className="min-w-0 text-xs break-all text-muted-foreground">
+                  {run.worktreePath}
+                </code>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => copyToClipboard(run.worktreePath, undefined)}
+                >
+                  <CopyIcon aria-hidden="true" />
+                  <T>Copy</T>
+                </Button>
+                {canOpenFolder ? (
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    title={gt`Open in the file manager`}
+                    onClick={() =>
+                      void openInEditor({
+                        environmentId: projectRef.environmentId,
+                        input: { cwd: run.worktreePath, editor: "file-manager" },
+                      })
+                    }
+                  >
+                    <FolderOpenIcon aria-hidden="true" />
+                    <T>Open</T>
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-2 @max-[560px]/merge:w-full">
+            {hasConflicts ? (
+              <div className="hidden @max-[800px]/merge:block">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setNarrowConflicts((show) => !show)}
+                >
+                  {narrowConflicts ? <T>Back to stage</T> : <T>Conflicts</T>}
+                </Button>
+              </div>
+            ) : null}
+            {thread === undefined ? null : (
+              <Button
+                variant="outline"
+                size="sm"
+                render={
+                  <Link
+                    to="/$environmentId/$threadId"
+                    params={buildThreadRouteParams({
+                      environmentId: projectRef.environmentId,
+                      threadId: thread.threadId,
+                    })}
+                  />
+                }
+              >
+                <T>Open AI thread</T>
+              </Button>
+            )}
+            {view.canDiscard ? (
+              <Button variant="destructive-outline" size="sm" onClick={() => openReview("discard")}>
+                <T>Discard</T>
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      </WorkspacePageHeader>
+
+      <div className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {view.reconnecting ||
+        view.accessUnknown ||
+        view.newerTag !== null ||
+        view.unreadable.length > 0 ? (
+          <div className="space-y-3 border-b px-5 py-3">
+            {view.reconnecting ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                <T>Reconnecting…</T>
+              </p>
+            ) : null}
+            {view.accessUnknown ? (
+              <p role="alert" className="text-sm text-warning-foreground">
+                <T>Could not check your GitHub access.</T>
+              </p>
+            ) : null}
+            {view.newerTag === null ? null : (
+              <p className="rounded-lg border p-3 text-sm">
+                {gt`${{ tag: view.newerTag }} is also out. You can merge it after this one.`}
+              </p>
+            )}
+            <UnreadableEntries view={view} />
+          </div>
+        ) : null}
+
+        <stage.banner {...stageProps} />
+        <div className="flex min-h-0 flex-1 flex-col @min-[801px]/merge:flex-row">
+          <StepList view={view} />
+          <div
+            className={`min-w-0 flex-1 p-4 @min-[801px]/merge:p-5 ${narrowConflicts ? "@max-[800px]/merge:hidden" : ""}`}
+          >
+            <div className="mx-auto w-full max-w-3xl">
+              <stage.stage {...stageProps} />
+            </div>
+          </div>
+          {hasConflicts ? (
+            <aside
+              aria-label={gt`Conflicts`}
+              className={`w-68 shrink-0 border-t p-4 @max-[1100px]/merge:w-58 @min-[801px]/merge:block @min-[801px]/merge:border-t-0 @min-[801px]/merge:border-l ${
+                narrowConflicts ? "block" : "hidden"
+              }`}
+            >
+              <h2 className="mb-3 text-sm font-medium">
+                <T>Conflicts</T>
+              </h2>
+              <ConflictList run={run} selectedPath={selectedPath} onSelectPath={setSelectedPath} />
+              <SkippedList run={run} />
+            </aside>
+          ) : null}
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function UpstreamMergePage() {
+  const { source, view, runView, projectRef } = useMerge();
+  const retry = useMergeRetry();
+  const markSeen = useMergeCommand("markSeen");
+  const markedRun = useRef<string | null>(null);
+  const run = source.state === "ready" ? source.snapshot.run : null;
+  const doneRunId = run?.status === "done" && run.seenAt === undefined ? run.runId : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports a visible done run once when its page is left
+  useEffect(() => {
+    if (doneRunId === null) return;
+    return () => {
+      if (markedRun.current === doneRunId) return;
+      markedRun.current = doneRunId;
+      void markSeen.run({ runId: doneRunId }).then((succeeded) => {
+        if (!succeeded && markedRun.current === doneRunId) markedRun.current = null;
+      });
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- only a different unseen done run may rearm the leave report
+  }, [doneRunId]);
+
+  return (
+    <SidebarInset
+      {...workspaceAreaProps("upstream-merge", 1)}
+      className="@container/merge h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+        {run !== null && runView !== null && projectRef !== null ? (
+          <RunPage run={run} view={runView} projectRef={projectRef} />
+        ) : (
+          <>
+            <NoRunHeader />
+            <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+              <div className="w-full max-w-lg space-y-4 text-center">
+                {view.screen === "loading" ? (
+                  <div className="flex items-center justify-center gap-2">
+                    <Spinner />
+                    <p>
+                      <T>Loading the merge…</T>
+                    </p>
+                  </div>
+                ) : null}
+                {view.screen === "load-failed" ? (
+                  <>
+                    {source.state === "failed" || view.unreadable.length === 0 ? (
+                      <p role="alert">{source.state === "failed" ? source.error : view.headline}</p>
+                    ) : null}
+                    <div>
+                      <Button onClick={retry}>
+                        <T>Try again</T>
+                      </Button>
+                    </div>
+                  </>
+                ) : null}
+                {view.screen === "access-unknown" ? (
+                  <p role="alert">
+                    <T>Could not check your GitHub access.</T>
+                  </p>
+                ) : null}
+                {view.screen === "no-access" ? <p role="alert">{view.headline}</p> : null}
+                {run === null &&
+                view.screen !== "loading" &&
+                view.screen !== "load-failed" &&
+                view.screen !== "access-unknown" &&
+                view.screen !== "no-access" ? (
+                  <p>
+                    <T>Start the merge first. There is nothing to show yet.</T>
+                  </p>
+                ) : null}
+                <UnreadableEntries view={view} />
+                {run === null && view.reconnecting ? (
+                  <p role="status">
+                    <T>Reconnecting…</T>
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </SidebarInset>
+  );
+}

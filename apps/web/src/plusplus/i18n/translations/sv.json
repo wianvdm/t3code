@@ -154,6 +154,371 @@
   "b0136af10704ba73": ["Uppströms ", ["tag"], " är redo att mergas"],
   "0e15ab79796d2289": "Uppdatera först forken och sammanfoga sedan upstream.",
   "f9ef06813e910c7c": "Sammanfoga upstream",
+  "a03e9995af0c2907": ["Öppna upstream-sammanfogning: ", ["label"], ", ", ["detail"]],
+  "0475363ab0dea4b0": "Ny",
+  "5dc761fa370c125b": "Sammanfogning av upstream",
+  "7ac65b9a40747f1d": ["Sammanfoga ", ["tag"]],
+  "77e7cde5dc60a337": "Öppna sammanfogningssidan",
+  "9bc91a58c65a716c": "Läser in sammanfogningen…",
+  "12d0f1579b612103": "Upstream-projektet",
+  "018ec6d247e63086": "Sammanfogning av upstream är inte tillgänglig för den här utcheckningen.",
+  "1613b8b43efac5f4": "Det gick inte att kontrollera din GitHub-åtkomst.",
+  "c423ecbff4e483a4": [
+    "Du hoppade över ",
+    ["tag"],
+    ". Den hålls tyst tills en nyare version släpps."
+  ],
+  "3027850b514979e3": "Kasta?",
+  "8add5702a29e5e5a": "Kasta den här sammanfogningen? Inget tas bort förrän du bekräftar.",
+  "954b156a06125487": ["Stoppad: ", ["step"]],
+  "fe9eeb222ebca418": "Mappen kunde inte tas bort.",
+  "6d787d9d93584b79": "Tar bort mappen",
+  "b30e2db3051c18a1": "Sammanfogningsmappen tas bort.",
+  "38da0a9a31428de0": "Sammanfogningen är kastad. Main har aldrig ändrats.",
+  "51343ab00f101e71": "Stoppad, redo att fortsätta",
+  "b42186145daec77f": "Appen startades om medan AI arbetade. Alla beslut hittills är sparade.",
+  "7eef607700d432dd": ["Appen startades om under steget ", ["step"], "."],
+  "7a07acc8ff4ed932": "Fortsätt där den stoppades.",
+  "26816359581a73fa": "Regler körs",
+  "d644e135d19539f5": "Sammanfogningen slutförs lokalt",
+  "e381dae8c8329b19": "Sammanfogad lokalt",
+  "9cfd89f47a2a2fae": [["tag"], " är sammanfogad på den här datorn. Main har inte ändrats än."],
+  "a196ba7991d2b348": "Pusha sammanfogningen och öppna en pull request.",
+  "4679f37b636e1eb5": [
+    ["you"],
+    " av dig · ",
+    ["ai"],
+    " av AI · ",
+    ["forAi"],
+    " för AI · ",
+    ["undecided"],
+    " utan beslut"
+  ],
+  "1be068252d14076c": [["you"], " av dig · ", ["ai"], " av AI · ", ["forAi"], " kvar för AI"],
+  "504a9b0e08261d6f": [" · Väntar på dig: ", ["waiting"]],
+  "196456fc8c04123b": [" · Utan beslut: ", ["undecided"]],
+  "fdd84b7633150ae6": "Regler",
+  "00bbfdf5e258e2a7": "Dina beslut",
+  "e1a9aced12e88551": "AI-arbete",
+  "400332c710cab6ac": "Kontroller",
+  "dcf3017c7b2e7acd": "Push och PR",
+  "4b6f20b50be0e4d7": "Sammanfoga till main",
+  "f7513e9f9417793c": ["Kontrollerar om ", ["tag"], " kan sammanfogas."],
+  "520f3f306cdb41c7": ["Det gick inte att kontrollera ", ["tag"], "."],
+  "19ca3dc9a3ba45cb": [["tag"], " har släppts men kan inte starta än."],
+  "b2e3dc5ed20d576c": [["tag"], " finns här när du vill."],
+  "7b1e5d0d84aab480": [["tag"], " har släppts."],
+  "486c656388ba945a": ["AI stoppades. Kvar: ", ["items"], "."],
+  "e290961a06d058a6": ["Steget stoppades: ", ["step"], "."],
+  "f023e4e734122b4b": "Sammanfogad till main",
+  "b0a96f157d182669": [["tag"], " sammanfogades till main utanför appen."],
+  "22a8252681b82d12": [["tag"], " är sammanfogad till main."],
+  "258779203fd4a3e9": "Regler kontrollerar filer.",
+  "a7b3858e5a301183": [
+    "Regler kontrollerar ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil."],
+        "other": [["count"], " filer."]
+      }
+    ]
+  ],
+  "dcb66fb784d5f48e": "Redo att lämna över",
+  "b903992a2fd6931e": ["Kontrollera vad som går till AI: ", ["items"], "."],
+  "557031fe35b7e4d1": "Lämna över dem eller gå tillbaka och bestäm mer själv.",
+  "54958dbffa270a06": "Redo för kontrollerna",
+  "76e3558cdb7d1133": ["Du har bestämt allt (", ["items"], ")."],
+  "c5dce7237fbeef96": "Kontrollerna kommer härnäst. Dina val låses från och med då.",
+  "4adbea47507d3032": ["Redo: ", ["count"], " utan beslut"],
+  "2698da2df591c42b": ["Redo: ", ["count"], " för AI"],
+  "f7a289dc791e4a0d": [
+    "Reglerna är klara. ",
+    ["items"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "behöver",
+        "other": "behöver"
+      }
+    ],
+    " ett beslut."
+  ],
+  "d5aff2d442e7271e": "Bestäm dem du bryr dig om. AI kan ta resten.",
+  "0ebe66afdde4ef16": ["Du har bestämt ", ["you"], " av ", ["total"], " objekt."],
+  "db209a3bb5b7e3a1": [
+    ["items"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "saknar beslut",
+        "other": "saknar beslut"
+      }
+    ],
+    "."
+  ],
+  "5ab3b377733a8b9f": ["Du lämnade ", ["items"], " för AI."],
+  "2fb1eabf6c7bf2e1": "Lämna över dem härnäst.",
+  "a5d75faed4256a37": [
+    "Du har bestämt ",
+    ["you"],
+    " av ",
+    ["total"],
+    " objekt och lämnat ",
+    ["forAi"],
+    " för AI."
+  ],
+  "b648a9ea50e44805": "Väntar på dig: 1 fråga",
+  "249e62b6d3e4c1fa": "AI har en fråga.",
+  "a8b773e508c6562d": "Väntar på dig: 1 val",
+  "ee950b85d77c3126": "AI ber att få öppna ett av dina val igen.",
+  "b768a9f1b70f4b0c": [["reason"], " (", ["path"], ")"],
+  "e3610934b01c1d58": ["Väntar på dig: ", ["items"]],
+  "26e1cca34758525b": "AI fortsätter arbeta. Ett objekt väntar på ditt beslut.",
+  "3e90354a08651544": "Ett objekt väntar på ditt beslut.",
+  "d61c12f502011948": ["Tryck på Klar när ", ["path"], " stämmer."],
+  "7e3adae087af0a94": ["Bestäm ", ["path"], "."],
+  "e306cf9a24eba2c6": [["count"], " kvar för AI"],
+  "7e480734218ea4ac": ["AI arbetar. Kvar för AI: ", ["items"], "."],
+  "304575dd541c1184": ["AI rättar ", ["checks"]],
+  "7be0698f538bc669": "Kontroller körs",
+  "f79d21d0e4104fa0": ["Fel: ", ["checks"]],
+  "2b9bb9a723bf910c": ["Fel: ", ["checks"], "."],
+  "e27c4baab63adf88": "Rätta dem här eller låt AI göra det.",
+  "28f960f10eccdde2": "Kontroller godkända",
+  "a85437ff6c2e58fc": "Alla kontroller passerar.",
+  "6c7884150669510b": "Slutför sammanfogningen på den här datorn.",
+  "59a3609305e649fb": "Alla objekt är bestämda.",
+  "d80a0d5f7e2adb32": "Kör kontrollerna härnäst.",
+  "bc7e8bfb38e6583f": "Redo för en PR",
+  "63763fd9bc5fa44c": "Grenen är pushad.",
+  "e810fb96903b03be": "Öppna pull requesten.",
+  "ffdc1868bb39d5a3": "CI körs",
+  "0be560a21cf6e7bf": ["PR #", ["pr"], " är öppen och CI körs."],
+  "ec9b49c41c9bff62": ["Fel i pull requesten: ", ["checks"]],
+  "06003ceeae37ef89": "PR stängd",
+  "d0a32d69a4ab2d68": ["PR #", ["pr"], " stängdes."],
+  "cd5ecc149906cb2e": "Redo att sammanfogas",
+  "da89af6db10591a3": "CI är grön.",
+  "bb95c058b29db124": ["Sammanfoga PR #", ["pr"], " till main."],
+  "41e9564e384c9ca4": "Redo att pushas",
+  "73dbb8b6e9bff143": "Merge-commiten är redo.",
+  "4fc68ee6d4ef293c": "Pusha sammanfogningsgrenen till GitHub.",
+  "a7093f87e972efc7": "Behövs inte, du har bestämt allt",
+  "399682fdf28c6027": "Kontrollerar filer",
+  "1983d5dd55db6fea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil kontrollerad"],
+        "other": [["count"], " filer kontrollerade"]
+      }
+    ]
+  ],
+  "b5d7d99775d1b5d5": [["you"], " av dig"],
+  "cd139c8134b949ce": ["AI rättade ", ["checks"]],
+  "745049b5907419b8": [["ai"], " av AI, ", ["forAi"], " kvar för AI"],
+  "afbaa0c15c5884c9": "Alla godkända",
+  "5e3f6d35a8bc3638": "Redo att köras",
+  "3c915eab756904dd": ["PR #", ["pr"], ", CI körs"],
+  "abe440421b74b331": ["PR #", ["pr"], ", CI grön"],
+  "a55ddc582e8fb994": ["PR nr ", ["pr"]],
+  "dcb161bc17fcd7df": "Gren pushad",
+  "b4a19585a4d29312": [["tag"], " är i main"],
+  "d2168a5a36c2513b": [["tag"], " tillgänglig"],
+  "92f9f60957f285e0": [["tag"], " släppt"],
+  "7a45de0998be3671": "Kan inte starta än",
+  "c4b6635d4d971f45": "Ny version",
+  "b6d1f21e8c31a5fc": "Main har ändrats, så pull requesten kan inte sammanfogas.",
+  "4d78eea9d826c759": "Steget stoppades.",
+  "ccf31c2f20a8563e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Git-commit",
+        "other": "Git-commits"
+      }
+    ]
+  ],
+  "c0271f22b974b008": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "fil som båda har ändrat",
+        "other": "filer som båda har ändrat"
+      }
+    ]
+  ],
+  "717ac4093de61fff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "post att avgöra",
+        "other": "poster att avgöra"
+      }
+    ]
+  ],
+  "8712c0646b215f86": "Nej. Git hittar ingen gemensam historik.",
+  "2772796011154f62": "Inte än. En gammal sammanfogningsmapp är i vägen.",
+  "2d062f74d168bdc6": "Ja. Gemensam historik kontrollerad, ingen gammal sammanfogningsmapp.",
+  "8224143e2bd78ae5": [["date"], " (SAST). Du använder ", ["previousTag"], "."],
+  "110172f98a9d9384": [
+    "Ändringar sedan ",
+    ["previousTag"],
+    ": ",
+    [
+      "commitCount",
+      "plural",
+      {
+        "one": [["commitLabel"], " Git-commit"],
+        "other": [["commitLabel"], " Git-commits"]
+      }
+    ],
+    " och ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileLabel"], " fil"],
+        "other": [["fileLabel"], " filer"]
+      }
+    ]
+  ],
+  "95296b2901f02c03": ["Ytterligare ", ["count"], " av dessa filer ändrades"],
+  "5d4b16777d8d0444": "Avbryter…",
+  "837c1b7c9f8e221f": [
+    "Uppskattning från en testsammanfogning: Git försökte sammanfoga på ungefär ",
+    ["duration"],
+    " och skrev inget. Den exakta listan kommer efter regelkörningen. Du kan lämna vilken som helst av dem till AI. Starten ändrar inget på main."
+  ],
+  "cb4af4486e8cdd1d": [
+    "Uppskattning från en testsammanfogning: Git försökte sammanfoga på ungefär ",
+    ["duration"],
+    " och skrev inget. Den exakta listan kommer efter regelkörningen. Du kan lämna vilken som helst av dem till AI."
+  ],
+  "9e410ca1fdcc5124": ["Se vad ", ["tag"], " innehåller"],
+  "8c1f6092f70c187c": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileCount"], " fil finns fortfarande i den gamla mappen."],
+        "other": [["fileCount"], " filer finns fortfarande i den gamla mappen."]
+      }
+    ]
+  ],
+  "7bff528653417534": "Starta sammanfogning",
+  "f62d447c61173b71": "Behåller den här…",
+  "9145a516edab8a43": "Inte nu",
+  "2614ab7672770705": "Hoppar över…",
+  "723ad4d72ba60652": "Hoppa över den här versionen",
+  "09cdd20ef79e5ff3": "Mindre",
+  "642880ce60fbcc01": ["Steg ", ["number"], " av 7: ", ["name"]],
+  "59b59c2eedcad43c": [["tag"], " är också ute. Du kan sammanfoga den efter den här."],
+  "12cf5f509ef4466c": "En del av historiken som du delar med upstream saknas här, så Git vägrar sammanfogningen.",
+  "81fb7ef8c8176318": "Mappen för en kastad sammanfogning finns fortfarande kvar och måste tas bort först.",
+  "a8352ab558c40a3d": "Hämtar den saknade historiken",
+  "2bc5607477e9be51": "Tar bort den gamla mappen",
+  "b95e54f164c8e223": "Hämta den saknade historiken",
+  "3053ddc9e5de43e9": "Ta bort den gamla mappen",
+  "b08d76138a9ffcfe": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sekund"],
+        "other": [["count"], " sekunder"]
+      }
+    ]
+  ],
+  "cf569fa5c17be3bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " minut"],
+        "other": [["count"], " minuter"]
+      }
+    ]
+  ],
+  "86df38dc79ddadb3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " timme"],
+        "other": [["count"], " timmar"]
+      }
+    ]
+  ],
+  "43b6273a36bbbd78": "Återansluter…",
+  "163b7f60f07e16a1": "Det gick inte att kontrollera din GitHub-åtkomst.",
+  "ee83046f685f2a5c": "Publicerad",
+  "a8be41b9de3db0b0": "Storlek",
+  "95b8bc601547a108": "Din fork",
+  "d99d6df7c6745803": "När du startar",
+  "00a9c5a6da599f11": "En separat mapp och gren skapas och regler kontrollerar filerna. Ingen tråd förrän du lämnar poster till AI.",
+  "06b0cb6f36dbf787": "Kan den sammanfogas?",
+  "069e0ccac0aff159": "Ska jag sammanfoga det här nu?",
+  "9403b3467f339ca4": "Ja, inget är i vägen",
+  "216cb13e51775c2c": "Inte än",
+  "fb04df6d7a221347": "Starten ändrar inget på main.",
+  "91df64e9a35702c5": "Bekräfta igen för att ta bort mappen och dessa filer.",
+  "0bc38a22124851a3": "”Inte nu” behåller allt här. ”Hoppa över” förblir tyst tills en nyare version.",
+  "af83fa66360fb673": "”Hoppa över” förblir tyst tills en nyare version.",
+  "aeaff4a195d3748f": "Öppna sammanfogningssidan",
+  "733cd18990f7105e": "Kasta…",
+  "8a532ea41e93e764": "Läser in sammanfogningen…",
+  "0c2929c8027270be": "Kontrollera nu",
+  "4b7bd049fac1bb01": "Överhoppade versioner",
+  "4fe26fc011745b3d": "Visar…",
+  "0bc216d3d94631a2": "Visa den igen",
+  "39655c602bd2a68f": [["tag"], " är sammanfogad"],
+  "b6755c0d94f6f04b": ["Det gick inte att nå GitHub. ", ["reason"]],
+  "446d681828f8ad80": [["tag"], " är sammanfogad. Din fork är uppdaterad."],
+  "e5b6cc4e3b95ea69": ["Din fork är uppdaterad med ", ["tag"], "."],
+  "176fe5038ccf3bd1": "Öppna upstream-sammanfogning",
+  "f1b3633c66af9ae1": "Sammanfogningssteg",
+  "62063d2276e4602c": "Dölj stegdetaljer",
+  "ee5407ccd9498a3e": "Visa stegdetaljer",
+  "52bad44875e5f25d": [
+    "Steg ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " av ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "885d2821b08b731f": "Dölj steg",
+  "23553f5d808f82a7": "Alla steg",
+  "f760578595b9525d": "Dölj stegdetaljer",
+  "64853758efae5411": "Visa stegdetaljer",
+  "5daaf3ff63fbd978": "Brödsmulor för upstream-sammanfogning",
+  "323615eb78ec9301": "Öppna i filhanteraren",
+  "e1609479ef833e4e": "Konflikter",
+  "9a140350034e3b16": "Sammanfogning av upstream",
+  "9128db4bc19102f9": "Tillbaka till fasen",
+  "6d7ada707cae4c31": "Konflikter",
+  "76c1ac49c69ef7f9": "Öppna AI-tråd",
+  "2da45002bdd3dea9": "Starta sammanfogningen först. Det finns inget att visa än.",
   "fb07544e6bc4977f": "Faser",
   "98f35a7d90093a57": "Det gick inte att kopiera kommandot.",
   "3e4009e52983e6cb": ["Kopiera ", ["command"]],
@@ -239,5 +604,23 @@
   "ff653167d755e11f": "Inga gränsfönster rapporterade",
   "3919b19ce28ce6f9": "Använt",
   "8a2170ce31943198": "Kvar",
-  "b2ed0922f23dae5a": "Gräns"
+  "b2ed0922f23dae5a": "Gräns",
+  "0e29aa17df4f6eea": [["done"], " av ", ["total"], " filer kontrollerade"],
+  "341f4e7d42c9dc9b": ["av ", ["total"], " filer kontrollerade"],
+  "f2f503305fd3e4ef": [["elapsed"], " min"],
+  "17152d416321cf84": "Regelförlopp",
+  "c39d9a5e4d925770": "Regler: kontrollerar filer",
+  "c4e41392325947a0": "Inget väntar på dig. Du kan lämna sidan och komma tillbaka.",
+  "241c867be6ae7d6b": "Regler tar allt som din fork aldrig har ändrat och återställer dina registrerade ändringar.",
+  "64e8cc263803129d": "förflutet",
+  "17c811e2c1975f60": "Aktuellt steg",
+  "aa2ad90853635134": "Taggen är lokal.",
+  "80ac6c53dfa75b1f": "Skapa sammanfogningsmappen",
+  "45397d1d786b5fed": "Kontrollera filer med regler",
+  "2b9843b0a636d593": "Förloppet sparas allt eftersom.",
+  "be9195b368e24871": "Bygger om sammanfogningen…",
+  "055fd8f6555afc7e": "Bygg om sammanfogningen",
+  "3f26df4c4183171b": "Försöker igen…",
+  "9134a0c4957d9d5d": "Det gick inte att läsa hela utdata.",
+  "987ba459c4ef0af3": "Visa all utdata"
 }
