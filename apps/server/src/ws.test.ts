@@ -118,6 +118,8 @@ import * as SessionStore from "./auth/SessionStore.ts";
 import * as UpstreamMergeAccess from "./plusplus/UpstreamMergeAccess.ts";
 import * as TokenEfficiencySnapshotService from "./plusplus/tokenEfficiency/TokenEfficiencySnapshotService.ts";
 import * as UpstreamSyncService from "./plusplus/upstreamSync/UpstreamSyncService.ts";
+import * as UpstreamMergeModules from "./plusplus/upstreamMerge/modules.ts";
+import * as UpstreamMergeService from "./plusplus/upstreamMerge/UpstreamMergeService.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
@@ -507,6 +509,25 @@ const layerServerConfigRpcServices = (id: string) =>
     Layer.mock(TokenEfficiencySnapshotService.TokenEfficiencySnapshotService)({}),
     // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this test never invokes them.
     Layer.mock(UpstreamSyncService.UpstreamSyncService)({}),
+    // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this test never invokes them.
+    Layer.mock(UpstreamMergeService.UpstreamMergeService)({
+      agent: {
+        start: () => Effect.die("unused"),
+        current: () => Effect.die("unused"),
+        status: () => Effect.die("unused"),
+        item: () => Effect.die("unused"),
+        resolved: () => Effect.die("unused"),
+        ask: () => Effect.die("unused"),
+      },
+    }),
+    // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this test never invokes them.
+    Layer.mock(UpstreamMergeModules.AiModule)({
+      agent: {
+        item: () => Effect.die("unused"),
+        resolved: () => Effect.die("unused"),
+        ask: () => Effect.die("unused"),
+      },
+    }),
     Layer.succeed(
       ServerEnvironment.ServerEnvironment,
       ServerEnvironment.ServerEnvironment.of({

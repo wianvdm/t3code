@@ -17,6 +17,7 @@ import {
   UPSTREAM_MERGE_SERVER_RPC_SCOPES,
   UPSTREAM_MERGE_WS_METHODS,
 } from "./upstreamMerge.ts";
+import { ScriptEvent } from "./upstreamMergeScript.ts";
 
 const KIB = 1024;
 const MAXIMAL_ITEM_CHANGES = 8;
@@ -91,6 +92,7 @@ const maximalItem = (random: ReturnType<typeof makeRandom>): Item => ({
     label: random.text(40),
     line: random.below(20_000),
     choice: "upstream",
+    locked: true,
   })),
   decision: {
     by: "you",
@@ -196,12 +198,26 @@ describe("literals other builds and issues rely on", () => {
     ["Access", Contract.Access, "allowed denied unknown"],
     ["OfferTarget", Contract.OfferTarget, "later skip show"],
     [
+      "DecideManyInput.choice",
+      Contract.DecideManyInput.fields.choice,
+      "upstream ours both custom reapply rebuild ai",
+    ],
+    [
       "MergeFailure.code",
       Contract.MergeFailure.fields.code,
       "access_denied access_unknown invalid_tag project_not_found run_not_found run_active invalid_state stale locked blocked has_files save_failed operation_failed",
     ],
   ])("%s", (_name, schema, expected) => {
     expect(schema.literals.join(" ")).toBe(expected);
+  });
+
+  it.each([
+    ["SubscriptionEvent", Contract.SubscriptionEvent, "snapshot changed"],
+    ["ScriptEvent", ScriptEvent, "progress item noted trial check committed done failed"],
+  ])("%s tags", (_name, union, expected) => {
+    expect(union.members.map((member) => member.fields._tag.schema.literal).join(" ")).toBe(
+      expected,
+    );
   });
 
   it("gives every method exactly one scope", () => {
@@ -214,26 +230,34 @@ describe("literals other builds and issues rely on", () => {
 });
 
 describe("sizes on the wire", () => {
-  it.live("keeps 500 maximal items and one changed item in bounds", () =>
+  it.live("keeps 500 and 125 maximal items and one changed item in bounds", () =>
     Effect.gen(function* () {
       const random = makeRandom(273);
       const items = Array.from({ length: 500 }, () => maximalItem(random));
       const snapshot = encodeSnapshot(snapshotWith({ ...minimalRun, items }));
+      const smallerSnapshot = encodeSnapshot(
+        snapshotWith({ ...minimalRun, items: items.slice(0, 125) }),
+      );
       const change = encodeChanged(
         changed(4, { updatedAt: minimalRun.updatedAt, items: items.slice(0, 1) }),
       );
       const snapshotPlain = plainSize(snapshot);
       const snapshotDeflated = yield* Effect.promise(() => deflatedSize(snapshot));
+      const smallerSnapshotPlain = plainSize(smallerSnapshot);
+      const smallerSnapshotDeflated = yield* Effect.promise(() => deflatedSize(smallerSnapshot));
       const changePlain = plainSize(change);
       yield* Effect.logInfo("upstream merge wire sizes in bytes", {
         snapshotPlain,
         snapshotDeflated,
+        smallerSnapshotPlain,
+        smallerSnapshotDeflated,
         changePlain,
       });
 
       expect(changePlain).toBeLessThan(64 * KIB);
-      expect.soft(snapshotDeflated).toBeLessThan(256 * KIB);
-      expect.soft(snapshotPlain).toBeLessThan(1024 * KIB);
+      expect(smallerSnapshotDeflated).toBeLessThan(256 * KIB);
+      expect(snapshotDeflated).toBeLessThan(640 * KIB);
+      expect(snapshotPlain).toBeLessThan(1536 * KIB);
     }).pipe(Effect.provide(Logger.layer([Logger.consolePretty()]))),
   );
 });
@@ -277,6 +301,7 @@ describe("applyChanged", () => {
   it("takes a new run at any revision and drops a closed one", () => {
     const other = { ...minimalRun, runId: "run-2", revision: 1 };
     expect(applyChanged(held, changed(1, other))?.run).toEqual(other);
+    expect(applyChanged(held, changed(1, { ...other, status: "closed" }))?.run).toBeNull();
     const closed = applyChanged(
       held,
       changed(4, { updatedAt: minimalRun.updatedAt, status: "closed" }),

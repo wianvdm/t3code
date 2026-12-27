@@ -91,10 +91,13 @@ export const ItemChange = Schema.Struct({
   label: Schema.String,
   line: Schema.Int,
   choice: Schema.optionalKey(ChangeChoice),
+  /** Decided by the user before handoff. Only a reopen of the item clears it. */
+  locked: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ItemChange = typeof ItemChange.Type;
 
 export const ItemDecision = Schema.Struct({
+  /** An item settled by `rule` counts in no tally, not even the total. */
   by: Schema.Literals(["you", "ai", "rule"]),
   choice: Choice,
   /** Null when the settled result is that the file is gone. */
@@ -410,7 +413,7 @@ export const Changed = Schema.TaggedStruct("changed", {
   /**
    * A full run replaces the client's at any revision; every new run starts with one. A delta with
    * `updatedAt` is a saved change, so a saved change always sends it. One without it is progress.
-   * After a delta to status `closed` the project has no run.
+   * After either with status `closed` the project has no run.
    */
   run: Schema.optionalKey(Schema.Union([Run, RunDelta])),
 });
@@ -437,7 +440,7 @@ const applyDelta = (run: Run, revision: number, delta: RunDelta): Run => {
 
 /** The run after the event, or `gap` when an earlier event is missing. */
 const nextRun = (run: Run | null, { revision, run: change }: Changed): Run | null | "gap" => {
-  if (change !== undefined && "runId" in change) return change;
+  if (change !== undefined && "runId" in change) return change.status === "closed" ? null : change;
   const savedChange = change?.updatedAt !== undefined;
   const expected = (run?.revision ?? 0) + (savedChange ? 1 : 0);
   if (revision !== expected) return "gap";
@@ -523,6 +526,7 @@ export type ChangeDecision = typeof ChangeDecision.Type;
 export const Decision = Schema.Union(
   [
     Schema.Struct({ choice: Choice }),
+    /** Patches the listed changes only. The others keep what they have. */
     Schema.Struct({ changes: Schema.Array(ChangeDecision) }),
     /** The whole result file. It is a draft until `complete`. */
     Schema.Struct({ text: Schema.String, complete: Schema.Boolean }),
@@ -587,6 +591,10 @@ export const ItemContent = Schema.Struct({
       upstream: Lines,
       ours: Lines,
       after: ContextLines,
+      /** The saved picks of a `custom` change, as in `ChangeDecision`. */
+      text: Schema.optionalKey(Schema.String),
+      upstreamLines: Schema.optionalKey(Schema.Array(Schema.Int)),
+      oursLines: Schema.optionalKey(Schema.Array(Schema.Int)),
     }),
   ),
   /** The decided or drafted file. Null when there is none, the file is gone, or it cannot be shown. */

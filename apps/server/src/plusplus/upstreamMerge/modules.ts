@@ -1,4 +1,4 @@
-import type { ModelSelection, ProjectId } from "@t3tools/contracts";
+import { type ModelSelection, type ProjectId, ThreadId } from "@t3tools/contracts";
 import {
   type AiPurpose,
   type BlockerKind,
@@ -7,7 +7,7 @@ import {
   type DecideManyInput,
   type Facts,
   type FixedFile,
-  type Item,
+  Item,
   type ItemContent,
   MergeFailure,
   type OfferTarget,
@@ -30,6 +30,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 
 import type { ThreadLaunchService, ThreadManagementService } from "../facade.ts";
 
@@ -94,6 +95,12 @@ export class RunStore extends Context.Service<
   {
     readonly get: (runId: RunId) => RunResult;
     readonly current: (projectId: ProjectId) => Effect.Effect<Run | null>;
+    /**
+     * The run of any project that still holds its slot and owns this folder. Paths are compared
+     * normalised, ignoring case on Windows. Fails with `operation_failed` when an unreadable run
+     * file may own the folder, so that a caller deletes nothing.
+     */
+    readonly byWorktree: (worktreePath: string) => Effect.Effect<Run | null, MergeFailure>;
     /** Atomic. Fails with `run_active` when the slot of the checkout is taken. */
     readonly create: (run: Run) => RunResult;
     /**
@@ -147,6 +154,7 @@ export class ReleaseModule extends Context.Service<
       tag: string,
       to: OfferTarget,
     ) => Effect.Effect<Release, MergeFailure>;
+    /** Before it fails with `has_files` it calls `show` with the fresh file list. */
     readonly fixBlocker: (
       project: ReleaseProject,
       kind: BlockerKind,
@@ -159,7 +167,10 @@ export class ReleaseModule extends Context.Service<
 export class FolderModule extends Context.Service<
   FolderModule,
   {
-    /** The service calls it before every step and command that touches the folder. */
+    /**
+     * The service calls it before every step and command that touches the folder, except the first
+     * rules run, a rebuild and a removal: there the folder may rightly be missing or broken.
+     */
     readonly validate: (run: Run) => Effect.Effect<Stop | null, MergeFailure>;
   }
 >()("t3/plusplus/upstreamMerge/modules/FolderModule") {}
@@ -168,6 +179,7 @@ export class RulesModule extends Context.Service<
   RulesModule,
   {
     readonly run: (run: Run) => Effect.Effect<Outcome, MergeFailure>;
+    /** Calls `CleanupModule.remove` and `DecisionsModule.reapply` itself. */
     readonly rebuild: (run: Run) => Effect.Effect<Outcome, MergeFailure>;
   }
 >()("t3/plusplus/upstreamMerge/modules/RulesModule") {}
@@ -230,9 +242,17 @@ export class AiModule extends Context.Service<
     /** `request.answer` is set. */
     readonly answer: (run: Run, request: Request) => RunResult<ThreadServices>;
     readonly takeBack: (run: Run) => RunResult<ThreadServices>;
-    /** Ends the turn and detaches every session, idle ones too. Idempotent. */
+    /**
+     * Ends the turn and detaches every session, idle ones too. Waits for the turn to end and saves
+     * an `ai.state` other than `working` before it returns: `CleanupModule.remove` reads that
+     * state. Idempotent.
+     */
     readonly stop: (run: Run) => RunResult<ThreadServices>;
     readonly archive: (run: Run) => RunResult<ThreadServices>;
+    /**
+     * For purpose `checks` and `ci` it settles the folder and saves `ai.state: "finished"` once the
+     * turn ends. The service then runs the checks; this never runs them itself.
+     */
     readonly watch: (run: Run) => RunResult;
     readonly agent: {
       readonly item: (run: Run, path: string) => Effect.Effect<AgentItem, MergeFailure>;
@@ -263,6 +283,10 @@ export class ShipModule extends Context.Service<
 export class CleanupModule extends Context.Service<
   CleanupModule,
   {
+    /**
+     * Asks `RunStore.byWorktree` who owns the folder. When that fails, ownership is not proven:
+     * fail too, and never fall back to `ownedBy: "pattern"`.
+     */
     readonly inspect: (path: string) => Effect.Effect<Leftover, MergeFailure>;
     readonly remove: (run: Run, reason: RemovalReason) => Effect.Effect<Outcome, MergeFailure>;
     readonly clear: (
@@ -291,7 +315,11 @@ export const AgentStatus = Schema.Struct({
     undecided: Schema.Int,
     waiting: Schema.Int,
   }),
+  /** The thread that works on the merge. */
+  threadId: Schema.optionalKey(ThreadId),
   stop: Schema.optionalKey(Stop),
+  /** Unresolved only. */
+  items: Schema.Array(Item.mapFields(Struct.pick(["path", "kind", "title"]))),
   /** Unanswered only. */
   requests: Schema.Array(Request),
 });

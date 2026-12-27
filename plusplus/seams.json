@@ -427,7 +427,7 @@
       "reason": "Non-vitest test: node:test covers ++ stable-release resolution and release-workflow guards; the Vitest-only divergentTests gate cannot list these cases."
     },
     ".github/scripts/ci-changes.cjs": {
-      "delta": [217, 18],
+      "delta": [229, 18],
       "seams": [
         {
           "id": "github-meta.ci-changes-inert",
@@ -475,7 +475,7 @@
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "const EXTRA_OWNERS = [\n  // seamRegistry.test.ts decodes the committed registry.\n  [/^plusplus\\//, [\"@t3tools/scripts\"]],\n  // Vite configs and tsconfigs of these apps import scripts/lib directly.\n  [/^scripts\\/lib\\//, [\"@t3tools/desktop\", \"@t3tools/mobile\", \"@t3tools/web\", \"t3\"]],\n  // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.\n  [/^apps\\/desktop\\/gnome-extension\\//, [\"@t3tools/scripts\"]],\n  [/^native\\/browser-secret\\//, [\"@t3tools/desktop\"]],\n  [/^native\\/kde-snap-shot\\//, [\"@t3tools/desktop\"]],\n  [/^native\\/libghostty-vt\\//, [\"@t3tools/web\", \"@t3tools/mobile-nitro\"]],\n  // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.\n  [/^docs\\/user\\/t3-connect-troubleshooting\\.md$/, [\"t3\"]],\n  // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.\n  [/^apps\\/mobile\\/gt\\.config\\.json$/, [\"@t3tools/mobile-nitro\"]],\n  [/^apps\\/mobile\\/src\\/i18n\\/translations\\//, [\"@t3tools/mobile-nitro\"]],\n  [/^apps\\/mobile\\/assets\\//, [\"@t3tools/mobile-nitro\"]],\n  [\n    /^apps\\/mobile\\/src\\/features\\/(browser\\/preview-stream|devices\\/device-stream)\\.browser\\.ts$/,\n    [\"@t3tools/mobile-nitro\"],\n  ],\n  [/^apps\\/mobile\\/modules\\/(t3-highlights|t3-terminal)\\//, [\"@t3tools/mobile-nitro\"]],\n  [\n    /^apps\\/mobile\\/modules\\/t3-preview-tunnel\\/ios\\/T3SocksListener\\.swift$/,\n    [\"@t3tools/mobile-nitro\"],\n  ],\n];"
+            "with": "const EXTRA_OWNERS = [\n  // seamRegistry.test.ts decodes the committed registry.\n  [/^plusplus\\//, [\"@t3tools/scripts\"]],\n  // Vite configs and tsconfigs of these apps import scripts/lib directly.\n  [/^scripts\\/lib\\//, [\"@t3tools/desktop\", \"@t3tools/mobile\", \"@t3tools/web\", \"t3\"]],\n  // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.\n  [/^apps\\/desktop\\/gnome-extension\\//, [\"@t3tools/scripts\"]],\n  [/^native\\/browser-secret\\//, [\"@t3tools/desktop\"]],\n  [/^native\\/kde-snap-shot\\//, [\"@t3tools/desktop\"]],\n  [/^native\\/libghostty-vt\\//, [\"@t3tools/web\", \"@t3tools/mobile-nitro\"]],\n  // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.\n  [/^docs\\/user\\/t3-connect-troubleshooting\\.md$/, [\"t3\"]],\n  // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.\n  [/^apps\\/mobile\\/gt\\.config\\.json$/, [\"@t3tools/mobile-nitro\"]],\n  [/^apps\\/mobile\\/src\\/i18n\\/translations\\//, [\"@t3tools/mobile-nitro\"]],\n  [/^apps\\/mobile\\/assets\\//, [\"@t3tools/mobile-nitro\"]],\n  [\n    /^apps\\/mobile\\/src\\/features\\/(browser\\/preview-stream|devices\\/device-stream)\\.browser\\.ts$/,\n    [\"@t3tools/mobile-nitro\"],\n  ],\n  [/^apps\\/mobile\\/modules\\/(t3-highlights|t3-terminal)\\//, [\"@t3tools/mobile-nitro\"]],\n  [\n    /^apps\\/mobile\\/modules\\/t3-preview-tunnel\\/ios\\/T3SocksListener\\.swift$/,\n    [\"@t3tools/mobile-nitro\"],\n  ],\n  // The server ships these scripts.\n  [/^scripts\\/upstreamSync\\//, [\"t3\"]],\n  [/^scripts\\/(upstream-sync|seamRegistry|seamReplay|upstreamResolver|identityScan)\\.ts$/, [\"t3\"]],\n  // Removal behaves differently on Windows, where the scripts lane covers it.\n  [\n    /^apps\\/server\\/src\\/plusplus\\/upstreamMerge\\/(cleanup|leftovers)(\\.test)?\\.ts$/,\n    [\"@t3tools/scripts\"],\n  ],\n  [\n    /^apps\\/server\\/src\\/vcs\\/(worktreeRemoval|worktreeContentsWorker|GitVcsDriverCore)(\\.test)?\\.ts$/,\n    [\"@t3tools/scripts\"],\n  ],\n];"
           },
           "anchor": {
             "node": {
@@ -3728,7 +3728,7 @@
       ]
     },
     "apps/server/benchmarks/wireTransferBenchmark.integration.test.ts": {
-      "delta": [9, 0],
+      "delta": [30, 0],
       "seams": [
         {
           "id": "plusplus-rpc.wire-benchmark-upstream-sync-import",
@@ -3791,12 +3791,52 @@
           "fingerprint": "sha256:b36dde2bdb2fe0bc"
         },
         {
+          "id": "plusplus-rpc.wire-benchmark-merge-modules-import",
+          "feature": "plusplus-rpc",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "../src/plusplus/upstreamMerge/modules.ts",
+            "names": ["UpstreamMergeModules"],
+            "statement": "import * as UpstreamMergeModules from \"../src/plusplus/upstreamMerge/modules.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../src/ws.ts"
+            }
+          },
+          "reason": "The benchmark mocks AiModule, which the upstream merge WebSocket handlers require.",
+          "issue": 273,
+          "permanent": true,
+          "fingerprint": "sha256:b36dde2bdb2fe0bc"
+        },
+        {
+          "id": "plusplus-rpc.wire-benchmark-merge-service-import",
+          "feature": "plusplus-rpc",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "../src/plusplus/upstreamMerge/UpstreamMergeService.ts",
+            "names": ["UpstreamMergeService"],
+            "statement": "import * as UpstreamMergeService from \"../src/plusplus/upstreamMerge/UpstreamMergeService.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../src/ws.ts"
+            }
+          },
+          "reason": "The benchmark mocks UpstreamMergeService, which the upstream merge WebSocket handlers require.",
+          "issue": 273,
+          "permanent": true,
+          "fingerprint": "sha256:b36dde2bdb2fe0bc"
+        },
+        {
           "id": "plusplus-rpc.wire-benchmark-service-mocks",
           "feature": "plusplus-rpc",
           "mechanism": "override",
           "op": {
             "kind": "replaceNode",
-            "with": "connection.middleware,\n              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.\n              Layer.mock(UpstreamMergeAccess.UpstreamMergeAccess)({ check: Effect.succeed(false) }),\n              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.\n              Layer.mock(TokenEfficiencySnapshotService.TokenEfficiencySnapshotService)({}),\n              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.\n              Layer.mock(UpstreamSyncService.UpstreamSyncService)({})"
+            "with": "connection.middleware,\n              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.\n              Layer.mock(UpstreamMergeAccess.UpstreamMergeAccess)({ check: Effect.succeed(false) }),\n              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.\n              Layer.mock(TokenEfficiencySnapshotService.TokenEfficiencySnapshotService)({}),\n              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.\n              Layer.mock(UpstreamSyncService.UpstreamSyncService)({}),\n              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.\n              Layer.mock(UpstreamMergeService.UpstreamMergeService)({\n                agent: {\n                  start: () => Effect.die(\"unused\"),\n                  current: () => Effect.die(\"unused\"),\n                  status: () => Effect.die(\"unused\"),\n                  item: () => Effect.die(\"unused\"),\n                  resolved: () => Effect.die(\"unused\"),\n                  ask: () => Effect.die(\"unused\"),\n                },\n              }),\n              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.\n              Layer.mock(UpstreamMergeModules.AiModule)({\n                agent: {\n                  item: () => Effect.die(\"unused\"),\n                  resolved: () => Effect.die(\"unused\"),\n                  ask: () => Effect.die(\"unused\"),\n                },\n              })"
           },
           "anchor": {
             "node": {
@@ -5684,7 +5724,7 @@
       ]
     },
     "apps/server/src/server.ts": {
-      "delta": [2, 0],
+      "delta": [5, 0],
       "seams": [
         {
           "id": "upstream-sync.server-vcs-import",
@@ -5709,7 +5749,7 @@
           "mechanism": "hook",
           "op": {
             "kind": "addArgument",
-            "text": "provideVcsPlusPlus(layerSourceControlProviderRegistry)",
+            "text": "provideVcsPlusPlus(\n    layerSourceControlProviderRegistry,\n    layerPullRequestService.pipe(Layer.provide(RuntimeLayer.layerProjectService)),\n  )",
             "position": "before"
           },
           "anchor": {
@@ -6064,7 +6104,7 @@
       ]
     },
     "apps/server/src/ws.test.ts": {
-      "delta": [9, 0],
+      "delta": [30, 0],
       "legacy": true,
       "reason": "++ service fixture: layerUnusedConfigRpcServices mocks UpstreamMergeAccess, TokenEfficiencySnapshotService, and UpstreamSyncService required by ++ WebSocket RPC construction."
     },
@@ -8867,8 +8907,26 @@
       ]
     },
     "packages/client-runtime/src/rpc/client.ts": {
-      "delta": [2, 0],
+      "delta": [4, 0],
       "seams": [
+        {
+          "id": "upstream-sync.client-runtime-merge-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/contracts/plusplus/upstreamMerge",
+            "names": ["UPSTREAM_MERGE_WS_METHODS"],
+            "statement": "import type { UPSTREAM_MERGE_WS_METHODS } from \"@t3tools/contracts/plusplus/upstreamMerge\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "effect/rpc"
+            }
+          },
+          "reason": "The subscription tag union names the upstream merge subscribe method.",
+          "fingerprint": "sha256:d87449204b98976d"
+        },
         {
           "id": "upstream-sync.client-runtime-subscribe-import",
           "feature": "upstream-sync",
@@ -8892,7 +8950,7 @@
           "mechanism": "hook",
           "op": {
             "kind": "replaceNode",
-            "with": "typeof UPSTREAM_SYNC_WS_METHODS.subscribe\n  | typeof WS_METHODS.providerAuthSubscribe"
+            "with": "typeof UPSTREAM_SYNC_WS_METHODS.subscribe\n  | typeof UPSTREAM_MERGE_WS_METHODS.subscribe\n  | typeof WS_METHODS.providerAuthSubscribe"
           },
           "anchor": {
             "node": {
@@ -8929,7 +8987,7 @@
       ]
     },
     "packages/contracts/package.json": {
-      "delta": [8, 0],
+      "delta": [16, 0],
       "seams": [
         {
           "id": "token-efficiency.contracts-subpath",
@@ -8947,6 +9005,42 @@
             "key": "exports"
           },
           "reason": "Server, web and mobile import the ++ schemas through a narrow contracts subpath.",
+          "fingerprint": "sha256:d0ee87b0c1e5701e"
+        },
+        {
+          "id": "upstream-sync.contracts-merge-subpath",
+          "feature": "upstream-sync",
+          "mechanism": "config",
+          "op": {
+            "kind": "setKey",
+            "path": ["exports", "./plusplus/upstreamMerge"],
+            "value": {
+              "types": "./src/plusplus/upstreamMerge.ts",
+              "import": "./src/plusplus/upstreamMerge.ts"
+            }
+          },
+          "anchor": {
+            "key": "exports"
+          },
+          "reason": "Server and clients import the upstream merge contract through its own subpath.",
+          "fingerprint": "sha256:d0ee87b0c1e5701e"
+        },
+        {
+          "id": "upstream-sync.contracts-merge-script-subpath",
+          "feature": "upstream-sync",
+          "mechanism": "config",
+          "op": {
+            "kind": "setKey",
+            "path": ["exports", "./plusplus/upstreamMergeScript"],
+            "value": {
+              "types": "./src/plusplus/upstreamMergeScript.ts",
+              "import": "./src/plusplus/upstreamMergeScript.ts"
+            }
+          },
+          "anchor": {
+            "key": "exports"
+          },
+          "reason": "The server and the sync script share the script protocol v2 through its own subpath.",
           "fingerprint": "sha256:d0ee87b0c1e5701e"
         },
         {
@@ -8970,7 +9064,7 @@
       ]
     },
     "packages/contracts/src/clientRpcPermissions.ts": {
-      "delta": [4, 0],
+      "delta": [6, 0],
       "seams": [
         {
           "id": "token-efficiency.guarded-scopes-import",
@@ -8987,6 +9081,23 @@
             }
           },
           "reason": "Issue #76 shares the token-efficiency RPC scope declarations with client and server authorization.",
+          "fingerprint": "sha256:78153c5002a3152e"
+        },
+        {
+          "id": "upstream-sync.guarded-merge-scopes-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus/upstreamMerge.ts",
+            "names": ["UPSTREAM_MERGE_GUARDED_RPC_SCOPES"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./rpc.ts"
+            }
+          },
+          "reason": "Issue #273 shares the upstream merge operate scopes with client and server authorization.",
           "fingerprint": "sha256:78153c5002a3152e"
         },
         {
@@ -9042,6 +9153,25 @@
             }
           },
           "reason": "Issue #168 guards the upstream sync operate methods with orchestration-operate.",
+          "fingerprint": "sha256:e593a86ca3fe9dc2"
+        },
+        {
+          "id": "upstream-sync.guarded-merge-scopes",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertProperty",
+            "text": "...UPSTREAM_MERGE_GUARDED_RPC_SCOPES",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "CLIENT_GUARDED_RPC_SCOPES",
+              "kind": "PropertyAssignment",
+              "text": "[WS_METHODS.providerAuthRemoveMethod]:"
+            }
+          },
+          "reason": "Issue #273 guards the upstream merge commands with orchestration-operate.",
           "fingerprint": "sha256:e593a86ca3fe9dc2"
         }
       ]

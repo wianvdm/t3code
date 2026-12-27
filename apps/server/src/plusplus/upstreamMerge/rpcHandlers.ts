@@ -81,7 +81,7 @@ export const handlers = {
   [UPSTREAM_MERGE_WS_METHODS.askAiToFix]: (input: AiInput) =>
     threadCommand((service, ai) =>
       service.askAiToFix(input, (run) =>
-        ai.start(run, run.step === "ship" ? "ci" : "checks", input.model),
+        ai.start(run, run.ship?.stage === "ci-failed" ? "ci" : "checks", input.model),
       ),
     ),
   [UPSTREAM_MERGE_WS_METHODS.commit]: (input: RunInput) =>
@@ -97,7 +97,9 @@ export const handlers = {
   [UPSTREAM_MERGE_WS_METHODS.cancel]: (input: RunInput) =>
     runCommand((service) => service.cancel(input)),
   [UPSTREAM_MERGE_WS_METHODS.continueRun]: (input: RunInput) =>
-    threadCommand((service, ai) => service.continueRun(input, ai.resume)),
+    threadCommand((service, ai) =>
+      service.continueRun(input, { resume: ai.resume, ...removalThreads(ai) }),
+    ),
   [UPSTREAM_MERGE_WS_METHODS.rebuild]: (input: RunInput) =>
     threadCommand((service, ai) => service.rebuild(input, removalThreads(ai).stop)),
   [UPSTREAM_MERGE_WS_METHODS.discard]: (input: RunInput) =>

@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { SubscriptionEvent } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -17,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -90,7 +92,7 @@ import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { provideVcsPlusPlus } from "../serverLayers.ts";
 import type * as UpstreamMergeLayers from "./layers.ts";
-import { AiModule } from "./modules.ts";
+import { AgentStatus, AiModule } from "./modules.ts";
 import { UpstreamMergeService } from "./UpstreamMergeService.ts";
 
 type ThreadServices =
@@ -272,7 +274,20 @@ const layerVcs = Layer.empty.pipe(
 
 const layerRuntime = RuntimeLayer.layerProduction.pipe(Layer.provideMerge(layerVcs));
 
-const Wiring = Schema.Struct({ mergeAnswer: Schema.String, threadTitle: Schema.String });
+const Wiring = Schema.Struct({
+  snapshot: Schema.optional(SubscriptionEvent),
+  currentRun: Schema.NullOr(AgentStatus),
+  threadTitle: Schema.String,
+});
+// The access depends on whether the machine is signed in to GitHub.
+const NOTHING_RUNS = {
+  snapshot: expect.objectContaining({
+    _tag: "snapshot",
+    release: { state: "none", attention: "new", skipped: [] },
+    run: null,
+  }),
+  currentRun: null,
+};
 const WiringInput = Schema.Struct({ projectId: ProjectId, title: Schema.String });
 
 const startThread = Effect.fn("test.startThread")(function* (input: typeof WiringInput.Type) {
@@ -294,8 +309,11 @@ const startThread = Effect.fn("test.startThread")(function* (input: typeof Wirin
     })
     .pipe(Effect.orDie);
   const thread = yield* readThread(threads, launched.threadId);
-  const refusal = yield* Effect.flip(merges.agent.current(input.projectId)).pipe(Effect.orDie);
-  return { mergeAnswer: refusal.message, threadTitle: thread.title };
+  const snapshot = yield* merges
+    .subscribe({ projectId: input.projectId })
+    .pipe(Stream.runHead, Effect.map(Option.getOrUndefined), Effect.orDie);
+  const currentRun = yield* merges.agent.current(input.projectId).pipe(Effect.orDie);
+  return { snapshot, currentRun, threadTitle: thread.title };
 });
 
 const readThread = (
@@ -390,7 +408,7 @@ it.layer(Layer.mergeAll(layerWsHandlers, layerMcpHandlers).pipe(Layer.provideMer
         const client = yield* RpcTest.makeClient(WiringRpcs);
 
         expect(yield* client[WIRING_METHOD]({ projectId, title: "From ws" })).toEqual({
-          mergeAnswer: "not built yet",
+          ...NOTHING_RUNS,
           threadTitle: "From ws",
         });
       }).pipe(Effect.scoped),
@@ -408,7 +426,7 @@ it.layer(Layer.mergeAll(layerWsHandlers, layerMcpHandlers).pipe(Layer.provideMer
           );
 
         expect(result.structuredContent).toEqual({
-          mergeAnswer: "not built yet",
+          ...NOTHING_RUNS,
           threadTitle: "From MCP",
         });
       }).pipe(Effect.scoped),
