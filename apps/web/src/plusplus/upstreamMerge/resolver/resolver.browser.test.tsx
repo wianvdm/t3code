@@ -674,6 +674,22 @@ const tickBothSides: Step = async (app, view) => {
   await showsWhatWasSaved(app);
 };
 
+/** The rebuild happens later, so no view has lines to show for it. */
+const chooseRebuild: Step = async (app) => {
+  const count = app.decisions.length;
+  await button("Rebuild it").click();
+  await sent(app, count + 1);
+  await expect.element(page.getByRole("heading", { name: app.title() })).toBeVisible();
+  await expect.poll(() => app.shown()).toEqual([null, []]);
+  const result = page.getByRole("region", { name: "Second change", exact: true });
+  await expect
+    .element(
+      result.getByText("Rebuild this generated file from the settled sources.", { exact: true }),
+    )
+    .toBeVisible();
+  await expect.element(button("Use these lines")).not.toBeInTheDocument();
+};
+
 type Row = {
   readonly name: string;
   readonly item: Partial<Item> & Pick<Item, "kind">;
@@ -735,7 +751,7 @@ const APPLIED_ROWS: ReadonlyArray<Row> = [
     name: "a rebuildable file",
     item: { kind: "generated", canRebuild: true },
     changes: TWO_CHANGES,
-    steps: [choose("Rebuild it"), choose("Keep my file as it is"), choose("Leave for AI")],
+    steps: [chooseRebuild, choose("Keep my file as it is"), choose("Leave for AI")],
   },
   {
     name: "a file with no rebuild step",

@@ -6,6 +6,7 @@ import { Button, Label, Textarea } from "../../facade";
 import { CodeBlock, type CodeRow } from "./CodeBlock";
 import {
   blankIsUndecided,
+  choiceOptions,
   isDeleted,
   isEditable,
   refusalText,
@@ -302,17 +303,37 @@ function FileResult({ resolved }: { readonly resolved: ResolvedItem }) {
   return <SavedFile by={resolved.decidedBy} path={resolved.item.path} text={resolved.text} />;
 }
 
+/** A rebuilt file's lines exist only once it is rebuilt, so none are shown before that. */
+function Result(props: ResultProps & { readonly change: ResolvedChange | null }) {
+  const gt = useGT();
+  const { resolved, change } = props;
+  const rebuild = choiceOptions(resolved.item, null, gt).find(
+    (option) => option.choice === "rebuild",
+  );
+  if (rebuild === undefined || resolved.picked !== rebuild.slot) {
+    return change === null ? (
+      <FileResult resolved={resolved} />
+    ) : (
+      <ChangeResult {...props} change={change} />
+    );
+  }
+  // Said once for the item, below the code of every change.
+  if (change !== null && change.id !== resolved.changes.at(-1)?.id) return null;
+  return (
+    <div className="space-y-1.5">
+      <SavedHeading by={resolved.decidedBy} />
+      <p className={HELP_CLASS}>{rebuild.help}</p>
+    </div>
+  );
+}
+
 export function ResultPane(props: ResultProps & { readonly change: ResolvedChange | null }) {
   const { resolved, resolver, change } = props;
   // Hand placing has its own editors.
   if (resolved.byHand) return null;
   return (
     <section className="space-y-2">
-      {change === null ? (
-        <FileResult resolved={resolved} />
-      ) : (
-        <ChangeResult {...props} change={change} />
-      )}
+      <Result {...props} />
       {change === null || showsFailure(resolver, resolved, change.id) ? (
         <SaveFailure {...props} />
       ) : null}
