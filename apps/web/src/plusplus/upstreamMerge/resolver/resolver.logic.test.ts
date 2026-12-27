@@ -8,6 +8,7 @@ import {
   buildResult,
   bulkPaths,
   changeResult,
+  choiceLabel,
   choiceOptions,
   EMPTY_DRAFT,
   filterItems,
@@ -18,16 +19,20 @@ import {
   isPlacedByHand,
   itemStatus,
   kindLabel,
+  kindOptions,
   nextUndecided,
   openPath,
   queueItems,
   refusalText,
   resolveItem,
   resolveItem as resolve,
+  skipWarning,
   skippedBreakdown,
   skippedRows,
   skippedTotals,
   startedItems,
+  shownItems,
+  unconfirmedItems,
   visibleItems,
   type ChoiceOption,
   type ConflictFilter,
@@ -40,6 +45,7 @@ import {
   makeDecideRun,
   manyItems,
   RESULT_CASES,
+  TAKE_BACK_CASES,
 } from "./resolverFixtures";
 
 const PLACEHOLDER = Symbol.for("gt-i18n.placeholder");
@@ -510,7 +516,7 @@ describe("server-saved drafts and unconfirmed text", () => {
       text: "  \n",
     });
     expect(resolved.decidedChanges).toBe(0);
-    expect(itemStatus(item, local)).toBe("undecided");
+    expect(itemStatus(item, local)).toBe("started");
 
     const savedItem = savedHandChange(itemAt("src/generated/large.ts"));
     const baseContent = contentFor(savedItem.path);
@@ -551,6 +557,267 @@ describe("server-saved drafts and unconfirmed text", () => {
   });
 });
 
+describe("council resolver fixes", () => {
+  it("pins the open item and inserts it in shownItems in its original place", () => {
+    const feature = itemAt("src/feature.ts");
+    const rewritten = itemAt("src/rewritten.ts");
+    const drafts = { [feature.path]: draft({ picked: "upstream" }) };
+    const filter = withFilter({ status: "undecided" });
+    expect(
+      shownItems({ items: [feature, rewritten], filter, drafts, openPath: feature.path }),
+    ).toEqual([feature, rewritten]);
+    expect(
+      shownItems({
+        items: [feature, rewritten],
+        filter: withFilter({ status: "undecided", kind: "needs-place" }),
+        drafts,
+        openPath: feature.path,
+      }),
+    ).toEqual([rewritten]);
+  });
+
+  it("offers kindOptions without deleted or by-hand choices", () => {
+    expect(slots(kindOptions(decideItems, "generated", gt))).toEqual([
+      "upstream:rebuild",
+      "ours:ours",
+      "ai:ai",
+    ]);
+    expect(slots(kindOptions(decideItems, "needs-place", gt))).toEqual([
+      "upstream:upstream",
+      "ai:ai",
+    ]);
+    expect(slots(kindOptions(decideItems, "fork-test", gt))).toEqual([
+      "ours:reapply",
+      "upstream:upstream",
+      "ai:ai",
+    ]);
+    expect(kindOptions([itemAt("src/removed.ts")], "upstream-deleted", gt)).toEqual([]);
+  });
+
+  it("labels peek choices and finds server decisions this client took back", () => {
+    const feature = itemAt("src/feature.ts");
+    expect(choiceLabel(feature, gt)).toBeNull();
+    const decided: Item = {
+      ...feature,
+      decision: {
+        by: "you",
+        choice: "ours",
+        result: "sha-ours",
+        at: "2026-12-27T08:00:00.000Z",
+      },
+    };
+    expect(choiceLabel(decided, gt)).toBe("Keep ours");
+    expect(
+      choiceLabel({ ...decided, decision: { ...decided.decision!, choice: "custom" } }, gt),
+    ).toBe("Custom line selection");
+    const hand: Item = {
+      ...itemAt("src/rewritten.ts"),
+      decision: {
+        by: "you",
+        choice: "custom",
+        result: "sha-hand",
+        at: "2026-12-27T08:00:00.000Z",
+      },
+    };
+    expect(choiceLabel(hand, gt)).toBe("Place my change by hand");
+
+    const file: Item = {
+      ...itemAt("src/generated/manual.ts"),
+      decision: {
+        by: "you",
+        choice: "custom",
+        result: "sha-file",
+        at: "2026-12-27T08:00:00.000Z",
+      },
+    };
+    const drafts = {
+      [feature.path]: draft({
+        changes: { "change-1": { upstreamLines: [], oursLines: [], text: "" } },
+      }),
+      [file.path]: draft({ text: "retyped" }),
+    };
+    expect(unconfirmedItems([decided, file, hand], drafts)).toEqual([decided, file]);
+  });
+
+  it("exports the permanent-merge warning used by choice options", () => {
+    expect(skipWarning(gt)).toBe(WARNING);
+    expect(choiceOptions(itemAt("src/feature.ts"), null, gt)[1]?.warning).toBe(skipWarning(gt));
+  });
+
+  it("A6 applies a new whole choice over saved changes except locked ones", () => {
+    const base = itemAt("src/feature.ts");
+    const second = base.changes[1];
+    if (second === undefined) throw new Error("Missing second feature change");
+    const item: Item = {
+      ...base,
+      changes: [
+        { ...onlyChange(base), choice: "custom", locked: true },
+        { ...second, choice: "ours" },
+      ],
+    };
+    const baseContent = contentFor(base.path);
+    const firstContent = baseContent.changes[0];
+    if (firstContent === undefined) throw new Error("Missing first feature content");
+    const content = {
+      ...baseContent,
+      changes: [
+        {
+          ...firstContent,
+          text: "saved custom",
+          upstreamLines: [],
+          oursLines: [1],
+        },
+        ...baseContent.changes.slice(1),
+      ],
+    };
+    const resolved = resolve({ item, content, draft: draft({ picked: "upstream" }) });
+    expect(resolved.changes.map((change) => change.result)).toEqual([
+      ["saved custom"],
+      ["  ready: 'Available',"],
+    ]);
+    expect(resolved.changes[0]?.picked).toEqual({ upstream: [], ours: [1] });
+    expect(resolved.changes[1]?.picked).toEqual({ upstream: [1], ours: [] });
+  });
+
+  it("A2 leaves wholly decided local work alone but allows partial work for AI", () => {
+    const feature = itemAt("src/feature.ts");
+    const rewritten = itemAt("src/rewritten.ts");
+    const manual = itemAt("src/generated/manual.ts");
+    const large = itemAt("src/generated/large.ts");
+    const untouched = itemAt("test/feature.test.ts");
+    const partial = draft({
+      changes: {
+        "change-1": { upstreamLines: [1], oursLines: [], text: null },
+      },
+    });
+    const drafts = {
+      [feature.path]: partial,
+      [rewritten.path]: draft({ picked: "upstream" }),
+      [manual.path]: draft({ picked: "ours", text: "merged file" }),
+      [large.path]: draft({
+        changes: { "change-1": { upstreamLines: [1], oursLines: [], text: null } },
+      }),
+    };
+    const items = [feature, rewritten, manual, large, untouched];
+    expect(bulkPaths({ items, drafts, option: option("ai", "ai"), scope: ALL_ITEMS })).toEqual([
+      feature.path,
+      untouched.path,
+    ]);
+    expect(
+      bulkPaths({ items, drafts, option: option("upstream", "upstream"), scope: ALL_ITEMS }),
+    ).toEqual([untouched.path]);
+
+    const leftForAi = resolve({
+      item: feature,
+      content: contentFor(feature.path),
+      draft: { ...partial, picked: "ai" },
+    });
+    expect(leftForAi.status).toBe("for-ai");
+    expect(leftForAi.changes[0]).toMatchObject({
+      decided: true,
+      result: ["  retries: 3;"],
+    });
+    expect(leftForAi.decidedChanges).toBe(1);
+  });
+
+  it("A8 never applies bulk both to an item without changes", () => {
+    const paths = bulkPaths({
+      items: [itemAt("assets/logo.png"), itemAt("src/feature.ts")],
+      drafts: {},
+      option: option("both", "both"),
+      scope: ALL_ITEMS,
+    });
+    expect(paths).toEqual(["src/feature.ts"]);
+  });
+
+  it("marks every taken-back editor as started while waiting stays first", () => {
+    const feature: Item = {
+      ...itemAt("src/feature.ts"),
+      decision: {
+        by: "you",
+        choice: "both",
+        result: "sha-before",
+        at: "2026-12-27T08:00:00.000Z",
+      },
+    };
+    const file: Item = {
+      ...itemAt("src/generated/manual.ts"),
+      decision: {
+        by: "you",
+        choice: "custom",
+        result: "sha-file",
+        at: "2026-12-27T08:00:00.000Z",
+      },
+    };
+    const drafts = {
+      [feature.path]: draft({
+        changes: { "change-1": { upstreamLines: [], oursLines: [], text: " " } },
+      }),
+      [file.path]: draft({ text: "retyped file" }),
+    };
+    expect(itemStatus(feature, drafts[feature.path] ?? EMPTY_DRAFT)).toBe("started");
+    expect(itemStatus(file, drafts[file.path] ?? EMPTY_DRAFT)).toBe("started");
+    expect(startedItems([feature, file], drafts)).toEqual([feature, file]);
+    expect(
+      resolve({ item: feature, content: null, draft: drafts[feature.path] ?? EMPTY_DRAFT }),
+    ).toMatchObject({ decidedBy: null, picked: "custom", status: "started" });
+    expect(itemStatus({ ...feature, assigned: "you" }, drafts[feature.path] ?? EMPTY_DRAFT)).toBe(
+      "waiting",
+    );
+  });
+});
+
+describe("take-back wire fixtures", () => {
+  it.each(TAKE_BACK_CASES)("$name", ({ before, sent, expected }) => {
+    if ("text" in sent) {
+      const item: Item = { ...itemAt("src/generated/manual.ts"), decision: before };
+      const local = sent.complete ? EMPTY_DRAFT : draft({ picked: "ours", text: sent.text });
+      const resolved = resolve({
+        item,
+        content: { ...contentFor(item.path), result: sent.text },
+        draft: local,
+      });
+      expect(resolved.decidedBy !== null).toBe(expected.decided);
+      expect(resolved.text).toBe(sent.text);
+      expect(expected.draft).toBe(sent.complete ? null : sent.text);
+      if (!expected.decided) expect(resolved.status).toBe("started");
+      return;
+    }
+    if (!("changes" in sent)) throw new Error("Unexpected take-back fixture");
+    const wire = sent.changes[0];
+    if (wire === undefined) throw new Error("Missing take-back change");
+    const confirming = wire.text !== undefined;
+    const base = itemAt("src/generated/large.ts");
+    const item: Item = {
+      ...base,
+      decision: before,
+      ...(confirming ? { changes: [{ ...onlyChange(base), choice: "custom" as const }] } : {}),
+    };
+    const local = confirming
+      ? EMPTY_DRAFT
+      : draft({
+          changes: {
+            [wire.id]: { upstreamLines: [], oursLines: [], text: "" },
+          },
+        });
+    const baseContent = contentFor(item.path);
+    const change = baseContent.changes[0];
+    if (change === undefined) throw new Error("Missing take-back content");
+    const resolved = resolve({
+      item,
+      content: {
+        ...baseContent,
+        changes: [{ ...change, ...(confirming ? { text: wire.text } : {}) }],
+      },
+      draft: local,
+    });
+    expect(resolved.decidedBy !== null).toBe(expected.decided);
+    expect(resolved.changes[0]?.decided).toBe(expected.decided);
+    expect(expected.draft).toBeNull();
+    if (!expected.decided) expect(resolved.status).toBe("started");
+  });
+});
+
 describe("filtering, selection and bulk rules", () => {
   const items = visibleItems(makeDecideRun());
 
@@ -575,7 +842,7 @@ describe("filtering, selection and bulk rules", () => {
         view: "side-by-side",
         selectedPath,
       }),
-    ).toBe("src/rewritten.ts");
+    ).toBe(selectedPath);
     expect(
       openPath({
         items: [itemAt("src/no-excerpt.ts")],
@@ -801,7 +1068,10 @@ describe("shared fixtures", () => {
   it("covers large, binary, oversized and twenty-change content", () => {
     expect(contentFor("assets/logo.png").binary).toBe(true);
     expect(contentFor("assets/large.txt").tooLarge).toBe(true);
-    expect(contentFor("src/generated/large.ts").result?.trimEnd().split("\n")).toHaveLength(5_000);
+    const large = contentFor("src/generated/large.ts");
+    expect(large.result?.trimEnd().split("\n")).toHaveLength(5_000);
+    expect(large.changes[0]?.upstream).toHaveLength(5_000);
+    expect(large.changes[0]?.ours).toHaveLength(5_000);
     expect(contentFor("src/many-changes.ts").changes).toHaveLength(20);
     expect(contentFor("src/no-excerpt.ts").changes).toEqual([]);
     expect(manyItems(125)).toHaveLength(125);

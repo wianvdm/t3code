@@ -113,7 +113,7 @@ export function InPlace(props: ViewProps) {
       <Button
         size="sm"
         variant="outline"
-        disabled={!editable || resolved.locked}
+        disabled={!editable || resolved.changes.some((change) => change.locked)}
         onClick={() => resolver.clear(resolved.item)}
       >
         <T>Clear decision</T>

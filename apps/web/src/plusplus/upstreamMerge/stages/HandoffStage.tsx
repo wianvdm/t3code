@@ -40,13 +40,16 @@ import { closeReview, useMerge, useMergeCommand } from "../mergeState";
 import { mergeCounts, type ConflictSelection, type StageProps } from "../mergeView.logic";
 import {
   handoffTable,
+  isEditable,
   kindLabel,
   skippedBreakdown,
   skippedTotals,
   startedItems,
+  unconfirmedItems,
   visibleItems,
 } from "../resolver/resolver.logic";
 import { useResolver } from "../resolver/useResolver";
+import { UnconfirmedNote } from "./DecideStage";
 
 // Asked for when the review opens: the config stream reports no failure to show or retry.
 const modelCatalog = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
@@ -59,6 +62,9 @@ const modelCatalog = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, 
 const pickedModels = Atom.family((_runId: string) =>
   Atom.make<ModelSelection | null>(null).pipe(Atom.keepAlive),
 );
+
+// A callback ref runs once, when the review opens, so keyboard and screen reader users start here.
+const focusOnOpen = (heading: HTMLHeadingElement | null) => heading?.focus();
 
 function causeText(cause: unknown, fallback: string): string {
   return cause instanceof Error ? cause.message : fallback;
@@ -234,9 +240,7 @@ function KindTable({ items }: { readonly items: ReadonlyArray<Item> }) {
           <TableHead>
             <T>You</T>
           </TableHead>
-          <TableHead>
-            <T>AI</T>
-          </TableHead>
+          <TableHead>{gt`AI`}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -313,11 +317,21 @@ function HandoffReview({
   const handToAi = useMergeCommand("handToAi");
   const [attempted, setAttempted] = useState(false);
   const items = visibleItems(run);
-  const saveFailure = run.items.map((item) => resolver.failureOf(item.path)).find(Boolean);
+  // A save refused on a locked item cannot be retried into place, so it does not hold the handoff.
+  const unsaved = run.items.find(
+    (item) => resolver.failureOf(item.path) !== null && isEditable(run, item),
+  );
+  const saveFailure = unsaved === undefined ? null : resolver.failureOf(unsaved.path);
+  const unconfirmed = unconfirmedItems(items, resolver.drafts);
   const loadFailed = model.projectCause !== null || model.catalogCause !== null;
   const count = mergeCounts(run).left;
   const canHandOver =
-    handToAi.allowed && !handToAi.pending && model.ready && !resolver.saving && !saveFailure;
+    handToAi.allowed &&
+    !handToAi.pending &&
+    model.ready &&
+    !resolver.saving &&
+    !saveFailure &&
+    unconfirmed.length === 0;
 
   const handOver = () => {
     setAttempted(true);
@@ -330,7 +344,7 @@ function HandoffReview({
   return (
     <section className="space-y-4">
       <div className="space-y-1">
-        <h2 className="text-xl font-semibold">
+        <h2 ref={focusOnOpen} tabIndex={-1} className="text-xl font-semibold">
           <T>Your decisions: hand the rest to AI</T>
         </h2>
         <p className="text-sm text-muted-foreground">
@@ -370,6 +384,7 @@ function HandoffReview({
           {handToAi.error.message}
         </p>
       ) : null}
+      <UnconfirmedNote items={unconfirmed} />
       <div className="flex flex-wrap gap-2">
         <Button disabled={!canHandOver} onClick={handOver}>
           {gt`${plural(

@@ -14,6 +14,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import type { ReactElement } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -27,7 +28,9 @@ import {
   type FakeDriver,
 } from "../../../../test/fakeEnvironment";
 import { fakeTimers, render } from "../../../../test/render";
-import { closeReview, openReview } from "../mergeState";
+import { closeReview, openReview, useMerge } from "../mergeState";
+import { Resolver } from "../resolver/Resolver";
+import { ALL_ITEMS } from "../resolver/resolver.logic";
 import {
   contentFor,
   decideItems,
@@ -112,6 +115,11 @@ function mergeServer(first: Run) {
     content: (path: string) => contents.get(path) ?? contentOf(first.items, path),
     change,
     subscribe,
+    /** Replaces the run with an older one, as a restored state folder would. */
+    restore: (edit: (item: Item) => Item) => {
+      current = { ...first, items: first.items.map(edit) };
+      for (const queue of queues) Queue.offerUnsafe(queue, decideSnapshot(current));
+    },
     decide: (input: DecideInput): Effect.Effect<unknown, MergeFailure> =>
       Effect.sync(() => change(input.path)),
   };
@@ -131,10 +139,30 @@ function holdNextWrite(server: ReturnType<typeof mergeServer>) {
 
 type Session = "operate" | "read-only";
 
+/** The open item alone, for the AI step, where the page shows the AI stage instead. */
+function ItemInAiStep() {
+  const merge = useMerge();
+  const run = merge.source.state === "ready" ? merge.source.snapshot.run : null;
+  const path = run?.items[0]?.path;
+  if (run === null || path === undefined) return null;
+  return (
+    <Resolver
+      run={run}
+      path={path}
+      view="side-by-side"
+      filter={ALL_ITEMS}
+      onSelectPath={() => {}}
+    />
+  );
+}
+
 async function setup(
   items: ReadonlyArray<Item>,
   overrides: Partial<Run> = {},
-  session: Session = "operate",
+  {
+    session = "operate",
+    content = <UpstreamMergePage />,
+  }: { readonly session?: Session; readonly content?: ReactElement } = {},
 ) {
   closeReview();
   runs += 1;
@@ -184,16 +212,20 @@ async function setup(
     }),
   );
   const screen = stack.use(
-    await render(
-      <AppAtomRegistryProvider>
-        <UpstreamMergePage />
-      </AppAtomRegistryProvider>,
-    ),
+    await render(<AppAtomRegistryProvider>{content}</AppAtomRegistryProvider>),
   );
+  const answerFinish = (onFinish: () => void) =>
+    stack.use(
+      answerRpc(UPSTREAM_MERGE_WS_METHODS.finishItem, ({ path }: { readonly path: string }) => {
+        onFinish();
+        return Effect.sync(() => server.change(path));
+      }),
+    );
   return {
     server,
     screen,
     continued,
+    answerFinish,
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
@@ -574,13 +606,190 @@ it("shows the saved choice and the failure when that clear is refused", async ()
   ]);
 });
 
+const placedByHand: Item = {
+  ...byHand,
+  changes: byHand.changes.map((change) => ({ ...change, choice: "custom" })),
+  decision: handDecision,
+};
+
+it("takes back a saved decision when its editor is emptied, and holds the run until then", async () => {
+  await using app = await setup([placedByHand]);
+  const release = holdNextWrite(app.server);
+  await expect.element(button("Continue to checks")).toBeEnabled();
+
+  await editor().fill("");
+
+  await expect.element(button("Continue to checks")).toBeDisabled();
+  await expect
+    .element(page.getByText(/is not finished\. Use its lines or choose again\./))
+    .toBeVisible();
+  editor().element().blur();
+  await vi.waitFor(() =>
+    expect(app.server.writes.map(({ decision }) => decision)).toEqual([
+      { changes: [{ id: "change-1", choice: "custom" }] },
+    ]),
+  );
+  release();
+});
+
+it("goes on after a save that the server counted but did not apply to this item", async () => {
+  await using app = await setup([twoSided, byHand]);
+  const saveAtOnce = app.server.decide;
+  const release = holdNextWrite(app.server);
+  await button("Take upstream").click();
+  await button("Take upstream").click();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
+  // The second, identical write changes nothing here while another item is saved.
+  app.server.decide = () =>
+    Effect.sync(() => {
+      app.server.decide = saveAtOnce;
+      return app.server.change(byHand.path);
+    });
+  release();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
+
+  await button("Keep ours").click();
+
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(3));
+  expect(app.server.writes[2]).toMatchObject({ revision: 2, decision: { choice: "ours" } });
+});
+
+it("leaves an item alone when it was decided while a bulk choice waited for it", async () => {
+  await using app = await setup([twoSided]);
+  app.server.decide = ({ path }) =>
+    Effect.sync(() => app.server.change(path, (item) => ({ ...item, decision: handDecision })));
+  const release = holdNextWrite(app.server);
+  await page
+    .getByRole("checkbox", {
+      name: "Choose the whole Upstream side for Change the retry default",
+    })
+    .click();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
+
+  await button("Leave all for AI").click();
+  release();
+
+  await expect
+    .element(page.getByRole("progressbar", { name: "Items decided" }))
+    .toHaveAttribute("aria-valuenow", "1");
+  expect(app.server.writes).toHaveLength(1);
+});
+
+const diskFull = new MergeFailure({ code: "save_failed", message: "The disk is full." });
+
+it("sends the text a refused choice had dropped, ahead of that choice, on retry", async () => {
+  await using app = await setup([byHand]);
+  const saveAtOnce = app.server.decide;
+  app.server.decide = () => Effect.fail(diskFull);
+  await openEditors();
+  using _timers = fakeTimers();
+  await editor().fill("const dropped = 1;");
+  // A click without focus: no blur sends the text first.
+  button("Drop my change, use upstream's code")
+    .element()
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await expect.element(page.getByText("The disk is full.", { exact: true })).toBeVisible();
+
+  app.server.decide = saveAtOnce;
+  await button("Try again").click();
+
+  await vi.waitFor(() =>
+    expect(app.server.writes.map(({ decision }) => decision)).toEqual([
+      { choice: "upstream" },
+      textWrite("const dropped = 1;"),
+      { choice: "upstream" },
+    ]),
+  );
+});
+
+it("keeps a refused choice to retry when a running debounce saves afterwards", async () => {
+  await using app = await setup([twoSided]);
+  const answer = Deferred.makeUnsafe<never, MergeFailure>();
+  const saveAtOnce = app.server.decide;
+  app.server.decide = () => {
+    app.server.decide = saveAtOnce;
+    return Deferred.await(answer);
+  };
+  using _timers = fakeTimers();
+  await button("Take upstream").click();
+  await page.getByRole("textbox", { name: "Lines that will be saved" }).first().fill("retries: 9");
+  Deferred.doneUnsafe(answer, Effect.fail(diskFull));
+  await expect.element(page.getByText("The disk is full.", { exact: true })).toBeVisible();
+
+  await vi.advanceTimersByTimeAsync(600);
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
+
+  await expect.element(page.getByText("The disk is full.", { exact: true })).toBeVisible();
+});
+
+it("sends what is still typed on pagehide and warns before unloading", async () => {
+  await using app = await setup([byHand]);
+  await openEditors();
+  using _timers = fakeTimers();
+  await editor().fill("const leaving = 1;");
+
+  const unload = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(unload);
+  window.dispatchEvent(new Event("pagehide"));
+
+  expect(unload.defaultPrevented).toBe(true);
+  // Waiting advances the fake clock, by less than the debounce in all.
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1), { timeout: 500 });
+});
+
+it("decides on the revision of a run that was replaced by an older one", async () => {
+  await using app = await setup([twoSided]);
+  await button("Take upstream").click();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
+
+  app.server.restore((item) => ({ ...item, title: "Restored item" }));
+  await expect.element(page.getByRole("heading", { name: "Restored item" })).toBeVisible();
+  await button("Keep ours").click();
+
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
+  expect(app.server.writes[1]?.revision).toBe(1);
+});
+
+it("saves the typed text before finishing an item, and finishes nothing after a failed save", async () => {
+  const typedByYou: Item = {
+    ...twoSided,
+    changes: twoSided.changes.map((change) => ({ ...change, choice: "custom" })),
+    decision: handDecision,
+  };
+  await using app = await setup([typedByYou], { step: "ai" }, { content: <ItemInAiStep /> });
+  const sent: string[] = [];
+  const saveAtOnce = app.server.decide;
+  app.server.decide = (input) => {
+    sent.push("decide");
+    return saveAtOnce(input);
+  };
+  app.answerFinish(() => sent.push("finishItem"));
+  const result = () => page.getByRole("textbox", { name: "Lines that will be saved" }).first();
+
+  await result().fill("retries: 7");
+  await button("Done with this item").click();
+  await vi.waitFor(() => expect(sent).toEqual(["decide", "finishItem"]));
+
+  sent.length = 0;
+  app.server.decide = () => {
+    sent.push("decide");
+    return Effect.fail(diskFull);
+  };
+  await result().fill("retries: 8");
+  result().element().blur();
+  await expect.element(page.getByText("The disk is full.", { exact: true })).toBeVisible();
+  await button("Done with this item").click();
+  await button("Try again").click();
+  await vi.waitFor(() => expect(sent).toEqual(["decide", "decide"]));
+});
+
 // Last: the registry is reset so the session is fetched again, and the read-only one stays cached.
 it("disables every control without operate permission", async () => {
   appAtomRegistry.reset();
-  await using _app = await setup([twoSided], {}, "read-only");
+  await using _app = await setup([twoSided], {}, { session: "read-only" });
 
   await expect.element(button("Take upstream")).toBeDisabled();
   await expect.element(button("Keep ours")).toBeDisabled();
-  await expect.element(button("Side by side")).toBeDisabled();
+  await expect.element(button("Side by side")).toBeEnabled();
   await expect.element(button("Hand 1 undecided item to AI")).toBeDisabled();
 });

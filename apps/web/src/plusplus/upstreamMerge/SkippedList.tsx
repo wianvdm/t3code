@@ -3,7 +3,8 @@ import { part, plural, T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { useState } from "react";
 
-import { Button, cn } from "../facade";
+import { Button } from "../facade";
+import { Badge } from "../facade.upstreamMerge";
 import {
   skippedBreakdown,
   skippedRows,
@@ -28,21 +29,16 @@ export function SkippedList({ run }: { readonly run: Run }) {
       >
         {open ? <ChevronUpIcon aria-hidden="true" /> : <ChevronDownIcon aria-hidden="true" />}
         <T>Skipped upstream changes</T>
-        <span
-          className={cn(
-            "ml-auto rounded-sm px-1.5 py-0.5 text-3xs leading-none",
-            totals.files > 0
-              ? "bg-warning/10 text-warning-foreground"
-              : "bg-secondary text-secondary-foreground",
-          )}
-        >
-          {gt`${plural(
-            { count: totals.files },
-            {
-              one: part`${{ count: totals.files }} file`,
-              other: part`${{ count: totals.files }} files`,
-            },
-          )}`}
+        <span className="ml-auto">
+          <Badge variant={totals.files > 0 ? "warning" : "secondary"}>
+            {gt`${plural(
+              { count: totals.files },
+              {
+                one: part`${{ count: totals.files }} file`,
+                other: part`${{ count: totals.files }} files`,
+              },
+            )}`}
+          </Badge>
         </span>
       </Button>
       {open ? (
@@ -63,11 +59,7 @@ export function SkippedList({ run }: { readonly run: Run }) {
                 >
                   <div className="flex items-start gap-2">
                     <code className="min-w-0 flex-1 break-all">{row.path}</code>
-                    {row.byAi ? (
-                      <span className="shrink-0 rounded-sm bg-success/10 px-1.5 py-0.5 text-3xs leading-none text-success-foreground">
-                        <T>AI</T>
-                      </span>
-                    ) : null}
+                    {row.byAi ? <Badge variant="success">{gt`AI`}</Badge> : null}
                   </div>
                   <p className="text-muted-foreground">{row.text}</p>
                 </li>

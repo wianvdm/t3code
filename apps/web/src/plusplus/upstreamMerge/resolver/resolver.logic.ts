@@ -108,8 +108,12 @@ function genericAi(gt: Translate): ChoiceOption {
   });
 }
 
+export function skipWarning(gt: Translate): string {
+  return gt`Git still records the whole release as merged and will not offer this skipped upstream change again.`;
+}
+
 function deletedOptions(gt: Translate): ChoiceOption[] {
-  const warning = gt`Git still records the whole release as merged and will not offer this skipped upstream change again.`;
+  const warning = skipWarning(gt);
   return [
     makeOption({
       slot: "ours",
@@ -138,7 +142,7 @@ function deletedOptions(gt: Translate): ChoiceOption[] {
 function allChoiceOptions(item: Item, gt: Translate): ChoiceOption[] {
   if (isDeleted(item)) return deletedOptions(gt);
   if (item.kind === "both-changed") {
-    const warning = gt`Git still records the whole release as merged and will not offer this skipped upstream change again.`;
+    const warning = skipWarning(gt);
     return [
       makeOption({
         slot: "upstream",
@@ -209,7 +213,7 @@ function allChoiceOptions(item: Item, gt: Translate): ChoiceOption[] {
     ];
   }
   if (item.canRebuild === true) {
-    const warning = gt`Git still records the whole release as merged and will not offer this skipped upstream change again.`;
+    const warning = skipWarning(gt);
     return [
       makeOption({
         slot: "upstream",
@@ -254,6 +258,35 @@ export function choiceOptions(
   const options = allChoiceOptions(item, gt);
   if (limits?.binary !== true && limits?.tooLarge !== true) return options;
   return options.filter((entry) => entry.choice !== "both" && entry.choice !== "by-hand");
+}
+
+export function kindOptions(
+  items: ReadonlyArray<Item>,
+  kind: ItemKind,
+  gt: Translate,
+): ChoiceOption[] {
+  const candidates = items.filter((item) => item.kind === kind && !isDeleted(item));
+  const rebuildable = candidates.filter((item) => item.canRebuild === true);
+  const optionsFor = kind === "generated" && rebuildable.length > 0 ? rebuildable : candidates;
+  const first = optionsFor[0];
+  if (first === undefined) return [];
+  return choiceOptions(first, null, gt).filter((option) => option.choice !== "by-hand");
+}
+
+export function choiceLabel(item: Item, gt: Translate): string | null {
+  const decision = item.decision;
+  if (decision === undefined) return null;
+  if (decision.choice === "custom") {
+    if (isPlacedByHand(item)) {
+      return (
+        choiceOptions(item, null, gt).find((option) => option.choice === "by-hand")?.label ?? null
+      );
+    }
+    return gt`Custom line selection`;
+  }
+  return (
+    choiceOptions(item, null, gt).find((option) => option.choice === decision.choice)?.label ?? null
+  );
 }
 
 export function kindLabel(kind: ItemKind, gt: Translate): string {
@@ -358,10 +391,10 @@ function customDecision(id: string, edit: ChangeEdit): ChangeDecision {
 }
 
 function savedCustomDecision(change: ChangeContent): ChangeDecision {
-  if (change.text !== undefined) return { id: change.id, choice: "custom", text: change.text };
   return {
     id: change.id,
     choice: "custom",
+    ...(change.text === undefined ? {} : { text: change.text }),
     ...(change.upstreamLines === undefined ? {} : { upstreamLines: [...change.upstreamLines] }),
     ...(change.oursLines === undefined ? {} : { oursLines: [...change.oursLines] }),
   };
@@ -454,10 +487,19 @@ function decisionForChange(input: {
   readonly whole: WholeChoice | null;
 }): ChangeDecision | null {
   const { item, change, draft, whole } = input;
-  const edit = draft.changes[change.id];
-  if (edit !== undefined) return customDecision(change.id, edit);
   const saved = item.changes.find((candidate) => candidate.id === change.id);
   const ignoreSaved = draft.cleared || draft.picked === "ai";
+  if (!ignoreSaved && saved?.locked === true && saved.choice !== undefined) {
+    return saved.choice === "custom"
+      ? savedCustomDecision(change)
+      : { id: change.id, choice: saved.choice };
+  }
+  const edit = draft.changes[change.id];
+  if (edit !== undefined) return customDecision(change.id, edit);
+  const placingByHand = isPlacedByHand(item) && draft.picked === "ours";
+  if (draft.picked !== null && whole !== null && !placingByHand) {
+    return { id: change.id, choice: whole };
+  }
   if (!ignoreSaved && saved?.choice === "custom") return savedCustomDecision(change);
   if (!ignoreSaved && saved?.choice !== undefined) {
     return { id: change.id, choice: saved.choice };
@@ -596,6 +638,13 @@ function decidedByForItem(input: {
   return null;
 }
 
+function hasUnconfirmedEditor(draft: ItemDraft): boolean {
+  if (draft.text !== null) return true;
+  return Object.values(draft.changes).some(
+    (edit) => typeof edit.text === "string" && edit.text.trim() === "",
+  );
+}
+
 function statusForResolution(input: {
   readonly item: Item;
   readonly draft: ItemDraft;
@@ -606,6 +655,7 @@ function statusForResolution(input: {
 }): ItemStatus {
   const { item, draft, byHand, decidedBy, decidedChanges, totalChanges } = input;
   if (decidedBy === null && item.assigned === "you") return "waiting";
+  if (decidedBy === null && hasUnconfirmedEditor(draft)) return "started";
   if (decidedBy === null && byHand) return "started";
   const forAi =
     decidedBy === null && (draft.picked === "ai" || (!draft.cleared && item.assigned === "ai"));
@@ -696,6 +746,19 @@ export function queueItems(items: ReadonlyArray<Item>, filter: ConflictFilter): 
   return items.filter((item) => matchesKindAndArea(item, filter));
 }
 
+export function shownItems(input: {
+  readonly items: ReadonlyArray<Item>;
+  readonly filter: ConflictFilter;
+  readonly drafts: Drafts;
+  readonly openPath: string | null;
+}): Item[] {
+  const { items, filter, drafts, openPath } = input;
+  const matching = new Set(filterItems(items, filter, drafts).map((item) => item.path));
+  return queueItems(items, filter).filter(
+    (item) => matching.has(item.path) || item.path === openPath,
+  );
+}
+
 export function openPath(input: {
   readonly items: ReadonlyArray<Item>;
   readonly filter: ConflictFilter;
@@ -704,9 +767,10 @@ export function openPath(input: {
   readonly selectedPath: string | null;
 }): string | null {
   const { items, filter, drafts, view, selectedPath } = input;
+  const scoped = queueItems(items, filter);
+  if (scoped.some((item) => item.path === selectedPath)) return selectedPath;
   const oneAtATime = view === "one-at-a-time";
-  const matching = oneAtATime ? queueItems(items, filter) : filterItems(items, filter, drafts);
-  if (matching.some((item) => item.path === selectedPath)) return selectedPath;
+  const matching = oneAtATime ? scoped : filterItems(items, filter, drafts);
   const undecided = matching.filter((item) =>
     unresolvedStatus(itemStatus(item, drafts[item.path] ?? EMPTY_DRAFT)),
   );
@@ -748,6 +812,7 @@ function acceptsBulkChoice(item: Item, option: ChoiceOption): boolean {
   if (option.choice === "ai") return true;
   if (isDeleted(item)) return false;
   if (option.choice === "by-hand") return false;
+  if (option.choice === "both" && item.changes.length === 0) return false;
   if (item.kind === "both-changed") {
     return option.choice === "upstream" || option.choice === "ours" || option.choice === "both";
   }
@@ -762,7 +827,9 @@ function acceptsBulkChoice(item: Item, option: ChoiceOption): boolean {
 }
 
 function canLeaveForAi(item: Item, draft: ItemDraft): boolean {
-  if (item.assigned === "you" || draft.picked === "ai") return false;
+  if (item.assigned === "you" || draft.picked === "ai" || draft.text !== null) return false;
+  const status = itemStatus(item, draft);
+  if (status === "you" || status === "ai" || status === "rule") return false;
   if (draft.cleared) return true;
   return item.decision === undefined && item.assigned !== "ai";
 }
@@ -861,6 +928,15 @@ export function skippedBreakdown(totals: ReturnType<typeof skippedTotals>, gt: T
     );
   }
   return parts.length > 0 ? parts.join(", ") : gt`No files`;
+}
+
+export function unconfirmedItems(items: ReadonlyArray<Item>, drafts: Drafts): Item[] {
+  return items.filter(
+    (item) =>
+      item.decision?.by === "you" &&
+      resolveItem({ item, content: null, draft: drafts[item.path] ?? EMPTY_DRAFT }).decidedBy ===
+        null,
+  );
 }
 
 export function startedItems(items: ReadonlyArray<Item>, drafts: Drafts): Item[] {

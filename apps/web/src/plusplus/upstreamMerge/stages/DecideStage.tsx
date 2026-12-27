@@ -1,5 +1,5 @@
-import type { Run } from "@t3tools/contracts/plusplus/upstreamMerge";
-import { part, plural, T, useGT, useLocale } from "gt-react";
+import type { Item, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { part, plural, T, useGT, useLocale, Var } from "gt-react";
 
 import { Button } from "../../facade";
 import { openReview, useMergeCommand } from "../mergeState";
@@ -11,9 +11,11 @@ import {
 } from "../mergeView.logic";
 import { Resolver } from "../resolver/Resolver";
 import {
+  ALL_ITEMS,
   isEditable,
   openPath,
   startedItems,
+  unconfirmedItems,
   visibleItems,
   type ViewMode,
 } from "../resolver/resolver.logic";
@@ -55,13 +57,44 @@ function RunFacts({ run }: { readonly run: Run }) {
   );
 }
 
+/** Says which items the server still holds a decision for that the screen no longer shows. */
+export function UnconfirmedNote({
+  items,
+  onOpen,
+}: {
+  readonly items: ReadonlyArray<Item>;
+  readonly onOpen?: (path: string) => void;
+}) {
+  const gt = useGT();
+  const number = new Intl.NumberFormat(useLocale());
+  const [first] = items;
+  if (first === undefined) return null;
+  const title =
+    onOpen === undefined ? (
+      first.title
+    ) : (
+      <Button variant="link" size="xs" onClick={() => onOpen(first.path)}>
+        {first.title}
+      </Button>
+    );
+  return (
+    <p role="status" className="text-xs text-warning-foreground">
+      {items.length === 1 ? (
+        <T>
+          <Var>{title}</Var> is not finished. Use its lines or choose again.
+        </T>
+      ) : (
+        gt`${{ count: number.format(items.length) }} items are not finished. Use their lines or choose again.`
+      )}
+    </p>
+  );
+}
+
 function ViewSwitch({
   mode,
-  disabled,
   onChange,
 }: {
   readonly mode: ViewMode;
-  readonly disabled: boolean;
   readonly onChange: (mode: ViewMode) => void;
 }) {
   const gt = useGT();
@@ -82,7 +115,6 @@ function ViewSwitch({
           size="xs"
           variant={view.mode === mode ? "secondary" : "ghost"}
           aria-pressed={view.mode === mode}
-          disabled={disabled}
           onClick={() => onChange(view.mode)}
         >
           {view.label}
@@ -131,9 +163,11 @@ function HandOver({
 function ContinueToChecks({
   run,
   resolver,
+  blocked,
 }: {
   readonly run: Run;
   readonly resolver: ResolverHandle;
+  readonly blocked: boolean;
 }) {
   const gt = useGT();
   const command = useMergeCommand("continueToChecks");
@@ -157,8 +191,15 @@ function ContinueToChecks({
           {error}
         </p>
       )}
+      {resolver.saving ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          <T>Saving your choices…</T>
+        </p>
+      ) : null}
       <Button
-        disabled={!command.allowed || command.pending || resolver.saving || unsaved !== undefined}
+        disabled={
+          blocked || !command.allowed || command.pending || resolver.saving || unsaved !== undefined
+        }
         onClick={() => void command.run({ runId: run.runId })}
       >
         <T>Continue to checks</T>
@@ -215,8 +256,13 @@ export function DecideStage({
   onSelectPath,
 }: StageProps & ConflictSelection) {
   const resolver = useResolver(run);
-  const { view: mode, setView, filter } = useDecideView(run);
+  const { view: mode, setView, filter, setFilter } = useDecideView(run);
   const items = visibleItems(run);
+  const unconfirmed = unconfirmedItems(items, resolver.drafts);
+  const openItem = (next: string) => {
+    setFilter(ALL_ITEMS);
+    onSelectPath(next);
+  };
   const path = openPath({ items, filter, drafts: resolver.drafts, view: mode, selectedPath });
   const counts = mergeCounts(run);
   // Touching the item that opened by itself keeps it open, so deciding it does not bring another in.
@@ -233,13 +279,18 @@ export function DecideStage({
         <RunFacts run={run} />
       </header>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <ViewSwitch mode={mode} disabled={!resolver.allowed} onChange={setView} />
+        <ViewSwitch mode={mode} onChange={setView} />
         {view.screen === "self-decide" ? (
-          <ContinueToChecks run={run} resolver={resolver} />
+          <ContinueToChecks run={run} resolver={resolver} blocked={unconfirmed.length > 0} />
         ) : (
-          <HandOver run={run} counts={counts} disabled={!resolver.allowed} />
+          <HandOver
+            run={run}
+            counts={counts}
+            disabled={!resolver.allowed || unconfirmed.length > 0}
+          />
         )}
       </div>
+      <UnconfirmedNote items={unconfirmed} onOpen={openItem} />
       <DecidedProgress counts={counts} />
       <UnfinishedNote count={startedItems(items, resolver.drafts).length} />
       {path === null ? (

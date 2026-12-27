@@ -169,7 +169,7 @@
   "f1458edb28069089": "Uppströms har tagit bort filen",
   "81d91c92ceef3b20": "Din egen teständring",
   "ca8cb1097ea3baa3": "Genererad fil",
-  "3e5edb3c70869b10": "Git registrerar ändå hela releasen som sammanfogad och erbjuder inte den överhoppade uppströmsändringen igen.",
+  "45b05f021d050598": "Eget radurval",
   "5e605435d482d393": "Ta uppströms",
   "9ac01f43add5439a": "Använd uppströms version för den här ändringen.",
   "446e626a59bbf7ff": "Behåll vår",
@@ -200,6 +200,7 @@
   "740a2310003a6e33": "Godta uppströms borttagning och släpp din forks ändringar.",
   "f39b21532e6a5cbb": "Låt AI flytta mina ändringar till den nya koden",
   "52024a2f53f3a986": "AI flyttar dina ändringar och kan be att få öppna ett beslut igen.",
+  "3e5edb3c70869b10": "Git registrerar ändå hela releasen som sammanfogad och erbjuder inte den överhoppade uppströmsändringen igen.",
   "a1afb4ef157c0ebf": "Lämna till AI",
   "f21004b0d1851bbe": "AI arbetar med objektet och kan be att få öppna ett beslut igen.",
   "f8e18a72aedf4f94": "Lämna alla till AI",
@@ -571,7 +572,6 @@
   "c1ec4d6f72f24e89": "Din forks version behölls och uppströms ändring hoppades över.",
   "113abcf76a1f9068": "Överhoppade uppströmsändringar",
   "c54d62801d344495": "Inga uppströmsändringar har hoppats över.",
-  "2b4ea8d97ae19186": "AI",
   "f47b1b81ea6bb712": "”Behåll vår” behåller din forks version. Git registrerar hela releasen som sammanfogad och erbjuder inte den uppströmsändringen igen.",
   "f1b3633c66af9ae1": "Sammanfogningssteg",
   "62063d2276e4602c": "Dölj stegdetaljer",
@@ -703,14 +703,12 @@
   "270edf98298794d7": "För AI",
   "cbe0a0efc24be642": [["decided"], " av ", ["total"], " bestämda"],
   "c9aae24fd4741240": "Du",
-  "3bcd2376256e02d6": "AI",
   "142a3bea18012c84": "Regel",
   "2d73953823ca7484": [["position"], " av ", ["total"]],
   "abbc4bf3d8c5aec6": [["decided"], " av ", ["total"], " ändringar bestämda"],
   "fad31d8861abe682": "Filen har inget omgenereringssteg. Sammanfoga den för hand eller låt AI göra det.",
   "49c6777ac4ece335": "Det finns inga två sidor att välja mellan. Välj vad som ska hända med filen.",
   "dabe3b528411192f": "Eget radurval. Redigera resultatet eller ändra de valda raderna.",
-  "edb544a2d4cd765a": [["label"], ": ", ["warning"]],
   "0d4814684b05d3ac": [
     "De här knapparna avgör alla ",
     ["count"],
@@ -721,6 +719,7 @@
   "d3de3558225993bc": "AI har redan löst objektet.",
   "33d5b0c95279abf8": "Ditt val är låst. Det kan bara ändras om AI ber att få öppna det igen.",
   "f96d0e7b9f502dcc": "Objekt kan avgöras när reglerna är klara och tills kontrollerna startar.",
+  "fffb9b22c2bbaa1c": ["Tangenter: ", ["keys"], ", pilarna byter objekt."],
   "1ae8371ff4f470f0": "Avgör liknande objekt utan beslut",
   "f78e1ec845540724": [
     ["kind"],
@@ -731,7 +730,6 @@
   "52a4b50b9d2bb178": "En konflikt per skärm, med tangenter. Går vidare efter varje val.",
   "a7feef2620b0dac2": "Föregående objekt",
   "4b0fd90100b02f9e": "Nästa objekt",
-  "2b3a7da017f4361d": "Tangenter: U ta uppströms, O behåll vår, B behåll båda, A lämna till AI, pilarna byter objekt.",
   "1299dac3a7f27025": "Avgör liknande objekt utan beslut",
   "d4a1644b4efcb973": "Läser in objektet…",
   "7e28998e7537abaa": "Kunde inte läsa in objektet.",
@@ -757,7 +755,6 @@
   "026b1e918602b4a2": "Placera din forks ändring för hand i uppströms omskrivna kod. Att redigera raderna behåller resten av uppströms ändring.",
   "5d6a45f8250823f4": "Det räknas när du använder raderna eller anger egna.",
   "05535e2ebb3876e7": ["Välj hela sidan ", ["side"], " för ", ["change"]],
-  "4bfb0678790f4876": [["side"], ": ", ["change"]],
   "5447a3136c11d619": ["Välj rad ", ["line"], " från ", ["side"], " i ", ["change"]],
   "52c6689700735f97": "Välj hela den här sidan",
   "ed9d5c34eecbb7ff": [
@@ -785,6 +782,7 @@
     ["estimate"],
     " räknade bara filer som git inte kan sammanfoga. Reglerna listar även forkändringar att kontrollera."
   ],
+  "6f720ebbf700b5b7": [["count"], " objekt är inte klara. Använd deras rader eller välj igen."],
   "272c31b916ebbf98": "Sida vid sida",
   "f3c1e1569d194fdb": "På plats",
   "1632a8363b6f3ebb": "En i taget",
@@ -822,7 +820,15 @@
       }
     ]
   ],
+  "851f2416f53d2710": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är inte klart. Använd dess rader eller välj igen."
+  ],
   "1bdc79c93ee90d95": "Dina val låses när du fortsätter.",
+  "a729b9e85ec407a7": "Sparar dina val…",
   "86b4fc790e61f9a8": "Fortsätt till kontrollerna",
   "26939cf98bac6cd2": "Dina beslut",
   "9a55179b52dd022d": "Kastar…",
@@ -868,7 +874,6 @@
   "debb65196ba7a496": "Dina beslut: lämna resten till AI",
   "6ca29d95c9b7d0a4": "Dina val låses när AI startar. Om ett inte kan fungera ber den att få öppna just det objektet. Den kör aldrig över dig.",
   "6335536b19b2e555": "Läser in modellerna…",
-  "a729b9e85ec407a7": "Sparar dina val…",
   "bb169627f95180dd": "Alla val är inte sparade. Fortsätt avgöra för att skicka igen.",
   "db06b642b96e3965": "Fortsätt avgöra",
   "f2f503305fd3e4ef": [["elapsed"], " min"],

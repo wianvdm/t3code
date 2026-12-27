@@ -173,7 +173,7 @@
   "f1458edb28069089": "Upstream usunął ten plik",
   "81d91c92ceef3b20": "Twoja własna zmiana w teście",
   "ca8cb1097ea3baa3": "Plik generowany",
-  "3e5edb3c70869b10": "Git i tak zapisze całe wydanie jako scalone i nie zaproponuje ponownie tej pominiętej zmiany z upstream.",
+  "45b05f021d050598": "Własny wybór linii",
   "5e605435d482d393": "Weź upstream",
   "9ac01f43add5439a": "Użyj wersji z upstream dla tej zmiany.",
   "446e626a59bbf7ff": "Zostaw nasze",
@@ -204,6 +204,7 @@
   "740a2310003a6e33": "Zaakceptuj usunięcie z upstream i porzuć zmiany ze swojego forka.",
   "f39b21532e6a5cbb": "Niech AI przeniesie moje zmiany do nowego kodu",
   "52024a2f53f3a986": "AI przeniesie twoje zmiany i może poprosić o ponowne otwarcie decyzji.",
+  "3e5edb3c70869b10": "Git i tak zapisze całe wydanie jako scalone i nie zaproponuje ponownie tej pominiętej zmiany z upstream.",
   "a1afb4ef157c0ebf": "Zostaw dla AI",
   "f21004b0d1851bbe": "AI zajmie się tym elementem i może poprosić o ponowne otwarcie decyzji.",
   "f8e18a72aedf4f94": "Zostaw wszystko dla AI",
@@ -608,7 +609,6 @@
   "c1ec4d6f72f24e89": "Zachowano wersję z twojego forka, pomijając zmianę z upstream.",
   "113abcf76a1f9068": "Pominięte zmiany z upstream",
   "c54d62801d344495": "Nie pominięto żadnych zmian z upstream.",
-  "2b4ea8d97ae19186": "AI",
   "f47b1b81ea6bb712": "„Zostaw nasze” zachowuje wersję z twojego forka. Git zapisze całe wydanie jako scalone i nie zaproponuje ponownie tej zmiany z upstream.",
   "f1b3633c66af9ae1": "Kroki scalania",
   "62063d2276e4602c": "Ukryj szczegóły kroku",
@@ -736,14 +736,12 @@
   "270edf98298794d7": "Dla AI",
   "cbe0a0efc24be642": ["Zdecydowano ", ["decided"], " z ", ["total"]],
   "c9aae24fd4741240": "Ty",
-  "3bcd2376256e02d6": "AI",
   "142a3bea18012c84": "Reguła",
   "2d73953823ca7484": [["position"], " z ", ["total"]],
   "abbc4bf3d8c5aec6": ["Zdecydowano o ", ["decided"], " z ", ["total"], " zmian"],
   "fad31d8861abe682": "Ten plik nie ma kroku ponownego generowania. Scal go ręcznie lub pozwól zrobić to AI.",
   "49c6777ac4ece335": "Nie ma dwóch stron do wyboru. Wybierz, co ma się stać z tym plikiem.",
   "dabe3b528411192f": "Własny wybór linii. Edytuj wynik lub zmień zaznaczone linie.",
-  "edb544a2d4cd765a": [["label"], ": ", ["warning"]],
   "0d4814684b05d3ac": [
     "Te przyciski decydują o wszystkich zmianach w tym pliku (",
     ["count"],
@@ -754,6 +752,7 @@
   "d3de3558225993bc": "AI już rozwiązało ten element.",
   "33d5b0c95279abf8": "Twój wybór jest zablokowany. Może się zmienić tylko, gdy AI poprosi o ponowne otwarcie.",
   "f96d0e7b9f502dcc": "O elementach można decydować po zakończeniu reguł i do rozpoczęcia sprawdzeń.",
+  "fffb9b22c2bbaa1c": ["Klawisze: ", ["keys"], ", strzałki przełączają elementy."],
   "1ae8371ff4f470f0": "Rozstrzygnij podobne elementy bez decyzji",
   "f78e1ec845540724": [
     ["kind"],
@@ -764,7 +763,6 @@
   "52a4b50b9d2bb178": "Jeden konflikt na ekran, z klawiaturą. Po każdym wyborze przechodzi dalej.",
   "a7feef2620b0dac2": "Poprzedni element",
   "4b0fd90100b02f9e": "Następny element",
-  "2b3a7da017f4361d": "Klawisze: U weź upstream, O zostaw nasze, B zostaw oba, A zostaw dla AI, strzałki przełączają elementy.",
   "1299dac3a7f27025": "Rozstrzygnij podobne elementy bez decyzji",
   "d4a1644b4efcb973": "Ładowanie elementu…",
   "7e28998e7537abaa": "Nie udało się wczytać elementu.",
@@ -790,7 +788,6 @@
   "026b1e918602b4a2": "Ręcznie umieść zmianę swojego forka w przepisanym kodzie z upstream. Edycja tych linii zachowuje resztę zmiany z upstream.",
   "5d6a45f8250823f4": "Liczy się dopiero, gdy użyjesz tych linii lub wpiszesz własne.",
   "05535e2ebb3876e7": ["Wybierz całą stronę ", ["side"], " dla: ", ["change"]],
-  "4bfb0678790f4876": [["side"], ": ", ["change"]],
   "5447a3136c11d619": ["Wybierz linię ", ["line"], " (", ["side"], ") w: ", ["change"]],
   "52c6689700735f97": "Wybierz całą tę stronę",
   "ed9d5c34eecbb7ff": [
@@ -821,6 +818,11 @@
     "Szacunek ",
     ["estimate"],
     " obejmował tylko pliki, których git nie potrafi scalić. Reguły wskazują też zmiany forka do sprawdzenia."
+  ],
+  "6f720ebbf700b5b7": [
+    "Niedokończone elementy: ",
+    ["count"],
+    ". Użyj ich linii lub wybierz ponownie."
   ],
   "272c31b916ebbf98": "Obok siebie",
   "f3c1e1569d194fdb": "W miejscu",
@@ -868,7 +870,16 @@
       }
     ]
   ],
+  "851f2416f53d2710": [
+    "Element ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie jest skończony. Użyj jego linii lub wybierz ponownie."
+  ],
   "1bdc79c93ee90d95": "Po przejściu dalej twoje wybory zostaną zablokowane.",
+  "a729b9e85ec407a7": "Zapisywanie twoich wyborów…",
   "86b4fc790e61f9a8": "Przejdź do sprawdzeń",
   "26939cf98bac6cd2": "Twoje decyzje",
   "9a55179b52dd022d": "Odrzucanie…",
@@ -918,7 +929,6 @@
   "debb65196ba7a496": "Twoje decyzje: resztę przekaż AI",
   "6ca29d95c9b7d0a4": "Twoje wybory zostaną zablokowane, gdy AI zacznie. Jeśli któryś nie może zadziałać, AI poprosi o ponowne otwarcie tego jednego elementu. Nigdy go nie nadpisze.",
   "6335536b19b2e555": "Ładowanie modeli…",
-  "a729b9e85ec407a7": "Zapisywanie twoich wyborów…",
   "bb169627f95180dd": "Nie wszystkie wybory zostały zapisane. Decyduj dalej, aby wysłać je ponownie.",
   "db06b642b96e3965": "Decyduj dalej",
   "f2f503305fd3e4ef": [["elapsed"], " min"],

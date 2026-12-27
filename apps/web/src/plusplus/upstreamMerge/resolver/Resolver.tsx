@@ -1,7 +1,9 @@
 import type { Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { Button } from "../../facade";
 import { Spinner } from "../../facade.upstreamMerge";
@@ -11,8 +13,8 @@ import { OneAtATime } from "./OneAtATime";
 import {
   choiceOptions,
   EMPTY_DRAFT,
-  filterItems,
   queueItems,
+  shownItems,
   resolveItem,
   visibleItems,
   type ConflictFilter,
@@ -40,37 +42,39 @@ function Content({ run, path, view, filter, resolver, onSelectPath }: ContentPro
   const gt = useGT();
   const [loadPath, setLoadPath] = useState<string | null>(path);
   const result = useItemContent(run, loadPath);
-  if (result === null || AsyncResult.isInitial(result) || result.waiting) {
-    return (
-      <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Spinner size="sm" />
-        <T>Loading this item…</T>
-      </p>
-    );
-  }
-  if (AsyncResult.isFailure(result)) {
-    return (
-      <div role="alert" className="space-y-2 rounded-md border border-destructive/40 p-3">
-        <p className="text-sm text-destructive-foreground">
-          <T>Could not load this item.</T>
+  const content = result === null ? null : Option.getOrNull(AsyncResult.value(result));
+  if (content === null) {
+    if (result === null || AsyncResult.isInitial(result) || result.waiting) {
+      return (
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Spinner size="sm" />
+          <T>Loading this item…</T>
         </p>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            setLoadPath(null);
-            queueMicrotask(() => setLoadPath(path));
-          }}
-        >
-          <T>Try again</T>
-        </Button>
-      </div>
-    );
+      );
+    }
+    if (AsyncResult.isFailure(result)) {
+      return (
+        <div role="alert" className="space-y-2 rounded-md border border-destructive/40 p-3">
+          <p className="text-sm text-destructive-foreground">
+            <T>Could not load this item.</T>
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              flushSync(() => setLoadPath(null));
+              setLoadPath(path);
+            }}
+          >
+            <T>Try again</T>
+          </Button>
+        </div>
+      );
+    }
+    return null;
   }
-  if (!AsyncResult.isSuccess(result)) return null;
   const item = run.items.find((candidate) => candidate.path === path);
   if (item === undefined) return null;
-  const content = result.value;
   const resolved = resolveItem({
     item,
     content,
@@ -98,7 +102,12 @@ function Content({ run, path, view, filter, resolver, onSelectPath }: ContentPro
       />
     );
   }
-  const matching = filterItems(items, filter, resolver.drafts);
+  const matching = shownItems({
+    items,
+    filter,
+    drafts: resolver.drafts,
+    openPath: path,
+  });
   const index = matching.findIndex((candidate) => candidate.path === path);
   const position = { index: index + 1, total: matching.length };
   return view === "side-by-side" ? (
@@ -110,15 +119,31 @@ function Content({ run, path, view, filter, resolver, onSelectPath }: ContentPro
 
 export function Resolver({ run, path, view, filter, onSelectPath }: ResolverProps) {
   const resolver: ResolverHandle = useResolver(run);
+  const root = useRef<HTMLDivElement>(null);
+  const focusAfterMove = useRef(false);
+  const selectFromView = (nextPath: string | null) => {
+    focusAfterMove.current = nextPath !== null && nextPath !== path;
+    onSelectPath(nextPath);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus only after navigation requested inside this view
+  useEffect(() => {
+    if (!focusAfterMove.current) return;
+    const heading = root.current?.querySelector<HTMLElement>("[data-item-heading]");
+    if (heading == null) return;
+    focusAfterMove.current = false;
+    heading.focus();
+  });
   return (
-    <Content
-      key={path}
-      run={run}
-      path={path}
-      view={view}
-      filter={filter}
-      resolver={resolver}
-      onSelectPath={onSelectPath}
-    />
+    <div ref={root}>
+      <Content
+        key={path}
+        run={run}
+        path={path}
+        view={view}
+        filter={filter}
+        resolver={resolver}
+        onSelectPath={selectFromView}
+      />
+    </div>
   );
 }

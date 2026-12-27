@@ -173,7 +173,7 @@
   "f1458edb28069089": "O upstream excluiu este arquivo",
   "81d91c92ceef3b20": "Sua própria edição de teste",
   "ca8cb1097ea3baa3": "Arquivo gerado",
-  "3e5edb3c70869b10": "O Git ainda registra a versão inteira como mesclada e não oferecerá de novo esta mudança ignorada do upstream.",
+  "45b05f021d050598": "Seleção de linhas personalizada",
   "5e605435d482d393": "Usar upstream",
   "9ac01f43add5439a": "Use a versão do upstream para esta mudança.",
   "446e626a59bbf7ff": "Manter o nosso",
@@ -204,6 +204,7 @@
   "740a2310003a6e33": "Aceite a exclusão do upstream e descarte as mudanças do seu fork.",
   "f39b21532e6a5cbb": "Deixar a IA mover minhas mudanças para o novo código",
   "52024a2f53f3a986": "A IA vai mover suas mudanças e pode pedir para reabrir uma decisão.",
+  "3e5edb3c70869b10": "O Git ainda registra a versão inteira como mesclada e não oferecerá de novo esta mudança ignorada do upstream.",
   "a1afb4ef157c0ebf": "Deixar para a IA",
   "f21004b0d1851bbe": "A IA vai trabalhar neste item e pode pedir para reabrir uma decisão.",
   "f8e18a72aedf4f94": "Deixar tudo para a IA",
@@ -575,7 +576,6 @@
   "c1ec4d6f72f24e89": "A versão do seu fork foi mantida, ignorando a mudança do upstream.",
   "113abcf76a1f9068": "Mudanças do upstream ignoradas",
   "c54d62801d344495": "Nenhuma mudança do upstream foi ignorada.",
-  "2b4ea8d97ae19186": "IA",
   "f47b1b81ea6bb712": "“Manter o nosso” mantém a versão do seu fork. O Git registra a versão inteira como mesclada e não oferecerá de novo essa mudança do upstream.",
   "f1b3633c66af9ae1": "Etapas do merge",
   "62063d2276e4602c": "Ocultar detalhes da etapa",
@@ -703,14 +703,12 @@
   "270edf98298794d7": "Para a IA",
   "cbe0a0efc24be642": [["decided"], " de ", ["total"], " decididos"],
   "c9aae24fd4741240": "Você",
-  "3bcd2376256e02d6": "IA",
   "142a3bea18012c84": "Regra",
   "2d73953823ca7484": [["position"], " de ", ["total"]],
   "abbc4bf3d8c5aec6": [["decided"], " de ", ["total"], " mudanças decididas"],
   "fad31d8861abe682": "Este arquivo não tem etapa de regeração. Faça o merge à mão ou deixe a IA fazer.",
   "49c6777ac4ece335": "Não há dois lados para escolher. Escolha o que deve acontecer com este arquivo.",
   "dabe3b528411192f": "Seleção de linhas personalizada. Edite o resultado ou mude as linhas selecionadas.",
-  "edb544a2d4cd765a": [["label"], ": ", ["warning"]],
   "0d4814684b05d3ac": [
     "Estes botões decidem todas as ",
     ["count"],
@@ -721,6 +719,7 @@
   "d3de3558225993bc": "A IA já resolveu este item.",
   "33d5b0c95279abf8": "Sua escolha está bloqueada. Só pode mudar se a IA pedir para reabri-la.",
   "f96d0e7b9f502dcc": "Os itens podem ser decididos depois que as regras terminam e até o início das verificações.",
+  "fffb9b22c2bbaa1c": ["Teclas: ", ["keys"], ", setas alternam entre os itens."],
   "1ae8371ff4f470f0": "Resolver itens semelhantes sem decisão",
   "f78e1ec845540724": [
     ["kind"],
@@ -731,7 +730,6 @@
   "52a4b50b9d2bb178": "Um conflito por tela, com teclas. Avança após cada escolha.",
   "a7feef2620b0dac2": "Item anterior",
   "4b0fd90100b02f9e": "Próximo item",
-  "2b3a7da017f4361d": "Teclas: U usar upstream, O manter o nosso, B manter ambos, A deixar para a IA, setas alternam entre os itens.",
   "1299dac3a7f27025": "Resolver itens semelhantes sem decisão",
   "d4a1644b4efcb973": "Carregando este item…",
   "7e28998e7537abaa": "Não foi possível carregar este item.",
@@ -757,7 +755,6 @@
   "026b1e918602b4a2": "Posicione à mão a mudança do seu fork no código reescrito do upstream. Editar estas linhas mantém o restante da mudança do upstream.",
   "5d6a45f8250823f4": "Só vale quando você usar estas linhas ou digitar as suas.",
   "05535e2ebb3876e7": ["Escolher todo o lado ", ["side"], " para ", ["change"]],
-  "4bfb0678790f4876": [["side"], ": ", ["change"]],
   "5447a3136c11d619": ["Escolher a linha ", ["line"], " de ", ["side"], " em ", ["change"]],
   "52c6689700735f97": "Escolher este lado inteiro",
   "ed9d5c34eecbb7ff": [
@@ -784,6 +781,10 @@
     "A estimativa de ",
     ["estimate"],
     " contava apenas arquivos que o git não consegue mesclar. As regras também listam edições do fork para verificar."
+  ],
+  "6f720ebbf700b5b7": [
+    ["count"],
+    " itens não estão concluídos. Use as linhas deles ou escolha de novo."
   ],
   "272c31b916ebbf98": "Lado a lado",
   "f3c1e1569d194fdb": "No próprio código",
@@ -828,7 +829,15 @@
       }
     ]
   ],
+  "851f2416f53d2710": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não está concluído. Use as linhas dele ou escolha de novo."
+  ],
   "1bdc79c93ee90d95": "Suas escolhas são bloqueadas quando você continuar.",
+  "a729b9e85ec407a7": "Salvando suas escolhas…",
   "86b4fc790e61f9a8": "Continuar para as verificações",
   "26939cf98bac6cd2": "Suas decisões",
   "9a55179b52dd022d": "Descartando…",
@@ -877,7 +886,6 @@
   "debb65196ba7a496": "Suas decisões: entregar o resto à IA",
   "6ca29d95c9b7d0a4": "Suas escolhas são bloqueadas quando a IA começa. Se uma não puder funcionar, ela pede para reabrir aquele item. Nunca passa por cima.",
   "6335536b19b2e555": "Carregando os modelos…",
-  "a729b9e85ec407a7": "Salvando suas escolhas…",
   "bb169627f95180dd": "Nem todas as escolhas foram salvas. Continue decidindo para enviá-las de novo.",
   "db06b642b96e3965": "Continuar decidindo",
   "f2f503305fd3e4ef": [["elapsed"], " min"],

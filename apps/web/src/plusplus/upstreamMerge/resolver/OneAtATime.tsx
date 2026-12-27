@@ -14,6 +14,7 @@ import {
   kindLabel,
   nextUndecided,
   type ChoiceOption,
+  type Slot,
 } from "./resolver.logic";
 import { OneSidedChange, type ViewProps } from "./SideBySide";
 
@@ -21,6 +22,8 @@ type OneAtATimeProps = ViewProps & {
   readonly queue: ReadonlyArray<Item>;
   readonly onSelectPath: (path: string | null) => void;
 };
+
+const KEY_OF: Readonly<Record<Slot, string>> = { upstream: "U", ours: "O", both: "B", ai: "A" };
 
 function isTyping(target: EventTarget | null): boolean {
   return (
@@ -33,7 +36,7 @@ function isTyping(target: EventTarget | null): boolean {
 function overlayOpen(): boolean {
   return (
     document.querySelector(
-      "[role='dialog'], [role='alertdialog'], [role='menu'], [data-slot$='-popup']",
+      "[role='dialog'], [role='alertdialog'], [role='menu'], [data-slot$='-popup']:not([data-slot='tooltip-popup'])",
     ) !== null
   );
 }
@@ -58,11 +61,13 @@ export function OneAtATime(props: OneAtATimeProps) {
   const bulkCount = bulk[0]?.paths.length ?? 0;
 
   const advance = (option: ChoiceOption) => {
+    if (option.choice === "by-hand") return;
     const drafts = {
       ...resolver.drafts,
       [path]: { ...EMPTY_DRAFT, picked: option.slot },
     };
-    onSelectPath(nextUndecided({ queue, drafts, path }));
+    const nextPath = nextUndecided({ queue, drafts, path });
+    if (nextPath !== null) onSelectPath(nextPath);
   };
   const move = (target: Item | undefined) => {
     if (target !== undefined) onSelectPath(target.path);
@@ -121,6 +126,20 @@ export function OneAtATime(props: OneAtATimeProps) {
         keyed={keyed}
         onChosen={advance}
       />
+      {resolved.changes.map((change) => (
+        <section key={change.id} className="space-y-2" aria-label={change.label}>
+          <h3 className="text-sm font-medium">
+            {change.label}{" "}
+            <span className="text-muted-foreground">{gt`line ${{ line: change.line }}`}</span>
+          </h3>
+          <OneSidedChange resolved={resolved} change={change} />
+          <ResultPane run={run} resolved={resolved} change={change} resolver={resolver} />
+        </section>
+      ))}
+      {resolved.changes.length === 0 ? (
+        <ResultPane run={run} resolved={resolved} change={null} resolver={resolver} />
+      ) : null}
+      <HandEditors run={run} resolved={resolved} resolver={resolver} />
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
@@ -140,25 +159,8 @@ export function OneAtATime(props: OneAtATimeProps) {
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        <T>
-          Keys: U take upstream, O keep ours, B keep both, A leave for ai, arrows move between
-          items.
-        </T>
+        {gt`Keys: ${{ keys: options.map((option) => `${KEY_OF[option.slot]} ${option.label.toLowerCase()}`).join(", ") }}, arrows move between items.`}
       </p>
-      {resolved.changes.map((change) => (
-        <section key={change.id} className="space-y-2" aria-label={change.label}>
-          <h3 className="text-sm font-medium">
-            {change.label}{" "}
-            <span className="text-muted-foreground">{gt`line ${{ line: change.line }}`}</span>
-          </h3>
-          <OneSidedChange resolved={resolved} change={change} />
-          <ResultPane run={run} resolved={resolved} change={change} resolver={resolver} />
-        </section>
-      ))}
-      {resolved.changes.length === 0 ? (
-        <ResultPane run={run} resolved={resolved} change={null} resolver={resolver} />
-      ) : null}
-      <HandEditors run={run} resolved={resolved} resolver={resolver} />
       {!isDeleted(item) && bulk.length > 0 ? (
         <section
           aria-label={gt`Settle similar undecided items`}

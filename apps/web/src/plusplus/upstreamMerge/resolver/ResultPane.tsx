@@ -6,9 +6,9 @@ import { Button, Label, Textarea } from "../../facade";
 import { CodeBlock, type CodeRow } from "./CodeBlock";
 import {
   blankIsUndecided,
-  choiceOptions,
   isEditable,
   refusalText,
+  skipWarning,
   type ResolvedChange,
   type ResolvedItem,
 } from "./resolver.logic";
@@ -185,11 +185,10 @@ function SkippedWarning({
   readonly change: ResolvedChange;
 }) {
   const gt = useGT();
-  // A whole choice carries its warning under its button already.
-  if (resolved.picked !== "custom" || !change.leavesOutUpstream) return null;
-  const warning = choiceOptions(resolved.item, null, gt).find((option) => option.warning !== null);
-  if (warning === undefined) return null;
-  return <p className={WARNING_CLASS}>{warning.warning}</p>;
+  // A whole choice carries its warning under its button already. Hand placing has no such choice.
+  const wholeChoice = !resolved.byHand && resolved.picked !== "custom";
+  if (wholeChoice || !change.leavesOutUpstream) return null;
+  return <p className={WARNING_CLASS}>{skipWarning(gt)}</p>;
 }
 
 function ChangeResult({
@@ -335,6 +334,7 @@ function ChangeEditors(props: ResultProps) {
           onBlur={() => resolver.flush(item)}
           onUse={() => sendLines(resolver, item, { id: change.id, text: value })}
         />
+        <SkippedWarning resolved={resolved} change={change} />
         {showsFailure(resolver, resolved, change.id) ? <SaveFailure {...props} /> : null}
       </Fragment>
     );

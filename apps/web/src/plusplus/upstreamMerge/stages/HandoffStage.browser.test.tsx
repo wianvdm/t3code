@@ -282,6 +282,7 @@ it("states what goes to AI and sends only the run on the primary click", async (
   await using app = await setup("run-default");
 
   await expect.element(heading()).toBeVisible();
+  await expect.element(heading()).toHaveFocus();
   await expect
     .element(
       page.getByText(
@@ -372,6 +373,40 @@ it("waits for an unsaved choice and stays blocked when it could not be saved", a
   await expect.element(page.getByText("The disk is full.")).toBeVisible();
   await expect.element(primary()).toBeDisabled();
   expect(app.handedOver).toStrictEqual([]);
+});
+
+it("does not hold the handoff for a save refused on a locked item", async () => {
+  const decides: unknown[] = [];
+  await using _app = await setup("run-locked", (stack) => {
+    stack.use(
+      answerRpc(UPSTREAM_MERGE_WS_METHODS.decide, (input: unknown) => {
+        decides.push(input);
+        return Effect.suspend(() => {
+          const snapshot = handoffSnapshot("run-locked");
+          const run = snapshot.run!;
+          publish({
+            ...snapshot,
+            run: {
+              ...run,
+              revision: run.revision + 1,
+              items: run.items.map((entry) =>
+                entry.path === "src/b.ts" ? { ...entry, locked: true, revision: 2 } : entry,
+              ),
+            },
+          });
+          return Effect.fail(new MergeFailure({ code: "locked", message: "Locked." }));
+        });
+      }),
+    );
+  });
+
+  await button("Choose while reviewing").click();
+  await vi.waitFor(() => expect(decides).toHaveLength(1));
+
+  await expect.element(primary()).toBeEnabled();
+  await expect
+    .element(page.getByText("Not every choice is saved. Keep deciding to send it again."))
+    .not.toBeInTheDocument();
 });
 
 it("keeps the review open and shows the server's reason when the handoff is refused", async () => {

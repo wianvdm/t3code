@@ -173,7 +173,7 @@
   "f1458edb28069089": "Upstream eliminó este archivo",
   "81d91c92ceef3b20": "Tu propio cambio en un test",
   "ca8cb1097ea3baa3": "Archivo generado",
-  "3e5edb3c70869b10": "Git sigue registrando toda la versión como fusionada y no volverá a ofrecer este cambio de upstream omitido.",
+  "45b05f021d050598": "Selección de líneas personalizada",
   "5e605435d482d393": "Usar upstream",
   "9ac01f43add5439a": "Usar la versión de upstream para este cambio.",
   "446e626a59bbf7ff": "Mantener lo nuestro",
@@ -204,6 +204,7 @@
   "740a2310003a6e33": "Aceptar la eliminación de upstream y descartar los cambios de tu fork.",
   "f39b21532e6a5cbb": "Que la IA mueva mis cambios al código nuevo",
   "52024a2f53f3a986": "La IA moverá tus cambios y puede pedirte reabrir una decisión.",
+  "3e5edb3c70869b10": "Git sigue registrando toda la versión como fusionada y no volverá a ofrecer este cambio de upstream omitido.",
   "a1afb4ef157c0ebf": "Dejar a la IA",
   "f21004b0d1851bbe": "La IA trabajará en este elemento y puede pedirte reabrir una decisión.",
   "f8e18a72aedf4f94": "Dejar todo a la IA",
@@ -576,7 +577,6 @@
   "c1ec4d6f72f24e89": "Se conservó la versión de tu fork y se omitió el cambio de upstream.",
   "113abcf76a1f9068": "Cambios de upstream omitidos",
   "c54d62801d344495": "No se ha omitido ningún cambio de upstream.",
-  "2b4ea8d97ae19186": "IA",
   "f47b1b81ea6bb712": "«Mantener lo nuestro» conserva la versión de tu fork. Git registra toda la versión como fusionada y no volverá a ofrecer ese cambio de upstream.",
   "f1b3633c66af9ae1": "Pasos de la fusión",
   "62063d2276e4602c": "Ocultar detalles del paso",
@@ -704,14 +704,12 @@
   "270edf98298794d7": "Para la IA",
   "cbe0a0efc24be642": [["decided"], " de ", ["total"], " decididos"],
   "c9aae24fd4741240": "Tú",
-  "3bcd2376256e02d6": "IA",
   "142a3bea18012c84": "Regla",
   "2d73953823ca7484": [["position"], " de ", ["total"]],
   "abbc4bf3d8c5aec6": [["decided"], " de ", ["total"], " cambios decididos"],
   "fad31d8861abe682": "Este archivo no tiene paso de regeneración. Fusiónalo a mano o deja que lo haga la IA.",
   "49c6777ac4ece335": "No hay dos lados entre los que elegir. Elige qué hacer con este archivo.",
   "dabe3b528411192f": "Selección de líneas personalizada. Edita el resultado o cambia las líneas seleccionadas.",
-  "edb544a2d4cd765a": [["label"], ": ", ["warning"]],
   "0d4814684b05d3ac": [
     "Estos botones deciden los ",
     ["count"],
@@ -722,6 +720,7 @@
   "d3de3558225993bc": "La IA ya ha resuelto este elemento.",
   "33d5b0c95279abf8": "Tu elección está bloqueada. Solo puede cambiar si la IA pide reabrirla.",
   "f96d0e7b9f502dcc": "Los elementos se pueden decidir cuando terminan las reglas y hasta que empiezan las comprobaciones.",
+  "fffb9b22c2bbaa1c": ["Teclas: ", ["keys"], ", las flechas cambian de elemento."],
   "1ae8371ff4f470f0": "Resolver elementos similares sin decidir",
   "f78e1ec845540724": [
     ["kind"],
@@ -732,7 +731,6 @@
   "52a4b50b9d2bb178": "Un conflicto por pantalla, con teclas. Avanza tras cada elección.",
   "a7feef2620b0dac2": "Elemento anterior",
   "4b0fd90100b02f9e": "Elemento siguiente",
-  "2b3a7da017f4361d": "Teclas: U usar upstream, O mantener lo nuestro, B mantener ambos, A dejar a la IA, las flechas cambian de elemento.",
   "1299dac3a7f27025": "Resolver elementos similares sin decidir",
   "d4a1644b4efcb973": "Cargando este elemento…",
   "7e28998e7537abaa": "No se pudo cargar este elemento.",
@@ -758,7 +756,6 @@
   "026b1e918602b4a2": "Coloca a mano el cambio de tu fork en el código reescrito de upstream. Al editar estas líneas se conserva el resto del cambio de upstream.",
   "5d6a45f8250823f4": "Cuenta cuando uses estas líneas o escribas las tuyas.",
   "05535e2ebb3876e7": ["Elegir todo el lado ", ["side"], " para ", ["change"]],
-  "4bfb0678790f4876": [["side"], ": ", ["change"]],
   "5447a3136c11d619": ["Elegir la línea ", ["line"], " de ", ["side"], " en ", ["change"]],
   "52c6689700735f97": "Elegir todo este lado",
   "ed9d5c34eecbb7ff": [
@@ -785,6 +782,10 @@
     "La estimación de ",
     ["estimate"],
     " solo contaba archivos que git no puede fusionar. Las reglas también listan cambios del fork que revisar."
+  ],
+  "6f720ebbf700b5b7": [
+    ["count"],
+    " elementos no están terminados. Usa sus líneas o elige de nuevo."
   ],
   "272c31b916ebbf98": "En paralelo",
   "f3c1e1569d194fdb": "En el código",
@@ -829,7 +830,15 @@
       }
     ]
   ],
+  "851f2416f53d2710": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no está terminado. Usa sus líneas o elige de nuevo."
+  ],
   "1bdc79c93ee90d95": "Tus elecciones se bloquean al continuar.",
+  "a729b9e85ec407a7": "Guardando tus elecciones…",
   "86b4fc790e61f9a8": "Continuar a las comprobaciones",
   "26939cf98bac6cd2": "Tus decisiones",
   "9a55179b52dd022d": "Descartando…",
@@ -875,7 +884,6 @@
   "debb65196ba7a496": "Tus decisiones: entregar el resto a la IA",
   "6ca29d95c9b7d0a4": "Tus elecciones se bloquean cuando la IA empieza. Si una no puede funcionar, pide reabrir ese elemento. Nunca la anula.",
   "6335536b19b2e555": "Cargando los modelos…",
-  "a729b9e85ec407a7": "Guardando tus elecciones…",
   "bb169627f95180dd": "No se han guardado todas las elecciones. Sigue decidiendo para enviarlas de nuevo.",
   "db06b642b96e3965": "Seguir decidiendo",
   "f2f503305fd3e4ef": [["elapsed"], " min"],

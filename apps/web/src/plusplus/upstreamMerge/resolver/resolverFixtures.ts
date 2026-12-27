@@ -2,6 +2,7 @@
 import { ProjectId } from "@t3tools/contracts";
 import type {
   ChangeDecision,
+  Decision,
   Item,
   ItemContent,
   ItemKind,
@@ -12,6 +13,14 @@ import type {
 const TIME = "2026-12-27T08:00:00.000Z";
 const LARGE_LINE_COUNT = 5_000;
 const MANY_CHANGE_COUNT = 20;
+const largeUpstream = Array.from(
+  { length: LARGE_LINE_COUNT },
+  (_, index) => `export const upstreamLine${index + 1} = ${index + 1};`,
+);
+const largeOurs = Array.from(
+  { length: LARGE_LINE_COUNT },
+  (_, index) => `export const forkLine${index + 1} = ${index + 1};`,
+);
 const KINDS: ReadonlyArray<ItemKind> = [
   "both-changed",
   "needs-place",
@@ -262,7 +271,19 @@ const contents: Readonly<Record<string, ItemContent>> = {
   "assets/logo.png": makeContent("assets/logo.png", { changes: [], binary: true }),
   "assets/large.txt": makeContent("assets/large.txt", { changes: [], tooLarge: true }),
   "src/generated/large.ts": makeContent("src/generated/large.ts", {
-    result: `${Array.from({ length: LARGE_LINE_COUNT }, (_, index) => `export const line${index + 1} = ${index + 1};`).join("\n")}\n`,
+    changes: [
+      {
+        id: "change-1",
+        label: "Regenerate five thousand lines",
+        line: 1,
+        before: [],
+        base: [],
+        upstream: largeUpstream,
+        ours: largeOurs,
+        after: [],
+      },
+    ],
+    result: `${largeOurs.join("\n")}\n`,
   }),
   "src/many-changes.ts": makeContent("src/many-changes.ts", { changes: manyChangeContent }),
   "src/ai.ts": makeContent("src/ai.ts", {
@@ -401,6 +422,38 @@ function example(
     segments: [{ lines: ["a"] }, { change: exampleChange, decision }, { lines: ["c"] }],
   };
 }
+
+export const TAKE_BACK_CASES: ReadonlyArray<{
+  readonly name: string;
+  readonly before: NonNullable<Item["decision"]>;
+  readonly sent: Decision;
+  readonly expected: { readonly decided: boolean; readonly draft: string | null };
+}> = [
+  {
+    name: "edit completed whole-file text",
+    before: { by: "you", choice: "custom", result: "sha-file-before", at: TIME },
+    sent: { text: "export const merged = 'draft';", complete: false },
+    expected: { decided: false, draft: "export const merged = 'draft';" },
+  },
+  {
+    name: "empty a decided change",
+    before: { by: "you", choice: "ours", result: "sha-change-before", at: TIME },
+    sent: { changes: [{ id: "change-1", choice: "custom" }] },
+    expected: { decided: false, draft: null },
+  },
+  {
+    name: "confirm empty text after emptying a change",
+    before: { by: "you", choice: "ours", result: "sha-change-before", at: TIME },
+    sent: { changes: [{ id: "change-1", choice: "custom", text: "" }] },
+    expected: { decided: true, draft: null },
+  },
+  {
+    name: "complete whole-file text again",
+    before: { by: "you", choice: "custom", result: "sha-file-before", at: TIME },
+    sent: { text: "export const merged = 'complete';", complete: true },
+    expected: { decided: true, draft: null },
+  },
+];
 
 export const RESULT_CASES: ReadonlyArray<{
   readonly name: string;

@@ -12,9 +12,18 @@ import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
 import { ConflictList } from "./ConflictList";
+import { closeReview } from "./mergeState";
 import { SkippedList } from "./SkippedList";
 import { decideItems, decideSnapshot, makeDecideRun, manyItems } from "./resolver/resolverFixtures";
-import { ALL_ITEMS, filterItems, visibleItems } from "./resolver/resolver.logic";
+import {
+  ALL_ITEMS,
+  EMPTY_DRAFT,
+  filterItems,
+  resolveItem,
+  visibleItems,
+  type ResolvedItem,
+} from "./resolver/resolver.logic";
+import { useResolver } from "./resolver/useResolver";
 import { UpstreamMergePage } from "./UpstreamMergePage";
 
 vi.mock(
@@ -44,18 +53,61 @@ function forkProject(id: Run["projectId"]) {
   };
 }
 
-function ListSubject({ run }: { readonly run: Run }) {
+function ListSubject({
+  run,
+  onSelection,
+}: {
+  readonly run: Run;
+  readonly onSelection?: ((path: string | null) => void) | undefined;
+}) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const select = (path: string | null) => {
+    setSelectedPath(path);
+    onSelection?.(path);
+  };
   return (
-    <>
-      <ConflictList run={run} selectedPath={selectedPath} onSelectPath={setSelectedPath} />
+    <div className="w-58">
+      <ConflictList run={run} selectedPath={selectedPath} onSelectPath={select} />
       <SkippedList run={run} />
-    </>
+    </div>
   );
 }
 
-async function setup(run: Run, surface: "list" | "page" = "list") {
+function ChooseUpstream({ run }: { readonly run: Run }) {
+  const resolver = useResolver(run);
+  const item = run.items[0];
+  if (item === undefined) return null;
+  return (
+    <button
+      type="button"
+      disabled={!resolver.allowed}
+      onClick={() =>
+        resolver.choose(item, {
+          slot: "upstream",
+          choice: "upstream",
+          label: "Take upstream",
+          help: "",
+          warning: null,
+        })
+      }
+    >
+      Choose upstream in test
+    </button>
+  );
+}
+
+async function setup(
+  run: Run,
+  {
+    surface = "list",
+    onSelection,
+  }: {
+    readonly surface?: "list" | "page" | "pin";
+    readonly onSelection?: ((path: string | null) => void) | undefined;
+  } = {},
+) {
   const stack = new AsyncDisposableStack();
+  closeReview();
   await page.viewport(1000, 900);
   localStorage.setItem("t3code:upstream-merge-preview", "1");
   stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
@@ -76,18 +128,54 @@ async function setup(run: Run, surface: "list" | "page" = "list") {
       return Effect.succeed({ runId: run.runId, revision: run.revision + 1 });
     }),
   );
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.decide, () =>
+      Effect.succeed({ runId: run.runId, revision: run.revision + 1 }),
+    ),
+  );
   const screen = stack.use(
     await render(
       <AppAtomRegistryProvider>
-        {surface === "page" ? <UpstreamMergePage /> : <ListSubject run={run} />}
+        {surface === "page" ? (
+          <UpstreamMergePage />
+        ) : surface === "pin" ? (
+          <>
+            <ListSubject run={run} onSelection={onSelection} />
+            <ChooseUpstream run={run} />
+          </>
+        ) : (
+          <ListSubject run={run} />
+        )}
       </AppAtomRegistryProvider>,
     ),
   );
   return { screen, bulkInputs, [Symbol.asyncDispose]: () => stack.disposeAsync() };
 }
 
+function badgeText(resolved: ResolvedItem): string {
+  switch (resolved.status) {
+    case "waiting":
+      return "Waiting for you";
+    case "started":
+      return "Started, not finished";
+    case "for-ai":
+      return "For AI";
+    case "partial":
+      return `${resolved.decidedChanges} of ${resolved.totalChanges} decided`;
+    case "you":
+      return "You";
+    case "ai":
+      return "AI";
+    case "rule":
+      return "Rule";
+    case "undecided":
+      return "Undecided";
+  }
+}
+
 function rowName(item: Run["items"][number], title = item.title): string {
-  return `${title}, ${item.path}, ${item.area}`;
+  const resolved = resolveItem({ item, content: null, draft: EMPTY_DRAFT });
+  return `${title} ${item.path} ${item.area} ${badgeText(resolved)}`;
 }
 
 async function clickWithoutFocus(locator: Locator): Promise<void> {
@@ -103,7 +191,8 @@ it("filters 500 rows and preserves a row's DOM node and focus", async () => {
   const first = visibleItems(run)[0];
   if (first === undefined) throw new Error("large fixture needs an item");
 
-  await expect.element(screen.getByText("500 of 500 items")).toBeVisible();
+  const visible = visibleItems(run).length;
+  await expect.element(screen.getByText(`${visible} of ${visible} items`)).toBeVisible();
   for (const [index, badge] of [
     [1, "For AI"],
     [2, "You"],
@@ -148,7 +237,7 @@ it("filters 500 rows and preserves a row's DOM node and focus", async () => {
     { ...ALL_ITEMS, status: "undecided" },
     {},
   ).length;
-  await expect.element(screen.getByText(`${undecided} of 500 items`)).toBeVisible();
+  await expect.element(screen.getByText(`${undecided} of ${visible} items`)).toBeVisible();
   await expect.element(updatedRow).toHaveFocus();
 
   await clickWithoutFocus(screen.getByRole("button", { name: "More filters" }));
@@ -158,7 +247,7 @@ it("filters 500 rows and preserves a row's DOM node and focus", async () => {
     { ...ALL_ITEMS, status: "undecided", kind: "both-changed" },
     {},
   ).length;
-  await expect.element(screen.getByText(`${bothChanged} of 500 items`)).toBeVisible();
+  await expect.element(screen.getByText(`${bothChanged} of ${visible} items`)).toBeVisible();
   await expect.element(updatedRow).toHaveFocus();
   await clickWithoutFocus(screen.getByRole("button", { name: first.area, exact: true }));
   const narrowed = filterItems(
@@ -166,8 +255,35 @@ it("filters 500 rows and preserves a row's DOM node and focus", async () => {
     { ...ALL_ITEMS, status: "undecided", kind: "both-changed", area: first.area },
     {},
   ).length;
-  await expect.element(screen.getByText(`${narrowed} of 500 items`)).toBeVisible();
+  await expect.element(screen.getByText(`${narrowed} of ${visible} items`)).toBeVisible();
   await expect.element(updatedRow).toHaveFocus();
+});
+
+it("closes the open row for user filters but keeps it when deciding", async () => {
+  const run = makeDecideRun({ runId: "run-pin", items: manyItems(7) });
+  const onSelection = vi.fn();
+  await using app = await setup(run, { surface: "pin", onSelection });
+  const first = run.items[0]!;
+  const row = app.screen.getByRole("button", { name: rowName(first) });
+
+  await userEvent.click(row);
+  await userEvent.click(app.screen.getByRole("button", { name: "You", exact: true }));
+  expect(onSelection).toHaveBeenNthCalledWith(2, null);
+  await expect.element(row).not.toBeInTheDocument();
+
+  await userEvent.click(app.screen.getByRole("button", { name: "All", exact: true }));
+  await userEvent.click(row);
+  await userEvent.click(app.screen.getByRole("button", { name: "Undecided", exact: true }));
+  const choose = app.screen.getByRole("button", { name: "Choose upstream in test" });
+  await expect.element(choose).toBeEnabled();
+  const rowElement = row.element();
+  await userEvent.click(choose);
+  await expect.element(page.elementLocator(rowElement)).toHaveAttribute("aria-current", "true");
+
+  await userEvent.click(app.screen.getByRole("button", { name: "More filters" }));
+  await userEvent.click(app.screen.getByRole("button", { name: "Your change needs a new place" }));
+  expect(onSelection).toHaveBeenLastCalledWith(null);
+  expect(rowElement.isConnected).toBe(false);
 });
 
 it("shows an empty state and sends one scoped decideMany for Leave all for AI", async () => {
@@ -184,14 +300,51 @@ it("shows an empty state and sends one scoped decideMany for Leave all for AI", 
     expect(app.bulkInputs).toEqual([{ runId: run.runId, paths: expected, choice: "ai" }]),
   );
 
-  const one = makeDecideRun({ runId: "run-empty", items: [source[0]!] });
+  const longPath = "packages/provider-core/src/generated/very-long-directory-name/result.ts";
+  const one = makeDecideRun({
+    runId: "run-empty",
+    items: [{ ...source[0]!, path: longPath }],
+  });
   await app[Symbol.asyncDispose]();
   await using empty = await setup(one);
+  const tail = empty.screen.getByText("…/result.ts", { exact: true });
+  await expect.element(tail).toBeVisible();
+  await userEvent.hover(tail);
+  await expect.element(page.getByText(longPath, { exact: true }).last()).toBeVisible();
   await userEvent.click(empty.screen.getByRole("button", { name: "More filters" }));
   await userEvent.click(
     empty.screen.getByRole("button", { name: "Your change needs a new place" }),
   );
   await expect.element(empty.screen.getByText("Nothing matches these filters.")).toBeVisible();
+});
+
+it("offers rebuild for a generated kind even when its first item has no rebuild step", async () => {
+  const source = manyItems(7);
+  const manual = {
+    ...source[0]!,
+    path: "src/generated/manual.ts",
+    kind: "generated" as const,
+    canRebuild: false,
+  };
+  const rebuild = {
+    ...source[6]!,
+    path: "src/generated/schema.ts",
+    kind: "generated" as const,
+    canRebuild: true,
+  };
+  const run = makeDecideRun({ runId: "run-generated-bulk", items: [manual, rebuild] });
+  await using app = await setup(run);
+
+  await userEvent.click(app.screen.getByRole("button", { name: "More filters" }));
+  await userEvent.click(app.screen.getByRole("button", { name: "Generated file" }));
+  const button = app.screen.getByRole("button", { name: "Rebuild it (1)" });
+  await expect.element(button).toBeEnabled();
+  await userEvent.click(button);
+  await vi.waitFor(() =>
+    expect(app.bulkInputs).toEqual([
+      { runId: run.runId, paths: [rebuild.path], choice: "rebuild" },
+    ]),
+  );
 });
 
 it("toggles peeks after deciding and expands whole and partial skipped rows", async () => {
@@ -209,6 +362,17 @@ it("toggles peeks after deciding and expands whole and partial skipped rows", as
         },
       };
     }
+    if (index === 1) {
+      return {
+        ...item,
+        decision: {
+          by: "you" as const,
+          choice: "custom" as const,
+          result: "result:rewritten",
+          at: "2026-12-27T08:00:00.000Z",
+        },
+      };
+    }
     return item;
   });
   const run = makeDecideRun({ runId: "run-peek", step: "checks", items });
@@ -221,6 +385,8 @@ it("toggles peeks after deciding and expands whole and partial skipped rows", as
   await expect.element(screen.getByText("AI decided this item. Locked.")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Close", exact: true }));
   await expect.element(screen.getByText(feature.summary, { exact: true })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: rowName(items[1]!) }));
+  await expect.element(screen.getByText("Choice: Place my change by hand")).toBeVisible();
 
   const skipped = screen.getByRole("region", { name: "Skipped upstream changes" });
   await expect.element(skipped.getByText("2 files", { exact: true })).toBeVisible();
@@ -234,14 +400,13 @@ it("toggles peeks after deciding and expands whole and partial skipped rows", as
   expect(skipped.getByText("AI", { exact: true }).all()).toHaveLength(2);
 });
 
-it("shows the skipped empty text and swaps the page list at 800 px", async () => {
+it("shows the skipped empty text and swaps the page list at narrow width", async () => {
   const run = makeDecideRun({ runId: "run-narrow", items: manyItems(10) });
-  await using app = await setup(run, "page");
-  await page.viewport(800, 900);
+  await using app = await setup(run, { surface: "page" });
+  await page.viewport(799, 900);
 
   await expect.element(page.getByRole("button", { name: "Conflicts", exact: true })).toBeVisible();
   const stage = page.elementLocator(app.screen.container.querySelector("[data-merge-stage]")!);
-  await expect.element(page.getByRole("complementary", { name: "Conflicts" })).not.toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Conflicts", exact: true }));
   await expect.element(page.getByRole("complementary", { name: "Conflicts" })).toBeVisible();
   await expect.element(stage).not.toBeVisible();

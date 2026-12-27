@@ -4,6 +4,7 @@ import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button, cn, Tooltip, TooltipPopup, TooltipTrigger } from "../facade";
+import { Badge } from "../facade.upstreamMerge";
 import { useMerge } from "./mergeState";
 import type { ConflictSelection } from "./mergeView.logic";
 import { ItemBadge } from "./resolver/ItemHeader";
@@ -11,10 +12,13 @@ import {
   ALL_ITEMS,
   bulkPaths,
   choiceOptions,
+  choiceLabel,
   EMPTY_DRAFT,
   filterItems,
   kindLabel,
+  kindOptions,
   resolveItem,
+  shownItems,
   visibleItems,
   type ChoiceOption,
   type ConflictFilter,
@@ -36,13 +40,6 @@ const ITEM_KINDS: ReadonlyArray<ItemKind> = [
   "fork-test",
   "generated",
 ];
-
-function displayPath(path: string): string {
-  const characters = Array.from(path);
-  if (characters.length <= PATH_LIMIT) return path;
-  const head = characters.slice(0, PATH_LIMIT - PATH_TAIL - 1).join("");
-  return `${head}…${characters.slice(-PATH_TAIL).join("")}`;
-}
 
 function FilterButton({
   active,
@@ -155,10 +152,12 @@ function BulkActions({
   const ai = choiceOptions(first, null, gt).find((option) => option.choice === "ai");
   if (ai === undefined) return null;
   const leavePaths = bulkPaths({ items, drafts, option: ai, scope: ALL_ITEMS });
-  const bulk = options.map((option) => ({
-    option,
-    paths: bulkPaths({ items, drafts, option, scope: filter }),
-  }));
+  const bulk = options
+    .map((option) => ({
+      option,
+      paths: bulkPaths({ items, drafts, option, scope: filter }),
+    }))
+    .filter(({ paths }) => paths.length > 0);
   return (
     <div className="space-y-2">
       <div>
@@ -171,25 +170,23 @@ function BulkActions({
           <T>Leave all for AI</T>
         </Button>
       </div>
-      {filter.kind === null ? null : (
+      {filter.kind === null || bulk.length === 0 ? null : (
         <div className="flex flex-wrap items-center gap-1 text-xs">
           <span className="w-full text-muted-foreground">
             <T>All open items shown:</T>
           </span>
-          {bulk.map(({ option, paths }) =>
-            paths.length === 0 ? null : (
-              <Button
-                key={option.slot}
-                size="xs-multiline"
-                variant="outline"
-                title={option.help}
-                disabled={!allowed}
-                onClick={() => onChoose(paths, option)}
-              >
-                {option.label} ({paths.length})
-              </Button>
-            ),
-          )}
+          {bulk.map(({ option, paths }) => (
+            <Button
+              key={option.slot}
+              size="xs-multiline"
+              variant="outline"
+              title={option.help}
+              disabled={!allowed}
+              onClick={() => onChoose(paths, option)}
+            >
+              {option.label} ({paths.length})
+            </Button>
+          ))}
         </div>
       )}
     </div>
@@ -197,15 +194,23 @@ function BulkActions({
 }
 
 function Path({ path }: { readonly path: string }) {
-  if (Array.from(path).length <= PATH_LIMIT) {
-    return <span className="block truncate font-mono text-xs text-muted-foreground">{path}</span>;
-  }
+  const characters = Array.from(path);
+  const long = characters.length > PATH_LIMIT;
+  const head = characters.slice(0, long ? PATH_LIMIT - PATH_TAIL - 1 : -PATH_TAIL).join("");
+  const tail = characters.slice(-PATH_TAIL).join("");
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<span className="block truncate font-mono text-xs text-muted-foreground" />}
+        render={
+          <span className="flex min-w-0 max-w-full font-mono text-xs text-muted-foreground" />
+        }
       >
-        <span aria-hidden>{displayPath(path)}</span>
+        <span aria-hidden className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
+          {head}
+        </span>
+        <span aria-hidden className="shrink-0 whitespace-nowrap">
+          {long ? `…${tail}` : tail}
+        </span>
         <span className="sr-only">{path}</span>
       </TooltipTrigger>
       <TooltipPopup>{path}</TooltipPopup>
@@ -229,7 +234,6 @@ function ConflictRow({
   return (
     <button
       type="button"
-      aria-label={`${item.title}, ${item.path}, ${item.area}`}
       aria-current={selected ? "true" : undefined}
       aria-expanded={peek === undefined ? undefined : peek}
       className={cn(
@@ -243,9 +247,7 @@ function ConflictRow({
         <Path path={item.path} />
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1">
-        <span className="rounded-sm bg-secondary px-1 py-0.5 text-3xs leading-none text-secondary-foreground">
-          {item.area}
-        </span>
+        <Badge variant="secondary">{item.area}</Badge>
         <ItemBadge resolved={resolved} />
       </span>
     </button>
@@ -255,13 +257,13 @@ function ConflictRow({
 function Peek({ item, onClose }: { readonly item: Item; readonly onClose: () => void }) {
   const gt = useGT();
   const decision = item.decision;
-  const choice = choiceOptions(item, null, gt).find((option) => option.choice === decision?.choice);
+  const choice = choiceLabel(item, gt);
   const settled =
     decision?.by === "ai"
       ? gt`AI decided this item.`
-      : choice === undefined
+      : choice === null
         ? gt`No choice yet.`
-        : gt`Choice: ${{ label: choice.label }}`;
+        : gt`Choice: ${{ label: choice }}`;
   return (
     <div className="space-y-2 border-b bg-accent/50 p-2 text-xs">
       <p>{item.summary}</p>
@@ -285,25 +287,34 @@ export function ConflictList(props: ConflictSelection & { readonly run: Run }) {
   const [more, setMore] = useState(false);
   const [peekPath, setPeekPath] = useState<string | null>(null);
   const items = visibleItems(run);
-  const shown = filterItems(items, filter, resolver.drafts);
+  const rows = shownItems({
+    items,
+    filter,
+    drafts: resolver.drafts,
+    openPath: selectedPath,
+  });
   const deciding = run.step === "decide" && review === null;
-  const bulkItem =
-    filter.kind === null ? undefined : items.find((item) => item.kind === filter.kind);
   const bulkOptions =
-    bulkItem === undefined
+    filter.kind === null
       ? []
-      : choiceOptions(bulkItem, null, gt).filter((option) => option.choice !== "ai");
+      : kindOptions(items, filter.kind, gt).filter((option) => option.choice !== "ai");
   const activeFilters = [
     filter.kind === null ? null : kindLabel(filter.kind, gt),
     filter.area,
   ].filter((label) => label !== null);
+  const changeFilter = (next: ConflictFilter) => {
+    setFilter(next);
+    const selected = items.find((item) => item.path === selectedPath);
+    if (selected === undefined) return;
+    if (filterItems([selected], next, resolver.drafts).length === 0) onSelectPath(null);
+  };
 
   return (
     <div className="space-y-3">
       <div className="space-y-2 border-b pb-3">
         <div className="flex items-center gap-2">
           <span className="flex-1 text-xs text-muted-foreground">
-            {gt`${{ shown: shown.length }} of ${{ total: items.length }} items`}
+            {gt`${{ shown: rows.length }} of ${{ total: items.length }} items`}
           </span>
           <Button
             size="xs"
@@ -315,9 +326,9 @@ export function ConflictList(props: ConflictSelection & { readonly run: Run }) {
             {more ? <T>Fewer filters</T> : <T>More filters</T>}
           </Button>
         </div>
-        <StatusChipRow filter={filter} onChange={setFilter} />
+        <StatusChipRow filter={filter} onChange={changeFilter} />
         {more ? (
-          <MoreFilters items={items} filter={filter} onChange={setFilter} />
+          <MoreFilters items={items} filter={filter} onChange={changeFilter} />
         ) : activeFilters.length === 0 ? null : (
           <p className="text-xs text-muted-foreground">{activeFilters.join(", ")}</p>
         )}
@@ -333,13 +344,13 @@ export function ConflictList(props: ConflictSelection & { readonly run: Run }) {
         ) : null}
       </div>
 
-      {shown.length === 0 ? (
+      {rows.length === 0 ? (
         <p role="status" className="rounded-md border border-dashed p-4 text-center text-xs">
           <T>Nothing matches these filters.</T>
         </p>
       ) : (
         <ul className="max-h-[60vh] overflow-y-auto rounded-md border">
-          {shown.map((item) => {
+          {rows.map((item) => {
             const resolved = resolveItem({
               item,
               content: null,

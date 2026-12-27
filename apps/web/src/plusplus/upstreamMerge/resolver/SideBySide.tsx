@@ -72,7 +72,7 @@ function SidePicker({
       </div>
       <CodeBlock
         path={resolved.item.path}
-        label={gt`${{ side: label }}: ${{ change: change.label }}`}
+        label={`${label}: ${change.label}`}
         rows={rows}
         selection={{
           selected: selectedRows(change, side),

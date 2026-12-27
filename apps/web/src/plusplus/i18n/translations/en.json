@@ -165,7 +165,7 @@
   "f1458edb28069089": "Upstream deleted this file",
   "81d91c92ceef3b20": "Your own test edit",
   "ca8cb1097ea3baa3": "Generated file",
-  "3e5edb3c70869b10": "Git still records the whole release as merged and will not offer this skipped upstream change again.",
+  "45b05f021d050598": "Custom line selection",
   "5e605435d482d393": "Take upstream",
   "9ac01f43add5439a": "Use upstream's version for this change.",
   "446e626a59bbf7ff": "Keep ours",
@@ -196,6 +196,7 @@
   "740a2310003a6e33": "Accept upstream's deletion and drop your fork's changes.",
   "f39b21532e6a5cbb": "Let AI move my changes to the new code",
   "52024a2f53f3a986": "AI will move your changes and can ask you to reopen a decision.",
+  "3e5edb3c70869b10": "Git still records the whole release as merged and will not offer this skipped upstream change again.",
   "a1afb4ef157c0ebf": "Leave for AI",
   "f21004b0d1851bbe": "AI will work on this item and can ask you to reopen a decision.",
   "f8e18a72aedf4f94": "Leave all for AI",
@@ -566,7 +567,6 @@
   "c1ec4d6f72f24e89": "Kept your fork's version, skipping upstream's change.",
   "113abcf76a1f9068": "Skipped upstream changes",
   "c54d62801d344495": "No upstream changes have been skipped.",
-  "2b4ea8d97ae19186": "AI",
   "f47b1b81ea6bb712": "Keep ours keeps your fork's version. Git records the whole release as merged and will not offer that upstream change again.",
   "f1b3633c66af9ae1": "Merge steps",
   "62063d2276e4602c": "Hide step details",
@@ -691,14 +691,12 @@
   "270edf98298794d7": "For AI",
   "cbe0a0efc24be642": [["decided"], " of ", ["total"], " decided"],
   "c9aae24fd4741240": "You",
-  "3bcd2376256e02d6": "AI",
   "142a3bea18012c84": "Rule",
   "2d73953823ca7484": [["position"], " of ", ["total"]],
   "abbc4bf3d8c5aec6": [["decided"], " of ", ["total"], " changes decided"],
   "fad31d8861abe682": "This file has no rebuild step. Merge it by hand or let AI merge it.",
   "49c6777ac4ece335": "There are no two sides to pick from. Choose what should happen to this file.",
   "dabe3b528411192f": "Custom line selection. Edit the result or change the selected lines.",
-  "edb544a2d4cd765a": [["label"], ": ", ["warning"]],
   "0d4814684b05d3ac": [
     "These buttons decide all ",
     ["count"],
@@ -709,6 +707,7 @@
   "d3de3558225993bc": "AI has already resolved this item.",
   "33d5b0c95279abf8": "Your choice is locked. It can change only if AI asks to reopen it.",
   "f96d0e7b9f502dcc": "Items can be decided once the rules are done, and until the checks start.",
+  "fffb9b22c2bbaa1c": ["Keys: ", ["keys"], ", arrows move between items."],
   "1ae8371ff4f470f0": "Settle similar undecided items",
   "f78e1ec845540724": [
     ["kind"],
@@ -719,7 +718,6 @@
   "52a4b50b9d2bb178": "One conflict per screen, with keys. It moves on after each choice.",
   "a7feef2620b0dac2": "Previous item",
   "4b0fd90100b02f9e": "Next item",
-  "2b3a7da017f4361d": "Keys: U take upstream, O keep ours, B keep both, A leave for ai, arrows move between items.",
   "1299dac3a7f27025": "Settle similar undecided items",
   "d4a1644b4efcb973": "Loading this item…",
   "7e28998e7537abaa": "Could not load this item.",
@@ -745,7 +743,6 @@
   "026b1e918602b4a2": "Place your fork's change by hand in upstream's rewritten code. Editing these lines keeps the rest of upstream's change.",
   "5d6a45f8250823f4": "It counts once you use these lines or enter your own.",
   "05535e2ebb3876e7": ["Choose the whole ", ["side"], " side for ", ["change"]],
-  "4bfb0678790f4876": [["side"], ": ", ["change"]],
   "5447a3136c11d619": ["Choose ", ["side"], " line ", ["line"], " of ", ["change"]],
   "52c6689700735f97": "Choose this whole side",
   "ed9d5c34eecbb7ff": [
@@ -773,6 +770,7 @@
     ["estimate"],
     " counted only files git cannot merge. The rules also list fork edits to check."
   ],
+  "6f720ebbf700b5b7": [["count"], " items are not finished. Use their lines or choose again."],
   "272c31b916ebbf98": "Side by side",
   "f3c1e1569d194fdb": "In place",
   "1632a8363b6f3ebb": "One at a time",
@@ -810,7 +808,15 @@
       }
     ]
   ],
+  "851f2416f53d2710": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is not finished. Use its lines or choose again."
+  ],
   "1bdc79c93ee90d95": "Your choices are locked once you continue.",
+  "a729b9e85ec407a7": "Saving your choices…",
   "86b4fc790e61f9a8": "Continue to checks",
   "26939cf98bac6cd2": "Your decisions",
   "9a55179b52dd022d": "Discarding…",
@@ -856,7 +862,6 @@
   "debb65196ba7a496": "Your decisions: hand the rest to AI",
   "6ca29d95c9b7d0a4": "Your choices will be locked when AI starts. If one cannot work, it asks to reopen that one item. It never overrides.",
   "6335536b19b2e555": "Loading the models…",
-  "a729b9e85ec407a7": "Saving your choices…",
   "bb169627f95180dd": "Not every choice is saved. Keep deciding to send it again.",
   "db06b642b96e3965": "Keep deciding",
   "f2f503305fd3e4ef": [["elapsed"], " min"],

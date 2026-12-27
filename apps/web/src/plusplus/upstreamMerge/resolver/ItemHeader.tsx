@@ -71,7 +71,7 @@ export function ItemBadge({ resolved }: ItemBadgeProps) {
     case "you":
       return <Badge variant="info">{gt({ context: "decided by the user" })`You`}</Badge>;
     case "ai":
-      return <Badge variant="success">{gt({ context: "decided by AI" })`AI`}</Badge>;
+      return <Badge variant="success">{gt`AI`}</Badge>;
     case "rule":
       return <Badge variant="secondary">{gt({ context: "decided by a rule" })`Rule`}</Badge>;
     case "undecided":
@@ -91,7 +91,14 @@ export function ItemHeader({ resolved, position }: ItemHeaderProps) {
   return (
     <header className="space-y-1">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-        <h2 className="min-w-0 text-sm font-semibold wrap-anywhere">{item.title}</h2>
+        {/* The views move focus here after a move the user starts. */}
+        <h2
+          tabIndex={-1}
+          data-item-heading
+          className="min-w-0 rounded-sm text-sm font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+        >
+          {item.title}
+        </h2>
         <ItemPath path={item.path} />
         <span className={HELP_CLASS}>
           {kindLabel(item.kind, gt)} · {item.area}
@@ -150,11 +157,7 @@ function ChoiceHelp({
   }
   const skipping = options.find((option) => option.warning !== null);
   if (skipping === undefined) return null;
-  return (
-    <p className={HELP_CLASS}>
-      {gt`${{ label: skipping.label }}: ${{ warning: skipping.warning }}`}
-    </p>
-  );
+  return <p className={HELP_CLASS}>{`${skipping.label}: ${skipping.warning}`}</p>;
 }
 
 type ItemChoicesProps = {
