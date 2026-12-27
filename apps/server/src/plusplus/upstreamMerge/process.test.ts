@@ -1,22 +1,25 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Process identity checks read Linux's procfs directly.
+// oxlint-disable effecttsgo/node-builtin-import -- Real processes and sockets show what is still alive.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
+import * as NodeDiagnosticsChannel from "node:diagnostics_channel";
+import * as NodeNet from "node:net";
 
-import { expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import { vi } from "vite-plus/test";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as Process from "./process.ts";
 
 const NODE = process.execPath;
+const IS_WINDOWS = HostProcess.Platform.defaultValue() === "win32";
 const LARGE_STDOUT_LINES = (17 * 1024 * 1024) / (32 * 1024);
 const MAX_TAIL_LINES = 64;
 const MAX_TAIL_CHARACTERS = 64 * 1024;
-const MAX_ERROR_LINES = 32;
+const KEPT_ERROR_LINES = 16;
+const EMITTED_ERROR_LINES = 40;
 const MAX_LINE_CHARACTERS = 4 * 1024 * 1024;
 const ENDLESS_LINE_CHARACTERS = MAX_LINE_CHARACTERS + 1024 * 1024;
 
@@ -65,49 +68,38 @@ const spawnLiveChild = Effect.acquireRelease(
     ),
 );
 
-const TREE_SOURCE = String.raw`
-const { spawn } = require("node:child_process");
-console.log("child:" + process.pid);
-const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-  stdio: ["ignore", "pipe", "pipe"],
-});
-console.log("grandchild:" + grandchild.pid);
-setInterval(() => {}, 1000);
-`;
+// The self-exit only covers a tree the runner failed to kill.
+const holdSocketSource = (port: number) =>
+  `require("node:net").connect(${port}, "127.0.0.1"); setTimeout(() => process.exit(), 60000);`;
 
-const treeRun = (
-  started: Deferred.Deferred<{ child: number; grandchild: number }>,
-  options: TestOptions = {},
-) => {
-  let child: number | undefined;
-  let grandchild: number | undefined;
-  return runNode(TREE_SOURCE, {
-    ...options,
-    onStdoutLine: (line) =>
-      Effect.sync(() => {
-        if (line.startsWith("child:")) child = Number(line.slice(6));
-        if (line.startsWith("grandchild:")) grandchild = Number(line.slice(11));
-        if (child !== undefined && grandchild !== undefined) {
-          Deferred.doneUnsafe(started, Exit.succeed({ child, grandchild }));
-        }
-      }),
+const treeSource = (port: number) =>
+  `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(holdSocketSource(port))}], { stdio: ["ignore", "pipe", "pipe"] }); ${holdSocketSource(port)} console.log("ready");`;
+
+// A process's socket closes only when it dies, so the closes prove a kill without pid checks.
+const watchSockets = (count: number) =>
+  Effect.gen(function* () {
+    const connected = yield* Deferred.make<void>();
+    const closed = yield* Deferred.make<void>();
+    let connections = 0;
+    let closes = 0;
+    const server = NodeNet.createServer((socket) => {
+      // A killed process may reset its connection, which still ends in "close".
+      socket.on("error", () => undefined);
+      socket.resume();
+      socket.once("close", () => {
+        if (++closes === count) Deferred.doneUnsafe(closed, Exit.void);
+      });
+      if (++connections === count) Deferred.doneUnsafe(connected, Exit.void);
+    });
+    yield* Effect.acquireRelease(
+      Effect.promise(
+        () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve())),
+      ),
+      () => Effect.sync(() => void server.close()),
+    );
+    const { port } = server.address() as NodeNet.AddressInfo;
+    return { port, connected: Deferred.await(connected), closed: Deferred.await(closed) };
   });
-};
-
-const processIsGone = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-  } catch {
-    return true;
-  }
-  if (HostProcess.Platform.defaultValue() === "win32") return false;
-  try {
-    const stat = NodeFS.readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0] === "Z";
-  } catch {
-    return true;
-  }
-};
 
 it.live("keeps fatal lines past the first line and returns a non-zero exit as a result", () =>
   provideRunner(
@@ -121,12 +113,35 @@ it.live("keeps fatal lines past the first line and returns a non-zero exit as a 
         "fatal: refusing to merge unrelated histories",
         "error: second",
       ]);
-      expect(Process.failureLines(result)).toEqual(result.errorLines);
+      expect(Process.failureLines(result)).toEqual([...result.errorLines, "last"]);
       expect(result.stderrTail).toEqual([
         "first",
         "fatal: refusing to merge unrelated histories",
         "error: second",
         "last",
+      ]);
+    }),
+  ),
+);
+
+it.live("keeps the first and last error lines and the stderr after the last one", () =>
+  provideRunner(
+    Effect.gen(function* () {
+      const result = yield* runNode(
+        `for (let index = 1; index <= ${EMITTED_ERROR_LINES}; index++) console.error("error: " + index); console.error("    at merge (script.ts:1)"); process.exitCode = 1`,
+      );
+
+      const emitted = Array.from(
+        { length: EMITTED_ERROR_LINES },
+        (_, index) => `error: ${index + 1}`,
+      );
+      expect(result.errorLines).toEqual([
+        ...emitted.slice(0, KEPT_ERROR_LINES),
+        ...emitted.slice(-KEPT_ERROR_LINES),
+      ]);
+      expect(Process.failureLines(result)).toEqual([
+        ...result.errorLines,
+        "    at merge (script.ts:1)",
       ]);
     }),
   ),
@@ -194,7 +209,6 @@ it.live("bounds stderr and an endless line without losing early fatal lines", ()
       });
 
       expect(result.errorLines).toEqual(["fatal: early", "error: early too"]);
-      expect(result.errorLines.length).toBeLessThanOrEqual(MAX_ERROR_LINES);
       expect(result.stderrTail.length).toBeLessThanOrEqual(MAX_TAIL_LINES);
       expect(result.stderrTail.join("\n").length).toBeLessThanOrEqual(MAX_TAIL_CHARACTERS);
       expect(result.stderrTail).not.toContain("fatal: early");
@@ -299,25 +313,26 @@ it.live("returns while a grandchild keeps writing to the exited child's stdout",
   ),
 );
 
-it.live.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+const recordSpawns = Effect.gen(function* () {
+  const spawned: NodeChildProcess.ChildProcess[] = [];
+  const record = (message: unknown) => {
+    spawned.push((message as { readonly process: NodeChildProcess.ChildProcess }).process);
+  };
+  yield* Effect.acquireRelease(
+    Effect.sync(() => NodeDiagnosticsChannel.subscribe("child_process", record)),
+    () => Effect.sync(() => void NodeDiagnosticsChannel.unsubscribe("child_process", record)),
+  );
+  return spawned;
+});
+
+it.live.skipIf(!IS_WINDOWS)(
   "never kills by the pid of an exited child when the run fails afterwards",
   () =>
     provideRunner(
       Effect.scoped(
         Effect.gen(function* () {
           const track = yield* trackGrandchild;
-          const pidKills: Array<string | number | undefined> = [];
-          const realKill = process.kill.bind(process);
-          yield* Effect.acquireRelease(
-            Effect.sync(() =>
-              vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
-                if (signal === 0) return realKill(pid, signal);
-                pidKills.push(signal);
-                return true;
-              }),
-            ),
-            (spy) => Effect.sync(() => spy.mockRestore()),
-          );
+          const spawned = yield* recordSpawns;
 
           // An unterminated last line is delivered only after the exit, since the pipe stays held.
           const holder = "setTimeout(() => process.exit(), 60000)";
@@ -332,7 +347,8 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
           ).pipe(Effect.flip);
 
           expect(error).toBe("callback failed");
-          expect(pidKills).toEqual([]);
+          // Only the run's own child: no taskkill.
+          expect(spawned.map((child) => child.spawnfile)).toEqual([NODE]);
         }),
       ),
     ),
@@ -340,37 +356,88 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
 
 it.live("interrupting a run kills the child and its grandchild", () =>
   provideRunner(
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<{ child: number; grandchild: number }>();
-      const running = yield* treeRun(started).pipe(Effect.forkChild);
-      const pids = yield* Deferred.await(started);
+    Effect.scoped(
+      Effect.gen(function* () {
+        const tree = yield* watchSockets(2);
+        const running = yield* runNode(treeSource(tree.port)).pipe(Effect.forkChild);
+        yield* tree.connected;
 
-      yield* Fiber.interrupt(running);
+        yield* Fiber.interrupt(running);
 
-      expect(processIsGone(pids.child)).toBe(true);
-      expect(processIsGone(pids.grandchild)).toBe(true);
-    }),
+        yield* tree.closed;
+      }),
+    ),
   ),
 );
 
-it.live.each(["idle", "total"] as const)("%s limit kills the child and its grandchild", (limit) =>
+it.effect.each(["idle", "total"] as const)("%s limit kills the child and its grandchild", (limit) =>
   provideRunner(
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<{ child: number; grandchild: number }>();
-      const running = yield* treeRun(
-        started,
-        limit === "idle" ? { idleLimit: "2 seconds" } : { totalLimit: "2 seconds" },
-      ).pipe(Effect.forkChild);
-      const pids = yield* Deferred.await(started);
+    Effect.scoped(
+      Effect.gen(function* () {
+        const tree = yield* watchSockets(2);
+        const firstLine = yield* Deferred.make<void>();
+        const running = yield* runNode(treeSource(tree.port), {
+          ...(limit === "idle" ? { idleLimit: "2 seconds" } : { totalLimit: "2 seconds" }),
+          onStdoutLine: () => Effect.asVoid(Deferred.succeed(firstLine, undefined)),
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(firstLine);
+        yield* tree.connected;
 
-      const error = yield* Fiber.join(running).pipe(Effect.flip);
+        yield* TestClock.adjust("2 seconds");
+        const error = yield* Fiber.join(running).pipe(Effect.flip);
 
-      expect(error).toMatchObject({ _tag: "ProcessTimeoutError", limit });
-      expect(processIsGone(pids.child)).toBe(true);
-      expect(processIsGone(pids.grandchild)).toBe(true);
-    }),
+        expect(error).toMatchObject({ _tag: "ProcessTimeoutError", limit });
+        yield* tree.closed;
+      }),
+    ),
   ),
 );
+
+describe.skipIf(IS_WINDOWS)("POSIX group kill after the child has exited", () => {
+  it.live("kills the grandchild when a callback fails on the last line", () =>
+    provideRunner(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const grandchild = yield* watchSockets(1);
+          const source = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(holdSocketSource(grandchild.port))}], { stdio: ["ignore", "inherit", "inherit"] }).unref(); process.stdout.write("partial");`;
+
+          const error = yield* runNode(source, {
+            onStdoutLine: () =>
+              grandchild.connected.pipe(Effect.andThen(Effect.fail("callback failed"))),
+          }).pipe(Effect.flip);
+
+          expect(error).toBe("callback failed");
+          yield* grandchild.closed;
+        }),
+      ),
+    ),
+  );
+
+  it.live.each([
+    { ending: "a signal", onTerminate: "" },
+    { ending: "a non-zero code", onTerminate: 'process.on("SIGTERM", () => process.exit(7));' },
+  ])("kills the grandchild when the child ends by $ending", ({ onTerminate }) =>
+    provideRunner(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const tree = yield* watchSockets(2);
+          const spawned = yield* Deferred.make<number>();
+          const running = yield* runNode(`${onTerminate} ${treeSource(tree.port)}`, {
+            onSpawn: ({ pid }) => Effect.asVoid(Deferred.succeed(spawned, pid)),
+          }).pipe(Effect.forkChild);
+          const pid = yield* Deferred.await(spawned);
+          yield* tree.connected;
+
+          process.kill(pid, "SIGTERM");
+          const result = yield* Fiber.join(running);
+
+          expect(result.exitCode).not.toBe(0);
+          yield* tree.closed;
+        }),
+      ),
+    ),
+  );
+});
 
 it.live("process start time is stable and distinguishes another identity for a live pid", () =>
   Effect.scoped(
@@ -385,4 +452,17 @@ it.live("process start time is stable and distinguishes another identity for a l
       expect(otherStartedAt).not.toBe(startedAt);
     }),
   ),
+);
+
+it.live.skipIf(!IS_WINDOWS)("reads the start time of a live process of another user", () =>
+  Effect.gen(function* () {
+    const tasks = NodeChildProcess.execFileSync(
+      "tasklist",
+      ["/FI", "IMAGENAME eq csrss.exe", "/FO", "CSV", "/NH"],
+      { encoding: "utf8" },
+    );
+    const pid = Number(tasks.split('","')[1]);
+
+    expect(yield* Process.processStartedAt(pid)).toEqual(expect.any(Number));
+  }),
 );

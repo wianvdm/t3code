@@ -1,11 +1,14 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as Process from "./process.ts";
 import * as Script from "./script.ts";
@@ -18,6 +21,7 @@ const quietOptions = {
 } satisfies ScriptOptions;
 
 type ScriptOptions = Parameters<Script.Script["Service"]["run"]>[2];
+type OnStderrLine = (line: string) => Effect.Effect<void>;
 
 const realServices = Layer.merge(Process.layer, NodeServices.layer);
 
@@ -25,12 +29,18 @@ const runFake = (
   source: string,
   options: ScriptOptions = quietOptions,
   args: ReadonlyArray<string> = ["--cwd", process.cwd()],
+  onStderrLine: OnStderrLine = () => Effect.void,
 ) =>
   Effect.gen(function* () {
     const realRunner = yield* Process.ProcessRunner;
     const fakeRunner = Process.ProcessRunner.of({
       run: <E, R>(input: Process.ProcessCommand<E, R>) =>
-        realRunner.run({ ...input, command: NODE, args: ["-e", source] }),
+        realRunner.run({
+          ...input,
+          command: NODE,
+          args: ["-e", source, "--", ...input.args],
+          onStderrLine,
+        }),
     });
     const scriptLayer = Script.layer.pipe(
       Layer.provide(
@@ -39,25 +49,6 @@ const runFake = (
     );
     const script = yield* Script.Script.pipe(Effect.provide(scriptLayer));
     return yield* script.run("fake", args, options);
-  }).pipe(Effect.provide(realServices));
-
-const runFakeForLimit = (source: string, options: ScriptOptions) =>
-  Effect.gen(function* () {
-    const realRunner = yield* Process.ProcessRunner;
-    const fakeRunner = Process.ProcessRunner.of({
-      run: <E, R>(input: Process.ProcessCommand<E, R>) => {
-        const command = { ...input, command: NODE, args: ["-e", source] };
-        delete command.onSpawn;
-        return realRunner.run(command);
-      },
-    });
-    const scriptLayer = Script.layer.pipe(
-      Layer.provide(
-        Layer.merge(Layer.succeed(Process.ProcessRunner, fakeRunner), NodeServices.layer),
-      ),
-    );
-    const script = yield* Script.Script.pipe(Effect.provide(scriptLayer));
-    return yield* script.run("fake", ["--cwd", process.cwd()], options);
   }).pipe(Effect.provide(realServices));
 
 it("builds executable and node-plus-entry argument lists", () => {
@@ -150,6 +141,64 @@ it.live("streams events after onSpawn, delivers the final line, and uses --cwd",
   ).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.live.each(["separate", "joined"] as const)(
+  "resolves a relative --cwd once when its value is %s",
+  (form) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const parent = yield* fileSystem
+          .makeTempDirectoryScoped({ prefix: "t3-script-test-" })
+          .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+        const directory = path.join(parent, "nested");
+        yield* fileSystem.makeDirectory(directory);
+        const labels: string[] = [];
+
+        yield* runFake(
+          String.raw`
+            const args = process.argv.join("\n");
+            const received = /--cwd[=\n](.*)/.exec(args)[1];
+            console.log(JSON.stringify({ _tag: "progress", label: process.cwd() }));
+            console.log(JSON.stringify({ _tag: "progress", label: received }));
+            console.log(JSON.stringify({ _tag: "done" }));
+          `,
+          {
+            ...quietOptions,
+            onEvent: (event) =>
+              Effect.sync(() => {
+                if (event._tag === "progress") labels.push(event.label);
+              }),
+          },
+          form === "separate" ? ["--cwd", "nested"] : ["--cwd=nested"],
+        ).pipe(Effect.provideService(HostProcess.WorkingDirectory, parent));
+
+        expect(labels).toEqual([directory, directory]);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("runs the real entry and reports git's own line as a git failure", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const runner = yield* Process.ProcessRunner;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-script-test-" });
+      yield* runner.run<never, never>({ command: "git", args: ["init"], cwd: directory });
+      const script = yield* Script.Script.pipe(
+        Effect.provide(Script.layer.pipe(Layer.provide(realServices))),
+      );
+
+      const error = yield* script
+        .run("trial", ["--cwd", directory, "--tag", "v1.0.0"], quietOptions)
+        .pipe(Effect.flip);
+
+      expect(error.code).toBe("git");
+      expect(error.lines).toContainEqual(expect.stringMatching(/^fatal: /));
+    }),
+  ).pipe(Effect.provide(realServices)),
+);
+
 it.live("delivers an item event far above the pipe chunk size as one event", () =>
   Effect.gen(function* () {
     const paths: string[] = [];
@@ -180,17 +229,54 @@ it.live("keeps the system's own message when the working directory does not exis
   }),
 );
 
-it.live.each(["idle", "total"] as const)("says that a silent child hit the %s limit", (limit) =>
+it.effect.each(["idle", "total"] as const)(
+  "says that a child with nothing on stderr hit the %s limit",
+  (limit) =>
+    Effect.gen(function* () {
+      const limits =
+        limit === "idle" ? { idleLimit: Duration.seconds(1) } : { totalLimit: Duration.seconds(1) };
+      const started = yield* Deferred.make<void>();
+      const calls: string[] = [];
+      const run = yield* runFake(
+        'console.log(JSON.stringify({ _tag: "progress", label: "started" })); setInterval(() => {}, 1000)',
+        {
+          ...limits,
+          onSpawn: () => Effect.sync(() => void calls.push("spawn")),
+          onEvent: () => Deferred.succeed(started, undefined),
+        },
+      ).pipe(Effect.flip, Effect.forkChild);
+
+      yield* Deferred.await(started);
+      yield* TestClock.adjust(Duration.seconds(1));
+      const error = yield* Fiber.join(run);
+
+      expect(calls).toEqual(["spawn"]);
+      expect(error.code).toBe("timeout");
+      expect(error.lines).toEqual([`Process exceeded its ${limit} time limit.`]);
+    }),
+);
+
+it.effect("keeps a failed event's lines when a limit fires after it", () =>
   Effect.gen(function* () {
-    const limits =
-      limit === "idle" ? { idleLimit: Duration.seconds(1) } : { totalLimit: Duration.seconds(1) };
-    const error = yield* runFakeForLimit("setInterval(() => {}, 1000)", {
-      ...quietOptions,
-      ...limits,
-    }).pipe(Effect.flip);
+    const failed = yield* Deferred.make<void>();
+    const run = yield* runFake(
+      'console.log(JSON.stringify({ _tag: "failed", code: "git", lines: ["fatal: from the event"] })); setInterval(() => {}, 1000)',
+      {
+        ...quietOptions,
+        totalLimit: Duration.seconds(1),
+        onEvent: () => Deferred.succeed(failed, undefined),
+      },
+    ).pipe(Effect.flip, Effect.forkChild);
+
+    yield* Deferred.await(failed);
+    yield* TestClock.adjust(Duration.seconds(1));
+    const error = yield* Fiber.join(run);
 
     expect(error.code).toBe("timeout");
-    expect(error.lines).toEqual([`Process exceeded its ${limit} time limit.`]);
+    expect(error.lines).toEqual([
+      "Process exceeded its total time limit.",
+      "fatal: from the event",
+    ]);
   }),
 );
 
@@ -269,16 +355,23 @@ it.live("uses the runner's failure lines for invalid stdout and a non-zero exit 
   }),
 );
 
-it.live.each(["idle", "total"] as const)(
+it.effect.each(["idle", "total"] as const)(
   "maps the %s limit to timeout with lines seen so far",
   (limit) =>
     Effect.gen(function* () {
       const limits =
-        limit === "idle" ? { idleLimit: Duration.seconds(1) } : { totalLimit: Duration.seconds(2) };
-      const error = yield* runFakeForLimit(
+        limit === "idle" ? { idleLimit: Duration.seconds(1) } : { totalLimit: Duration.seconds(1) };
+      const seen = yield* Deferred.make<void>();
+      const run = yield* runFake(
         'console.error("fatal: before timeout"); setInterval(() => {}, 1000)',
         { ...quietOptions, ...limits },
-      ).pipe(Effect.flip);
+        undefined,
+        () => Deferred.succeed(seen, undefined),
+      ).pipe(Effect.flip, Effect.forkChild);
+
+      yield* Deferred.await(seen);
+      yield* TestClock.adjust(Duration.seconds(1));
+      const error = yield* Fiber.join(run);
 
       expect(error.code).toBe("timeout");
       expect(error.lines).toEqual(["fatal: before timeout"]);

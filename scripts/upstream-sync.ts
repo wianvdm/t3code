@@ -33,7 +33,9 @@ export {
 export {
   allowedLockfileEntries,
   changedLockfileEntries,
+  mergeRoutedStops,
   plusplusLockfileEntries,
+  regenerateLockfile,
 } from "./upstreamSync/lockfile.ts";
 export {
   findActiveDisabledWorkflows,

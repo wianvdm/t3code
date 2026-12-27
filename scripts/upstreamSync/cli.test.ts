@@ -18,9 +18,8 @@ import { IsV2Run, runGate, ScriptEvent, ScriptOutput } from "./events.ts";
 const TAG = "v9.9.9";
 const ENTRY_PATH = ["..", "upstream-sync.ts"] as const;
 const ABSENT_PACKAGE = "t3-absent";
-const SPAWNING_TIMEOUT_MS = 60_000;
 
-const failedProcess = (stdout: string) =>
+const failedProcess = (output: { readonly stdout?: string; readonly stderr?: string }) =>
   ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
@@ -29,8 +28,8 @@ const failedProcess = (stdout: string) =>
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
     stdin: Sink.drain,
-    stdout: Stream.make(new TextEncoder().encode(stdout)),
-    stderr: Stream.empty,
+    stdout: Stream.make(new TextEncoder().encode(output.stdout ?? "")),
+    stderr: Stream.make(new TextEncoder().encode(output.stderr ?? "")),
     all: Stream.empty,
     getInputFd: () => Sink.drain,
     getOutputFd: () => Stream.empty,
@@ -79,146 +78,131 @@ const makeRepository = Effect.fn("cli.test.makeRepository")(function* () {
 });
 
 describe("upstream-sync --events v2", () => {
-  it.effect(
-    "a git failure ends with one failed line holding git's fatal: text",
-    () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeRepository();
-        yield* commitFile(cwd, { name: "fork.txt", text: "fork\n" });
-        yield* git(cwd, ["switch", "--orphan", "release"]);
-        yield* commitFile(cwd, { name: "release.txt", text: "release\n" });
-        yield* git(cwd, ["update-ref", upstreamReleaseRef(TAG), "HEAD"]);
+  it.effect("a git failure ends with one failed line holding git's fatal: text", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeRepository();
+      yield* commitFile(cwd, { name: "fork.txt", text: "fork\n" });
+      yield* git(cwd, ["switch", "--orphan", "release"]);
+      yield* commitFile(cwd, { name: "release.txt", text: "release\n" });
+      yield* git(cwd, ["update-ref", upstreamReleaseRef(TAG), "HEAD"]);
 
-        const run = yield* runEntry(cwd, [
-          "trial",
-          "--tag",
-          TAG,
-          "--base-ref",
-          "main",
-          "--events",
-          "v2",
-        ]);
+      const run = yield* runEntry(cwd, [
+        "trial",
+        "--tag",
+        TAG,
+        "--base-ref",
+        "main",
+        "--events",
+        "v2",
+      ]);
 
-        assert.notStrictEqual(run.exitCode, 0);
-        assert.deepStrictEqual(eventsOf(run.stdout), [
-          {
-            _tag: "failed",
-            code: "git",
-            lines: ["fatal: refusing to merge unrelated histories"],
-          },
-        ]);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    SPAWNING_TIMEOUT_MS,
+      assert.notStrictEqual(run.exitCode, 0);
+      assert.deepStrictEqual(eventsOf(run.stdout), [
+        {
+          _tag: "failed",
+          code: "git",
+          lines: ["fatal: refusing to merge unrelated histories"],
+        },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "a git failure wrapped by the command keeps code git",
-    () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeRepository();
-        yield* commitFile(cwd, {
-          name: "package.json",
-          text: `{"name":"probe","version":"1.0.0"}\n`,
-        });
+  it.effect("a git failure wrapped by the command keeps code git", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeRepository();
+      yield* commitFile(cwd, {
+        name: "package.json",
+        text: `{"name":"probe","version":"1.0.0"}\n`,
+      });
 
-        const run = yield* runEntry(cwd, ["rebuild", "--target-ref", "main", "--events", "v2"]);
+      const run = yield* runEntry(cwd, ["rebuild", "--target-ref", "main", "--events", "v2"]);
 
-        assert.notStrictEqual(run.exitCode, 0);
-        const [failed, ...rest] = eventsOf(run.stdout);
-        assert.ok(failed?._tag === "failed");
-        assert.strictEqual(failed.code, "git");
-        assert.strictEqual(failed.lines.length, 1);
-        assert.match(failed.lines[0]!, /^fatal: path 'plusplus\/seams\.json' /);
-        assert.deepStrictEqual(rest, []);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    SPAWNING_TIMEOUT_MS,
+      assert.notStrictEqual(run.exitCode, 0);
+      const [failed, ...rest] = eventsOf(run.stdout);
+      assert.ok(failed?._tag === "failed");
+      assert.strictEqual(failed.code, "git");
+      assert.strictEqual(failed.lines.length, 1);
+      assert.match(failed.lines[0]!, /^fatal: path 'plusplus\/seams\.json' /);
+      assert.deepStrictEqual(rest, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "a successful trial ends with trial then done",
-    () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeRepository();
-        yield* commitFile(cwd, { name: "shared.txt", text: "base\n" });
-        yield* git(cwd, ["switch", "--create", "release"]);
-        yield* commitFile(cwd, { name: "shared.txt", text: "release\n" });
-        const upstreamSha = yield* commitFile(cwd, { name: "added.txt", text: "added\n" });
-        yield* git(cwd, ["update-ref", upstreamReleaseRef(TAG), "HEAD"]);
-        yield* git(cwd, ["switch", "main"]);
-        const baseSha = yield* commitFile(cwd, { name: "shared.txt", text: "fork\n" });
+  it.effect("a successful trial ends with trial then done", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeRepository();
+      yield* commitFile(cwd, { name: "shared.txt", text: "base\n" });
+      yield* git(cwd, ["switch", "--create", "release"]);
+      yield* commitFile(cwd, { name: "shared.txt", text: "release\n" });
+      const upstreamSha = yield* commitFile(cwd, { name: "added.txt", text: "added\n" });
+      yield* git(cwd, ["update-ref", upstreamReleaseRef(TAG), "HEAD"]);
+      yield* git(cwd, ["switch", "main"]);
+      const baseSha = yield* commitFile(cwd, { name: "shared.txt", text: "fork\n" });
 
-        const run = yield* runEntry(cwd, [
-          "trial",
-          "--tag",
-          TAG,
-          "--base-ref",
-          "main",
-          "--events",
-          "v2",
-        ]);
+      const run = yield* runEntry(cwd, [
+        "trial",
+        "--tag",
+        TAG,
+        "--base-ref",
+        "main",
+        "--events",
+        "v2",
+      ]);
 
-        assert.strictEqual(run.exitCode, 0, run.stderr);
-        const [trial, ...rest] = eventsOf(run.stdout);
-        assert.ok(trial?._tag === "trial");
-        const { durationMs, ...facts } = trial;
-        assert.isAtLeast(durationMs, 0);
-        assert.deepStrictEqual(facts, {
-          _tag: "trial",
-          baseSha,
-          upstreamSha,
-          commits: 2,
-          filesChanged: 2,
-          filesBoth: 1,
-          estimate: 1,
-        });
-        assert.deepStrictEqual(rest, [{ _tag: "done" }]);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    SPAWNING_TIMEOUT_MS,
+      assert.strictEqual(run.exitCode, 0, run.stderr);
+      const [trial, ...rest] = eventsOf(run.stdout);
+      assert.ok(trial?._tag === "trial");
+      const { durationMs, ...facts } = trial;
+      assert.isAtLeast(durationMs, 0);
+      assert.deepStrictEqual(facts, {
+        _tag: "trial",
+        baseSha,
+        upstreamSha,
+        commits: 2,
+        filesChanged: 2,
+        filesBoth: 1,
+        estimate: 1,
+      });
+      assert.deepStrictEqual(rest, [{ _tag: "done" }]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "a rebuild failure reports its reasons",
-    () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeRepository();
-        yield* commitFile(cwd, {
-          name: "package.json",
-          text: `{"name":"probe","version":"1.0.0","dependencies":{"${ABSENT_PACKAGE}":"1.0.0"}}\n`,
-        });
+  it.effect("a rebuild failure reports its reasons", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeRepository();
+      yield* commitFile(cwd, {
+        name: "package.json",
+        text: `{"name":"probe","version":"1.0.0","dependencies":{"${ABSENT_PACKAGE}":"1.0.0"}}\n`,
+      });
 
-        const run = yield* runEntry(cwd, ["rebuild", "--target-ref", "main", "--events", "v2"]);
+      const run = yield* runEntry(cwd, ["rebuild", "--target-ref", "main", "--events", "v2"]);
 
-        assert.notStrictEqual(run.exitCode, 0);
-        assert.deepStrictEqual(eventsOf(run.stdout), [
-          {
-            _tag: "failed",
-            code: "tool",
-            lines: [
-              `Make these packages available in pnpm's offline store, then Re-run: ${ABSENT_PACKAGE}@1.0.0`,
-            ],
-          },
-        ]);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    SPAWNING_TIMEOUT_MS,
+      assert.notStrictEqual(run.exitCode, 0);
+      assert.deepStrictEqual(eventsOf(run.stdout), [
+        {
+          _tag: "failed",
+          code: "tool",
+          lines: [
+            `Make these packages available in pnpm's offline store, then Re-run: ${ABSENT_PACKAGE}@1.0.0`,
+          ],
+        },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "keeps a command's console output off stdout",
-    () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeRepository();
+  it.effect("keeps a command's console output off stdout", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeRepository();
 
-        const run = yield* runEntry(cwd, ["resolve-outcome", "--events", "v2"]);
+      const run = yield* runEntry(cwd, ["resolve-outcome", "--events", "v2"]);
 
-        assert.notStrictEqual(run.exitCode, 0);
-        const [failed, ...rest] = eventsOf(run.stdout);
-        assert.ok(failed?._tag === "failed");
-        assert.strictEqual(failed.code, "tool");
-        assert.match(failed.lines.join("\n"), /^Dry-run outcome: /);
-        assert.deepStrictEqual(rest, []);
-        assert.include(run.stderr, '"outcome"');
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    SPAWNING_TIMEOUT_MS,
+      assert.notStrictEqual(run.exitCode, 0);
+      const [failed, ...rest] = eventsOf(run.stdout);
+      assert.ok(failed?._tag === "failed");
+      assert.strictEqual(failed.code, "tool");
+      assert.match(failed.lines.join("\n"), /^Dry-run outcome: /);
+      assert.deepStrictEqual(rest, []);
+      assert.include(run.stderr, '"outcome"');
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   const runWithSpawner = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]) => {
@@ -271,19 +255,65 @@ describe("upstream-sync --events v2", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("a git failure with only stdout text keeps that text", () =>
+  const failedGitLines = (output: Parameters<typeof failedProcess>[0]) =>
     Effect.gen(function* () {
       const { run, lines } = runWithSpawner(
-        ChildProcessSpawner.make(() => Effect.succeed(failedProcess("merge stopped\n"))),
+        ChildProcessSpawner.make(() => Effect.succeed(failedProcess(output))),
       );
 
       yield* Effect.exit(run);
 
-      assert.deepStrictEqual(
-        lines.map((line) => decodeScriptEvent(line)),
-        [{ _tag: "failed", code: "git", lines: ["merge stopped"] }],
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
+      const [failed, ...rest] = lines.map((line) => decodeScriptEvent(line));
+      assert.ok(failed?._tag === "failed");
+      assert.strictEqual(failed.code, "git");
+      assert.deepStrictEqual(rest, []);
+      return failed.lines;
+    }).pipe(Effect.provide(NodeServices.layer));
+
+  it.effect("a git failure with only stdout text keeps that text", () =>
+    Effect.gen(function* () {
+      const lines = yield* failedGitLines({ stdout: "merge stopped\n" });
+
+      assert.deepStrictEqual(lines, ["merge stopped"]);
+    }),
+  );
+
+  it.effect("a git failure without output reports the command and its exit code", () =>
+    Effect.gen(function* () {
+      const lines = yield* failedGitLines({});
+
+      assert.strictEqual(lines.length, 1);
+      assert.match(lines[0]!, /^git .+ exited with code 1$/);
+    }),
+  );
+
+  it.effect("keeps the indented lines under a git error: line", () =>
+    Effect.gen(function* () {
+      const lines = yield* failedGitLines({
+        stderr:
+          "error: Your local changes would be overwritten:\n\ta.txt\n\tb.txt\nPlease commit them.\n",
+      });
+
+      assert.deepStrictEqual(lines, [
+        "error: Your local changes would be overwritten:",
+        "\ta.txt",
+        "\tb.txt",
+      ]);
+    }),
+  );
+
+  it.effect("a warning on stderr does not hide git's stdout", () =>
+    Effect.gen(function* () {
+      const lines = yield* failedGitLines({
+        stderr: "warning: inexact rename detection was skipped\n",
+        stdout: "CONFLICT (content): Merge conflict in a.txt\n",
+      });
+
+      assert.deepStrictEqual(lines, [
+        "warning: inexact rename detection was skipped",
+        "CONFLICT (content): Merge conflict in a.txt",
+      ]);
+    }),
   );
 
   it.effect("reports a gate as progress before running it", () =>

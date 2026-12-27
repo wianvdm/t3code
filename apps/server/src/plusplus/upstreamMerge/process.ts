@@ -21,13 +21,16 @@ import * as Stream from "effect/Stream";
 const MAX_LINE_CHARACTERS = 4 * 1024 * 1024;
 const MAX_TAIL_LINES = 64;
 const MAX_TAIL_CHARACTERS = 64 * 1024;
-const MAX_ERROR_LINES = 32;
+const KEPT_FIRST_ERROR_LINES = 16;
+const KEPT_LAST_ERROR_LINES = 16;
 const MAX_ERROR_LINE_CHARACTERS = 4 * 1024;
+const ERROR_LINE_PATTERN = /^(?:fatal|error):/;
 const EXITED_STREAM_QUIET_MS = 1_000;
 const EXITED_STREAM_MAX_WAIT_MS = 5_000;
 const NANOS_PER_MILLI = 1_000_000;
 const START_TIME_COMMAND_TIMEOUT_MS = 15_000;
 const START_TIME_OUTPUT_LIMIT = 64 * 1024;
+const TASKKILL_TIMEOUT_MS = 10_000;
 const LINUX_START_TICK_FIELD = 19;
 const MILLIS_PER_SECOND = 1_000;
 
@@ -97,7 +100,11 @@ export class ProcessTimeoutError extends Schema.TaggedError<ProcessTimeoutError>
 export const failureLines = (result: {
   readonly stderrTail: ReadonlyArray<string>;
   readonly errorLines: ReadonlyArray<string>;
-}): ReadonlyArray<string> => (result.errorLines.length > 0 ? result.errorLines : result.stderrTail);
+}): ReadonlyArray<string> => {
+  if (result.errorLines.length === 0) return result.stderrTail;
+  const lastError = result.stderrTail.findLastIndex((line) => ERROR_LINE_PATTERN.test(line));
+  return [...result.errorLines, ...result.stderrTail.slice(lastError + 1)];
+};
 
 const commandEnvironment = (
   inherited: NodeJS.ProcessEnv,
@@ -132,6 +139,7 @@ const execText = (
     );
   });
 
+// btime follows the wall clock, so a clock step changes startedAt of the same process.
 const readLinuxStartedAt = async (pid: number, environment: NodeJS.ProcessEnv) => {
   const [stat, boot, ticksText] = await Promise.all([
     NodeFS.promises.readFile(`/proc/${pid}/stat`, "utf8"),
@@ -166,14 +174,15 @@ const readDarwinStartedAt = async (pid: number, environment: NodeJS.ProcessEnv) 
 };
 
 const readWindowsStartedAt = async (pid: number, environment: NodeJS.ProcessEnv) => {
+  // Get-Process hides the start time of another user's process; Win32_Process does not.
+  const script = [
+    `$started = (Get-Process -Id ${pid} -ErrorAction Stop).StartTime`,
+    `if ($null -eq $started) { $started = (Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop).CreationDate }`,
+    "$started.ToUniversalTime().ToString('o')",
+  ].join("; ");
   const output = await execText(
     windowsPowerShellPath(environment),
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`,
-    ],
+    ["-NoProfile", "-NonInteractive", "-Command", script],
     environment,
   );
   const startedAt = Date.parse(output.trim());
@@ -247,8 +256,10 @@ const appendTail = (tail: BoundedLines, line: string) => {
 
 const recordLine = (state: OutputState, stream: "stdout" | "stderr", line: string) => {
   appendTail(state[stream], line);
-  if (!/^(?:fatal|error):/.test(line) || state.errorLines.length >= MAX_ERROR_LINES) return;
+  if (!ERROR_LINE_PATTERN.test(line)) return;
   state.errorLines.push(line.slice(0, MAX_ERROR_LINE_CHARACTERS));
+  if (state.errorLines.length <= KEPT_FIRST_ERROR_LINES + KEPT_LAST_ERROR_LINES) return;
+  state.errorLines.splice(KEPT_FIRST_ERROR_LINES, 1);
 };
 
 // The unterminated line stays in parts: searching a growing string per chunk is quadratic.
@@ -357,7 +368,7 @@ const killProcessTree = (child: SpawnedChild, isWindows: boolean, environment: N
     const taskkill = NodeChildProcess.spawn(
       windowsSystem32Path(environment, "taskkill.exe"),
       ["/PID", String(child.pid), "/T", "/F"],
-      { stdio: "ignore", windowsHide: true },
+      { stdio: "ignore", windowsHide: true, timeout: TASKKILL_TIMEOUT_MS },
     );
     taskkill.once("error", killLeader);
     taskkill.once("close", (code) => (code === 0 ? resolve() : killLeader()));
@@ -481,11 +492,17 @@ const make = Effect.gen(function* () {
             try: () => startChild(resolved.command, resolved.args, command.cwd, env, isWindows),
             catch: spawnError,
           }),
-          // POSIX grandchildren stay in the group, so a failed run still kills it after the exit.
           (child, exit) =>
-            childHasExited(child) && (isWindows || Exit.isSuccess(exit))
-              ? Effect.void
-              : Effect.promise(() => killProcessTree(child, isWindows, environment)),
+            Effect.promise(async () => {
+              // POSIX grandchildren stay in the group: only a clean run and exit code 0 spare them.
+              const spared =
+                childHasExited(child) &&
+                (isWindows || (Exit.isSuccess(exit) && child.exitCode === 0));
+              if (!spared) await killProcessTree(child, isWindows, environment);
+              // A pipe holder that survived the kill must not keep the streams open.
+              child.stdout.destroy();
+              child.stderr.destroy();
+            }),
         );
         const state: OutputState = {
           stdout: makeBoundedLines(),

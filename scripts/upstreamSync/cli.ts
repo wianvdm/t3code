@@ -33,15 +33,25 @@ import { rebuildCommand } from "./rebuild.ts";
 // Errors that wrap a git failure keep only its message, so the message is what marks it.
 const GIT_FAILURE_HEADER = /^git [\s\S]*? exited with code \d+[.:]/;
 const GIT_REPORT_LINE = /^(?:fatal|error):/;
+// Git lists the files of a `fatal:` or `error:` line indented below it.
+const INDENTED_LINE = /^\s/;
 const isGitCommandError = Schema.is(GitCommandError);
 
 const nonEmptyLines = (text: string): Array<string> =>
   text.split(/\r?\n/).filter((line) => line.trim() !== "");
 
-function gitLinesOf(output: string): Array<string> {
-  const lines = nonEmptyLines(output);
-  const reported = lines.filter((line) => GIT_REPORT_LINE.test(line));
-  return reported.length > 0 ? reported : lines;
+function reportedLinesOf(lines: ReadonlyArray<string>): Array<string> {
+  let isReported = false;
+  return lines.filter((line) => {
+    isReported = GIT_REPORT_LINE.test(line) || (isReported && INDENTED_LINE.test(line));
+    return isReported;
+  });
+}
+
+function gitLinesOf(output: { readonly stderr: string; readonly stdout: string }): Array<string> {
+  const errorLines = nonEmptyLines(output.stderr);
+  const reported = reportedLinesOf(errorLines);
+  return reported.length > 0 ? reported : [...errorLines, ...nonEmptyLines(output.stdout)];
 }
 
 function failureOf(cause: Cause.Cause<unknown>): {
@@ -53,10 +63,10 @@ function failureOf(cause: Cause.Cause<unknown>): {
   const message = error instanceof Error ? error.message : String(error);
   const header = GIT_FAILURE_HEADER.exec(message)?.[0];
   if (header === undefined) return { code: "tool", lines: nonEmptyLines(message) };
-  const output = isGitCommandError(error)
-    ? error.stderr.trim() || error.stdout
-    : message.slice(header.length).trim();
-  return { code: "git", lines: gitLinesOf(output) };
+  const lines = gitLinesOf(
+    isGitCommandError(error) ? error : { stderr: message.slice(header.length).trim(), stdout: "" },
+  );
+  return { code: "git", lines: lines.length > 0 ? lines : [header.slice(0, -1)] };
 }
 
 // The `failed` line is the report: the runner would otherwise log the cause on stdout after it.

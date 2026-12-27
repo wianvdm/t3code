@@ -42,6 +42,7 @@ const Item = Schema.Struct({
       label: Schema.String,
       line: Schema.Int,
       choice: Schema.optionalKey(ChangeChoice),
+      locked: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
   decision: Schema.optionalKey(

@@ -83,6 +83,13 @@ const workingDirectory = (args: ReadonlyArray<string>, fallback: string) => {
   return directory;
 };
 
+// The child starts in the resolved directory, so a relative argument would apply twice.
+const withWorkingDirectory = (args: ReadonlyArray<string>, directory: string) =>
+  args.map((argument, index) => {
+    if (args[index - 1] === "--cwd") return directory;
+    return argument.startsWith(CWD_PREFIX) ? `${CWD_PREFIX}${directory}` : argument;
+  });
+
 const diagnosticLines = (
   result: Parameters<typeof Process.failureLines>[0],
   diagnostic: string,
@@ -132,22 +139,39 @@ const make = Effect.gen(function* () {
         yield* options.onEvent(event);
       });
 
+      const cwd = path.resolve(
+        defaultWorkingDirectory,
+        workingDirectory(args, defaultWorkingDirectory),
+      );
       const invocation = scriptInvocation({
         executablePath,
         isExecutable,
         entry,
         command,
-        args,
+        args: withWorkingDirectory(args, cwd),
       });
-      const result = yield* runner.run({
+      const running = runner.run({
         ...invocation,
-        cwd: workingDirectory(args, defaultWorkingDirectory),
+        cwd,
         env: { ELECTRON_RUN_AS_NODE: "1" },
         ...(options.idleLimit === undefined ? {} : { idleLimit: options.idleLimit }),
         ...(options.totalLimit === undefined ? {} : { totalLimit: options.totalLimit }),
         onSpawn: options.onSpawn,
         onStdoutLine,
       });
+      const result = yield* running.pipe(
+        Effect.catchTags({
+          ProcessTimeoutError: (error) => {
+            const reported = terminalEvent?._tag === "failed" ? terminalEvent.lines : [];
+            return Effect.fail(
+              new ScriptFailed({
+                code: "timeout",
+                lines: [...diagnosticLines(error, error.message), ...reported],
+              }),
+            );
+          },
+        }),
+      );
 
       if (protocolFailure !== undefined) {
         return yield* new ScriptFailed({
@@ -189,10 +213,6 @@ const make = Effect.gen(function* () {
               error.cause instanceof Error ? error.cause.message : String(error.cause),
             ],
           }),
-        ),
-      ProcessTimeoutError: (error) =>
-        Effect.fail(
-          new ScriptFailed({ code: "timeout", lines: diagnosticLines(error, error.message) }),
         ),
     }),
   );
