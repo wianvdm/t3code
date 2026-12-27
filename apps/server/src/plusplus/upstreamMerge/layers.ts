@@ -7,7 +7,12 @@ import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 
-import { isProcessAlive, ProjectionStore, type ProjectionStoreV2 } from "../facade.ts";
+import {
+  isProcessAlive,
+  ProjectService,
+  ProjectionStore,
+  type ProjectionStoreV2,
+} from "../facade.ts";
 import type {
   GitManager,
   GitVcsDriver,
@@ -42,6 +47,7 @@ type ModuleServices =
   | GitVcsDriver.GitVcsDriver
   | GitManager.GitManager
   | PullRequestService.PullRequestService
+  | ProjectService.ProjectService
   | ProjectionStoreV2
   | FileSystem.FileSystem
   | Path.Path;

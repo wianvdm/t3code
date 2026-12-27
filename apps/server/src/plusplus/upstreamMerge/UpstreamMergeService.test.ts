@@ -31,7 +31,6 @@ import { GitVcsDriver } from "../facade.server.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
 import * as Ai from "./ai.ts";
 import * as Checks from "./checks.ts";
-import * as Cleanup from "./cleanup.ts";
 import * as Decisions from "./decisions.ts";
 import * as Facts from "./facts.ts";
 import { MergeConfig } from "./mergeConfig.ts";
@@ -383,7 +382,12 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
     Ai.layer,
     Facts.layer,
     Ship.layer,
-    Cleanup.layer,
+    Layer.succeed(CleanupModule, {
+      inspect: notBuilt,
+      remove: notBuilt,
+      clear: notBuilt,
+      resumeDeletes: notBuilt,
+    }),
   );
   const logger = Logger.make(({ message, logLevel }) => {
     if (logLevel === "Warn" || logLevel === "Error") logs.push(String([message].flat()[0]));
