@@ -230,7 +230,7 @@ const wrongBase = new FolderProblem({
 });
 
 const requirePendingMerge = Effect.fn("FolderModule.requirePendingMerge")(function* (
-  { pins }: Run,
+  { pins, worktreePath }: Run,
   { head, mergeHead }: { readonly head: string; readonly mergeHead: string },
 ) {
   if (mergeHead !== pins.upstreamSha) {
@@ -238,7 +238,10 @@ const requirePendingMerge = Effect.fn("FolderModule.requirePendingMerge")(functi
       reason: "The merge folder is merging something other than this release.",
     });
   }
-  if (head !== pins.baseSha) return yield* wrongBase;
+  if (head === pins.baseSha) return;
+  // A commit killed after it moved HEAD leaves MERGE_HEAD behind.
+  const history = yield* git(worktreePath, ["rev-list", "--parents", "-n", "1", "HEAD"]);
+  if (history.trim() !== `${head} ${pins.baseSha} ${pins.upstreamSha}`) return yield* wrongBase;
 });
 
 const requirePinnedCommits = Effect.fn("FolderModule.requirePinnedCommits")(function* (

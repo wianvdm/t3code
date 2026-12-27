@@ -1,4 +1,5 @@
 import * as Console from "effect/Console";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -6,6 +7,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ChildProcessSpawner, ChildProcess } from "effect/process";
 
+import type { Check, Finding } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type { UpstreamSyncStop } from "@t3tools/contracts/plusplus/upstreamSync";
 
 import {
@@ -15,7 +17,8 @@ import {
   type SeamRegistry,
   fingerprintOf,
   collectStreamAsString,
-  readFileAt,
+  readFilesAt,
+  readIndexFiles,
 } from "../seamRegistry.ts";
 import {
   unallowedIdentityHits,
@@ -37,15 +40,94 @@ import {
   GATE_FAILED_STOP,
   runProcess,
   shellQuote,
-  runGit,
   LOCKFILE_PATH,
 } from "./core.ts";
+import { scriptEvents } from "./events.ts";
+import { workflowCheckOf } from "./items.ts";
 import { parseNullSeparated, parseLines } from "./parsers.ts";
 import { lockfileScopeBreachesOf } from "./lockfile.ts";
 
 const WORKFLOW_FILE_PATTERN = /\.ya?ml$/;
 const RISKY_WORKFLOW_TRIGGERS = ["pull_request_target", "workflow_run"] as const;
 const LOCAL_WORKFLOW_USE_PATTERN = /uses:\s*["']?\.\/\.github\/workflows\/([^"'\s@#]+)/g;
+
+export const CHECK_LABELS = {
+  "merge-state": "Merge state",
+  "seam-refresh": "Seam registry",
+  "projection-table-set": "Projection tables",
+  "replay-identity": "Fork edits replay",
+  workflow: "Upstream workflows",
+  "identity-scan": "Links to upstream",
+  "lockfile-scope": "Lockfile scope",
+  "i18n-overlay": "Translations",
+  "workflow-forge": "Workflows disabled on GitHub",
+} as const;
+export type CheckId = keyof typeof CHECK_LABELS;
+
+/** What one gate or merge-state check found. Every output mode reads this one result. */
+export interface GateOutcome {
+  readonly findings: ReadonlyArray<Finding>;
+  /** Set when the check fails: what a jsonl or text run fails with. */
+  readonly halt?: UpstreamSyncError;
+  /** Text a jsonl or text run prints although the check passed. */
+  readonly note?: string;
+}
+
+export const CLEAR: GateOutcome = { findings: [] };
+
+export function combinedOutcome(outcomes: ReadonlyArray<GateOutcome>): GateOutcome {
+  const findings = outcomes.flatMap((outcome) => outcome.findings);
+  const halts = outcomes.flatMap((outcome) => outcome.halt ?? []);
+  if (halts.length === 0) return { findings };
+  if (halts.length === 1) return { findings, halt: halts[0]! };
+  const stops = halts.flatMap((halt) => halt.stops ?? []);
+  const message = halts.map((halt) => halt.message).join("\n\n");
+  return {
+    findings,
+    halt: new UpstreamSyncError({
+      message,
+      detail: message,
+      ...(stops.length === 0 ? {} : { stops }),
+    }),
+  };
+}
+
+/** Fails as the check halts. A jsonl run's stdout carries events only, so a note goes to stderr. */
+export const requireClear = <E, R>(
+  options: { readonly events?: "jsonl" | undefined },
+  gate: Effect.Effect<GateOutcome, E, R>,
+) =>
+  Effect.flatMap(gate, (outcome) => {
+    if (outcome.halt !== undefined) return Effect.fail(outcome.halt);
+    if (outcome.note === undefined) return Effect.void;
+    return options.events === "jsonl" ? Console.error(outcome.note) : Console.log(outcome.note);
+  });
+
+const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+
+export const emitSkippedCheck = (id: CheckId) =>
+  scriptEvents.check({ check: { id, label: CHECK_LABELS[id], state: "skipped", findings: [] } });
+
+/** Runs one check of a v2 run and writes its final event. */
+export const runCheck = Effect.fn("upstream-sync.runCheck")(function* <E, R>(
+  id: CheckId,
+  gate: Effect.Effect<GateOutcome, E, R>,
+) {
+  const label = CHECK_LABELS[id];
+  yield* scriptEvents.progress({ label });
+  const startedAt = yield* nowIso;
+  const { findings, halt } = yield* gate;
+  const check: Check = {
+    id,
+    label,
+    state: halt === undefined ? "passed" : "failed",
+    startedAt,
+    endedAt: yield* nowIso,
+    findings,
+  };
+  yield* scriptEvents.check({ check });
+  return check;
+});
 
 export interface WorkflowGateIssue {
   // The workflow to disable or list to clear the issue.
@@ -155,43 +237,60 @@ export const workflowGateIssues = Effect.fn("upstream-sync.workflowGateIssues")(
   });
 });
 
-export const requireWorkflowGate = Effect.fn("upstream-sync.requireWorkflowGate")(function* (
+const isNewWorkflow = (issue: WorkflowGateIssue) => issue.reason === `new workflow ${issue.file}`;
+
+// A new workflow is settled in the registry, so its finding points there.
+function workflowFindingsOf(issue: WorkflowGateIssue): ReadonlyArray<Finding> {
+  if (!isNewWorkflow(issue)) return workflowCheckOf([issue]).findings;
+  return [
+    {
+      path: SEAM_REGISTRY_PATH,
+      message: `${issue.reason}: it has no row in workflows.allowed or workflows.disabled. Add it to one; a disabled one also has to be disabled on GitHub right after the first push.`,
+    },
+  ];
+}
+
+export function workflowOutcome(
   tag: string,
   issues: ReadonlyArray<WorkflowGateIssue>,
-) {
-  if (issues.length === 0) return;
+): GateOutcome {
+  if (issues.length === 0) return CLEAR;
   const message = renderWorkflowGateHalt(tag, issues);
-  return yield* new UpstreamSyncError({
-    message,
-    detail: message,
-    action: USER_ACTION_WITHOUT_COMMANDS,
-  });
-});
+  return {
+    findings: issues.flatMap(workflowFindingsOf),
+    halt: new UpstreamSyncError({ message, detail: message, action: USER_ACTION_WITHOUT_COMMANDS }),
+  };
+}
 
-export const requireIdentityGate = Effect.fn("upstream-sync.requireIdentityGate")(
-  function* (input: {
-    readonly cwd: string;
-    readonly tag: string;
-    readonly stagedTree: string;
-    readonly registry: SeamRegistry;
-  }) {
-    const { cwd, tag, stagedTree, registry } = input;
-    const hits = unallowedIdentityHits(
-      yield* scanTrackedSource(cwd, stagedTree).pipe(
-        Effect.mapError((message) => new UpstreamSyncError({ message })),
-      ),
-      identityAllowedPaths(registry),
-    );
-    if (hits.length === 0) return;
-    return yield* new UpstreamSyncError({
+export const identityGate = Effect.fn("upstream-sync.identityGate")(function* (input: {
+  readonly cwd: string;
+  readonly tag: string;
+  readonly stagedTree: string;
+  readonly registry: SeamRegistry;
+}) {
+  const { cwd, tag, stagedTree, registry } = input;
+  const hits = unallowedIdentityHits(
+    yield* scanTrackedSource(cwd, stagedTree).pipe(
+      Effect.mapError((message) => new UpstreamSyncError({ message })),
+    ),
+    identityAllowedPaths(registry),
+  );
+  if (hits.length === 0) return CLEAR;
+  return {
+    findings: hits.map((hit) => ({
+      path: hit.path,
+      line: hit.line,
+      message: `${renderIdentityHits([hit])} points the fork at upstream. Replace the upstream reference with the fork's, or list the path in identityAllowList in ${SEAM_REGISTRY_PATH} (a file with an override seam is already allowed).`,
+    })),
+    halt: new UpstreamSyncError({
       message: [
         `Identity gate (halt ④): the merge of ${tag} points the fork at upstream.`,
         indentLines(renderIdentityHits(hits).split("\n")),
         `Clear each on this branch: replace the upstream reference with the fork's, or list the path in identityAllowList in ${SEAM_REGISTRY_PATH} (a file with an override seam is already allowed). Then run verify --tag ${tag}.`,
       ].join("\n"),
-    });
-  },
-);
+    }),
+  };
+});
 
 const PROJECTION_MIGRATIONS_DIRECTORY = "apps/server/src/persistence/Migrations";
 const PROJECTION_TABLE_SET_PATH = "plusplus/projection-tables.json";
@@ -237,13 +336,18 @@ const readProjectionTableSet = Effect.fn("upstream-sync.readProjectionTableSet")
     .pipe(Effect.flatMap(decodeProjectionTableSet), Effect.mapError(asSyncError));
 });
 
-export const requireProjectionTableSet = Effect.fn("upstream-sync.requireProjectionTableSet")(
+const projectionTableFailure = (halt: UpstreamSyncError): GateOutcome => ({
+  findings: [{ path: PROJECTION_TABLE_SET_PATH, message: halt.message }],
+  halt,
+});
+
+export const projectionTableSetGate = Effect.fn("upstream-sync.projectionTableSetGate")(
   function* (input: { readonly cwd: string; readonly tag: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = path.join(input.cwd, PROJECTION_MIGRATIONS_DIRECTORY);
     const hasMigrations = yield* fs.exists(directory).pipe(Effect.mapError(asSyncError));
-    if (!hasMigrations) return;
+    if (!hasMigrations) return CLEAR;
     const entries = yield* fs
       .readDirectory(directory, { recursive: true })
       .pipe(Effect.mapError(asSyncError));
@@ -253,28 +357,37 @@ export const requireProjectionTableSet = Effect.fn("upstream-sync.requireProject
     const sources = yield* Effect.forEach(migrationPaths, (migrationPath) =>
       fs.readFileString(migrationPath).pipe(Effect.mapError(asSyncError)),
     );
-    const tableSet = yield* readProjectionTableSet(input.cwd);
-    const difference = compareProjectionTableSet(sources, [...tableSet.deleted, ...tableSet.kept]);
-    if (difference.added.length === 0 && difference.removed.length === 0) return;
+    const tableSet = yield* Effect.result(readProjectionTableSet(input.cwd));
+    if (tableSet._tag === "Failure") return projectionTableFailure(tableSet.failure);
+    const difference = compareProjectionTableSet(sources, [
+      ...tableSet.success.deleted,
+      ...tableSet.success.kept,
+    ]);
+    if (difference.added.length === 0 && difference.removed.length === 0) return CLEAR;
 
     const added = difference.added.join(", ") || "none";
     const removed = difference.removed.join(", ") || "none";
     const reason = `added: ${added}; removed: ${removed}; fingerprint: ${difference.fingerprint}`;
-    return yield* new UpstreamSyncError({
-      message: [
-        `Projection table-set gate (halt ④): the merge of ${input.tag} changes upstream projection tables (${difference.fingerprint}).`,
-        `Added upstream tables: ${added}`,
-        `Removed upstream tables: ${removed}`,
-        `Adapt ${PROJECTION_TABLE_SET_PATH}, including rebuild deletes and deliberately kept tables, then run verify --tag ${input.tag}.`,
-      ].join("\n"),
-      stops: [{ stop: GATE_FAILED_STOP, path: PROJECTION_TABLE_SET_PATH, reason }],
-    });
+    return projectionTableFailure(
+      new UpstreamSyncError({
+        message: [
+          `Projection table-set gate (halt ④): the merge of ${input.tag} changes upstream projection tables (${difference.fingerprint}).`,
+          `Added upstream tables: ${added}`,
+          `Removed upstream tables: ${removed}`,
+          `Adapt ${PROJECTION_TABLE_SET_PATH}, including rebuild deletes and deliberately kept tables, then run verify --tag ${input.tag}.`,
+        ].join("\n"),
+        stops: [{ stop: GATE_FAILED_STOP, path: PROJECTION_TABLE_SET_PATH, reason }],
+      }),
+    );
   },
 );
 
+export const requireProjectionTableSet = (input: { readonly cwd: string; readonly tag: string }) =>
+  requireClear({}, projectionTableSetGate(input));
+
 const I18N_OVERLAY_SCRIPT = "scripts/plusplus-i18n.ts";
 
-export const requireI18nOverlay = Effect.fn("upstream-sync.requireI18nOverlay")(function* (
+export const i18nOverlayGate = Effect.fn("upstream-sync.i18nOverlayGate")(function* (
   cwd: string,
   tag: string,
 ) {
@@ -283,22 +396,24 @@ export const requireI18nOverlay = Effect.fn("upstream-sync.requireI18nOverlay")(
   const hasOverlayScript = yield* fs
     .exists(path.join(cwd, I18N_OVERLAY_SCRIPT))
     .pipe(Effect.orElseSucceed(() => false));
-  if (!hasOverlayScript) return;
+  if (!hasOverlayScript) return CLEAR;
   const result = yield* runProcess(cwd, {
     command: "node",
     args: [I18N_OVERLAY_SCRIPT, "check"],
     // Inside the single executable `process.execPath` is `t3`, not Node.
     env: { ELECTRON_RUN_AS_NODE: undefined },
   });
-  if (result.exitCode === 0) return;
-  return yield* new UpstreamSyncError({
-    message: [
-      `i18n overlay gate (halt ④): the merge of ${tag} leaves the ++ i18n overlay out of step with the source.`,
-      indentLines((result.stderr || result.stdout).trim().split("\n")),
-      `Run \`vp run i18n:plusplus:generate\`, translate new overlay keys in every locale, then run verify --tag ${tag}.`,
-    ].join("\n"),
-  });
+  if (result.exitCode === 0) return CLEAR;
+  const message = [
+    `i18n overlay gate (halt ④): the merge of ${tag} leaves the ++ i18n overlay out of step with the source.`,
+    indentLines((result.stderr || result.stdout).trim().split("\n")),
+    `Run \`vp run i18n:plusplus:generate\`, translate new overlay keys in every locale, then run verify --tag ${tag}.`,
+  ].join("\n");
+  return { findings: [{ message }], halt: new UpstreamSyncError({ message }) };
 });
+
+export const requireI18nOverlay = (cwd: string, tag: string) =>
+  requireClear({}, i18nOverlayGate(cwd, tag));
 
 const FORGE_WORKFLOW_STATES_JQ = '.workflows[] | "\\(.path)\\t\\(.state)"';
 const ACTIVE_WORKFLOW_STATE = "active";
@@ -326,8 +441,15 @@ const readForgeWorkflowStates = Effect.fn("upstream-sync.readForgeWorkflowStates
     FORGE_WORKFLOW_STATES_JQ,
   ];
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // A detached child would outlive a kill of the script's process group.
+  const command = ChildProcess.make("gh", args, {
+    cwd,
+    stdin: "ignore",
+    extendEnv: true,
+    detached: false,
+  });
   const child = yield* spawner
-    .spawn(ChildProcess.make("gh", args, { cwd, stdin: "ignore", extendEnv: true }))
+    .spawn(command)
     .pipe(Effect.mapError((cause) => forgeReadError(cwd, `Failed to start gh: ${String(cause)}`)));
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [
@@ -374,32 +496,67 @@ const disableCommandsOf = (files: ReadonlyArray<string>): Array<string> =>
 const disableCommands = (files: ReadonlyArray<string>): string =>
   indentLines(disableCommandsOf(files));
 
-export const requireForgeWorkflowsDisabled = Effect.fn(
-  "upstream-sync.requireForgeWorkflowsDisabled",
-)(function* (
-  cwd: string,
-  workflows: RegistryWorkflows,
-  options: { readonly events?: "jsonl" | undefined },
-) {
-  const states = yield* readForgeWorkflowStates(cwd);
-  const active = findActiveDisabledWorkflows(states, workflows.disabled);
-  if (active.length > 0) {
-    const message = `Workflow gate (halt ④): workflows listed in workflows.disabled are active on ${EXPECTED_REMOTES.origin}. Disable them, then run verify again:\n${disableCommands(active)}`;
-    return yield* new UpstreamSyncError({
+const disabledWorkflowFinding = (file: string, message: string): Finding => ({
+  path: `${WORKFLOWS_DIRECTORY}/${file}`,
+  message,
+  userOnly: true,
+  commands: disableCommandsOf([file]),
+});
+
+function activeWorkflowsOutcome(cwd: string, active: ReadonlyArray<string>): GateOutcome {
+  const message = `Workflow gate (halt ④): workflows listed in workflows.disabled are active on ${EXPECTED_REMOTES.origin}. Disable them, then run verify again:\n${disableCommands(active)}`;
+  return {
+    findings: active.map((file) =>
+      disabledWorkflowFinding(
+        file,
+        `${file} is listed in workflows.disabled but is active on ${EXPECTED_REMOTES.origin}. Disable it, then check again.`,
+      ),
+    ),
+    halt: new UpstreamSyncError({
       message,
       detail: message,
       action: { kind: "user", commands: disableCommandsOf(active), cwd },
-    });
+    }),
+  };
+}
+
+// Passes: GitHub cannot disable a file it has not seen.
+function unknownWorkflowsOutcome(unknown: ReadonlyArray<string>): GateOutcome {
+  if (unknown.length === 0) return CLEAR;
+  return {
+    findings: unknown.map((file) =>
+      disabledWorkflowFinding(
+        file,
+        `GitHub does not list ${file} yet, so it is not proven off. Run this immediately after the first push of this branch.`,
+      ),
+    ),
+    note: `Workflow gate: GitHub does not list these workflows.disabled entries yet, so they are not proven off. Disable each right after the first push of this branch:\n${disableCommands(unknown)}`,
+  };
+}
+
+export const forgeWorkflowsGate = Effect.fn("upstream-sync.forgeWorkflowsGate")(function* (
+  cwd: string,
+  workflows: RegistryWorkflows,
+) {
+  const states = yield* Effect.result(readForgeWorkflowStates(cwd));
+  if (states._tag === "Failure") {
+    const halt = states.failure;
+    const finding = { message: halt.message, userOnly: true, commands: GH_AUTH_COMMANDS };
+    return { findings: [finding], halt } satisfies GateOutcome;
   }
-  const unknown = findUnknownDisabledWorkflows(states, workflows.disabled);
-  if (unknown.length === 0) return;
-  const note = `Workflow gate: GitHub does not list these workflows.disabled entries yet, so they are not proven off. Disable each right after the first push of this branch:\n${disableCommands(unknown)}`;
-  // jsonl stdout carries events only, so the note goes to stderr instead of being dropped.
-  yield* options.events === "jsonl" ? Console.error(note) : Console.log(note);
+  const active = findActiveDisabledWorkflows(states.success, workflows.disabled);
+  if (active.length > 0) return activeWorkflowsOutcome(cwd, active);
+  return unknownWorkflowsOutcome(findUnknownDisabledWorkflows(states.success, workflows.disabled));
 });
 
+export const requireForgeWorkflowsDisabled = (
+  cwd: string,
+  workflows: RegistryWorkflows,
+  options: { readonly events?: "jsonl" | undefined },
+) => requireClear(options, forgeWorkflowsGate(cwd, workflows));
+
 const workflowStopReason = (issue: WorkflowGateIssue) =>
-  issue.reason === `new workflow ${issue.file}`
+  isNewWorkflow(issue)
     ? `${issue.reason}. Stage the workflows.allowed or workflows.disabled edit in ${SEAM_REGISTRY_PATH}, then Re-run. For a newly disabled workflow, disable it on GitHub after the first push.`
     : issue.reason;
 
@@ -411,84 +568,103 @@ export const workflowStops = (issues: ReadonlyArray<WorkflowGateIssue>): Array<U
     action: USER_ACTION_WITHOUT_COMMANDS,
   }));
 
+interface ReplayProblem {
+  readonly path: string;
+  readonly line?: number;
+  readonly message: string;
+}
+
+const renderReplayProblem = ({ path, line, message }: ReplayProblem) =>
+  `${path}${line === undefined ? "" : `:${line}`}: ${message}`;
+
 const identityProblemsOf = (
   path: string,
   result: ReturnType<typeof replayIdentity>,
-): Array<string> => {
+): Array<ReplayProblem> => {
   if (result._tag === "Differs") {
-    return [`${path}:${result.line}: the staged text differs from the replay of its ops`];
+    return [
+      { path, line: result.line, message: "the staged text differs from the replay of its ops" },
+    ];
   }
   if (result._tag !== "Halted") return [];
   return result.results
     .filter((entry) => entry.outcome === "halted")
-    .map((entry) => `${path}: ${entry.seamId} halts the replay: ${entry.reason}`);
+    .map((entry) => ({ path, message: `${entry.seamId} halts the replay: ${entry.reason}` }));
 };
 
 // Every file whose seams all carry ops must equal the replay of those ops over upstream's text at
 // the registry's upstreamRef. A file with a seam that has no op is skipped.
-export const requireReplayIdentity = Effect.fn("upstream-sync.requireReplayIdentity")(
-  function* (input: {
-    readonly cwd: string;
-    readonly tag: string;
-    readonly registry: SeamRegistry;
-  }) {
-    const { cwd, tag, registry } = input;
-    const problems: Array<string> = [];
-    for (const [path, row] of Object.entries(registry.files)) {
-      if (!("seams" in row) || row.seams.some((seam) => seam.op === undefined)) continue;
-      const upstream = yield* readFileAt(cwd, registry.upstreamRef, path).pipe(
-        Effect.mapError(asSyncError),
-      );
-      const staged = yield* runGit(cwd, ["show", `:${path}`]);
-      if (Option.isNone(upstream) || staged.exitCode !== 0) {
-        problems.push(`${path}: absent at upstreamRef or in the staged tree`);
-        continue;
-      }
-      problems.push(
-        ...identityProblemsOf(
-          path,
-          replayIdentity({ path, upstream: upstream.value, fork: staged.stdout, seams: row.seams }),
-        ),
-      );
+export const replayIdentityGate = Effect.fn("upstream-sync.replayIdentityGate")(function* (input: {
+  readonly cwd: string;
+  readonly tag: string;
+  readonly registry: SeamRegistry;
+}) {
+  const { cwd, tag, registry } = input;
+  const rows = Object.entries(registry.files).flatMap(([path, row]) =>
+    "seams" in row && row.seams.every((seam) => seam.op !== undefined)
+      ? [{ path, seams: row.seams }]
+      : [],
+  );
+  const paths = rows.map((row) => row.path);
+  const [upstreamTexts, stagedTexts] = yield* Effect.all([
+    readFilesAt(cwd, registry.upstreamRef, paths),
+    readIndexFiles(cwd, paths),
+  ]).pipe(Effect.mapError(asSyncError));
+  const problems = rows.flatMap(({ path, seams }) => {
+    const upstream = upstreamTexts.get(path) ?? Option.none();
+    const staged = stagedTexts.get(path) ?? Option.none();
+    if (Option.isNone(upstream) || Option.isNone(staged)) {
+      return [{ path, message: "absent at upstreamRef or in the staged tree" }];
     }
-    if (problems.length === 0) return;
-    return yield* new UpstreamSyncError({
+    return identityProblemsOf(
+      path,
+      replayIdentity({ path, upstream: upstream.value, fork: staged.value, seams }),
+    );
+  });
+  if (problems.length === 0) return CLEAR;
+  return {
+    findings: problems.map((problem) => ({
+      ...problem,
+      message: `${problem.message}. Fix the op in ${SEAM_REGISTRY_PATH} or the file, then stage it.`,
+    })),
+    halt: new UpstreamSyncError({
       message: [
         `Replay identity gate (halt ④): the staged tree of ${tag} does not equal the replay of the registry's ops over upstream at ${registry.upstreamRef}.`,
-        indentLines(problems),
+        indentLines(problems.map(renderReplayProblem)),
         `Fix the op in ${SEAM_REGISTRY_PATH} or the file, stage it, then run verify --tag ${tag}.`,
       ].join("\n"),
-    });
-  },
-);
+    }),
+  };
+});
 
 // Only a lockfile the registry marks generated is held to the ++ scope; otherwise it is a legacy
 // delta a person owns.
-export const requireLockfileScope = Effect.fn("upstream-sync.requireLockfileScope")(
-  function* (input: {
-    readonly cwd: string;
-    readonly tag: string;
-    readonly registry: SeamRegistry;
-    readonly targetRef: string;
-  }) {
-    const row = input.registry.files[LOCKFILE_PATH];
-    const isGenerated =
-      row !== undefined &&
-      "seams" in row &&
-      row.seams.every((seam) => seam.mechanism === "generated");
-    if (!isGenerated) return;
-    const lockfile = yield* git(input.cwd, ["show", `:${LOCKFILE_PATH}`]);
-    const breaches = yield* lockfileScopeBreachesOf(input.cwd, {
-      targetRef: input.targetRef,
-      lockfile,
-      registry: input.registry,
-    });
-    if (breaches.length === 0) return;
-    return yield* new UpstreamSyncError({
+export const lockfileScopeGate = Effect.fn("upstream-sync.lockfileScopeGate")(function* (input: {
+  readonly cwd: string;
+  readonly tag: string;
+  readonly registry: SeamRegistry;
+  readonly targetRef: string;
+}) {
+  const row = input.registry.files[LOCKFILE_PATH];
+  const isGenerated =
+    row !== undefined &&
+    "seams" in row &&
+    row.seams.every((seam) => seam.mechanism === "generated");
+  if (!isGenerated) return CLEAR;
+  const lockfile = yield* git(input.cwd, ["show", `:${LOCKFILE_PATH}`]);
+  const breaches = yield* lockfileScopeBreachesOf(input.cwd, {
+    targetRef: input.targetRef,
+    lockfile,
+    registry: input.registry,
+  });
+  if (breaches.length === 0) return CLEAR;
+  return {
+    findings: breaches.map((message) => ({ path: LOCKFILE_PATH, message })),
+    halt: new UpstreamSyncError({
       message: [
         `Lockfile scope gate (halt ④): the staged ${LOCKFILE_PATH} of ${input.tag} changes entries no ++ workspace package explains.`,
         indentLines(breaches),
       ].join("\n"),
-    });
-  },
-);
+    }),
+  };
+});

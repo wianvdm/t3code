@@ -1,10 +1,556 @@
+import {
+  type Check,
+  type Checks,
+  type Finding,
+  type FixedFile,
+  type ItemDecision,
+  MergeFailure,
+  type Progress,
+  type Run,
+  type Sha,
+} from "@t3tools/contracts/plusplus/upstreamMerge";
+import type { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import { flow } from "effect/Function";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 
-import { ChecksModule, notBuilt } from "./modules.ts";
+import { GitVcsDriver } from "../facade.server.ts";
+import {
+  capFindings,
+  type CheckEnd,
+  type CheckId,
+  type CheckServices,
+  commandChecks,
+  MAX_PARALLEL_CHECKS,
+  queuedChecks,
+  regenerateTranslations,
+  type Subject,
+} from "./checkList.ts";
+import { commitMerge, readSubject } from "./commit.ts";
+import { ensureInstalled, isInstallSettled } from "./install.ts";
+import {
+  type Allowed,
+  ChecksModule,
+  DecisionsModule,
+  type Outcome,
+  RunStore,
+  runTrackedScript,
+  type Script,
+  ScriptFailed,
+} from "./modules.ts";
 
-export const layer = Layer.succeed(ChecksModule, {
-  install: notBuilt,
-  run: notBuilt,
-  saveFix: notBuilt,
-  commit: notBuilt,
+type ChecksServices = CheckServices | Script | DecisionsModule;
+
+type Stage = "state" | "gates";
+
+const STAGE_CHECKS: Readonly<Record<Stage, ReadonlyArray<CheckId>>> = {
+  state: ["merge-state", "seam-refresh"],
+  gates: [
+    "projection-table-set",
+    "replay-identity",
+    "workflow",
+    "identity-scan",
+    "lockfile-scope",
+    "i18n-overlay",
+    "workflow-forge",
+  ],
+};
+const STAGE_LIMITS: Readonly<Record<Stage, Duration.Duration>> = {
+  state: Duration.minutes(15),
+  gates: Duration.minutes(30),
+};
+/** `i18n-overlay` is not here: the script's gates stage cannot leave one gate out. */
+const NEEDS_INSTALL: ReadonlySet<CheckId> = new Set<CheckId>([
+  "i18n-regenerate",
+  "check",
+  "typecheck",
+  "boundaries",
+  "tests",
+  "release-smoke",
+  "persistence-compat",
+]);
+const INSTALL_FAILED = "Not run: the dependencies could not be installed.";
+const STATE_FAILED = "Not run: the merge state checks did not pass.";
+const NO_RESULT = "The script ended without a result for this check.";
+const CHECKING: Allowed = { step: ["checks"], status: ["running"] };
+
+const currentTime = Effect.map(DateTime.now, DateTime.formatIso);
+
+const operationFailed = (cause: { readonly message: string }) =>
+  new MergeFailure({ code: "operation_failed", message: cause.message });
+
+const isEnded = ({ state }: Check) => state !== "queued" && state !== "running";
+
+const progressOf = (results: ReadonlyArray<Check>): Progress => {
+  const running = results.filter((check) => check.state === "running").length;
+  const label = running === 0 ? "Running checks" : `Running ${running} of ${results.length} checks`;
+  return { label, done: results.filter(isEnded).length, total: results.length };
+};
+
+const requeued = (check: Check): Check =>
+  check.state === "running"
+    ? { id: check.id, label: check.label, state: "queued", findings: [] }
+    : check;
+
+const describeFinding = ({ path, line, message, commands = [] }: Finding) => {
+  const place = [path, line].filter((part) => part !== undefined).join(":");
+  return [place === "" ? message : `${place} ${message}`, ...commands].join("\n");
+};
+
+const appendFindings = Effect.fn("ChecksModule.appendFindings")(function* (
+  run: Run,
+  title: string,
+  findings: ReadonlyArray<Finding>,
+) {
+  if (findings.length === 0) return;
+  const store = yield* RunStore;
+  const text = [`${title}:`, ...findings.map(describeFinding)].join("\n");
+  yield* store.appendOutput(run.runId, "checks", `${text}\n`);
 });
+
+const saveCheck = Effect.fn("ChecksModule.saveCheck")(function* (
+  run: Run,
+  id: string,
+  change: (check: Check) => Check,
+) {
+  const store = yield* RunStore;
+  const saved = yield* store.change(run.runId, CHECKING, (current) => {
+    const results = current.checks.results.map((check) =>
+      check.id === id ? change(check) : check,
+    );
+    return { ...current, progress: progressOf(results), checks: { ...current.checks, results } };
+  });
+  return saved.checks.results.find((check) => check.id === id);
+});
+
+const startCheck = Effect.fn("ChecksModule.startCheck")(function* (run: Run, id: CheckId) {
+  const startedAt = yield* currentTime;
+  yield* saveCheck(run, id, ({ label }) => ({
+    id,
+    label,
+    state: "running",
+    startedAt,
+    findings: [],
+  }));
+});
+
+interface Ended extends CheckEnd {
+  readonly startedAt?: string | undefined;
+  readonly endedAt?: string | undefined;
+}
+
+const finishCheck = Effect.fn("ChecksModule.finishCheck")(function* (
+  run: Run,
+  id: CheckId,
+  end: Ended,
+) {
+  const now = yield* currentTime;
+  const saved = yield* saveCheck(run, id, (check) => ({
+    id,
+    label: check.label,
+    state: end.state,
+    startedAt: end.startedAt ?? check.startedAt ?? now,
+    endedAt: end.endedAt ?? now,
+    findings: capFindings(end.findings),
+  }));
+  yield* appendFindings(run, saved?.label ?? id, end.findings);
+});
+
+const skipCheck = (run: Run, id: CheckId, reason: string) =>
+  finishCheck(run, id, { state: "skipped", findings: [{ message: reason }] });
+
+const failedWith = (message: string): CheckEnd => ({
+  state: "failed",
+  findings: [{ message }],
+});
+
+/** A check that could not run at all is a failed check, so the others still run. */
+const runOne = <R>(run: Run, id: CheckId, work: Effect.Effect<CheckEnd, MergeFailure, R>) =>
+  startCheck(run, id).pipe(
+    Effect.andThen(work),
+    Effect.catchTags({
+      MergeFailure: (error) => Effect.succeed(failedWith(error.message)),
+    }),
+    Effect.tap((end) => finishCheck(run, id, end)),
+  );
+
+const installDependencies = (run: Run) =>
+  ensureInstalled(run).pipe(
+    Effect.map((result): CheckEnd =>
+      result.state === "failed" ? result : { state: "passed", findings: [] },
+    ),
+  );
+
+const stageArguments = (run: Run, stage: Stage) => [
+  "--cwd",
+  run.worktreePath,
+  "--tag",
+  run.tag,
+  "--base-sha",
+  run.pins.baseSha,
+  "--upstream-sha",
+  run.pins.upstreamSha,
+  "--stage",
+  stage,
+];
+
+const stageCheck = (stage: Stage, id: string | undefined) =>
+  STAGE_CHECKS[stage].find((candidate) => candidate === id);
+
+/** Runs one stage of the script and answers whether all its checks passed. */
+const runStage = Effect.fn("ChecksModule.runStage")(function* (run: Run, stage: Stage) {
+  const waiting = new Set(STAGE_CHECKS[stage]);
+  let passed = true;
+  const report = (id: CheckId, end: Ended) => {
+    waiting.delete(id);
+    passed &&= end.state === "passed";
+    return finishCheck(run, id, end);
+  };
+  const startLabelled = (label: string) => {
+    const id = stageCheck(stage, queuedChecks().find((check) => check.label === label)?.id);
+    return id === undefined ? Effect.void : startCheck(run, id);
+  };
+  const onEvent = Effect.fnUntraced(function* (event: ScriptEvent) {
+    if (event._tag === "progress") return yield* startLabelled(event.label);
+    if (event._tag !== "check") return;
+    const id = stageCheck(stage, event.check.id);
+    const { state } = event.check;
+    if (id === undefined || state === "queued" || state === "running") return;
+    yield* report(id, { ...event.check, state });
+  });
+  const limit = STAGE_LIMITS[stage];
+  const lines = yield* runTrackedScript({
+    runId: run.runId,
+    label: `verify ${stage}`,
+    command: "verify",
+    args: stageArguments(run, stage),
+    onEvent,
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: limit,
+      orElse: () =>
+        Effect.fail(
+          new ScriptFailed({
+            code: "timeout",
+            lines: [`The script took longer than ${Duration.format(limit)}.`],
+          }),
+        ),
+    }),
+    Effect.as([NO_RESULT]),
+    Effect.catchTags({ ScriptFailed: (failed) => Effect.succeed(failed.lines) }),
+  );
+  const message = lines.join("\n") || NO_RESULT;
+  yield* Effect.forEach([...waiting], (id) => report(id, failedWith(message)), {
+    discard: true,
+  });
+  return passed;
+});
+
+/** Answers whether it changed the tree, which the state stage then has to see. */
+const regenerate = Effect.fn("ChecksModule.regenerate")(function* (run: Run) {
+  yield* startCheck(run, "i18n-regenerate");
+  const end = yield* regenerateTranslations(run).pipe(
+    Effect.catchTags({
+      MergeFailure: (error) => Effect.succeed({ ...failedWith(error.message), changed: false }),
+    }),
+  );
+  yield* finishCheck(run, "i18n-regenerate", end);
+  return end.changed;
+});
+
+interface Prepared {
+  readonly installed: boolean;
+  readonly merged: boolean;
+}
+
+/** Everything that may write in the folder, one after the other. */
+const prepare = Effect.fn("ChecksModule.prepare")(function* (run: Run) {
+  const install = yield* runOne(run, "install", installDependencies(run));
+  const installed = install.state === "passed";
+  const merged = yield* runStage(run, "state");
+  if (!installed) {
+    yield* skipCheck(run, "i18n-regenerate", INSTALL_FAILED);
+    return { installed, merged } satisfies Prepared;
+  }
+  if (!(yield* regenerate(run))) return { installed, merged } satisfies Prepared;
+  return { installed, merged: yield* runStage(run, "state") } satisfies Prepared;
+});
+
+const gates = (run: Run, { merged }: Prepared) => {
+  if (merged) return Effect.asVoid(runStage(run, "gates"));
+  return Effect.forEach(STAGE_CHECKS.gates, (id) => skipCheck(run, id, STATE_FAILED), {
+    discard: true,
+  });
+};
+
+interface Judged {
+  readonly subject: Subject;
+  readonly prepared: Prepared;
+}
+
+/** The checks that only read the folder, at most `MAX_PARALLEL_CHECKS` at once. */
+const judge = Effect.fn("ChecksModule.judge")(function* (run: Run, judged: Judged) {
+  const commands = commandChecks(run, judged.subject).map(({ id, run: work }) =>
+    !judged.prepared.installed && NEEDS_INSTALL.has(id)
+      ? skipCheck(run, id, INSTALL_FAILED)
+      : runOne(run, id, work),
+  );
+  yield* Effect.all([gates(run, judged.prepared), ...commands], {
+    concurrency: MAX_PARALLEL_CHECKS,
+    discard: true,
+  });
+});
+
+const countFixed = (
+  before: Run["checks"],
+  results: ReadonlyArray<Check>,
+  fixedBy: "you" | "ai" | undefined,
+): Checks["fixed"] => {
+  if (fixedBy === undefined) return before.fixed;
+  const failedBefore = new Set(
+    before.results.filter((check) => check.state === "failed").map((check) => check.id),
+  );
+  const fixed = results.filter(
+    (check) => check.state === "passed" && failedBefore.has(check.id),
+  ).length;
+  const counts = before.fixed ?? { you: 0, ai: 0 };
+  return { ...counts, [fixedBy]: counts[fixedBy] + fixed };
+};
+
+const savePass = Effect.fn("ChecksModule.savePass")(function* (run: Run) {
+  const store = yield* RunStore;
+  const results = queuedChecks();
+  yield* store.change(run.runId, CHECKING, (current) => ({
+    ...current,
+    progress: progressOf(results),
+    checks: { ...current.checks, state: "running", results },
+  }));
+});
+
+/** A cancelled pass must not look like one that still runs. */
+const putBack = Effect.fn("ChecksModule.putBack")(function* (run: Run) {
+  const store = yield* RunStore;
+  yield* store
+    .change(run.runId, CHECKING, (current) => ({
+      ...current,
+      checks: {
+        ...current.checks,
+        state: "not-run",
+        results: current.checks.results.map(requeued),
+      },
+    }))
+    .pipe(
+      Effect.catch((error) => Effect.logWarning("Upstream merge could not reset checks", error)),
+    );
+});
+
+const runPass = Effect.fn("ChecksModule.runPass")(function* (run: Run, subject: Subject) {
+  yield* savePass(run);
+  const prepared = yield* prepare(run);
+  yield* judge(run, { subject, prepared });
+});
+
+const runChecks = Effect.fn("ChecksModule.run")(function* (
+  run: Run,
+  fixedBy: "you" | "ai" | undefined,
+) {
+  const store = yield* RunStore;
+  const decisions = yield* DecisionsModule;
+  const settled = yield* decisions.settleFromFolder(run);
+  const locked = yield* decisions.lock(settled, "all");
+  const subject = yield* readSubject(locked);
+  if (typeof subject !== "string") return subject;
+
+  yield* runPass(locked, subject).pipe(Effect.onError(() => putBack(locked)));
+
+  const { checks } = yield* store.get(run.runId);
+  const passed = checks.results.every(
+    (check) => check.state === "passed" || check.state === "skipped",
+  );
+  const fixed = countFixed(run.checks, checks.results, fixedBy);
+  return {
+    next: "checks",
+    status: "waiting",
+    patch: {
+      checks: {
+        state: passed ? "passed" : "failed",
+        results: checks.results,
+        ...(fixed === undefined ? {} : { fixed }),
+      },
+    },
+  } satisfies Outcome;
+});
+
+const install = Effect.fn("ChecksModule.install")(function* (run: Run) {
+  if (!isInstallSettled(run)) return run;
+  const store = yield* RunStore;
+  const result = yield* ensureInstalled(run);
+  if (result.state === "failed") yield* appendFindings(run, "Install", result.findings);
+  return yield* store.get(run.runId);
+});
+
+const refused = (file: string, reason: string) =>
+  new MergeFailure({ code: "invalid_state", message: `${file} ${reason}` });
+
+const knownPaths = ({ items, checks, ship }: Run): ReadonlySet<string> => {
+  const reported = [...checks.results, ...(ship?.requiredChecks ?? [])];
+  const found = reported.flatMap(({ findings }) => findings.flatMap(({ path }) => path ?? []));
+  return new Set([...items.map((item) => item.path), ...found]);
+};
+
+/** A colon names a drive or a stream, and Windows drops trailing dots and spaces. */
+const isPlainPath = (file: string) =>
+  !file.includes(":") &&
+  file.split(/[\\/]/).every((segment) => {
+    const name = segment.replace(/[. ]+$/, "").toLowerCase();
+    return name !== "" && name !== ".git" && name !== "git~1";
+  });
+
+const exists = Effect.fn("ChecksModule.exists")(function* (target: string) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.stat(target).pipe(
+    Effect.asSome,
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeedNone,
+    ),
+    Effect.mapError(operationFailed),
+  );
+});
+
+// Reading a link fails for everything that is not one, also when the link leads nowhere.
+const isLink = Effect.fn("ChecksModule.isLink")(function* (target: string) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.readLink(target).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+});
+
+const nearestExisting = Effect.fn("ChecksModule.nearestExisting")(function* (folder: string) {
+  const path = yield* Path.Path;
+  let candidate = folder;
+  // A link that leads nowhere counts as there, so resolving it fails before anything is written.
+  while (Option.isNone(yield* exists(candidate)) && !(yield* isLink(candidate))) {
+    candidate = path.dirname(candidate);
+  }
+  return candidate;
+});
+
+/** Links are followed, so a parent that leads out of the folder is caught. */
+const requireInside = Effect.fn("ChecksModule.requireInside")(function* (run: Run, file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const parent = yield* nearestExisting(path.dirname(path.join(run.worktreePath, file)));
+  const real = yield* fs
+    .realPath(parent)
+    .pipe(Effect.mapError(() => refused(file, "leads through a broken link.")));
+  const root = yield* fs.realPath(run.worktreePath).pipe(Effect.mapError(operationFailed));
+  const relative = path.relative(root, real);
+  if (path.isAbsolute(relative) || !(relative === "" || isPlainPath(relative))) {
+    return yield* refused(file, "leads outside the merge folder.");
+  }
+  const info = yield* exists(parent);
+  if (Option.exists(info, ({ type }) => type !== "Directory")) {
+    return yield* refused(file, "is below something that is not a folder.");
+  }
+});
+
+const requireWritable = Effect.fn("ChecksModule.requireWritable")(function* (
+  run: Run,
+  file: string,
+) {
+  const path = yield* Path.Path;
+  if (!knownPaths(run).has(file)) return yield* refused(file, "is not a file of this merge.");
+  if (!isPlainPath(file)) return yield* refused(file, "is not a path inside the merge folder.");
+  yield* requireInside(run, file);
+  const target = path.join(run.worktreePath, file);
+  if (yield* isLink(target)) return yield* refused(file, "is a link.");
+  if (Option.exists(yield* exists(target), ({ type }) => type !== "File")) {
+    return yield* refused(file, "is not a file.");
+  }
+});
+
+const writeFix = Effect.fn("ChecksModule.writeFix")(function* (run: Run, fix: FixedFile) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const target = path.join(run.worktreePath, fix.path);
+  yield* fs
+    .makeDirectory(path.dirname(target), { recursive: true })
+    .pipe(Effect.andThen(fs.writeFileString(target, fix.text)), Effect.mapError(operationFailed));
+});
+
+const stage = Effect.fn("ChecksModule.stage")(function* (run: Run, paths: ReadonlyArray<string>) {
+  const driver = yield* GitVcsDriver.GitVcsDriver;
+  yield* driver
+    .execute({
+      operation: "ChecksModule.stage",
+      cwd: run.worktreePath,
+      args: ["--literal-pathspecs", "add", "--", ...paths],
+    })
+    .pipe(Effect.mapError(operationFailed));
+});
+
+/** The next lock writes a locked item's result back, so the fix has to become that result. */
+const storeResults = Effect.fn("ChecksModule.storeResults")(function* (
+  run: Run,
+  files: ReadonlyArray<FixedFile>,
+) {
+  const store = yield* RunStore;
+  const locked = new Set(run.items.filter((item) => item.locked).map((item) => item.path));
+  const results = new Map<string, Sha>();
+  for (const file of files.filter((fix) => locked.has(fix.path))) {
+    const bytes = new TextEncoder().encode(file.text);
+    results.set(file.path, yield* store.putBlob(run.runId, bytes));
+  }
+  return results;
+});
+
+const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
+  run: Run,
+  files: ReadonlyArray<FixedFile>,
+) {
+  if (files.length === 0) return run;
+  for (const file of files) yield* requireWritable(run, file.path);
+  for (const file of files) yield* writeFix(run, file);
+  yield* stage(
+    run,
+    files.map((file) => file.path),
+  );
+  const results = yield* storeResults(run, files);
+  const at = yield* currentTime;
+  const store = yield* RunStore;
+  return yield* store.change(run.runId, { step: [run.step], status: [run.status] }, (current) => ({
+    ...current,
+    items: current.items.map((item) => {
+      const result = results.get(item.path);
+      if (result === undefined) return item;
+      const skipped = item.decision?.skipped;
+      const decision: ItemDecision = {
+        by: "you",
+        choice: "custom",
+        result,
+        at,
+        ...(skipped === undefined ? {} : { skipped }),
+      };
+      return { ...item, decision, revision: item.revision + 1 };
+    }),
+  }));
+});
+
+const make = Effect.gen(function* () {
+  const services = yield* Effect.context<ChecksServices>();
+  return ChecksModule.of({
+    install: flow(install, Effect.provideContext(services)),
+    run: flow(runChecks, Effect.provideContext(services)),
+    saveFix: flow(saveFix, Effect.provideContext(services)),
+    commit: flow(commitMerge, Effect.provideContext(services)),
+  });
+});
+
+export const layer = Layer.effect(ChecksModule, make);

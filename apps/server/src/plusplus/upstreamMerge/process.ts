@@ -1,11 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no process-group spawn or portable process-start reader.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 import * as NodeStringDecoder from "node:string_decoder";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { resolveSpawnCommand, SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { windowsPowerShellPath, windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -99,6 +100,16 @@ export class ProcessTimeoutError extends Schema.TaggedError<ProcessTimeoutError>
   }
 }
 
+class WrapperError extends Schema.TaggedError<WrapperError>()("WrapperError", {
+  wrapperPath: Schema.String,
+  problem: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    return `${this.wrapperPath} ${this.problem}`;
+  }
+}
+
 const errorTextOf = (line: string) => line.slice(0, MAX_ERROR_LINE_CHARACTERS);
 
 const holdsInOrder = (lines: ReadonlyArray<string>, errorLines: ReadonlyArray<string>) => {
@@ -136,6 +147,137 @@ const commandEnvironment = (
   environment.LC_ALL = "C";
   return environment;
 };
+
+// The .cmd files that pnpm's and npm's cmd-shim write. Anything else is refused: a line that is
+// only nearly the same can start another file.
+const WRAPPER_RUN = /"%(?:~dp0|dp0%)\\([^"%\n]+)" +%\*$/gm;
+const WRAPPER_NODE_PATH =
+  /^@IF NOT DEFINED NODE_PATH \(\n {2}@SET "NODE_PATH=([^"%\n]*)"\n\) ELSE \(\n {2}@SET "NODE_PATH=([^"%\n]*;%NODE_PATH%)"\n\)\n/m;
+const NPM_WRAPPER_HEAD = [
+  "@ECHO off",
+  "GOTO start",
+  ":find_dp0",
+  "SET dp0=%~dp0",
+  "EXIT /b",
+  ":start",
+  "SETLOCAL",
+  "CALL :find_dp0",
+];
+const NODE_WRAPPER_SHAPES = [
+  [
+    "@SETLOCAL",
+    '@IF EXIST "%~dp0\\node.exe" (',
+    '  "%~dp0\\node.exe"  <run>',
+    ") ELSE (",
+    "  @SET PATHEXT=%PATHEXT:;.JS;=;%",
+    "  node  <run>",
+    ")",
+  ],
+  [
+    ...NPM_WRAPPER_HEAD,
+    'IF EXIST "%dp0%\\node.exe" (',
+    '  SET "_prog=%dp0%\\node.exe"',
+    ") ELSE (",
+    '  SET "_prog=node"',
+    "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+    ")",
+    'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  <run>',
+  ],
+].map((lines) => lines.join("\n"));
+const EXE_WRAPPER_SHAPES = [
+  ["@SETLOCAL", "@<run>"],
+  [...NPM_WRAPPER_HEAD, "<run>"],
+].map((lines) => lines.join("\n"));
+
+interface Wrapper {
+  readonly runner: "node" | "exe";
+  // Relative to the wrapper's folder.
+  readonly target: string;
+  readonly nodePath?: { readonly unset: string; readonly set: string };
+}
+
+const parseWrapper = (content: string): Wrapper | undefined => {
+  const lines = content
+    .split(/\r?\n/)
+    .filter((line) => line.length > 0)
+    .join("\n");
+  const [, unset, set] = WRAPPER_NODE_PATH.exec(lines) ?? [];
+  const body = lines.replace(WRAPPER_NODE_PATH, "");
+  const target = body.matchAll(WRAPPER_RUN).next().value?.[1];
+  if (target === undefined) return undefined;
+  const shape = body.replace(WRAPPER_RUN, (run, path) => (path === target ? "<run>" : run));
+  const nodePath = unset === undefined || set === undefined ? {} : { nodePath: { unset, set } };
+  if (NODE_WRAPPER_SHAPES.includes(shape)) return { runner: "node", target, ...nodePath };
+  if (!EXE_WRAPPER_SHAPES.includes(shape) || !/\.exe$/i.test(target)) return undefined;
+  return { runner: "exe", target, ...nodePath };
+};
+
+const isFile = (path: string) =>
+  NodeFS.statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+
+// A wrapper in node_modules/.bin reaches its packages; any other stays in its own folder.
+const wrapperRoot = (folder: string) => {
+  const parent = NodePath.win32.dirname(folder);
+  const isPackageBin =
+    NodePath.win32.basename(folder).toLowerCase() === ".bin" &&
+    NodePath.win32.basename(parent).toLowerCase() === "node_modules";
+  return isPackageBin ? parent : folder;
+};
+
+const isInside = (root: string, path: string) => {
+  const relative = NodePath.win32.relative(root, path);
+  return !NodePath.win32.isAbsolute(relative) && relative.split("\\")[0] !== "..";
+};
+
+const readWrapper = Effect.fnUntraced(function* (wrapperPath: string) {
+  const refuse = (problem: string, cause?: unknown) =>
+    new WrapperError({ wrapperPath, problem, cause });
+  const content = yield* Effect.try({
+    try: () => NodeFS.readFileSync(wrapperPath, "utf8"),
+    catch: (cause) => refuse("could not be read.", cause),
+  });
+  const wrapper = parseWrapper(content);
+  if (wrapper === undefined) return yield* refuse("has an unknown shape.");
+  const folder = NodePath.win32.dirname(wrapperPath);
+  const target = NodePath.win32.resolve(folder, wrapper.target);
+  if (!isInside(wrapperRoot(folder), target)) {
+    return yield* refuse(`points outside its folder: ${target}`);
+  }
+  if (!isFile(target)) return yield* refuse(`points at a missing file: ${target}`);
+  return { ...wrapper, target, folder };
+});
+
+// Windows variable names ignore case, which a copied environment object does not.
+const withNodePath = (environment: NodeJS.ProcessEnv, nodePath: Wrapper["nodePath"]) => {
+  if (nodePath === undefined) return environment;
+  const entries = Object.entries(environment);
+  const isNodePath = ([name]: [string, unknown]) => name.toUpperCase() === "NODE_PATH";
+  const current = entries.find(isNodePath)?.[1];
+  const value = current ? nodePath.set.replace("%NODE_PATH%", () => current) : nodePath.unset;
+  return {
+    ...Object.fromEntries(entries.filter((entry) => !isNodePath(entry))),
+    NODE_PATH: value,
+  };
+};
+
+const wrapperLaunch = Effect.fnUntraced(function* (
+  command: { readonly command: string; readonly args: ReadonlyArray<string> },
+  environment: NodeJS.ProcessEnv,
+) {
+  const resolveExecutable = yield* SpawnExecutableResolution;
+  const find = (name: string) =>
+    Effect.promise(async () => resolveExecutable(name, "win32", environment));
+  const wrapperPath = NodePath.win32.resolve((yield* find(command.command)) ?? command.command);
+  const wrapper = yield* readWrapper(wrapperPath);
+  const env = withNodePath(environment, wrapper.nodePath);
+  if (wrapper.runner === "exe") return { command: wrapper.target, args: command.args, env };
+  const ownNode = NodePath.win32.join(wrapper.folder, "node.exe");
+  const node = isFile(ownNode) ? ownNode : yield* find("node.exe");
+  if (node === undefined) {
+    return yield* new WrapperError({ wrapperPath, problem: "needs node.exe, and PATH has none." });
+  }
+  return { command: node, args: [wrapper.target, ...command.args], env };
+});
 
 const execText = (
   command: string,
@@ -517,23 +659,19 @@ const make = Effect.gen(function* () {
 
   const run = Effect.fn("ProcessRunner.run")(function* <E, R>(command: ProcessCommand<E, R>) {
     const env = commandEnvironment(environment, command.env);
-    const resolved = yield* resolveSpawnCommand(command.command, command.args, {
-      env,
-      bypassNpmShim: true,
-    });
+    const resolved = yield* resolveSpawnCommand(command.command, command.args, { env });
     const spawnError = (cause: unknown) =>
       new ProcessSpawnError({ command: command.command, cause });
-    if (resolved.shell) {
-      return yield* spawnError(
-        new Error(`${command.command} resolves to a Windows shim that needs a shell.`),
-      );
-    }
+    // A shell would parse the arguments again, so a .cmd wrapper is read and its program started.
+    const launch = resolved.shell
+      ? yield* wrapperLaunch(command, env).pipe(Effect.mapError(spawnError))
+      : { ...resolved, env };
 
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const { child, ...output } = yield* Effect.acquireRelease(
           Effect.tryPromise({
-            try: () => startChild(resolved.command, resolved.args, command.cwd, env, isWindows),
+            try: () => startChild(launch.command, launch.args, command.cwd, launch.env, isWindows),
             catch: spawnError,
           }),
           ({ child }, exit) =>

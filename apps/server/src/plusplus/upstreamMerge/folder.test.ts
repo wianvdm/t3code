@@ -158,6 +158,18 @@ const lockIndex = Effect.fn("folderTest.lockIndex")(function* ({ adminDir }: Mer
   return indexLock;
 });
 
+/** A commit that was killed after it moved HEAD leaves MERGE_HEAD behind. */
+const commitLeavingMergeHead = Effect.fn("folderTest.commitLeavingMergeHead")(function* (
+  merge: Merge,
+  mergeHead: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* commitMerge(merge);
+  yield* fs.writeFileString(path.join(merge.adminDir, "MERGE_HEAD"), `${mergeHead}\n`);
+  return merge.run;
+});
+
 /** Breaks the folder and returns the run to validate. */
 const broken = {
   "a folder deleted by hand": {
@@ -270,6 +282,10 @@ const broken = {
       return committed;
     }),
   },
+  "another commit in MERGE_HEAD after the merge commit": {
+    reason: "something other than this release",
+    arrange: (merge: Merge) => commitLeavingMergeHead(merge, merge.otherSha),
+  },
   "changed files before the merge began": {
     reason: "has changed files",
     arrange: Effect.fnUntraced(function* ({ folder, run }: Merge) {
@@ -284,6 +300,8 @@ const broken = {
 
 /** Leaves the folder usable and returns the run to validate. */
 const sound = {
+  "a merge commit with its MERGE_HEAD left behind": (merge: Merge) =>
+    commitLeavingMergeHead(merge, merge.upstreamSha),
   "a pending merge of the pinned commit": Effect.fnUntraced(function* ({ run }: Merge) {
     return yield* Effect.succeed(run);
   }),

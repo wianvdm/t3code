@@ -1,0 +1,728 @@
+import {
+  type Check,
+  type Finding,
+  MergeFailure,
+  type Run,
+} from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import { GitVcsDriver } from "../facade.server.ts";
+import { RunStore } from "./modules.ts";
+import { failureLines, ProcessRunner } from "./process.ts";
+
+export const MAX_FINDINGS = 50;
+export const MAX_PARALLEL_CHECKS = 3;
+
+const GROUPS = {
+  "Types and lint": [
+    "check",
+    "typecheck",
+    "boundaries",
+    "identity-scan",
+    "workflow",
+    "workflow-forge",
+    "context-budget",
+  ],
+  Tests: [
+    "tests",
+    "release-smoke",
+    "persistence-compat",
+    "projection-table-set",
+    "replay-identity",
+  ],
+  "Lockfile and generated files": [
+    "install",
+    "merge-state",
+    "seam-refresh",
+    "i18n-regenerate",
+    "i18n-overlay",
+    "lockfile-scope",
+  ],
+} as const;
+
+export type CheckId = (typeof GROUPS)[keyof typeof GROUPS][number];
+
+const LABELS: Readonly<Record<CheckId, string>> = {
+  check: "Format, lint and types",
+  typecheck: "Workspace typechecks",
+  boundaries: "Fork boundaries",
+  "identity-scan": "Links to upstream",
+  workflow: "Upstream workflows",
+  "workflow-forge": "Workflows disabled on GitHub",
+  "context-budget": "Agent context budget",
+  tests: "Targeted tests",
+  "release-smoke": "Release smoke",
+  "persistence-compat": "Persistence compatibility",
+  "projection-table-set": "Projection tables",
+  "replay-identity": "Fork edits replay",
+  install: "Install dependencies",
+  "merge-state": "Merge state",
+  "seam-refresh": "Seam registry",
+  "i18n-regenerate": "Regenerate translations",
+  "i18n-overlay": "Translations",
+  "lockfile-scope": "Lockfile scope",
+};
+
+export interface CheckEnd {
+  readonly state: "passed" | "failed" | "skipped";
+  readonly findings: ReadonlyArray<Finding>;
+}
+
+export type Subject = "pending" | "committed";
+
+export type CheckServices =
+  | RunStore
+  | ProcessRunner
+  | GitVcsDriver.GitVcsDriver
+  | FileSystem.FileSystem
+  | Path.Path;
+
+export interface CommandCheck {
+  readonly id: CheckId;
+  readonly run: Effect.Effect<CheckEnd, MergeFailure, CheckServices>;
+}
+
+export const queuedChecks = (): ReadonlyArray<Check> =>
+  Object.values(GROUPS)
+    .flat()
+    .map((id) => ({ id, label: LABELS[id], state: "queued", findings: [] }));
+
+export const capFindings = (findings: ReadonlyArray<Finding>): ReadonlyArray<Finding> => {
+  if (findings.length <= MAX_FINDINGS) return findings;
+  const kept = findings.slice(0, MAX_FINDINGS);
+  const last = kept[MAX_FINDINGS - 1]!;
+  const more = findings.length - MAX_FINDINGS;
+  const message = `${last.message}\n${more} more findings are in the full output.`;
+  return [...kept.slice(0, -1), { ...last, message }];
+};
+
+const passed: CheckEnd = { state: "passed", findings: [] };
+const skipped: CheckEnd = { state: "skipped", findings: [] };
+const failed = (findings: ReadonlyArray<Finding>): CheckEnd => ({
+  state: "failed",
+  findings: capFindings(findings),
+});
+
+interface Limits {
+  readonly idleLimit: Duration.Duration;
+  readonly totalLimit: Duration.Duration;
+}
+
+const limitsOf = (idleMinutes: number, totalMinutes: number): Limits => ({
+  idleLimit: Duration.minutes(idleMinutes),
+  totalLimit: Duration.minutes(totalMinutes),
+});
+
+// Measured: `vp run check` takes 3 to 10 minutes and is silent for most of it.
+const CHECK_LIMITS = limitsOf(20, 45);
+const TYPECHECK_LIMITS = limitsOf(15, 30);
+const BOUNDARIES_LIMITS = limitsOf(10, 20);
+const TEST_LIMITS = limitsOf(15, 40);
+const RELEASE_SMOKE_LIMITS = limitsOf(10, 30);
+const FETCH_LIMITS = limitsOf(5, 20);
+const COMPAT_LIMITS = limitsOf(5, 10);
+const I18N_CHECK_LIMITS = limitsOf(10, 20);
+const I18N_GENERATE_LIMITS = limitsOf(15, 30);
+
+const GIT_TIMEOUT_MS = Duration.toMillis(Duration.minutes(2));
+// A large merge lists thousands of paths.
+const GIT_OUTPUT_BYTES = 32 * 1024 * 1024;
+const MAX_OUTPUT_CHARACTERS = 1024 * 1024;
+const LAST_LINES = 15;
+
+// The sync variables exempt a run from fork rules, so no command inherits them from the server.
+const CLEAN_ENVIRONMENT: Readonly<Record<string, string | undefined>> = {
+  ELECTRON_RUN_AS_NODE: undefined,
+  UPSTREAM_SYNC: undefined,
+  SYNC_DESIGNATION_ERROR: undefined,
+  SYNC_MERGE_RESULT: undefined,
+  UPSTREAM_SYNC_FINISH_TAG: undefined,
+};
+
+const operationFailed = (cause: { readonly message: string }) =>
+  new MergeFailure({ code: "operation_failed", message: cause.message });
+
+const git = Effect.fn("upstreamMerge.checkList.git")(function* (
+  run: Run,
+  args: ReadonlyArray<string>,
+) {
+  const driver = yield* GitVcsDriver.GitVcsDriver;
+  const { stdout } = yield* driver
+    .execute({
+      operation: "upstreamMerge.checkList",
+      cwd: run.worktreePath,
+      args,
+      timeoutMs: GIT_TIMEOUT_MS,
+      maxOutputBytes: GIT_OUTPUT_BYTES,
+    })
+    .pipe(Effect.mapError(operationFailed));
+  return stdout;
+});
+
+const gitPaths = (run: Run, args: ReadonlyArray<string>) =>
+  git(run, args).pipe(Effect.map((stdout) => stdout.split("\0").filter((path) => path !== "")));
+
+const readText = Effect.fn("upstreamMerge.checkList.readText")(function* (run: Run, file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* fs.readFileString(path.join(run.worktreePath, file)).pipe(
+    Effect.asSome,
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeedNone,
+    ),
+    Effect.mapError(operationFailed),
+  );
+});
+
+const ANSI_ESCAPE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+
+const ROOTS = "(?:apps|packages|scripts|plusplus|docs|evals|oxlint-plugins|infra|native|patches)";
+const EXTENSIONS = "(?:[cm]?[jt]sx?|json|astro|css|md|ya?ml|rs|swift|kt)";
+// A file as a tool names it. The known extensions keep words and versions from reading as paths.
+const RELATIVE_FILE = `[\\w@.\\-\\[\\]()+$/\\\\]*?[\\w\\]\\)]\\.${EXTENSIONS}`;
+const FILE = `(?:[A-Za-z]:)?${RELATIVE_FILE}`;
+
+const LINE_PATTERNS: ReadonlyArray<RegExp> = [
+  // tsgo: `path(line,col): error TS1: message`
+  new RegExp(`^\\s*(${FILE})\\((\\d+),\\d+\\):\\s*(?:error|warning)\\b`),
+  // tsc and oxlint: `path:line:col`, also inside `╭─[path:line:col]`
+  new RegExp(`(?:^|[\\s\\[(])(${FILE}):(\\d+):\\d+`),
+  // vitest: ` FAIL  [project] path > suite > test`
+  new RegExp(`^\\s*FAIL\\s+(?:\\S+\\s+){0,2}?(${FILE})(?=\\s|$)`),
+  // oxfmt: `path (12ms)`
+  new RegExp(`^\\s*(${ROOTS}/${RELATIVE_FILE})(?:\\s+\\(\\d+ms\\))?\\s*$`),
+];
+const BOUNDARY_ROW = /^\| ([A-Z][A-Z_]+) \| `([^`]+)` \| `(.*)` \|$/;
+const BOUNDARY_DETAIL_LINE = /^line (\d+) /;
+
+interface Where {
+  /** The repository-relative folder the command ran in. */
+  readonly folder: string;
+  readonly worktreePath: string;
+}
+
+// A tool run inside a package names a sibling package's file with `..`.
+const collapse = (path: string) => {
+  const kept: string[] = [];
+  for (const part of path.split("/")) {
+    if (part === ".." && kept.length > 0) kept.pop();
+    else kept.push(part);
+  }
+  return kept.join("/");
+};
+
+const relativePath = (raw: string, { folder, worktreePath }: Where): string => {
+  const path = raw.replaceAll("\\", "/").replace(/^\.\//, "");
+  const root = `${worktreePath.replaceAll("\\", "/")}/`;
+  if (path.toLowerCase().startsWith(root.toLowerCase())) return path.slice(root.length);
+  if (folder === "" || /^(?:[A-Za-z]:)?\//.test(path) || path.startsWith(`${folder}/`)) return path;
+  return collapse(`${folder}/${path}`);
+};
+
+/**
+ * A tool run inside a package names a file from there, as vitest and astro do. Only a single match
+ * says which file that is.
+ */
+const placedIn = (files: ReadonlyArray<string>, finding: Finding): Finding => {
+  const { path } = finding;
+  if (path === undefined || files.includes(path)) return finding;
+  const matches = files.filter((file) => file.endsWith(`/${path}`));
+  return matches.length === 1 ? { ...finding, path: matches[0]! } : finding;
+};
+
+const boundaryFinding = (line: string): Finding | undefined => {
+  const [, verdict, path, detail = ""] = BOUNDARY_ROW.exec(line) ?? [];
+  if (verdict === undefined || path === undefined) return undefined;
+  const at = BOUNDARY_DETAIL_LINE.exec(detail)?.[1];
+  return {
+    path,
+    ...(at === undefined ? {} : { line: Number(at) }),
+    message: `${verdict}: ${detail}`,
+  };
+};
+
+// oxlint and tsgo put the message on the line before the location.
+const messageAbove = (lines: ReadonlyArray<string>, index: number) =>
+  lines
+    .slice(Math.max(0, index - 3), index)
+    .findLast((line) => /^\s*(?:(?:×|x|✘|✖|!|⚠)\s|error\b)/.test(line));
+
+const lineFinding = (
+  lines: ReadonlyArray<string>,
+  index: number,
+  where: Where,
+): Finding | undefined => {
+  const line = lines[index]!;
+  const row = boundaryFinding(line);
+  if (row !== undefined) return row;
+  for (const pattern of LINE_PATTERNS) {
+    const [, raw, at] = pattern.exec(line) ?? [];
+    if (raw === undefined) continue;
+    const above = /^\s*(?:╭|,-)/.test(line) ? messageAbove(lines, index) : undefined;
+    return {
+      path: relativePath(raw, where),
+      ...(at === undefined ? {} : { line: Number(at) }),
+      message: (above === undefined ? line : `${above.trim()} ${line.trim()}`).trim(),
+    };
+  }
+  return undefined;
+};
+
+const parseFindings = (lines: ReadonlyArray<string>, where: Where): ReadonlyArray<Finding> => {
+  const found = new Map<string, Finding>();
+  lines.forEach((_, index) => {
+    const finding = lineFinding(lines, index, where);
+    if (finding === undefined) return;
+    const key = `${finding.path}:${finding.line ?? ""}:${finding.message}`;
+    found.set(key, finding);
+  });
+  return [...found.values()];
+};
+
+interface Command extends Limits {
+  readonly label: string;
+  readonly command: "vp" | "git";
+  readonly args: ReadonlyArray<string>;
+  /** Repository-relative; left out means the root. */
+  readonly folder?: string;
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+interface Ran {
+  /** Undefined when the command did not end by itself. */
+  readonly exitCode: number | undefined;
+  readonly lines: ReadonlyArray<string>;
+  /** Why the command did not end by itself. */
+  readonly broke?: string;
+}
+
+/** Keeps the last part of a command's output, without colour codes. */
+const makeOutput = () => {
+  const lines: string[] = [];
+  let characters = 0;
+  return {
+    add: (line: string) => {
+      const plain = line.replace(ANSI_ESCAPE, "");
+      lines.push(plain);
+      characters += plain.length + 1;
+      while (characters > MAX_OUTPUT_CHARACTERS && lines.length > 1) {
+        characters -= (lines.shift()?.length ?? 0) + 1;
+      }
+    },
+    lines: (): ReadonlyArray<string> => lines,
+  };
+};
+
+const runCommand = Effect.fn("upstreamMerge.checkList.runCommand")(function* (
+  run: Run,
+  command: Command,
+) {
+  const runner = yield* ProcessRunner;
+  const store = yield* RunStore;
+  const path = yield* Path.Path;
+  const name = [command.command, ...command.args].join(" ");
+  const header = command.folder === undefined ? name : `${name} (in ${command.folder})`;
+  const output = makeOutput();
+  const keep = (line: string) => Effect.sync(() => output.add(line));
+  const saveOutput = Effect.suspend(() =>
+    store.appendOutput(run.runId, "checks", `$ ${header}\n${output.lines().join("\n")}\n`),
+  );
+  const broken = (reason: string, last: ReadonlyArray<string>) =>
+    Effect.sync((): Ran => {
+      if (output.lines().length === 0) last.forEach((line) => output.add(line));
+      return { exitCode: undefined, lines: output.lines(), broke: reason };
+    });
+  return yield* Effect.scoped(
+    runner.run({
+      command: command.command,
+      args: command.args,
+      cwd:
+        command.folder === undefined
+          ? run.worktreePath
+          : path.join(run.worktreePath, command.folder),
+      env: { ...CLEAN_ENVIRONMENT, ...command.env },
+      idleLimit: command.idleLimit,
+      totalLimit: command.totalLimit,
+      onSpawn: (child) => store.trackChild(run.runId, { ...child, label: command.label }),
+      onStdoutLine: keep,
+      onStderrLine: keep,
+    }),
+  ).pipe(
+    Effect.map((result): Ran => ({ exitCode: result.exitCode, lines: output.lines() })),
+    Effect.catchTags({
+      ProcessSpawnError: (error) => broken(error.message, []),
+      ProcessTimeoutError: (error) => {
+        const limit = error.limit === "idle" ? command.idleLimit : command.totalLimit;
+        const reason = `${name} exceeded its ${error.limit} time limit of ${Duration.format(limit)}.`;
+        return broken(reason, failureLines(error));
+      },
+    }),
+    Effect.ensuring(saveOutput),
+  );
+});
+
+const lastLines = (lines: ReadonlyArray<string>) =>
+  lines.filter((line) => line.trim() !== "").slice(-LAST_LINES);
+
+/** A command with exit code 0 passed, whatever it printed. */
+const findingsOf = (run: Run, command: Command, ran: Ran): ReadonlyArray<Finding> => {
+  if (ran.exitCode === 0) return [];
+  const where = { folder: command.folder ?? "", worktreePath: run.worktreePath };
+  const parsed = parseFindings(ran.lines, where);
+  if (ran.broke !== undefined) {
+    return [{ message: [ran.broke, ...lastLines(ran.lines)].join("\n") }, ...parsed];
+  }
+  if (parsed.length > 0) return parsed;
+  const reason = `${[command.command, ...command.args].join(" ")} ended with code ${ran.exitCode}.`;
+  return [{ message: [reason, ...lastLines(ran.lines)].join("\n") }];
+};
+
+const endOf = (findings: ReadonlyArray<Finding>): CheckEnd =>
+  findings.length === 0 ? passed : failed(findings);
+
+const judge = (run: Run, command: Command) =>
+  runCommand(run, command).pipe(Effect.map((ran) => endOf(findingsOf(run, command, ran))));
+
+const nodeScript = (script: string, ...args: ReadonlyArray<string>) => [
+  "exec",
+  "node",
+  script,
+  ...args,
+];
+
+const checkCommand: Command = {
+  label: LABELS.check,
+  command: "vp",
+  args: ["run", "check"],
+  ...CHECK_LIMITS,
+};
+
+const wholeCheck = Effect.fn("upstreamMerge.checkList.wholeCheck")(function* (run: Run) {
+  const end = yield* judge(run, checkCommand);
+  if (end.findings.length === 0) return end;
+  const files = yield* gitPaths(run, ["ls-files", "-z"]);
+  return { ...end, findings: end.findings.map((finding) => placedIn(files, finding)) };
+});
+
+// `vp run check` leaves these out or runs them only through another tool's rules.
+const TYPECHECK_FOLDERS = [
+  "packages/plusplus",
+  "packages/plusplus-extensions",
+  "packages/terminal-ghostty",
+  "apps/marketing",
+];
+const TASK_CONFIG_PATTERN = /\btypecheck\s*:/;
+const Manifest = Schema.fromJsonString(
+  Schema.Struct({ scripts: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }),
+);
+const decodeManifest = Schema.decodeUnknownOption(Manifest);
+
+const hasTypecheck = Effect.fn("upstreamMerge.checkList.hasTypecheck")(function* (
+  run: Run,
+  folder: string,
+) {
+  const manifest = yield* readText(run, `${folder}/package.json`);
+  if (Option.isNone(manifest)) return false;
+  const scripts = Option.flatMap(manifest, decodeManifest);
+  if (Option.exists(scripts, (decoded) => decoded.scripts?.typecheck !== undefined)) return true;
+  const config = yield* readText(run, `${folder}/vite.config.ts`);
+  return Option.exists(config, (text) => TASK_CONFIG_PATTERN.test(text));
+});
+
+const typecheck = Effect.fn("upstreamMerge.checkList.typecheck")(function* (run: Run) {
+  const folders = yield* Effect.filter(TYPECHECK_FOLDERS, (folder) => hasTypecheck(run, folder));
+  if (folders.length === 0) return skipped;
+  const findings = yield* Effect.forEach(folders, (folder) => {
+    const command: Command = {
+      label: LABELS.typecheck,
+      command: "vp",
+      args: ["run", "typecheck"],
+      folder,
+      ...TYPECHECK_LIMITS,
+    };
+    return runCommand(run, command).pipe(Effect.map((ran) => findingsOf(run, command, ran)));
+  });
+  return endOf(findings.flat());
+});
+
+const BOUNDARIES_SCRIPT = "scripts/check-fork-boundaries.ts";
+
+const boundariesCommand = (args: ReadonlyArray<string>, env: Record<string, string>): Command => ({
+  label: LABELS.boundaries,
+  command: "vp",
+  args: nodeScript(BOUNDARIES_SCRIPT, ...args),
+  env,
+  ...BOUNDARIES_LIMITS,
+});
+
+const isMergeOfPins = Effect.fn("upstreamMerge.checkList.isMergeOfPins")(function* (run: Run) {
+  const line = yield* git(run, ["rev-list", "--parents", "-n", "1", "HEAD"]);
+  const [, ...parents] = line.trim().split(" ");
+  return parents.join(" ") === `${run.pins.baseSha} ${run.pins.upstreamSha}`;
+});
+
+/**
+ * The script accepts a committed sync only as CI runs it, and `--head` reads a commit while a fix
+ * may only be staged. So it judges a throwaway commit of the index, which moves no ref.
+ */
+const committedBoundaries = Effect.fn("upstreamMerge.checkList.committedBoundaries")(function* (
+  run: Run,
+) {
+  const { baseSha, upstreamSha } = run.pins;
+  const tree = (yield* git(run, ["write-tree"])).trim();
+  const parents = ["-p", baseSha, "-p", upstreamSha];
+  const head = (yield* git(run, ["commit-tree", tree, ...parents, "-m", "Check merge"])).trim();
+  const args = [baseSha, "--head", head];
+  if (yield* isMergeOfPins(run)) {
+    const sync = {
+      UPSTREAM_SYNC: "true",
+      SYNC_DESIGNATION_ERROR: "false",
+      SYNC_MERGE_RESULT: "success",
+    };
+    return yield* judge(run, boundariesCommand(args, sync));
+  }
+  const end = yield* judge(run, boundariesCommand(args, {}));
+  const message = "HEAD is not the merge commit of the pinned commits.";
+  return failed([{ message }, ...end.findings]);
+});
+
+const boundaries = (run: Run, subject: Subject) => {
+  if (subject === "committed") return committedBoundaries(run);
+  const env = { UPSTREAM_SYNC_FINISH_TAG: run.tag };
+  return judge(run, boundariesCommand([run.pins.baseSha], env));
+};
+
+const BUDGET_FILE = "apps/server/src/provider/agentContextBudget.json";
+const Budget = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Number));
+const decodeBudget = Schema.decodeUnknownOption(Budget);
+
+interface BudgetSource {
+  /** Lists the file when this side has it. */
+  readonly list: ReadonlyArray<string>;
+  readonly blob: string;
+}
+
+const readBudget = Effect.fn("upstreamMerge.checkList.readBudget")(function* (
+  run: Run,
+  { list, blob }: BudgetSource,
+) {
+  if ((yield* git(run, list)).trim() === "") {
+    return Option.none<Readonly<Record<string, number>>>();
+  }
+  const budget = decodeBudget(yield* git(run, ["show", blob]));
+  if (Option.isSome(budget)) return budget;
+  return yield* operationFailed({ message: `${BUDGET_FILE} is not a list of numbers.` });
+});
+
+const contextBudget = Effect.fn("upstreamMerge.checkList.contextBudget")(function* (run: Run) {
+  const { baseSha } = run.pins;
+  const before = yield* readBudget(run, {
+    list: ["ls-tree", "--name-only", baseSha, "--", BUDGET_FILE],
+    blob: `${baseSha}:${BUDGET_FILE}`,
+  });
+  const after = yield* readBudget(run, {
+    list: ["ls-files", "--cached", "--", BUDGET_FILE],
+    blob: `:${BUDGET_FILE}`,
+  });
+  if (Option.isNone(before) || Option.isNone(after)) return passed;
+  const grown = Object.entries(after.value).flatMap(([key, value]) => {
+    const previous = before.value[key];
+    return previous === undefined || value <= previous ? [] : [`${key}: ${previous} -> ${value}`];
+  });
+  if (grown.length === 0) return passed;
+  const message = `Agent context grew compared to the base (${grown.join(", ")}). Adding the label agent-context-increase is the maintainer's decision.`;
+  return {
+    state: "passed",
+    findings: [{ path: BUDGET_FILE, message, userOnly: true }],
+  } satisfies CheckEnd;
+});
+
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const CODE_FILE = /\.(?:[cm]?[jt]sx?|astro)$/;
+const PLUSPLUS_TEST = /\.plusplus\.test\.[cm]?[jt]sx?$/;
+// CI runs these with `node --test`; vitest passes a failing node:test file.
+const NODE_TEST = /^\.github\/scripts\//;
+// Windows cuts a command line at 32767 characters.
+const MAX_ARGUMENT_CHARACTERS = 20_000;
+
+const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+const isTestBeside = (test: string, item: string) => {
+  if (test === item) return TEST_FILE.test(item);
+  if (folderOf(test) !== folderOf(item) || !TEST_FILE.test(test) || !CODE_FILE.test(item)) {
+    return false;
+  }
+  return nameOf(test).startsWith(`${nameOf(item).replace(CODE_FILE, "")}.`);
+};
+
+const touchedPackages = (files: ReadonlyArray<string>, changed: ReadonlyArray<string>) => {
+  const packages = new Set(
+    files.filter((file) => nameOf(file) === "package.json").map((file) => folderOf(file)),
+  );
+  const packageOf = (path: string): string => {
+    const folder = folderOf(path);
+    return folder === "" || packages.has(folder) ? folder : packageOf(folder);
+  };
+  // The root package holds every file no other package does, so it names no package.
+  return new Set(changed.map(packageOf).filter((folder) => folder !== ""));
+};
+
+const chunksOf = (files: ReadonlyArray<string>) => {
+  const chunks: string[][] = [];
+  let characters = MAX_ARGUMENT_CHARACTERS;
+  for (const file of files) {
+    characters += file.length + 1;
+    if (characters > MAX_ARGUMENT_CHARACTERS) {
+      chunks.push([]);
+      characters = file.length + 1;
+    }
+    chunks.at(-1)!.push(file);
+  }
+  return chunks;
+};
+
+const findTests = Effect.fn("upstreamMerge.checkList.findTests")(function* (run: Run) {
+  const files = yield* gitPaths(run, ["ls-files", "-z"]);
+  const changed = yield* gitPaths(run, [
+    "diff",
+    "--cached",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    run.pins.baseSha,
+  ]);
+  const undecided = run.items
+    .filter((item) => item.decision?.by !== "rule")
+    .map((item) => item.path);
+  const touched = [...touchedPackages(files, changed)];
+  const tests = files.filter(
+    (file) =>
+      TEST_FILE.test(file) &&
+      (undecided.some((item) => isTestBeside(file, item)) ||
+        (PLUSPLUS_TEST.test(file) && touched.some((folder) => file.startsWith(`${folder}/`)))),
+  );
+  return { files, tests };
+});
+
+const testCommands = (files: ReadonlyArray<string>): ReadonlyArray<Command> => {
+  const commandOf = (args: ReadonlyArray<string>): Command => ({
+    label: LABELS.tests,
+    command: "vp",
+    args,
+    ...TEST_LIMITS,
+  });
+  const vitest = chunksOf(files.filter((file) => !NODE_TEST.test(file)));
+  const node = chunksOf(files.filter((file) => NODE_TEST.test(file)));
+  return [
+    ...vitest.map((chunk) =>
+      commandOf(["test", "run", "--passWithNoTests", "--maxWorkers=2", ...chunk]),
+    ),
+    ...node.map((chunk) => commandOf(["exec", "node", "--test", ...chunk])),
+  ];
+};
+
+const targetedTests = Effect.fn("upstreamMerge.checkList.targetedTests")(function* (run: Run) {
+  const { files, tests } = yield* findTests(run);
+  const findings = yield* Effect.forEach(testCommands(tests), (command) =>
+    runCommand(run, command).pipe(Effect.map((ran) => findingsOf(run, command, ran))),
+  );
+  return endOf(findings.flat().map((finding) => placedIn(files, placedIn(tests, finding))));
+});
+
+const releaseSmokeCommand: Command = {
+  label: LABELS["release-smoke"],
+  command: "vp",
+  args: nodeScript("scripts/release-smoke.ts"),
+  ...RELEASE_SMOKE_LIMITS,
+};
+
+const COMPAT_REF = "refs/upstream-sync/compat-main";
+const UPSTREAM_URL = "https://github.com/pingdotgg/t3code.git";
+
+// A full fetch: a shallow one would cut the history of the checkout this folder shares.
+const compatFetchCommand: Command = {
+  label: LABELS["persistence-compat"],
+  command: "git",
+  args: [
+    "fetch",
+    "--no-tags",
+    "--no-recurse-submodules",
+    "--no-write-fetch-head",
+    UPSTREAM_URL,
+    `+refs/heads/main:${COMPAT_REF}`,
+  ],
+  env: { GIT_TERMINAL_PROMPT: "0" },
+  ...FETCH_LIMITS,
+};
+
+const persistenceCompat = Effect.fn("upstreamMerge.checkList.persistenceCompat")(function* (
+  run: Run,
+) {
+  const fetched = yield* judge(run, compatFetchCommand);
+  if (fetched.state === "failed") return fetched;
+  return yield* judge(run, {
+    label: LABELS["persistence-compat"],
+    command: "vp",
+    args: nodeScript(
+      ".github/scripts/check-shared-persistence-compat.cjs",
+      COMPAT_REF,
+      run.pins.upstreamSha,
+    ),
+    ...COMPAT_LIMITS,
+  });
+});
+
+export const commandChecks = (run: Run, subject: Subject): ReadonlyArray<CommandCheck> => [
+  { id: "check", run: wholeCheck(run) },
+  { id: "typecheck", run: typecheck(run) },
+  { id: "boundaries", run: boundaries(run, subject) },
+  { id: "context-budget", run: contextBudget(run) },
+  { id: "tests", run: targetedTests(run) },
+  { id: "release-smoke", run: judge(run, releaseSmokeCommand) },
+  { id: "persistence-compat", run: persistenceCompat(run) },
+];
+
+const I18N_SCRIPT = "scripts/plusplus-i18n.ts";
+// The files the script writes: each app's default locale and `locales` of gt.plusplus.config.json.
+const OVERLAY_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "zh"];
+const OVERLAY_CATALOGS = ["apps/web", "apps/mobile"].flatMap((app) =>
+  OVERLAY_LOCALES.map((locale) => `${app}/src/plusplus/i18n/translations/${locale}.json`),
+);
+
+const i18nCommand = (mode: "check" | "generate", limits: Limits): Command => ({
+  label: LABELS["i18n-regenerate"],
+  command: "vp",
+  args: nodeScript(I18N_SCRIPT, mode),
+  ...limits,
+});
+
+/** Returns whether staging changed the index. */
+const stageCatalogs = Effect.fn("upstreamMerge.checkList.stageCatalogs")(function* (run: Run) {
+  const catalogs = yield* Effect.filter(OVERLAY_CATALOGS, (file) =>
+    readText(run, file).pipe(Effect.map(Option.isSome)),
+  );
+  if (catalogs.length === 0) return false;
+  const before = yield* git(run, ["write-tree"]);
+  yield* git(run, ["add", "--", ...catalogs]);
+  return (yield* git(run, ["write-tree"])) !== before;
+});
+
+export const regenerateTranslations: (
+  run: Run,
+) => Effect.Effect<CheckEnd & { readonly changed: boolean }, MergeFailure, CheckServices> =
+  Effect.fn("upstreamMerge.regenerateTranslations")(function* (run: Run) {
+    if (Option.isNone(yield* readText(run, I18N_SCRIPT))) return { ...skipped, changed: false };
+    const current = yield* runCommand(run, i18nCommand("check", I18N_CHECK_LIMITS));
+    if (current.exitCode === 0) return { ...passed, changed: false };
+    const generate = i18nCommand("generate", I18N_GENERATE_LIMITS);
+    const end = yield* judge(run, generate);
+    if (end.state === "failed") return { ...end, changed: false };
+    return { ...end, changed: yield* stageCatalogs(run) };
+  });

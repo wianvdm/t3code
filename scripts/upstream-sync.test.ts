@@ -1386,7 +1386,7 @@ it.live("verify refuses to overwrite an unstaged registry edit and keeps it", ()
 
       const error = yield* Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options)));
       assert.instanceOf(error, UpstreamSyncError);
-      assert.match(error.message, /would overwrite unstaged edits[\s\S]*seams\.json/);
+      assert.match(error.message, /changes are not staged for the merge[\s\S]*seams\.json/);
       assert.equal(yield* fs.readFileString(registryFile), edited);
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
@@ -1554,7 +1554,8 @@ it.live("finish rejects staged drift after verify until the new resolution is re
       // Re-verifying the new resolution rewrites the record, so finish commits it.
       yield* withSpawner(spawner)(verifyUpstreamSync(options));
       yield* withSpawner(spawner)(finishUpstreamSync(options));
-      assert.isFalse(yield* fs.exists(recordPath));
+      // The record stays, so a repeated finish adopts the commit.
+      assert.isTrue(yield* fs.exists(recordPath));
 
       const parents = yield* headParents(git);
       assert.deepStrictEqual(parents.slice(1), [fixture.forkHead, fixture.upstreamHead]);
