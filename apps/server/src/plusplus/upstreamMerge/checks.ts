@@ -596,7 +596,11 @@ const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
   const saved = yield* store.change(run.runId, allowed, (current) => ({
     ...current,
     // Passed checks judged the tree before this fix, which may stay if the writing is cut off.
-    checks: { ...current.checks, state: "not-run" },
+    // Failed ones stay failed, because only that lets the user save the fix again.
+    checks: {
+      ...current.checks,
+      state: current.checks.state === "passed" ? "not-run" : current.checks.state,
+    },
     items: current.items.map((item) => {
       const result = results.get(item.path);
       if (result === undefined) return item;

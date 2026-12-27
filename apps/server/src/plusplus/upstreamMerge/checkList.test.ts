@@ -390,8 +390,19 @@ describe("commandChecks", () => {
         expect((yield* test.check("boundaries", "committed")).state).toBe("failed");
         expect(test.calls.map((call) => call.env)).toStrictEqual([CLEAN]);
 
-        // Nor may a grafts line, which no option of git's history walk turns off.
+        // Nor may a line that an encoding smuggled into the header.
         yield* test.git("replace", "-d", other);
+        const encoding = `i18n.commitEncoding=UTF-8\nparent ${upstreamSha}`;
+        const args = ["-c", encoding, "commit-tree", tree, "-p", baseSha, "-m", "odd"];
+        const odd = yield* test.git(...args);
+        expect(yield* test.git("cat-file", "commit", odd)).toContain(`parent ${upstreamSha}`);
+        yield* test.git("update-ref", "HEAD", odd);
+        test.behave(() => undefined);
+        expect((yield* test.check("boundaries", "committed")).state).toBe("failed");
+        expect(test.calls.map((call) => call.env)).toStrictEqual([CLEAN]);
+
+        // Nor may a grafts line, which no option of git's history walk turns off.
+        yield* test.git("update-ref", "HEAD", other);
         yield* test.write(".git/info/grafts", `${other} ${baseSha} ${upstreamSha}\n`);
         test.behave(() => undefined);
         expect((yield* test.check("boundaries", "committed")).state).toBe("failed");
@@ -681,7 +692,7 @@ describe("regenerateTranslations", () => {
         test.behave(() => undefined);
         const taken = {
           path: CATALOG,
-          message: "Its unstaged change was staged with the merge.",
+          message: "It had an unstaged change, which is now part of the merge.",
           userOnly: true,
         };
         expect(yield* test.regenerate).toEqual({

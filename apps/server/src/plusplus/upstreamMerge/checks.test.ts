@@ -34,6 +34,7 @@ import {
   ScriptFailed,
 } from "./modules.ts";
 import * as Process from "./process.ts";
+import { checkRunCommand } from "./runMachine.ts";
 import * as Store from "./runStore.ts";
 
 const RUN_ID = "run-1";
@@ -765,6 +766,25 @@ describe("saveFix", () => {
         expect(yield* read("upstream.txt")).toBe("fixed upstream\n");
         expect(yield* git("show", ":upstream.txt")).toBe("fixed upstream");
         expect(yield* git("status", "--porcelain", "--untracked-files=all")).not.toContain("tmp");
+      }),
+    ),
+  );
+
+  it.live("leaves failed checks failed after a cut, so the service lets the user save again", () =>
+    withChecks(({ checks, create, store, folder }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* fileSystem.writeFileString(path.join(folder, ".git", "index.lock"), "");
+        const fix = [{ path: "upstream.txt", text: "fixed upstream\n" }];
+        const run = yield* create(failedOn([]));
+
+        yield* checks.saveFix(run, fix).pipe(Effect.flip);
+
+        const cut = yield* store.get(RUN_ID);
+        expect(cut.checks).toEqual(run.checks);
+        const again = { name: "saveFix", input: { runId: RUN_ID, files: fix } } as const;
+        expect(checkRunCommand(again, cut)).toBeNull();
       }),
     ),
   );

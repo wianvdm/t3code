@@ -67,7 +67,7 @@ const failIndexLocked = Effect.fn("upstream-sync.failIndexLocked")(function* (cw
   const path = yield* Path.Path;
   const lock = (yield* git(cwd, ["rev-parse", "--git-path", "index.lock"])).trim();
   return yield* new UpstreamSyncError({
-    message: `${path.resolve(cwd, lock)} is held by another git process, or one was cut off while it held it. Nothing was deleted: check that no git runs in this folder, then try again.`,
+    message: `${path.resolve(cwd, lock)} is held by another git process, or one was cut off while it held it. Nothing was deleted: if no git runs in this folder, delete that file and try again.`,
   });
 });
 
@@ -199,6 +199,9 @@ export const requirePendingMerge = Effect.fn("upstream-sync.requirePendingMerge"
   return tagHead;
 });
 
+const TREE_LINE = "tree ";
+const PARENT_LINE = "parent ";
+
 export const readCommitIdentity = Effect.fn("upstream-sync.readCommitIdentity")(function* (
   cwd: string,
   ref = "HEAD",
@@ -206,11 +209,12 @@ export const readCommitIdentity = Effect.fn("upstream-sync.readCommitIdentity")(
   // The commit's own header lines: neither a refs/replace entry nor a grafts line may stand in.
   const real = (args: ReadonlyArray<string>) => git(cwd, ["--no-replace-objects", ...args]);
   const commit = (yield* real(["rev-parse", "--verify", `${ref}^{commit}`])).trim();
-  const [header = ""] = (yield* real(["cat-file", "-p", commit])).split("\n\n", 1);
-  const lines = header.split("\n");
-  const valuesOf = (key: string) =>
-    lines.flatMap((line) => (line.startsWith(`${key} `) ? [line.slice(key.length + 1)] : []));
-  return { commit, parents: valuesOf("parent"), tree: valuesOf("tree")[0] ?? "" };
+  // As git reads it: the tree, then the parents. A `parent` line further down is not one.
+  const [first = "", ...rest] = (yield* real(["cat-file", "-p", commit])).split("\n");
+  const end = rest.findIndex((line) => !line.startsWith(PARENT_LINE));
+  const parents = rest.slice(0, Math.max(0, end)).map((line) => line.slice(PARENT_LINE.length));
+  const tree = first.startsWith(TREE_LINE) ? first.slice(TREE_LINE.length) : "";
+  return { commit, parents, tree };
 });
 
 const headSha = (cwd: string) =>

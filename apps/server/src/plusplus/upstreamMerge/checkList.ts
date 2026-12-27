@@ -189,7 +189,7 @@ const INDEX_LOCK_RETRY = {
 const lockHeld = (failure: MergeFailure) => {
   const line = failure.message.split("\n").find((each) => each.includes(INDEX_LOCK));
   if (line === undefined) return failure;
-  const message = `${line}\nAnother git process holds the lock or was cut off.`;
+  const message = `${line}\nAnother git process holds the lock or was cut off. If no git runs in this folder, delete that file and try again.`;
   return operationFailed({ message });
 };
 
@@ -200,6 +200,9 @@ export const runGit = (call: GitCall) =>
 const git = (run: Run, args: ReadonlyArray<string>) =>
   runGit({ cwd: run.worktreePath, args }).pipe(Effect.map(({ stdout }) => stdout));
 
+const TREE = "tree ";
+const PARENT = "parent ";
+
 /** From the commit's own lines: a replace ref or a grafts line can lend it other parents. */
 export const readRawCommit = Effect.fn("upstreamMerge.readRawCommit")(function* (
   cwd: string,
@@ -207,10 +210,11 @@ export const readRawCommit = Effect.fn("upstreamMerge.readRawCommit")(function* 
 ) {
   const args = ["--no-replace-objects", "cat-file", "commit", revision];
   const { stdout } = yield* runGit({ cwd, args });
-  const header = stdout.slice(0, stdout.indexOf("\n\n")).split("\n");
-  const valuesOf = (key: string) =>
-    header.filter((line) => line.startsWith(`${key} `)).map((line) => line.slice(key.length + 1));
-  return { tree: valuesOf("tree")[0] ?? "", parents: valuesOf("parent") };
+  // As git reads it: the tree, then the parents. A `parent` line further down is not one.
+  const [first = "", ...rest] = stdout.split("\n");
+  const end = rest.findIndex((line) => !line.startsWith(PARENT));
+  const parents = rest.slice(0, Math.max(0, end)).map((line) => line.slice(PARENT.length));
+  return { tree: first.startsWith(TREE) ? first.slice(TREE.length) : "", parents };
 });
 
 export const isMergeOfPins = (pins: Pins, parents: ReadonlyArray<string>) =>
@@ -792,7 +796,7 @@ const stageWithMerge = Effect.fn("upstreamMerge.checkList.stageWithMerge")(funct
   const changed = yield* stageCatalogs(run);
   const findings = unstaged.map((path) => ({
     path,
-    message: "Its unstaged change was staged with the merge.",
+    message: "It had an unstaged change, which is now part of the merge.",
     userOnly: true,
   }));
   return { state: "passed" as const, findings: capFindings(findings), changed };

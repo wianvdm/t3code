@@ -305,6 +305,25 @@ describe("upstream-sync finish on a committed merge", () => {
     }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("takes no parent from a line that an encoding smuggled into the header", () =>
+    Effect.gen(function* () {
+      const merge = yield* makePendingMerge();
+      const { cwd, baseSha, upstreamSha } = merge;
+      yield* runScript(merge, ["verify"]);
+      yield* (yield* FileSystem.FileSystem).remove(`${cwd}/.git/MERGE_HEAD`);
+      const encoding = `i18n.commitEncoding=UTF-8\nparent ${upstreamSha}`;
+      yield* git(cwd, ["-c", encoding, "commit", "--message", "ordinary"]);
+      const raw = yield* git(cwd, ["cat-file", "commit", "HEAD"]);
+      assert.include(raw, `parent ${upstreamSha}\n`);
+      assert.deepStrictEqual(yield* parentsOf(cwd), [baseSha]);
+
+      const finished = yield* runScript(merge, ["finish"]);
+
+      assert.deepStrictEqual(statesOf(finished.checks), [["merge-state", "failed"]]);
+      assert.deepStrictEqual(finished.commits, []);
+    }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live("amends with the commit's own parents under a grafts line", () =>
     Effect.gen(function* () {
       const merge = yield* makePendingMerge();

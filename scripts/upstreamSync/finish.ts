@@ -151,7 +151,8 @@ const commitVerified = Effect.fn("upstream-sync.commitVerified")(function* (
   const amend = subject.kind === "committed" ? ["--amend"] : [];
   // Hooks off through an empty hooksPath: the commit must be the verified merge, not what a clone's hooks make of it.
   // An amend takes its parents from HEAD, so a refs/replace entry must not stand in for it.
-  const args = ["--no-replace-objects", "-c", "core.hooksPath=", "commit", ...amend, "--no-edit"];
+  const settings = ["-c", "core.hooksPath=", "-c", "advice.graftFileDeprecated=false"];
+  const args = ["--no-replace-objects", ...settings, "commit", ...amend, "--no-edit"];
   const committed = yield* runProcess(cwd, { command: "git", args, env: NO_GRAFTS });
   if (committed.exitCode !== 0) return yield* new GitCommandError({ args, ...committed });
 
