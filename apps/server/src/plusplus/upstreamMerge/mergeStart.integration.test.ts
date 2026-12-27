@@ -282,6 +282,8 @@ const makeWorld = Effect.fn("mergeStart.test.makeWorld")(function* (
       const real = yield* Process.ProcessRunner;
       return Layer.succeed(Process.ProcessRunner, {
         run: (command) => {
+          // A workspace script puts its own `vp.cmd` first on PATH, which the runner refuses to start.
+          if (command.command === "vp") return real.run({ ...command, command: "node" });
           const observe = observePrepare && command.args.includes("prepare");
           if (!observe) return real.run(command);
           observePrepare = false;
@@ -337,7 +339,7 @@ const makeWorld = Effect.fn("mergeStart.test.makeWorld")(function* (
     Layer.provide(
       Layer.mergeAll(
         layerScript,
-        Process.layer,
+        layerObservedProcesses,
         Layer.succeed(GitVcsDriver.GitVcsDriver, driver),
         Layer.succeed(MergeConfig, { tag: TAG, baseBranch: "main", error: null }),
       ),
