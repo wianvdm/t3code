@@ -430,6 +430,10 @@ it.layer(layerGit)("ReleaseModule", (it) => {
         publishedAt: "2026-12-01T00:00:00Z",
         trial: { baseSha, upstreamSha, estimate: 1 },
       });
+      const upstreamRepository = ["pingdotgg", "t3code"].join("/");
+      expect(world.calls.filter((call) => call.startsWith("network gh api"))).toEqual([
+        `network gh api --hostname github.com repos/${upstreamRepository}/releases/latest --jq {tag_name,draft,prerelease,published_at,html_url}`,
+      ]);
       expect(world.shown.map(({ state }) => state)).toEqual(["checking"]);
       expect(yield* world.git("tag", "--list")).toBe("");
       expect(yield* world.git("for-each-ref", "--format=%(refname)")).toBe(

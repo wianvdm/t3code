@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import { expect, it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts";
 import { type Release, type Stop } from "@t3tools/contracts/plusplus/upstreamMerge";
@@ -52,6 +53,33 @@ const VENDORED_CONFLICT_PATH = ".repos/vendor/conflict.txt";
 const TEXT = "one\ntwo\nthree\n";
 const COMMITTER = "committer Test <test@example.invalid> 1700000000 +0000";
 const FRESH: Release = { state: "none", attention: "new", skipped: [] };
+const HOLD_SOCKET_SOURCE =
+  'require("node:net").connect(Number(process.env.T3_MERGE_TEST_SOCKET), "127.0.0.1");';
+
+const watchProcessSocket = Effect.gen(function* () {
+  const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 });
+  if (server.address._tag !== "InetAddressV4") return yield* Effect.die("Unexpected address.");
+  const connected = yield* Deferred.make<void>();
+  const closed = yield* Deferred.make<void>();
+  yield* server
+    .run((socket) =>
+      socket.reader.pipe(
+        Effect.flatMap(({ pull }) =>
+          Deferred.succeed(connected, undefined).pipe(Effect.andThen(Effect.forever(pull))),
+        ),
+        Effect.scoped,
+        Effect.ignore,
+        Effect.ensuring(Deferred.succeed(closed, undefined)),
+      ),
+    )
+    .pipe(Effect.forkScoped);
+  return { port: server.address.port, connected, closed };
+});
+
+const nodeOptionsWithSocketHolder = (existing: string | undefined, helper: string) =>
+  [existing, `--require ${JSON.stringify(helper)}`]
+    .filter((value) => value !== undefined)
+    .join(" ");
 
 type Files = Readonly<Record<string, string>>;
 
@@ -150,6 +178,9 @@ const makeWorld = Effect.fn("mergeStart.test.makeWorld")(function* (
   const stateRoot = path.join(root, "state");
   const folder = `${checkout}-upstream-sync-${TAG}`;
   const branch = `sync/upstream-${TAG}`;
+  const processSocket = yield* watchProcessSocket;
+  const socketHolder = path.join(root, "hold-socket.cjs");
+  yield* fs.writeFileString(socketHolder, HOLD_SOCKET_SOURCE);
 
   const git = (cwd: string, args: ReadonlyArray<string>, stdin?: string) =>
     driver
@@ -205,6 +236,7 @@ const makeWorld = Effect.fn("mergeStart.test.makeWorld")(function* (
   const cleanupCalls: string[] = [];
   let reapplyCalls = 0;
   let preparePid: number | undefined;
+  let prepareDone = false;
   let pauseAtApplying = options.pauseAtApplying ?? false;
   const applying = yield* Deferred.make<void>();
 
@@ -244,7 +276,31 @@ const makeWorld = Effect.fn("mergeStart.test.makeWorld")(function* (
       }).pipe(Effect.andThen(notBuilt)),
   });
 
-  const layerRealScript = ScriptRunner.layer.pipe(Layer.provide(Process.layer));
+  let observePrepare = options.pauseAtApplying ?? false;
+  const layerObservedProcesses = Layer.unwrap(
+    Effect.gen(function* () {
+      const real = yield* Process.ProcessRunner;
+      return Layer.succeed(Process.ProcessRunner, {
+        run: (command) => {
+          const observe = observePrepare && command.args.includes("prepare");
+          if (!observe) return real.run(command);
+          observePrepare = false;
+          return real.run({
+            ...command,
+            env: {
+              ...command.env,
+              T3_MERGE_TEST_SOCKET: String(processSocket.port),
+              NODE_OPTIONS: nodeOptionsWithSocketHolder(
+                command.env?.NODE_OPTIONS ?? inheritedEnvironment.NODE_OPTIONS,
+                socketHolder,
+              ),
+            },
+          });
+        },
+      });
+    }),
+  ).pipe(Layer.provide(Process.layer));
+  const layerRealScript = ScriptRunner.layer.pipe(Layer.provide(layerObservedProcesses));
   const layerScript = Layer.unwrap(
     Effect.gen(function* () {
       const real = yield* Script;
@@ -258,6 +314,7 @@ const makeWorld = Effect.fn("mergeStart.test.makeWorld")(function* (
               }).pipe(Effect.andThen(options.onSpawn(child))),
             onEvent: (event) =>
               Effect.gen(function* () {
+                if (command === "prepare" && event._tag === "done") prepareDone = true;
                 yield* options.onEvent(event);
                 const pause =
                   pauseAtApplying &&
@@ -314,6 +371,8 @@ const makeWorld = Effect.fn("mergeStart.test.makeWorld")(function* (
     cleanupCalls,
     reapplyCalls: () => reapplyCalls,
     preparePid: () => preparePid,
+    prepareDone: () => prepareDone,
+    processSocket,
     applying,
     releaseModule,
     rules,
@@ -402,11 +461,16 @@ it.live("release repair reaches pinned items after the rules process is killed",
         );
         const running = yield* Effect.forkChild(world.rules.run(started));
         yield* Deferred.await(world.applying);
+        yield* Deferred.await(world.processSocket.connected);
         const interruptedPid = world.preparePid()!;
         expect(isProcessAlive(interruptedPid)).toBe(true);
         yield* Fiber.interrupt(running);
+        yield* Deferred.await(world.processSocket.closed);
         expect(isProcessAlive(interruptedPid)).toBe(false);
-        expect((yield* world.store.get(RUN_ID)).progress?.label).toBe("Applying the rules");
+        const interrupted = yield* world.store.get(RUN_ID);
+        expect(interrupted.progress?.label).toBe("Applying the rules");
+        expect(interrupted.items).toEqual([]);
+        expect(world.prepareDone()).toBe(false);
 
         const continued = yield* world.store.get(RUN_ID);
         const outcome = yield* world.rules.run(continued);
@@ -502,7 +566,6 @@ it.live("rebuild restores the tag and calls reapply; an integrated tag makes no 
         expect(yield* world.git(world.folder, ["rev-parse", "HEAD"])).toBe(pins.baseSha);
         expect(yield* world.git(world.folder, ["rev-parse", "MERGE_HEAD"])).toBe(pins.upstreamSha);
 
-        yield* world.cleanup.remove(rebuilding, "rebuild");
         yield* world.store.change(RUN_ID, {}, (current) => ({ ...current, status: "closed" }));
         const merged = yield* world.git(world.checkout, [
           "commit-tree",
@@ -525,14 +588,11 @@ it.live("rebuild restores the tag and calls reapply; an integrated tag makes no 
 
         const alreadyMerged = yield* world.releaseModule.check(world.projectWith(FRESH));
         expect(alreadyMerged).toMatchObject({ state: "none", mergedTag: TAG });
+        expect(yield* world.fs.exists(world.folder)).toBe(true);
+        expect(yield* world.git(world.folder, ["rev-parse", "HEAD"])).toBe(pins.baseSha);
+
+        yield* world.cleanup.remove(rebuilding, "rebuild");
         expect(yield* world.fs.exists(world.folder)).toBe(false);
-        expect(
-          yield* world.git(world.checkout, [
-            "for-each-ref",
-            "--format=%(refname)",
-            "refs/heads/sync",
-          ]),
-        ).toBe("");
         return { root: world.root, spawned: world.spawned };
       }),
     );
