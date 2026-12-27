@@ -30,10 +30,6 @@ const askGit = Effect.fn("MergeSetup.askGit")(function* (cwd: string, args: Read
     .pipe(Effect.mapError(operationFailed));
 });
 
-// What git writes for work on a branch that exists. "commit (initial)" makes a branch, so it is none.
-const WORK_ON_BRANCH =
-  /^(?:commit(?: \((?!initial\))[^)]*\))?:|(?:merge|reset|rebase|cherry-pick|revert|pull|am)[ :])/;
-
 type NameState = "none" | "own" | "foreign";
 
 interface MergeNames {
@@ -44,12 +40,12 @@ interface MergeNames {
 const branchRefOf = (run: Run) => `refs/heads/${run.branch}`;
 
 /**
- * The oldest reflog entry names the run that made the branch. `unmarked` is what git leaves once it
- * has dropped old entries: it proves nothing, and it does not name another maker either.
+ * Own only when the oldest reflog entry is the mark. A reflog that git expired proves nothing, so the
+ * branch then counts as foreign: that can stop a rebuild, but never delete another's branch.
  */
 const readBranch = Effect.fn("MergeSetup.readBranch")(function* (
   run: Run,
-): Effect.fn.Return<NameState | "unmarked", MergeFailure, GitVcsDriver.GitVcsDriver> {
+): Effect.fn.Return<NameState, MergeFailure, GitVcsDriver.GitVcsDriver> {
   const cwd = run.forkCheckoutPath;
   const ref = branchRefOf(run);
   const lookup = yield* askGit(cwd, ["show-ref", "--verify", "--quiet", ref]);
@@ -58,15 +54,9 @@ const readBranch = Effect.fn("MergeSetup.readBranch")(function* (
   if (lookup.exitCode !== 0 || reflog.exitCode !== 0) {
     return yield* operationFailed({ message: `Git could not read the branch ${run.branch}.` });
   }
-  if (reflog.stdout === "") return "unmarked";
-  // An entry without a message is an empty line, so only the last line ending may go.
-  const oldest =
-    reflog.stdout
-      .replace(/\r?\n$/, "")
-      .split(/\r?\n/)
-      .at(-1) ?? "";
-  if (oldest === mergeMark(run)) return "own";
-  return WORK_ON_BRANCH.test(oldest) ? "unmarked" : "foreign";
+  // Every entry ends its line, so the last part is empty. An entry without a message is empty too.
+  const oldest = reflog.stdout.split(/\r?\n/).at(-2);
+  return oldest === mergeMark(run) ? "own" : "foreign";
 });
 
 const hasFolder = Effect.fn("MergeSetup.hasFolder")(function* (run: Run) {
@@ -81,18 +71,15 @@ const isDirectory = Effect.fn("MergeSetup.isDirectory")(function* (run: Run) {
 });
 
 /**
- * Whether the folder and branch of a run are there, and whether this run made them. What cannot be
- * proven is `foreign` and must not be used or deleted. Fails when git gives no answer.
+ * Whether the folder and branch of a run are there, and whether this run made them, each by its own
+ * proof. What cannot be proven is `foreign` and must not be used or deleted. Fails when git gives no
+ * answer.
  */
 export const readMergeNames = Effect.fn("MergeSetup.readMergeNames")(function* (run: Run) {
-  const found = yield* readBranch(run);
-  const branch = found === "unmarked" ? "foreign" : found;
+  const branch = yield* readBranch(run);
   if (!(yield* hasFolder(run))) return { folder: "none", branch } satisfies MergeNames;
-  const folder = (yield* isDirectory(run)) ? yield* findOwnFolder(run) : null;
-  if (folder === null) return { folder: "foreign", branch } satisfies MergeNames;
-  // The folder may stand in for a mark that is missing, never for one that says otherwise.
-  const provesBranch = found === "unmarked" && folder.branch === branchRefOf(run);
-  return { folder: "own", branch: provesBranch ? "own" : branch } satisfies MergeNames;
+  const isOwn = (yield* isDirectory(run)) && (yield* findOwnFolder(run)) !== null;
+  return { folder: isOwn ? "own" : "foreign", branch } satisfies MergeNames;
 });
 
 /** Null when the run may go on. A rebuild asks again first, so offering it is safe. */

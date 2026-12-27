@@ -141,6 +141,7 @@ const FOREIGN_NAMES = [
   "folder",
   "worktree on its branch",
   "branch under its own folder",
+  "branch without a reflog under its own folder",
 ] as const;
 type ForeignName = (typeof FOREIGN_NAMES)[number];
 
@@ -327,14 +328,17 @@ const withRules = <A, E, R>(
             yield* gitIn(fork, "branch", branch);
             return `branch ${branch}`;
           }
-          if (kind === "branch under its own folder") {
+          if (kind.endsWith("under its own folder")) {
             const ref = `refs/heads/${branch}`;
             const lock = ["--lock", "--reason", MERGE_MARK];
             yield* markBranch(branch);
             yield* gitIn(fork, "worktree", "add", "--quiet", ...lock, folder, branch);
             yield* gitIn(fork, "update-ref", "-d", ref);
-            const mark = ["--create-reflog", "-m", "upstream-merge run another-run"];
-            yield* gitIn(fork, "update-ref", ...mark, ref, pins.baseSha);
+            const update =
+              kind === "branch under its own folder"
+                ? ["update-ref", "--create-reflog", "-m", "upstream-merge run another-run"]
+                : ["-c", "core.logAllRefUpdates=false", "update-ref"];
+            yield* gitIn(fork, ...update, ref, pins.baseSha);
             return `branch ${branch}`;
           }
           if (kind === "folder") yield* fileSystem.makeDirectory(folder).pipe(Effect.orDie);

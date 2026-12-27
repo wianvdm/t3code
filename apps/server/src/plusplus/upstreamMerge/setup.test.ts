@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../../config.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { GitVcsDriver } from "../facade.server.ts";
+import { findFolderStop } from "./folder.ts";
 import { layerChildProcesses } from "./layers.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
 import { RunStore } from "./modules.ts";
@@ -309,18 +310,28 @@ it.layer(layerSetup, { excludeTestServices: true })("createMergeFolder", (it) =>
       const { run, fork, folder } = yield* makeDriftedFork;
       const { baseSha } = run.pins;
       yield* createMergeFolder(run);
+      const noReflogs = ["-c", "core.logAllRefUpdates=false"];
+      const withoutReflog = git(fork, ...noReflogs, "update-ref", BRANCH_REF, baseSha);
       const remakes = {
         "another run": markBranch({ ...run, runId: "another-run" }, baseSha),
         "update-ref without a message": git(fork, "update-ref", BRANCH_REF, baseSha),
         "update-ref with a message": git(fork, "update-ref", "-m", "mine", BRANCH_REF, baseSha),
         "a first commit": git(folder, "commit", "-q", "--allow-empty", "-m", "first"),
+        "no reflog": withoutReflog,
+        "no reflog, then a commit": Effect.andThen(
+          withoutReflog,
+          git(folder, "commit", "-q", "--allow-empty", "-m", "work"),
+        ),
       };
+      const own: string[] = [];
       for (const [maker, remake] of Object.entries(remakes)) {
         yield* git(fork, "update-ref", "-d", BRANCH_REF);
         yield* remake;
         const names = yield* readMergeNames(run);
-        expect({ maker, ...names }).toEqual({ maker, folder: "own", branch: "foreign" });
+        expect(names.folder).toBe("own");
+        if (names.branch !== "foreign") own.push(maker);
       }
+      expect(own).toEqual([]);
 
       // Git refuses "branch -f" while the folder has the branch checked out.
       yield* git(folder, "checkout", "-q", "--detach", baseSha);
@@ -332,23 +343,21 @@ it.layer(layerSetup, { excludeTestServices: true })("createMergeFolder", (it) =>
     }),
   );
 
-  it.effect("goes on with its own folder after git dropped the reflog of the branch", () =>
+  it.effect("stops the rules, but no later step, once git dropped the reflog of the branch", () =>
     Effect.gen(function* () {
       const { run, fork, folder } = yield* makeDriftedFork;
       yield* createMergeFolder(run);
-
-      yield* git(folder, "commit", "-q", "--allow-empty", "-m", "work");
-      yield* git(fork, "reflog", "delete", `${BRANCH_REF}@{1}`);
-      const left = yield* git(fork, "reflog", "show", "--format=%gs", BRANCH_REF, "--");
-      expect(left).toBe("commit: work");
-      expect(yield* readMergeNames(run)).toEqual({ folder: "own", branch: "own" });
-      yield* git(folder, "reset", "-q", "--hard", run.pins.baseSha);
-
+      yield* git(folder, "merge", "-q", "--no-commit", "--no-ff", run.pins.upstreamSha);
       yield* git(fork, "reflog", "expire", "--expire=all", "--expire-unreachable=all", BRANCH_REF);
       expect(yield* git(fork, "reflog", "show", BRANCH_REF, "--")).toBe("");
 
-      expect(yield* readMergeNames(run)).toEqual({ folder: "own", branch: "own" });
-      expect(yield* createMergeFolder(run)).toBeNull();
+      expect(yield* readMergeNames(run)).toEqual({ folder: "own", branch: "foreign" });
+      const stop = yield* createMergeFolder(run);
+      expect(stop).toMatchObject({ code: "folder", action: "rebuild" });
+      expect(stop?.lines).toEqual([
+        `The branch ${BRANCH} was not made by this merge. Move or rename it, then rebuild the merge.`,
+      ]);
+      expect(yield* findFolderStop({ ...run, step: "checks" })).toBeNull();
     }),
   );
 
