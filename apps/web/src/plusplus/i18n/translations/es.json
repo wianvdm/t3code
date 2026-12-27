@@ -279,6 +279,16 @@
     ["forAi"],
     " para la IA."
   ],
+  "304575dd541c1184": ["La IA está corrigiendo ", ["checks"]],
+  "7be0698f538bc669": "Comprobaciones en ejecución",
+  "f79d21d0e4104fa0": ["Con errores: ", ["checks"]],
+  "2b9bb9a723bf910c": ["Con errores: ", ["checks"], "."],
+  "e27c4baab63adf88": "Corrígelas aquí o deja que lo haga la IA.",
+  "28f960f10eccdde2": "Comprobaciones superadas",
+  "a85437ff6c2e58fc": "Todas las comprobaciones han pasado.",
+  "6c7884150669510b": "Termina la fusión en este equipo.",
+  "59a3609305e649fb": "Todos los elementos están decididos.",
+  "d80a0d5f7e2adb32": "Ejecuta las comprobaciones a continuación.",
   "b648a9ea50e44805": "Esperando por ti: 1 pregunta",
   "249e62b6d3e4c1fa": "La IA tiene una pregunta.",
   "a8b773e508c6562d": "Esperando por ti: 1 elección",
@@ -291,16 +301,6 @@
   "7e3adae087af0a94": ["Decide qué hacer con ", ["path"], "."],
   "e306cf9a24eba2c6": ["Para IA: ", ["count"]],
   "7e480734218ea4ac": ["La IA está trabajando. Para IA: ", ["items"], "."],
-  "304575dd541c1184": ["La IA está corrigiendo ", ["checks"]],
-  "7be0698f538bc669": "Comprobaciones en ejecución",
-  "f79d21d0e4104fa0": ["Con errores: ", ["checks"]],
-  "2b9bb9a723bf910c": ["Con errores: ", ["checks"], "."],
-  "e27c4baab63adf88": "Corrígelas aquí o deja que lo haga la IA.",
-  "28f960f10eccdde2": "Comprobaciones superadas",
-  "a85437ff6c2e58fc": "Todas las comprobaciones han pasado.",
-  "6c7884150669510b": "Termina la fusión en este equipo.",
-  "59a3609305e649fb": "Todos los elementos están decididos.",
-  "d80a0d5f7e2adb32": "Ejecuta las comprobaciones a continuación.",
   "bc7e8bfb38e6583f": "Listo para un PR",
   "63763fd9bc5fa44c": "La rama se ha subido.",
   "e810fb96903b03be": "Abre el pull request.",
@@ -328,7 +328,6 @@
     ]
   ],
   "b5d7d99775d1b5d5": [["you"], " por ti"],
-  "cd139c8134b949ce": ["La IA corrigió ", ["checks"]],
   "745049b5907419b8": [["ai"], " por IA, ", ["forAi"], " para IA"],
   "afbaa0c15c5884c9": "Todas pasan",
   "5e3f6d35a8bc3638": "Listo para ejecutar",
@@ -343,6 +342,7 @@
   "c4b6635d4d971f45": "Nueva versión",
   "b6d1f21e8c31a5fc": "Main ha cambiado, por lo que el pull request no se puede fusionar.",
   "4d78eea9d826c759": "El paso se detuvo.",
+  "cd139c8134b949ce": ["La IA corrigió ", ["checks"]],
   "ccf31c2f20a8563e": [
     [
       "count",
@@ -401,6 +401,16 @@
     " con cambios"
   ],
   "95296b2901f02c03": ["También se modificaron ", ["count"], " de esos archivos"],
+  "8c1f6092f70c187c": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileCount"], " archivo sigue en la carpeta antigua."],
+        "other": [["fileCount"], " archivos siguen en la carpeta antigua."]
+      }
+    ]
+  ],
   "5d4b16777d8d0444": "Cancelando…",
   "837c1b7c9f8e221f": [
     "Estimación de una fusión de prueba: Git intentó la fusión en unos ",
@@ -413,16 +423,6 @@
     " y no escribió nada. La lista exacta aparece después de ejecutar las reglas. Puedes entregar cualquiera de ellos a la IA."
   ],
   "9e410ca1fdcc5124": ["Ver qué incluye ", ["tag"]],
-  "8c1f6092f70c187c": [
-    [
-      "fileCount",
-      "plural",
-      {
-        "one": [["fileCount"], " archivo sigue en la carpeta antigua."],
-        "other": [["fileCount"], " archivos siguen en la carpeta antigua."]
-      }
-    ]
-  ],
   "7bff528653417534": "Iniciar fusión",
   "f62d447c61173b71": "Conservándolo aquí…",
   "9145a516edab8a43": "Ahora no",
@@ -498,6 +498,8 @@
   "f1b3633c66af9ae1": "Pasos de la fusión",
   "62063d2276e4602c": "Ocultar detalles del paso",
   "ee5407ccd9498a3e": "Mostrar detalles del paso",
+  "25f0a986670a5f04": "actual",
+  "95cb323d0cbca788": "omitido",
   "52bad44875e5f25d": [
     "Paso ",
     {
@@ -612,20 +614,21 @@
   "9a55179b52dd022d": "Descartando…",
   "dfb480218048edef": "Conservar esta fusión",
   "5e1fe35ea6a98807": "Descartar el trabajo de la fusión",
+  "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": [["done"], " de ", ["total"], " archivos comprobados"],
   "341f4e7d42c9dc9b": ["de ", ["total"], " archivos comprobados"],
-  "f2f503305fd3e4ef": [["elapsed"], " min"],
   "17152d416321cf84": "Progreso de las reglas",
+  "64e8cc263803129d": "transcurrido",
   "3189213cbd13e68b": "Reconstruyendo la fusión",
   "c39d9a5e4d925770": "Reglas: comprobando archivos",
   "c4e41392325947a0": "Nada espera tu intervención. Puedes salir de esta página y volver.",
   "241c867be6ae7d6b": "Las reglas toman todo lo que tu fork nunca modificó y restauran tus cambios registrados.",
-  "64e8cc263803129d": "transcurrido",
   "17c811e2c1975f60": "Paso actual",
   "aa2ad90853635134": "La etiqueta es local.",
   "80ac6c53dfa75b1f": "Preparar la carpeta de fusión",
   "45397d1d786b5fed": "Comprobar archivos con reglas",
   "2b9843b0a636d593": "El progreso se guarda a medida que avanza.",
+  "46e954cf7e4ec256": "Salida completa",
   "be9195b368e24871": "Reconstruyendo la fusión…",
   "055fd8f6555afc7e": "Reconstruir la fusión",
   "3f26df4c4183171b": "Reintentando…",

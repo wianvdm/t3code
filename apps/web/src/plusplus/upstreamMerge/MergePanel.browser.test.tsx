@@ -184,6 +184,33 @@ it("never offers Start while checking and retries a failed check", async () => {
   expect(commands.checkRelease.run).toHaveBeenCalledWith({ projectId: "project-1" });
 });
 
+it("shows a release-check error only for the tag checked in this panel", async () => {
+  const commands = fakeCommands();
+  await using screen = await render(offer("release-check-failed", commands));
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  const failed = {
+    ...commands,
+    checkRelease: {
+      ...commands.checkRelease,
+      error: {
+        code: "operation_failed",
+        message: "The release check failed.",
+        input: { projectId: projectRef.projectId },
+      },
+    },
+  };
+  await screen.rerender(offer("release-check-failed", failed));
+  await expect.element(screen.getByText("The release check failed.")).toBeVisible();
+
+  const original = mergeFixtures["release-check-failed"].snapshot;
+  const newer = {
+    ...original,
+    release: { ...original.release, tag: "v9.10.0" },
+  };
+  await screen.rerender(offerSnapshot("release-check-failed", failed, newer));
+  await expect.element(screen.getByText("The release check failed.")).not.toBeInTheDocument();
+});
+
 it("shows plain blocker reasons and the matching fixes", async () => {
   const commands = fakeCommands();
   await using screen = await render(offer("blocked-history", commands));
@@ -191,6 +218,9 @@ it("shows plain blocker reasons and the matching fixes", async () => {
   await expect
     .element(screen.getByText(/Part of the history you share with upstream/))
     .toBeVisible();
+  const verdict = screen.getByText("Should I merge this now?").element().parentElement;
+  expect(verdict?.className).toContain("bg-destructive/10");
+  expect(verdict?.querySelector(".text-muted-foreground")).toBeNull();
   await expect
     .element(screen.getByText("v9.9.0 is out, but it cannot start yet."))
     .not.toBeInTheDocument();
@@ -260,6 +290,7 @@ it("asks a second time before confirming real folder files", async () => {
     confirmFiles: 2,
   });
 
+  const fixButton = screen.getByRole("button", { name: "Remove the old folder" }).element();
   const runningSnapshot: Snapshot = {
     ...snapshot,
     release: {
@@ -276,7 +307,21 @@ it("asks a second time before confirming real folder files", async () => {
   await expect
     .element(screen.getByText(/2 files are still in the old folder/))
     .not.toBeInTheDocument();
+  const runningButton = screen.getByRole("button", { name: "Removing the old folder" });
+  expect(runningButton.element()).toBe(fixButton);
+  await expect.element(runningButton).toHaveAttribute("aria-disabled", "true");
   await expect.element(screen.getByRole("progressbar", { name: "Removing files" })).toBeVisible();
+  const untotalledSnapshot: Snapshot = {
+    ...runningSnapshot,
+    release: {
+      ...runningSnapshot.release,
+      blocker: { ...blocker, fix: "running", progress: { label: "Removing files", done: 1 } },
+    },
+  };
+  await screen.rerender(offerSnapshot("blocked-folder", runningCommands, untotalledSnapshot));
+  const untotalled = screen.getByRole("progressbar", { name: "Removing files" });
+  await expect.element(untotalled).not.toHaveAttribute("aria-valuenow");
+  await expect.element(untotalled).not.toHaveAttribute("aria-valuemax");
 
   const changedSnapshot: Snapshot = {
     ...snapshot,
@@ -317,11 +362,13 @@ it("asks a second time before confirming real folder files", async () => {
   await screen.rerender(
     <div>{offerSnapshot("blocked-folder", changedCommands, changedSnapshot)}</div>,
   );
-  await expect.element(screen.getByText(/3 files are still in the old folder/)).toBeVisible();
+  await expect
+    .element(screen.getByText(/3 files are still in the old folder/))
+    .not.toBeInTheDocument();
   await expect.element(screen.getByText("The folder now has 3 files.")).not.toBeInTheDocument();
 });
 
-it("never confirms listed files before the server refused them, and remembers the refusal", async () => {
+it("requires this panel's own refusal for the current tag before confirming files", async () => {
   const commands = fakeCommands();
   const original = mergeFixtures["blocked-folder"].snapshot;
   const blocker = original.release.blocker;
@@ -333,7 +380,9 @@ it("never confirms listed files before the server refused them, and remembers th
       blocker: { ...blocker, files: ["notes.txt"], fileCount: 1 },
     },
   };
-  await using screen = await render(offerSnapshot("blocked-folder", commands, snapshot));
+  await using screen = await render(
+    <div>{offerSnapshot("blocked-folder", commands, snapshot)}</div>,
+  );
   await expect.element(screen.getByText("notes.txt", { exact: true })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Remove the old folder" }));
   expect(commands.fix.run).toHaveBeenLastCalledWith({ projectId: "project-1", kind: "folder" });
@@ -351,12 +400,34 @@ it("never confirms listed files before the server refused them, and remembers th
   };
   await screen.rerender(<div>{offerSnapshot("blocked-folder", refused, snapshot)}</div>);
   await expect.element(screen.getByText("notes.txt", { exact: true })).toBeVisible();
+  const confirmation = screen
+    .getByText("Confirm again to remove the folder and these files.")
+    .element().parentElement;
+  expect(confirmation).toHaveFocus();
+  expect(
+    confirmation!.compareDocumentPosition(
+      screen.getByRole("button", { name: "Remove the old folder" }).element(),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).not.toBe(0);
+
+  await screen.rerender(<div />);
+  await screen.rerender(<div>{offerSnapshot("blocked-folder", refused, snapshot)}</div>);
+  await expect.element(screen.getByText("notes.txt", { exact: true })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("The folder has files.")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Remove the old folder" }));
-  expect(commands.fix.run).toHaveBeenLastCalledWith({
-    projectId: "project-1",
-    kind: "folder",
-    confirmFiles: 1,
-  });
+  expect(commands.fix.run).toHaveBeenLastCalledWith({ projectId: "project-1", kind: "folder" });
+
+  const newerSnapshot: Snapshot = {
+    ...snapshot,
+    release: { ...snapshot.release, tag: "v9.10.0" },
+  };
+  await screen.rerender(<div>{offerSnapshot("blocked-folder", refused, newerSnapshot)}</div>);
+  await expect.element(screen.getByText("notes.txt", { exact: true })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Remove the old folder" }));
+  expect(commands.fix.run).toHaveBeenLastCalledWith({ projectId: "project-1", kind: "folder" });
+  expect(commands.fix.run).not.toHaveBeenCalledWith(
+    expect.objectContaining({ confirmFiles: expect.anything() }),
+  );
 });
 
 it("keeps a failed fix offered and cancels a running fix", async () => {
@@ -376,6 +447,12 @@ it("keeps a failed fix offered and cancels a running fix", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Get the missing history" }));
   await screen.rerender(offer("blocked-history", commands));
   await expect.element(screen.getByText("History repair failed.")).toBeVisible();
+  expect(
+    screen
+      .getByText("History repair failed.")
+      .element()
+      .previousElementSibling?.querySelector("button"),
+  ).not.toBeNull();
   await expect
     .element(screen.getByRole("button", { name: "Get the missing history" }))
     .toBeEnabled();
@@ -574,6 +651,9 @@ it("renders reconnect, access and every unreadable path without Start", async ()
   const snapshot = mergeFixtures.unreadable.snapshot;
   for (const entry of snapshot.unreadable ?? []) {
     await expect.element(screen.getByText(entry.path, { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: entry.error }))
+      .not.toBeInTheDocument();
     await expect
       .element(screen.getByRole("listitem").getByText(entry.error, { exact: true }))
       .toBeVisible();

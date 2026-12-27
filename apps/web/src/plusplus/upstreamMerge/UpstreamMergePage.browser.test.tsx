@@ -20,7 +20,7 @@ import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
 import { mergeFixtures } from "./mergeFixtures";
-import { closeReview } from "./mergeState";
+import { closeReview, openReview } from "./mergeState";
 import { UpstreamMergePage } from "./UpstreamMergePage";
 
 const socket = vi.hoisted(() => ({ drop: () => {} }));
@@ -219,6 +219,7 @@ it("renders rules progress without counts, conflicts or a primary action", async
   const progress = page.getByRole("progressbar", { name: "Rules progress" });
   await expect.element(progress).toHaveAttribute("aria-valuenow", "5");
   await expect.element(progress).toHaveAttribute("aria-valuemax", "12");
+  await expect.element(progress).toHaveClass(/bg-border/);
   await expect.element(page.getByRole("navigation", { name: "Merge steps" })).toBeVisible();
   await expect.element(page.getByText(/by you/)).not.toBeInTheDocument();
   await expect.element(button("Conflicts")).not.toBeInTheDocument();
@@ -298,6 +299,7 @@ it("retains stopped errors after an exit line, loads full output and returns fro
   await expect.element(page.getByText("ERROR: after exit", { exact: true })).toBeVisible();
   await expect.element(button("Resume")).not.toBeInTheDocument();
   await button("Show full output").click();
+  await expect.element(page.getByRole("region", { name: "Full output" })).toHaveFocus();
   await expect
     .element(page.getByText(/FATAL: before exit\s+ERROR: after exit\s+full output/))
     .toBeVisible();
@@ -305,10 +307,9 @@ it("retains stopped errors after an exit line, loads full output and returns fro
   await button("Try again").click();
   await vi.waitFor(() => expect(retries).toEqual([{ runId: "run-1" }]));
   await button("Discard").click();
-  await expect
-    .element(page.getByText("Discard this merge? Nothing is removed until you confirm."))
-    .toBeVisible();
+  await expect.element(page.getByRole("heading", { name: /^Discard this merge/ })).toBeVisible();
   await button("Keep this merge").click();
+  await expect.element(page.getByRole("heading", { name: /stopped\.$/ })).toHaveFocus();
   await expect.element(page.getByText("FATAL: before exit", { exact: true })).toBeVisible();
   await expect.element(button("Try again")).toBeVisible();
 });
@@ -381,11 +382,12 @@ it("labels a pending retry and offers to retry output that cannot be read", asyn
   );
   await expect.element(page.getByText("Could not read full output.")).toBeVisible();
   await button("Try again").last().click();
+  await expect.element(page.getByRole("region", { name: "Full output" })).toHaveFocus();
   await expect.element(page.getByText("Recovered full output.")).toBeVisible();
   expect(outputReads).toBe(2);
 });
 
-it("clears a failed retry error when a new stop arrives", async () => {
+it("keeps a failed retry error through unrelated saves until a new stop arrives", async () => {
   const { snapshot } = mergeFixtures.stopped;
   const server = movingSubscription(snapshot);
   await using app = await setup(snapshot, server.subscription);
@@ -396,11 +398,16 @@ it("clears a failed retry error when a new stop arrives", async () => {
   await expect.element(page.getByText("Could not read it.", { exact: true })).toBeVisible();
 
   const run = snapshot.run!;
+  const saved = { ...run, revision: run.revision + 1, worktreePath: "/work/moved" };
+  server.push({ ...snapshot, run: saved });
+  await expect.element(page.getByText("/work/moved", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Could not read it.", { exact: true })).toBeVisible();
+
   server.push({
     ...snapshot,
     run: {
-      ...run,
-      revision: run.revision + 1,
+      ...saved,
+      revision: saved.revision + 1,
       stop: { ...run.stop!, lines: ["fatal: a new stop"] },
     },
   });
@@ -455,4 +462,115 @@ it("marks a done run seen once on a real StrictMode page leave", async () => {
   expect(app.seen).toEqual([]);
   await app.screen.unmount();
   await vi.waitFor(() => expect(app.seen).toEqual([{ runId: "run-1" }]));
+});
+
+it("never hides the stage behind conflicts that are gone or under a discard question", async () => {
+  const { snapshot } = mergeFixtures.decide;
+  const server = movingSubscription(snapshot);
+  await using _app = await setup(snapshot, server.subscription);
+  await page.viewport(375, 812);
+  const question = page.getByRole("heading", { name: /^Discard this merge/ });
+
+  await button("Conflicts").click();
+  await button("Discard").click();
+  await expect.element(question).toBeVisible();
+
+  await button("Keep this merge").click();
+  await button("Conflicts").click();
+  openReview("discard", snapshot.run!.runId);
+  await expect.element(question).toBeVisible();
+
+  await button("Keep this merge").click();
+  await button("Conflicts").click();
+  server.push(mergeFixtures.rules.snapshot);
+  await expect.element(page.getByRole("heading", { name: "Rules: checking files" })).toBeVisible();
+});
+
+it("says each step's state and keeps the names readable when collapsed", async () => {
+  await using _app = await setup(mergeFixtures.decide.snapshot);
+  await page.viewport(1000, 812);
+  const steps = page.getByRole("navigation", { name: "Merge steps" });
+
+  await expect
+    .element(steps.getByRole("listitem").nth(0).getByText("done", { exact: true }))
+    .toBeInTheDocument();
+  await expect
+    .element(steps.getByRole("listitem").nth(1).getByText("current", { exact: true }))
+    .toBeInTheDocument();
+  await expect
+    .element(steps.getByRole("listitem").nth(2).getByText("waiting", { exact: true }))
+    .toBeInTheDocument();
+  await expect
+    .element(steps.getByText("Your decisions", { exact: true }))
+    .toHaveStyle({ display: "block", position: "absolute" });
+  await expect.element(steps.getByText(/by you$/)).not.toBeVisible();
+
+  await page.viewport(375, 812);
+  await button("All steps").click();
+  await expect
+    .element(steps.getByText("Your decisions", { exact: true }))
+    .toHaveStyle({ position: "static" });
+  await expect.element(steps.getByText(/by you$/)).toBeVisible();
+});
+
+it("checks GitHub access again when asked", async () => {
+  let attempts = 0;
+  const subscription: Subscription = () => {
+    attempts += 1;
+    const { snapshot } = mergeFixtures[attempts === 1 ? "access-unknown" : "found"];
+    return Stream.concat(Stream.succeed(snapshot), Stream.never);
+  };
+  await using _app = await setup(mergeFixtures.idle.snapshot, subscription);
+
+  await button("Try again").click();
+  await expect
+    .element(page.getByText("Start the merge first. There is nothing to show yet."))
+    .toBeVisible();
+  expect(attempts).toBe(2);
+});
+
+it("names the unreadable run file under the load failure", async () => {
+  await using _app = await setup(mergeFixtures.unreadable.snapshot);
+  await expect
+    .element(page.getByText("/work/state/upstream-merge/runs/run-1/run.json"))
+    .toBeVisible();
+  await expect.element(page.getByText("Invalid run file.", { exact: true })).toBeVisible();
+  await expect.element(button("Try again")).toBeVisible();
+});
+
+it("shows neither elapsed time nor finished rows while rebuilding", async () => {
+  const { snapshot } = mergeFixtures.rules;
+  const run = snapshot.run!;
+  await using _app = await setup({
+    ...snapshot,
+    run: {
+      ...run,
+      status: "removing",
+      removal: { reason: "rebuild", stage: "folder", from: { step: "rules", status: "stopped" } },
+    },
+  });
+
+  await expect.element(page.getByRole("heading", { name: "Rebuilding the merge" })).toBeVisible();
+  await expect.element(page.getByText("elapsed", { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByText("Tag is local.")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Set up the merge folder")).not.toBeInTheDocument();
+});
+
+it("does not report a result another client has already seen", async () => {
+  const { snapshot } = mergeFixtures.merged;
+  const run = snapshot.run!;
+  const server = movingSubscription(snapshot);
+  await using app = await setup(snapshot, server.subscription);
+  await expect.element(page.getByText("v9.9.0 is merged into main.")).toBeVisible();
+
+  server.push({
+    ...snapshot,
+    run: { ...run, seenAt: run.updatedAt, worktreePath: "/work/seen" },
+  });
+  await expect.element(page.getByText("/work/seen", { exact: true })).toBeVisible();
+  server.push({ ...snapshot, run: { ...run, runId: "run-2", worktreePath: "/work/next" } });
+  await expect.element(page.getByText("/work/next", { exact: true })).toBeVisible();
+  await app.screen.unmount();
+
+  await vi.waitFor(() => expect(app.seen).toEqual([{ runId: "run-2" }]));
 });

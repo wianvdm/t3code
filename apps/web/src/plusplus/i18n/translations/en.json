@@ -271,6 +271,16 @@
     ["forAi"],
     " for AI."
   ],
+  "304575dd541c1184": ["AI is fixing ", ["checks"]],
+  "7be0698f538bc669": "Checks are running",
+  "f79d21d0e4104fa0": [["checks"], " failed"],
+  "2b9bb9a723bf910c": [["checks"], " failed."],
+  "e27c4baab63adf88": "Fix them here or let AI do it.",
+  "28f960f10eccdde2": "Checks pass",
+  "a85437ff6c2e58fc": "All checks pass.",
+  "6c7884150669510b": "Finish the merge on this machine.",
+  "59a3609305e649fb": "Every item is decided.",
+  "d80a0d5f7e2adb32": "Run the checks next.",
   "b648a9ea50e44805": "Waiting for you: 1 question",
   "249e62b6d3e4c1fa": "AI has a question.",
   "a8b773e508c6562d": "Waiting for you: 1 choice",
@@ -283,16 +293,6 @@
   "7e3adae087af0a94": ["Decide ", ["path"], "."],
   "e306cf9a24eba2c6": [["count"], " left for AI"],
   "7e480734218ea4ac": ["AI is working. ", ["items"], " left for AI."],
-  "304575dd541c1184": ["AI is fixing ", ["checks"]],
-  "7be0698f538bc669": "Checks are running",
-  "f79d21d0e4104fa0": [["checks"], " failed"],
-  "2b9bb9a723bf910c": [["checks"], " failed."],
-  "e27c4baab63adf88": "Fix them here or let AI do it.",
-  "28f960f10eccdde2": "Checks pass",
-  "a85437ff6c2e58fc": "All checks pass.",
-  "6c7884150669510b": "Finish the merge on this machine.",
-  "59a3609305e649fb": "Every item is decided.",
-  "d80a0d5f7e2adb32": "Run the checks next.",
   "bc7e8bfb38e6583f": "Ready for a PR",
   "63763fd9bc5fa44c": "The branch is pushed.",
   "e810fb96903b03be": "Open the pull request.",
@@ -320,7 +320,6 @@
     ]
   ],
   "b5d7d99775d1b5d5": [["you"], " by you"],
-  "cd139c8134b949ce": ["AI fixed ", ["checks"]],
   "745049b5907419b8": [["ai"], " by AI, ", ["forAi"], " left for AI"],
   "afbaa0c15c5884c9": "All pass",
   "5e3f6d35a8bc3638": "Ready to run",
@@ -335,6 +334,7 @@
   "c4b6635d4d971f45": "New release",
   "b6d1f21e8c31a5fc": "Main moved, so the pull request cannot be merged.",
   "4d78eea9d826c759": "The step stopped.",
+  "cd139c8134b949ce": ["AI fixed ", ["checks"]],
   "ccf31c2f20a8563e": [
     [
       "count",
@@ -391,6 +391,16 @@
     ["previousTag"]
   ],
   "95296b2901f02c03": ["Also changed ", ["count"], " of those files"],
+  "8c1f6092f70c187c": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileCount"], " file is still in the old folder."],
+        "other": [["fileCount"], " files are still in the old folder."]
+      }
+    ]
+  ],
   "5d4b16777d8d0444": "Cancelling…",
   "837c1b7c9f8e221f": [
     "Estimate from a trial merge: git tried the merge in about ",
@@ -403,16 +413,6 @@
     " and wrote nothing. The exact list comes after the rules run. You can hand any of them to AI."
   ],
   "9e410ca1fdcc5124": ["See what is in ", ["tag"]],
-  "8c1f6092f70c187c": [
-    [
-      "fileCount",
-      "plural",
-      {
-        "one": [["fileCount"], " file is still in the old folder."],
-        "other": [["fileCount"], " files are still in the old folder."]
-      }
-    ]
-  ],
   "7bff528653417534": "Start merge",
   "f62d447c61173b71": "Keeping it here…",
   "9145a516edab8a43": "Not now",
@@ -488,6 +488,8 @@
   "f1b3633c66af9ae1": "Merge steps",
   "62063d2276e4602c": "Hide step details",
   "ee5407ccd9498a3e": "Show step details",
+  "25f0a986670a5f04": "current",
+  "95cb323d0cbca788": "skipped",
   "52bad44875e5f25d": [
     "Step ",
     {
@@ -599,20 +601,21 @@
   "9a55179b52dd022d": "Discarding…",
   "dfb480218048edef": "Keep this merge",
   "5e1fe35ea6a98807": "Discard merge work",
+  "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": [["done"], " of ", ["total"], " files checked"],
   "341f4e7d42c9dc9b": ["of ", ["total"], " files checked"],
-  "f2f503305fd3e4ef": [["elapsed"], " min"],
   "17152d416321cf84": "Rules progress",
+  "64e8cc263803129d": "elapsed",
   "3189213cbd13e68b": "Rebuilding the merge",
   "c39d9a5e4d925770": "Rules: checking files",
   "c4e41392325947a0": "Nothing is waiting for you. You can leave this page and come back.",
   "241c867be6ae7d6b": "Rules take everything your fork never touched and put back your recorded edits.",
-  "64e8cc263803129d": "elapsed",
   "17c811e2c1975f60": "Current step",
   "aa2ad90853635134": "Tag is local.",
   "80ac6c53dfa75b1f": "Set up the merge folder",
   "45397d1d786b5fed": "Check files with rules",
   "2b9843b0a636d593": "Progress is saved as it goes.",
+  "46e954cf7e4ec256": "Full output",
   "be9195b368e24871": "Rebuilding the merge…",
   "055fd8f6555afc7e": "Rebuild the merge",
   "3f26df4c4183171b": "Trying again…",

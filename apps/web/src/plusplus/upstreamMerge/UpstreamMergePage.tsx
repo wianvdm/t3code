@@ -83,6 +83,15 @@ const SCREEN_STAGES: Readonly<Partial<Record<ScreenName, StageEntry>>> = {
   resume: { stage: ResumeStage, banner: ResumeBanner },
 };
 
+const DISCARD_SCREENS: ReadonlySet<ScreenName> = new Set([
+  "discard",
+  "discard-removing",
+  "discard-gone",
+  "removal-failed",
+]);
+const RETRY_SCREENS: ReadonlySet<ScreenName> = new Set(["access-unknown", "load-failed"]);
+const HEADLINE_SCREENS: ReadonlySet<ScreenName> = new Set(["no-access", ...RETRY_SCREENS]);
+
 function ToneDot({ tone }: { readonly tone: Tone }) {
   return (
     <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${toneDotClass[tone]}`} />
@@ -135,6 +144,11 @@ function RunPage({
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [narrowConflicts, setNarrowConflicts] = useState(false);
+  const [shownScreen, setShownScreen] = useState(view.screen);
+  if (shownScreen !== view.screen) {
+    setShownScreen(view.screen);
+    if (DISCARD_SCREENS.has(view.screen)) setNarrowConflicts(false);
+  }
   const hasConflicts = (view.currentStep?.number ?? 1) >= 2 && view.screen !== "discard-gone";
   const hasFolder = run.status !== "discarded" && run.status !== "closed";
   const thread = run.ai;
@@ -234,7 +248,10 @@ function RunPage({
               <Button
                 variant="destructive-outline"
                 size="sm"
-                onClick={() => openReview("discard", run.runId)}
+                onClick={() => {
+                  setNarrowConflicts(false);
+                  openReview("discard", run.runId);
+                }}
               >
                 <T>Discard</T>
               </Button>
@@ -272,9 +289,9 @@ function RunPage({
         <div className="flex min-h-0 flex-1 flex-col @min-[801px]/merge:flex-row">
           <StepList view={view} />
           <div
-            className={`min-w-0 flex-1 p-4 @min-[801px]/merge:p-5 ${narrowConflicts ? "@max-[800px]/merge:hidden" : ""}`}
+            className={`min-w-0 flex-1 p-4 @min-[801px]/merge:p-5 ${hasConflicts && narrowConflicts ? "@max-[800px]/merge:hidden" : ""}`}
           >
-            <div className="mx-auto w-full max-w-3xl">
+            <div data-merge-stage className="mx-auto w-full max-w-3xl">
               <stage.stage {...stageProps} />
             </div>
           </div>
@@ -301,12 +318,16 @@ function RunPage({
 export function UpstreamMergePage() {
   const { source, view, runView, projectRef } = useMerge();
   const retry = useMergeRetry();
+  // For an unreadable run file the headline is that file's error, which is listed with its path.
+  const headlineListed = view.unreadable.some((file) => file.error === view.headline);
   const markSeen = useMergeCommand("markSeen");
   const markedRun = useRef<string | null>(null);
   const pendingSeenRun = useRef<string | null>(null);
   const run = source.state === "ready" ? source.snapshot.run : null;
   const doneRunId = run?.status === "done" && run.seenAt === undefined ? run.runId : null;
   const reportDoneSeen = useEffectEvent(async (runId: string) => {
+    // `run` is the newest one: a lost snapshot, or a result another client saw, needs no report.
+    if (run === null || run.seenAt !== undefined) return;
     if (!markSeen.allowed || markedRun.current === runId) return;
     markedRun.current = runId;
     const succeeded = await markSeen.run({ runId });
@@ -348,34 +369,22 @@ export function UpstreamMergePage() {
                     </p>
                   </div>
                 ) : null}
-                {view.screen === "load-failed" ? (
-                  <>
-                    {source.state === "failed" || view.unreadable.length === 0 ? (
-                      <p role="alert">{source.state === "failed" ? source.error : view.headline}</p>
-                    ) : null}
-                    <div>
-                      <Button onClick={retry}>
-                        <T>Try again</T>
-                      </Button>
-                    </div>
-                  </>
+                {HEADLINE_SCREENS.has(view.screen) && !headlineListed ? (
+                  <p role="alert">{view.headline}</p>
                 ) : null}
-                {view.screen === "access-unknown" ? (
-                  <p role="alert">
-                    <T>Could not check your GitHub access.</T>
-                  </p>
-                ) : null}
-                {view.screen === "no-access" ? <p role="alert">{view.headline}</p> : null}
-                {run === null &&
-                view.screen !== "loading" &&
-                view.screen !== "load-failed" &&
-                view.screen !== "access-unknown" &&
-                view.screen !== "no-access" ? (
+                {run === null && view.screen !== "loading" && !HEADLINE_SCREENS.has(view.screen) ? (
                   <p>
                     <T>Start the merge first. There is nothing to show yet.</T>
                   </p>
                 ) : null}
                 <UnreadableEntries view={view} />
+                {RETRY_SCREENS.has(view.screen) ? (
+                  <div>
+                    <Button onClick={retry}>
+                      <T>Try again</T>
+                    </Button>
+                  </div>
+                ) : null}
                 {run === null && view.reconnecting ? (
                   <p role="status">
                     <T>Reconnecting…</T>

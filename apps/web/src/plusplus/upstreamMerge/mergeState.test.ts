@@ -406,6 +406,115 @@ it.effect("deduplicates item commands by run and path while any call stays pendi
   }),
 );
 
+it.effect("keeps a failed target's error through another target's start and success", () =>
+  Effect.gen(function* () {
+    const firstAnswer = yield* Deferred.make<unknown, MergeFailure>();
+    const secondAnswer = yield* Deferred.make<unknown>();
+    let answerCount = 0;
+    const server = yield* makeServer({
+      answers: {
+        [UPSTREAM_MERGE_WS_METHODS.finishItem]: Effect.suspend(() => {
+          answerCount += 1;
+          if (answerCount === 1) return Deferred.await(firstAnswer);
+          return answerCount === 2 ? Deferred.await(secondAnswer) : Effect.succeed({});
+        }),
+      },
+    });
+    const command = { name: "finishItem", environmentId: ENVIRONMENT_ID } as const;
+    const state = server.atoms.commandState("finishItem", ENVIRONMENT_ID);
+    const firstInput = { runId: "run-1", path: "a.ts" };
+
+    const first = server.atoms.run(server.registry, command, firstInput);
+    yield* Deferred.fail(
+      firstAnswer,
+      new MergeFailure({ code: "operation_failed", message: "A failed." }),
+    );
+    expect(yield* Effect.promise(() => first)).toBe(false);
+    expect(server.registry.get(state).error).toMatchObject({
+      message: "A failed.",
+      input: firstInput,
+    });
+
+    const second = server.atoms.run(server.registry, command, { runId: "run-1", path: "b.ts" });
+    expect(server.registry.get(state).error).toMatchObject({ message: "A failed." });
+    yield* Deferred.succeed(secondAnswer, {});
+    expect(yield* Effect.promise(() => second)).toBe(true);
+    expect(server.registry.get(state).error).toMatchObject({
+      message: "A failed.",
+      input: firstInput,
+    });
+
+    expect(
+      yield* Effect.promise(() => server.atoms.run(server.registry, command, firstInput)),
+    ).toBe(true);
+    expect(server.registry.get(state)).toEqual({ pending: false, error: null });
+  }),
+);
+
+it.effect("keeps an error that arrives after another target succeeded", () =>
+  Effect.gen(function* () {
+    const firstAnswer = yield* Deferred.make<unknown, MergeFailure>();
+    let answerCount = 0;
+    const server = yield* makeServer({
+      answers: {
+        [UPSTREAM_MERGE_WS_METHODS.finishItem]: Effect.suspend(() => {
+          answerCount += 1;
+          return answerCount === 1 ? Deferred.await(firstAnswer) : Effect.succeed({});
+        }),
+      },
+    });
+    const command = { name: "finishItem", environmentId: ENVIRONMENT_ID } as const;
+    const finish = (path: string) =>
+      server.atoms.run(server.registry, command, { runId: "run-1", path });
+
+    const first = finish("a.ts");
+    expect(yield* Effect.promise(() => finish("b.ts"))).toBe(true);
+    yield* Deferred.fail(
+      firstAnswer,
+      new MergeFailure({ code: "operation_failed", message: "A failed." }),
+    );
+    expect(yield* Effect.promise(() => first)).toBe(false);
+    expect(
+      server.registry.get(server.atoms.commandState("finishItem", ENVIRONMENT_ID)).error,
+    ).toMatchObject({ message: "A failed.", input: { path: "a.ts" } });
+  }),
+);
+
+it.effect("keeps errors within their command and environment", () =>
+  Effect.gen(function* () {
+    const server = yield* makeServer({
+      answers: {
+        [UPSTREAM_MERGE_WS_METHODS.fixBlocker]: Effect.fail(
+          new MergeFailure({ code: "operation_failed", message: "The fix failed." }),
+        ),
+      },
+    });
+    const fixState = server.atoms.commandState("fixBlocker", ENVIRONMENT_ID);
+    const startState = server.atoms.commandState("start", ENVIRONMENT_ID);
+    expect(
+      yield* Effect.promise(() =>
+        server.atoms.run(
+          server.registry,
+          { name: "fixBlocker", environmentId: ENVIRONMENT_ID },
+          { ...PROJECT_INPUT, kind: "folder" },
+        ),
+      ),
+    ).toBe(false);
+
+    expect(
+      yield* Effect.promise(() =>
+        server.atoms.run(
+          server.registry,
+          { name: "start", environmentId: ENVIRONMENT_ID },
+          { ...PROJECT_INPUT, tag: "v9.9.0" },
+        ),
+      ),
+    ).toBe(true);
+    expect(server.registry.get(startState)).toEqual({ pending: false, error: null });
+    expect(server.registry.get(fixState).error).toMatchObject({ message: "The fix failed." });
+  }),
+);
+
 it.effect("scopes a review to the run that opened it", () =>
   Effect.gen(function* () {
     const server = yield* makeServer();

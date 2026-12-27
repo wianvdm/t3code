@@ -225,6 +225,12 @@ export function createUpstreamMergeAtoms<R, E>(
     commandStates(`${environmentId ?? ""}:${name}`);
   const pendingTargets = new Set<string>();
   const pendingCounts = new Map<string, number>();
+  const commandErrors = new Map<string, Map<string, NonNullable<CommandState["error"]>>>();
+  const newestError = (stateKey: string) => {
+    let error: CommandState["error"] = null;
+    for (const current of commandErrors.get(stateKey)?.values() ?? []) error = current;
+    return error;
+  };
 
   const run = async <Name extends MergeCommandName>(
     registry: AtomRegistry.AtomRegistry,
@@ -237,13 +243,19 @@ export function createUpstreamMergeAtoms<R, E>(
     pendingTargets.add(targetKey);
     pendingCounts.set(stateKey, (pendingCounts.get(stateKey) ?? 0) + 1);
     const state = commandState(name, environmentId);
-    registry.set(state, { pending: true, error: null });
+    const stateErrors = commandErrors.get(stateKey) ?? new Map();
+    commandErrors.set(stateKey, stateErrors);
+    stateErrors.delete(targetKey);
+    registry.set(state, { pending: true, error: newestError(stateKey) });
     const result = await runAtomCommand(registry, cachedCommand(name), { environmentId, input });
     pendingTargets.delete(targetKey);
     const pendingCount = (pendingCounts.get(stateKey) ?? 1) - 1;
     if (pendingCount === 0) pendingCounts.delete(stateKey);
     else pendingCounts.set(stateKey, pendingCount);
-    registry.set(state, { pending: pendingCount > 0, error: commandError(result, input) });
+    const error = commandError(result, input);
+    if (error === null) stateErrors.delete(targetKey);
+    else stateErrors.set(targetKey, error);
+    registry.set(state, { pending: pendingCount > 0, error: newestError(stateKey) });
     const succeeded = AsyncResult.isSuccess(result);
     if (succeeded && (name === "start" || name === "discard" || name === "handToAi")) {
       registry.set(review, null);

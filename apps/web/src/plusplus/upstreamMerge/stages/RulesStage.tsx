@@ -31,9 +31,25 @@ function CompletedRule({ children }: { readonly children: ReactNode }) {
   );
 }
 
+function ElapsedCard({ startedAt }: { readonly startedAt: string }) {
+  const gt = useGT();
+  const elapsed = useElapsedMinutes(startedAt);
+  const numberFormat = new Intl.NumberFormat(useLocale());
+  return (
+    <div className="rounded-lg border p-4">
+      <div className="text-2xl font-semibold">
+        {gt`${{ elapsed: numberFormat.format(elapsed) }} min`}
+      </div>
+      <div className="text-sm text-muted-foreground">
+        <T>elapsed</T>
+      </div>
+    </div>
+  );
+}
+
 export function RulesStage({ run, view }: StageProps) {
   const gt = useGT();
-  const elapsed = useElapsedMinutes(run.stepStartedAt);
+  const rebuilding = run.removal?.reason === "rebuild";
   const numberFormat = new Intl.NumberFormat(useLocale());
   const done = run.progress?.done ?? 0;
   const total = run.progress?.total ?? run.files;
@@ -48,14 +64,10 @@ export function RulesStage({ run, view }: StageProps) {
     <section aria-labelledby="rules-stage-title" className="space-y-6">
       <div className="space-y-2">
         <h2 id="rules-stage-title" className="text-xl font-semibold">
-          {run.removal?.reason === "rebuild" ? (
-            <T>Rebuilding the merge</T>
-          ) : (
-            <T>Rules: checking files</T>
-          )}
+          {rebuilding ? <T>Rebuilding the merge</T> : <T>Rules: checking files</T>}
         </h2>
         <p className="text-sm text-muted-foreground">
-          {run.removal?.reason === "rebuild" ? (
+          {rebuilding ? (
             view.headline
           ) : (
             <T>Nothing is waiting for you. You can leave this page and come back.</T>
@@ -66,7 +78,7 @@ export function RulesStage({ run, view }: StageProps) {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
+      <div className={rebuilding ? "grid gap-3" : "grid grid-cols-2 gap-3"}>
         <div className="rounded-lg border p-4">
           <div className="text-2xl font-semibold">
             {total === undefined ? progressLabel : numberFormat.format(progress)}
@@ -77,14 +89,7 @@ export function RulesStage({ run, view }: StageProps) {
             </div>
           )}
         </div>
-        <div className="rounded-lg border p-4">
-          <div className="text-2xl font-semibold">
-            {gt`${{ elapsed: numberFormat.format(elapsed) }} min`}
-          </div>
-          <div className="text-sm text-muted-foreground">
-            <T>elapsed</T>
-          </div>
-        </div>
+        {rebuilding ? null : <ElapsedCard startedAt={run.stepStartedAt} />}
       </div>
       <div
         role="progressbar"
@@ -93,7 +98,7 @@ export function RulesStage({ run, view }: StageProps) {
         aria-valuemax={total}
         aria-valuenow={total === undefined ? undefined : progress}
         aria-valuetext={progressText}
-        className="h-2 overflow-hidden rounded-full bg-muted"
+        className="h-2 overflow-hidden rounded-full bg-border"
       >
         <div
           className={`h-full rounded-full ${total === undefined ? "w-full bg-primary/25" : "bg-primary"}`}
@@ -110,22 +115,28 @@ export function RulesStage({ run, view }: StageProps) {
           <T>Current step</T>
         </h3>
         <ol className="space-y-4 p-4 text-sm">
-          <CompletedRule>
-            <div>
-              <T>
-                Download <Var>{run.tag}</Var>
-              </T>
-            </div>
-            <div className="text-muted-foreground">
-              <T>Tag is local.</T>
-            </div>
-          </CompletedRule>
-          <CompletedRule>
-            <div>
-              <T>Set up the merge folder</T>
-            </div>
-            <div className="font-mono text-xs break-all text-muted-foreground">{run.branch}</div>
-          </CompletedRule>
+          {rebuilding ? null : (
+            <>
+              <CompletedRule>
+                <div>
+                  <T>
+                    Download <Var>{run.tag}</Var>
+                  </T>
+                </div>
+                <div className="text-muted-foreground">
+                  <T>Tag is local.</T>
+                </div>
+              </CompletedRule>
+              <CompletedRule>
+                <div>
+                  <T>Set up the merge folder</T>
+                </div>
+                <div className="font-mono text-xs break-all text-muted-foreground">
+                  {run.branch}
+                </div>
+              </CompletedRule>
+            </>
+          )}
           <li className="flex items-start gap-3">
             <span
               aria-hidden="true"

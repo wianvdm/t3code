@@ -3,7 +3,7 @@ import { CheckIcon, ChevronDownIcon, ChevronUpIcon, PanelLeftIcon } from "lucide
 import { useState } from "react";
 
 import { Button } from "../facade";
-import type { MergeView, StepRow } from "./mergeView.logic";
+import type { MergeView, StepRow, Translate } from "./mergeView.logic";
 
 function StepDetails({
   row,
@@ -18,7 +18,7 @@ function StepDetails({
         className={
           detailsOpen
             ? "block truncate"
-            : "hidden truncate @min-[1050px]/merge:block @min-[1101px]/merge:block"
+            : "block truncate @min-[801px]/merge:@max-[1050px]/merge:sr-only"
         }
       >
         {row.name}
@@ -28,7 +28,7 @@ function StepDetails({
           className={
             detailsOpen
               ? "mt-0.5 block text-xs text-muted-foreground"
-              : "mt-0.5 hidden text-xs text-muted-foreground @min-[1101px]/merge:block"
+              : "mt-0.5 block text-xs text-muted-foreground @min-[801px]/merge:@max-[1101px]/merge:hidden"
           }
         >
           {row.detail}
@@ -38,6 +38,16 @@ function StepDetails({
   );
 }
 
+function stepStateLabel(state: StepRow["state"], gt: Translate) {
+  const labels = {
+    done: gt`done`,
+    current: gt`current`,
+    waiting: gt`waiting`,
+    skipped: gt`skipped`,
+  };
+  return labels[state];
+}
+
 function StepRows({
   view,
   detailsOpen,
@@ -45,6 +55,7 @@ function StepRows({
   readonly view: MergeView;
   readonly detailsOpen: boolean;
 }) {
+  const gt = useGT();
   return (
     <ol className="flex min-w-0 flex-col gap-0.5">
       {view.steps.map((row) => (
@@ -70,6 +81,7 @@ function StepRows({
             )}
           </span>
           <StepDetails row={row} detailsOpen={detailsOpen} />
+          <span className="sr-only">{stepStateLabel(row.state, gt)}</span>
         </li>
       ))}
     </ol>
@@ -108,7 +120,7 @@ export function StepList({ view }: { readonly view: MergeView }) {
           allSteps ? "" : "@max-[800px]/merge:hidden"
         } ${
           collapsible && !detailsOpen
-            ? "@max-[1100px]/merge:w-10.5 @min-[1050px]/merge:@max-[1100px]/merge:w-35"
+            ? "@min-[801px]/merge:@max-[1100px]/merge:w-10.5 @min-[1050px]/merge:@max-[1100px]/merge:w-35"
             : ""
         }`}
       >

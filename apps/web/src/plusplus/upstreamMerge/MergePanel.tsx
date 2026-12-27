@@ -9,7 +9,7 @@ import { part, plural, T, useGT, useLocale, Var } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 
 import { Button, cn } from "~/plusplus/facade";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Spinner } from "~/plusplus/facade.upstreamMerge";
 import type { MergeCommand, MergeHandle } from "./mergeState";
@@ -25,7 +25,7 @@ function UnreadableList({ entries }: { readonly entries: ReadonlyArray<Unreadabl
       {entries.map((entry) => (
         <li key={`${entry.path}:${entry.error}`} className="space-y-1">
           <p className="font-mono break-all">{entry.path}</p>
-          <p className="text-destructive">{entry.error}</p>
+          <p className="text-destructive-foreground">{entry.error}</p>
         </li>
       ))}
     </ul>
@@ -182,14 +182,16 @@ function fixingLabel(blocker: Blocker, gt: Translate): string {
 function OfferVerdict({ blocker }: { readonly blocker: Blocker | undefined }) {
   const gt = useGT();
   return (
-    <section className={`rounded-md p-3 ${blocker === undefined ? "bg-info/10" : "bg-warning/10"}`}>
+    <section
+      className={`rounded-md p-3 ${blocker === undefined ? "bg-info/10" : "bg-destructive/10"}`}
+    >
       <p className="text-xs">
         <T>Should I merge this now?</T>
       </p>
       <p className="mt-1 text-sm font-semibold">
         {blocker === undefined ? <T>Yes, nothing is in the way</T> : <T>Not yet</T>}
       </p>
-      <p className="mt-1 text-sm text-muted-foreground">
+      <p className="mt-1 text-sm">
         {blocker === undefined ? (
           <T>Starting changes nothing on main.</T>
         ) : (
@@ -204,18 +206,55 @@ function FixProgress({ blocker }: { readonly blocker: Blocker }) {
   const progress = blocker.progress;
   if (progress === undefined) return null;
   const done = progress.done ?? 0;
-  const total = progress.total ?? 0;
   return (
     <div
       role="progressbar"
       aria-label={progress.label}
       aria-valuemin={0}
-      aria-valuemax={total}
-      aria-valuenow={done}
+      aria-valuemax={progress.total}
+      aria-valuenow={progress.total === undefined ? undefined : done}
       className="text-xs text-muted-foreground"
     >
       {progress.label}
-      {progress.total !== undefined ? ` ${done}/${total}` : null}
+      {progress.total !== undefined ? ` ${done}/${progress.total}` : null}
+    </div>
+  );
+}
+
+function FolderConfirmation({
+  blocker,
+  filesChanged,
+}: {
+  readonly blocker: Blocker;
+  readonly filesChanged: boolean;
+}) {
+  const gt = useGT();
+  const boxRef = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus follows the newly mounted destructive confirmation
+  useEffect(() => boxRef.current?.focus(), []);
+  return (
+    <div
+      ref={boxRef}
+      role="alert"
+      tabIndex={-1}
+      className="space-y-2 rounded-md border border-warning/50 p-3 text-xs outline-none"
+    >
+      <p className="font-medium">
+        {gt`${plural({ fileCount: blocker.fileCount ?? 0 }, { one: part`${{ fileCount: blocker.fileCount ?? 0 }} file is still in the old folder.`, other: part`${{ fileCount: blocker.fileCount ?? 0 }} files are still in the old folder.` })}`}
+      </p>
+      <ul className="max-h-32 space-y-1 overflow-y-auto font-mono break-all text-muted-foreground">
+        {blocker.files?.map((path) => (
+          <li key={path}>{path}</li>
+        ))}
+      </ul>
+      {filesChanged ? (
+        <p role="alert">
+          <T>The files changed. Check the new list before confirming again.</T>
+        </p>
+      ) : null}
+      <p>
+        <T>Confirm again to remove the folder and these files.</T>
+      </p>
     </div>
   );
 }
@@ -249,6 +288,10 @@ export function ReleaseOffer({
     readonly tag: string;
     readonly kind: Blocker["kind"];
   } | null>(null);
+  const [checkTarget, setCheckTarget] = useState<{
+    readonly projectId: string;
+    readonly tag: string;
+  } | null>(null);
   const [confirmedFiles, setConfirmedFiles] = useState<{
     readonly projectId: string;
     readonly tag: string;
@@ -263,9 +306,11 @@ export function ReleaseOffer({
   const blocker = release.blocker;
   const trial = release.trial;
   const fixing = blocker !== undefined && (blocker.fix === "running" || fix.pending);
-  // Lives in the shared command state, so it outlasts a closed panel.
   const filesRefused =
     fix.error?.code === "has_files" &&
+    fixTarget?.projectId === projectId &&
+    fixTarget.tag === tag &&
+    fixTarget.kind === "folder" &&
     fix.error.input.kind === "folder" &&
     fix.error.input.projectId === projectId;
   const folderConfirmation =
@@ -288,6 +333,10 @@ export function ReleaseOffer({
       ? fix.error
       : null;
   const showVerdict = release.state === "ready" || release.state === "blocked";
+  const checkError =
+    checkRelease.error !== null && checkTarget?.projectId === projectId && checkTarget.tag === tag
+      ? checkRelease.error
+      : null;
 
   const changeOffer = async (to: "later" | "skip") => {
     if (tag === undefined) return;
@@ -309,10 +358,16 @@ export function ReleaseOffer({
     openPage();
   };
 
+  const runReleaseCheck = async () => {
+    if (tag === undefined) return;
+    setCheckTarget({ projectId, tag });
+    await checkRelease.run({ projectId });
+  };
+
   const runFix = async () => {
     if (blocker === undefined || tag === undefined) return;
     if (blocker.kind === "tools" || blocker.kind === "app-outdated") {
-      await checkRelease.run({ projectId });
+      await runReleaseCheck();
       return;
     }
     setFixTarget({ projectId, tag, kind: blocker.kind });
@@ -327,37 +382,33 @@ export function ReleaseOffer({
 
   if (tag === undefined) return null;
 
+  const usesReleaseCheck = blocker?.kind === "tools" || blocker?.kind === "app-outdated";
+  const fixAllowed = usesReleaseCheck ? checkRelease.allowed : fix.allowed;
+  const actionPending = fixing || (usesReleaseCheck && checkRelease.pending);
   const fixActions =
-    blocker === undefined || release.state !== "blocked" ? null : fixing ? (
-      <>
-        <Button size="xs" disabled>
-          <Spinner size="sm" aria-hidden="true" />
-          {fixingLabel(blocker, gt)}
-        </Button>
+    blocker === undefined || release.state !== "blocked" ? null : (
+      <div className="flex flex-wrap items-center gap-1">
         <Button
           size="xs"
-          variant="outline"
-          disabled={!cancelFix.allowed || cancelFix.pending}
-          onClick={() => void cancelFix.run({ projectId })}
+          disabled={!fixAllowed}
+          aria-disabled={!fixAllowed || actionPending}
+          onClick={() => {
+            if (!actionPending) void runFix();
+          }}
         >
-          {cancelFix.pending ? gt`Cancelling…` : gt`Cancel`}
+          {actionPending ? <Spinner size="sm" aria-hidden="true" /> : null}
+          {actionPending ? fixingLabel(blocker, gt) : fixLabel(blocker, gt)}
         </Button>
-      </>
-    ) : (
-      <div className="w-full">
-        <Button
-          size="xs"
-          disabled={
-            blocker.kind === "tools" || blocker.kind === "app-outdated"
-              ? !checkRelease.allowed || checkRelease.pending
-              : !fix.allowed || fix.pending
-          }
-          onClick={() => void runFix()}
-        >
-          {(blocker.kind === "tools" || blocker.kind === "app-outdated") && checkRelease.pending
-            ? gt`Checking…`
-            : fixLabel(blocker, gt)}
-        </Button>
+        {fixing ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!cancelFix.allowed || cancelFix.pending}
+            onClick={() => void cancelFix.run({ projectId })}
+          >
+            {cancelFix.pending ? gt`Cancelling…` : gt`Cancel`}
+          </Button>
+        ) : null}
       </div>
     );
 
@@ -375,13 +426,13 @@ export function ReleaseOffer({
         {view.screen === "release-check-failed" ? (
           <div className="space-y-2">
             {release.error !== undefined ? (
-              <p className="text-xs text-destructive">{release.error}</p>
+              <p className="text-xs text-destructive-foreground">{release.error}</p>
             ) : null}
             <Button
               variant="outline"
               size="xs"
               disabled={!checkRelease.allowed || checkRelease.pending}
-              onClick={() => void checkRelease.run({ projectId })}
+              onClick={() => void runReleaseCheck()}
             >
               {checkRelease.pending ? gt`Checking…` : gt`Try again`}
             </Button>
@@ -389,7 +440,20 @@ export function ReleaseOffer({
         ) : null}
       </div>
 
-      {!folderConfirmation ? fixActions : null}
+      {folderConfirmation ? (
+        <FolderConfirmation blocker={blocker} filesChanged={folderFilesChanged} />
+      ) : null}
+      {fixActions}
+      {blocker?.error !== undefined ? (
+        <p role="alert" className="text-xs text-destructive-foreground">
+          {blocker.error}
+        </p>
+      ) : null}
+      {fixError !== null && fixError.code !== "has_files" ? (
+        <p role="alert" className="text-xs text-destructive-foreground">
+          {fixError.message}
+        </p>
+      ) : null}
       {!folderConfirmation && blocker !== undefined && fixing ? (
         <FixProgress blocker={blocker} />
       ) : null}
@@ -410,65 +474,34 @@ export function ReleaseOffer({
           href={release.notesUrl}
           target="_blank"
           rel="noreferrer"
-          className="inline-block text-xs text-info underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="inline-block text-xs text-info-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           {gt`See what is in ${{ tag }}`}
         </a>
       ) : null}
 
-      {folderConfirmation ? (
-        <div className="space-y-2 rounded-md border border-warning/50 p-3 text-xs">
-          <p className="font-medium">
-            {gt`${plural({ fileCount: blocker.fileCount ?? 0 }, { one: part`${{ fileCount: blocker.fileCount ?? 0 }} file is still in the old folder.`, other: part`${{ fileCount: blocker.fileCount ?? 0 }} files are still in the old folder.` })}`}
-          </p>
-          <ul className="max-h-32 space-y-1 overflow-y-auto font-mono break-all text-muted-foreground">
-            {blocker.files?.map((path) => (
-              <li key={path}>{path}</li>
-            ))}
-          </ul>
-          {folderFilesChanged ? (
-            <p role="alert">
-              <T>The files changed. Check the new list before confirming again.</T>
-            </p>
-          ) : null}
-          <p>
-            <T>Confirm again to remove the folder and these files.</T>
-          </p>
-        </div>
-      ) : null}
-
-      {blocker?.error !== undefined ? (
-        <p role="alert" className="text-xs text-destructive">
-          {blocker.error}
-        </p>
-      ) : null}
-      {fixError !== null && fixError.code !== "has_files" ? (
-        <p role="alert" className="text-xs text-destructive">
-          {fixError.message}
-        </p>
-      ) : null}
       {fixing && cancelFix.error !== null ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-xs text-destructive-foreground">
           {cancelFix.error.message}
         </p>
       ) : null}
       {start.error !== null &&
       start.error.input.projectId === projectId &&
       start.error.input.tag === tag ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-xs text-destructive-foreground">
           {start.error.message}
         </p>
       ) : null}
       {setOffer.error !== null &&
       setOffer.error.input.projectId === projectId &&
       setOffer.error.input.tag === tag ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-xs text-destructive-foreground">
           {setOffer.error.message}
         </p>
       ) : null}
-      {checkRelease.error !== null ? (
-        <p role="alert" className="text-xs text-destructive">
-          {checkRelease.error.message}
+      {checkError !== null ? (
+        <p role="alert" className="text-xs text-destructive-foreground">
+          {checkError.message}
         </p>
       ) : null}
 
@@ -483,7 +516,6 @@ export function ReleaseOffer({
             {start.pending || startRequested ? gt`Starting…` : gt`Start merge`}
           </Button>
         ) : null}
-        {folderConfirmation ? fixActions : null}
         {release.attention === "new" &&
         (release.state === "ready" || release.state === "blocked") ? (
           <Button
@@ -620,9 +652,11 @@ function LoadFailure({ source, view }: { readonly source: MergeSource; readonly 
   const retry = useMergeRetry();
   return (
     <div className="space-y-3">
-      <h2 className="text-sm font-semibold">{view.headline}</h2>
+      {view.unreadable.some((entry) => entry.error === view.headline) ? null : (
+        <h2 className="text-sm font-semibold">{view.headline}</h2>
+      )}
       {source.state === "failed" && view.headline !== source.error ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-xs text-destructive-foreground">
           {source.error}
         </p>
       ) : null}

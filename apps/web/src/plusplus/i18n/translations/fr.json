@@ -288,6 +288,16 @@
     ["forAi"],
     " à l’IA."
   ],
+  "304575dd541c1184": ["L’IA corrige ", ["checks"]],
+  "7be0698f538bc669": "Vérifications en cours",
+  "f79d21d0e4104fa0": [["checks"], " en échec"],
+  "2b9bb9a723bf910c": [["checks"], " en échec."],
+  "e27c4baab63adf88": "Corrigez-les ici ou laissez l’IA le faire.",
+  "28f960f10eccdde2": "Vérifications réussies",
+  "a85437ff6c2e58fc": "Toutes les vérifications réussissent.",
+  "6c7884150669510b": "Terminez la fusion sur cette machine.",
+  "59a3609305e649fb": "Tous les éléments ont une décision.",
+  "d80a0d5f7e2adb32": "Exécutez ensuite les vérifications.",
   "b648a9ea50e44805": "En attente de vous : 1 question",
   "249e62b6d3e4c1fa": "L’IA a une question.",
   "a8b773e508c6562d": "En attente de vous : 1 choix",
@@ -300,16 +310,6 @@
   "7e3adae087af0a94": ["Décidez de ", ["path"], "."],
   "e306cf9a24eba2c6": ["Reste pour l’IA : ", ["count"]],
   "7e480734218ea4ac": ["L’IA travaille. Reste pour l’IA : ", ["items"], "."],
-  "304575dd541c1184": ["L’IA corrige ", ["checks"]],
-  "7be0698f538bc669": "Vérifications en cours",
-  "f79d21d0e4104fa0": [["checks"], " en échec"],
-  "2b9bb9a723bf910c": [["checks"], " en échec."],
-  "e27c4baab63adf88": "Corrigez-les ici ou laissez l’IA le faire.",
-  "28f960f10eccdde2": "Vérifications réussies",
-  "a85437ff6c2e58fc": "Toutes les vérifications réussissent.",
-  "6c7884150669510b": "Terminez la fusion sur cette machine.",
-  "59a3609305e649fb": "Tous les éléments ont une décision.",
-  "d80a0d5f7e2adb32": "Exécutez ensuite les vérifications.",
   "bc7e8bfb38e6583f": "Prêt pour une PR",
   "63763fd9bc5fa44c": "La branche est poussée.",
   "e810fb96903b03be": "Ouvrez la pull request.",
@@ -337,7 +337,6 @@
     ]
   ],
   "b5d7d99775d1b5d5": [["you"], " par vous"],
-  "cd139c8134b949ce": ["L’IA a corrigé ", ["checks"]],
   "745049b5907419b8": [["ai"], " par IA, ", ["forAi"], " pour l’IA"],
   "afbaa0c15c5884c9": "Toutes réussies",
   "5e3f6d35a8bc3638": "Prêt à exécuter",
@@ -352,6 +351,7 @@
   "c4b6635d4d971f45": "Nouvelle version",
   "b6d1f21e8c31a5fc": "Main a changé, donc la pull request ne peut pas être fusionnée.",
   "4d78eea9d826c759": "L’étape s’est arrêtée.",
+  "cd139c8134b949ce": ["L’IA a corrigé ", ["checks"]],
   "ccf31c2f20a8563e": [
     [
       "count",
@@ -409,6 +409,16 @@
     ]
   ],
   "95296b2901f02c03": ["Également modifiés : ", ["count"], " de ces fichiers"],
+  "8c1f6092f70c187c": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileCount"], " fichier est encore dans l’ancien dossier."],
+        "other": [["fileCount"], " fichiers sont encore dans l’ancien dossier."]
+      }
+    ]
+  ],
   "5d4b16777d8d0444": "Annulation…",
   "837c1b7c9f8e221f": [
     "Estimation d’après une fusion d’essai : Git a tenté la fusion en environ ",
@@ -421,16 +431,6 @@
     " et n’a rien écrit. La liste exacte arrive après l’exécution des règles. Vous pouvez confier n’importe lequel de ces éléments à l’IA."
   ],
   "9e410ca1fdcc5124": ["Voir le contenu de ", ["tag"]],
-  "8c1f6092f70c187c": [
-    [
-      "fileCount",
-      "plural",
-      {
-        "one": [["fileCount"], " fichier est encore dans l’ancien dossier."],
-        "other": [["fileCount"], " fichiers sont encore dans l’ancien dossier."]
-      }
-    ]
-  ],
   "7bff528653417534": "Lancer la fusion",
   "f62d447c61173b71": "Conservation ici…",
   "9145a516edab8a43": "Pas maintenant",
@@ -506,6 +506,8 @@
   "f1b3633c66af9ae1": "Étapes de fusion",
   "62063d2276e4602c": "Masquer les détails de l’étape",
   "ee5407ccd9498a3e": "Afficher les détails de l’étape",
+  "25f0a986670a5f04": "actuelle",
+  "95cb323d0cbca788": "ignorée",
   "52bad44875e5f25d": [
     "Étape ",
     {
@@ -620,20 +622,21 @@
   "9a55179b52dd022d": "Abandon en cours…",
   "dfb480218048edef": "Conserver cette fusion",
   "5e1fe35ea6a98807": "Abandonner le travail de fusion",
+  "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": [["done"], " sur ", ["total"], " fichiers vérifiés"],
   "341f4e7d42c9dc9b": ["sur ", ["total"], " fichiers vérifiés"],
-  "f2f503305fd3e4ef": [["elapsed"], " min"],
   "17152d416321cf84": "Progression des règles",
+  "64e8cc263803129d": "écoulé",
   "3189213cbd13e68b": "Reconstruction de la fusion",
   "c39d9a5e4d925770": "Règles : vérification des fichiers",
   "c4e41392325947a0": "Rien n’attend votre intervention. Vous pouvez quitter cette page et revenir.",
   "241c867be6ae7d6b": "Les règles reprennent tout ce que votre fork n’a jamais modifié et restaurent vos modifications enregistrées.",
-  "64e8cc263803129d": "écoulé",
   "17c811e2c1975f60": "Étape actuelle",
   "aa2ad90853635134": "Le tag est local.",
   "80ac6c53dfa75b1f": "Préparer le dossier de fusion",
   "45397d1d786b5fed": "Vérifier les fichiers avec les règles",
   "2b9843b0a636d593": "La progression est enregistrée au fur et à mesure.",
+  "46e954cf7e4ec256": "Sortie complète",
   "be9195b368e24871": "Reconstruction de la fusion…",
   "055fd8f6555afc7e": "Reconstruire la fusion",
   "3f26df4c4183171b": "Nouvelle tentative…",

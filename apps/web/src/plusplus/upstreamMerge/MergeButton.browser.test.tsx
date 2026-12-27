@@ -156,6 +156,7 @@ it("shows offers and active runs with the dialog relationships", async () => {
   const newLabel = screen.getByText("New", { exact: true });
   await expect.element(newLabel).toBeVisible();
   await expect.element(newLabel).not.toHaveAttribute("data-slot", "badge");
+  expect(newLabel.element().className).toContain("text-info-foreground");
   const labelRight = screen
     .getByText("v9.9.0 is out", { exact: true })
     .element()
@@ -168,6 +169,7 @@ it("shows offers and active runs with the dialog relationships", async () => {
   await screen.rerender(<FixtureSubject name="rules" />);
   await expect.element(screen.getByText("Merge v9.9.0", { exact: true })).toBeVisible();
   await expect.element(trigger()).toHaveAttribute("aria-expanded", "false");
+  expect(trigger().element().className).toContain("border-border");
 });
 
 it("stays hidden without an offer, for skipped-only and seen results, and without access", async () => {
@@ -215,7 +217,7 @@ it("opens only on click and closes on Escape, Hide and outside click with focus 
   await expect
     .element(page.getByRole("dialog", { name: "Upstream merge" }))
     .not.toBeInTheDocument();
-  await expect.element(trigger()).toHaveFocus();
+  await expect.element(page.getByRole("button", { name: "Outside" })).toHaveFocus();
 });
 
 it("closes when navigation changes", async () => {
@@ -246,6 +248,24 @@ it("stays closed after its button disappears and a newer release arrives", async
   await expect
     .element(page.getByRole("dialog", { name: "Upstream merge" }))
     .not.toBeInTheDocument();
+});
+
+it("stays open when a retry passes through loading", async () => {
+  const ready: MergeSource = {
+    state: "ready",
+    snapshot: mergeFixtures.found.snapshot,
+    reconnecting: false,
+  };
+  await using screen = await render(<Subject source={ready} />);
+  await openPanel();
+
+  await screen.rerender(<Subject source={{ state: "loading" }} />);
+  await expect.element(page.getByRole("dialog", { name: "Upstream merge" })).toBeVisible();
+  await expect.element(screen.getByText("Loading the merge…")).toBeVisible();
+  await expect.element(trigger()).toHaveAttribute("aria-expanded", "true");
+  await screen.rerender(<Subject source={ready} />);
+  await expect.element(page.getByRole("dialog", { name: "Upstream merge" })).toBeVisible();
+  await expect.element(trigger()).toHaveAttribute("aria-expanded", "true");
 });
 
 it("shows loading, failure and reconnect without inventing Start", async () => {
@@ -346,6 +366,25 @@ it("retries a failed seen report on the next leave, then stops after success", a
   expect(run).toHaveBeenCalledTimes(2);
   expect(run).toHaveBeenNthCalledWith(1, { runId: "run-1" });
   expect(run).toHaveBeenNthCalledWith(2, { runId: "run-1" });
+});
+
+it("skips the seen report when another surface has already marked the run", async () => {
+  const run = vi.fn().mockResolvedValue(true);
+  const markSeen: MergeCommand<"markSeen"> = {
+    allowed: true,
+    pending: false,
+    error: null,
+    run,
+  };
+  const merged = mergeFixtures.merged.snapshot;
+  if (merged.run === null) throw new Error("merged fixture needs a run");
+  const seen: Snapshot = { ...merged, run: { ...merged.run, seenAt: merged.run.updatedAt } };
+  await using screen = await render(<FixtureSubject name="merged" markSeen={markSeen} />);
+  await openPanel();
+
+  await screen.rerender(<FixtureSubject name="merged" snapshot={seen} markSeen={markSeen} />);
+  await expect.element(trigger()).not.toBeInTheDocument();
+  expect(run).not.toHaveBeenCalled();
 });
 
 it("uses the real command once on a real StrictMode panel leave", async () => {

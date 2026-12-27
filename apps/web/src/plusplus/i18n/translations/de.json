@@ -274,6 +274,16 @@
     ["forAi"],
     " für die KI vorgesehen."
   ],
+  "304575dd541c1184": ["KI behebt ", ["checks"]],
+  "7be0698f538bc669": "Prüfungen werden ausgeführt",
+  "f79d21d0e4104fa0": [["checks"], " fehlgeschlagen"],
+  "2b9bb9a723bf910c": [["checks"], " fehlgeschlagen."],
+  "e27c4baab63adf88": "Behebe sie hier oder überlasse es der KI.",
+  "28f960f10eccdde2": "Prüfungen bestanden",
+  "a85437ff6c2e58fc": "Alle Prüfungen bestanden.",
+  "6c7884150669510b": "Schließe den Merge auf diesem Rechner ab.",
+  "59a3609305e649fb": "Jedes Element ist entschieden.",
+  "d80a0d5f7e2adb32": "Führe als Nächstes die Prüfungen aus.",
   "b648a9ea50e44805": "Warten auf dich: 1 Frage",
   "249e62b6d3e4c1fa": "Die KI hat eine Frage.",
   "a8b773e508c6562d": "Warten auf dich: 1 Auswahl",
@@ -286,16 +296,6 @@
   "7e3adae087af0a94": ["Entscheide ", ["path"], "."],
   "e306cf9a24eba2c6": [["count"], " für KI übrig"],
   "7e480734218ea4ac": ["Die KI arbeitet. Noch für die KI: ", ["items"], "."],
-  "304575dd541c1184": ["KI behebt ", ["checks"]],
-  "7be0698f538bc669": "Prüfungen werden ausgeführt",
-  "f79d21d0e4104fa0": [["checks"], " fehlgeschlagen"],
-  "2b9bb9a723bf910c": [["checks"], " fehlgeschlagen."],
-  "e27c4baab63adf88": "Behebe sie hier oder überlasse es der KI.",
-  "28f960f10eccdde2": "Prüfungen bestanden",
-  "a85437ff6c2e58fc": "Alle Prüfungen bestanden.",
-  "6c7884150669510b": "Schließe den Merge auf diesem Rechner ab.",
-  "59a3609305e649fb": "Jedes Element ist entschieden.",
-  "d80a0d5f7e2adb32": "Führe als Nächstes die Prüfungen aus.",
   "bc7e8bfb38e6583f": "Bereit für einen PR",
   "63763fd9bc5fa44c": "Der Branch wurde gepusht.",
   "e810fb96903b03be": "Öffne den Pull Request.",
@@ -323,7 +323,6 @@
     ]
   ],
   "b5d7d99775d1b5d5": [["you"], " von dir"],
-  "cd139c8134b949ce": ["KI hat ", ["checks"], " korrigiert"],
   "745049b5907419b8": [["ai"], " von KI, ", ["forAi"], " für KI übrig"],
   "afbaa0c15c5884c9": "Alle bestanden",
   "5e3f6d35a8bc3638": "Bereit zur Ausführung",
@@ -338,6 +337,7 @@
   "c4b6635d4d971f45": "Neues Release",
   "b6d1f21e8c31a5fc": "Main hat sich geändert, daher kann der Pull Request nicht gemergt werden.",
   "4d78eea9d826c759": "Der Schritt wurde gestoppt.",
+  "cd139c8134b949ce": ["KI hat ", ["checks"], " korrigiert"],
   "ccf31c2f20a8563e": [
     [
       "count",
@@ -396,6 +396,16 @@
     " geändert"
   ],
   "95296b2901f02c03": ["Ebenfalls geändert: ", ["count"], " dieser Dateien"],
+  "8c1f6092f70c187c": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileCount"], " Datei ist noch im alten Ordner."],
+        "other": [["fileCount"], " Dateien sind noch im alten Ordner."]
+      }
+    ]
+  ],
   "5d4b16777d8d0444": "Wird abgebrochen…",
   "837c1b7c9f8e221f": [
     "Schätzung aus einem Test-Merge: Git hat den Merge in etwa ",
@@ -408,16 +418,6 @@
     " versucht und nichts geschrieben. Die genaue Liste folgt nach dem Regellauf. Du kannst jeden Eintrag an die KI übergeben."
   ],
   "9e410ca1fdcc5124": ["Inhalt von ", ["tag"], " ansehen"],
-  "8c1f6092f70c187c": [
-    [
-      "fileCount",
-      "plural",
-      {
-        "one": [["fileCount"], " Datei ist noch im alten Ordner."],
-        "other": [["fileCount"], " Dateien sind noch im alten Ordner."]
-      }
-    ]
-  ],
   "7bff528653417534": "Merge starten",
   "f62d447c61173b71": "Wird hier behalten…",
   "9145a516edab8a43": "Nicht jetzt",
@@ -493,6 +493,8 @@
   "f1b3633c66af9ae1": "Merge-Schritte",
   "62063d2276e4602c": "Schrittdetails ausblenden",
   "ee5407ccd9498a3e": "Schrittdetails einblenden",
+  "25f0a986670a5f04": "aktuell",
+  "95cb323d0cbca788": "übersprungen",
   "52bad44875e5f25d": [
     "Schritt ",
     {
@@ -611,20 +613,21 @@
   "9a55179b52dd022d": "Wird verworfen…",
   "dfb480218048edef": "Diesen Merge behalten",
   "5e1fe35ea6a98807": "Merge-Arbeit verwerfen",
+  "f2f503305fd3e4ef": [["elapsed"], " Min."],
   "0e29aa17df4f6eea": [["done"], " von ", ["total"], " Dateien geprüft"],
   "341f4e7d42c9dc9b": ["von ", ["total"], " Dateien geprüft"],
-  "f2f503305fd3e4ef": [["elapsed"], " Min."],
   "17152d416321cf84": "Regel-Fortschritt",
+  "64e8cc263803129d": "verstrichen",
   "3189213cbd13e68b": "Merge wird neu erstellt",
   "c39d9a5e4d925770": "Regeln: Dateien werden geprüft",
   "c4e41392325947a0": "Nichts wartet auf dich. Du kannst diese Seite verlassen und später zurückkommen.",
   "241c867be6ae7d6b": "Regeln übernehmen alles, was dein Fork nie geändert hat, und stellen deine aufgezeichneten Änderungen wieder her.",
-  "64e8cc263803129d": "verstrichen",
   "17c811e2c1975f60": "Aktueller Schritt",
   "aa2ad90853635134": "Tag ist lokal.",
   "80ac6c53dfa75b1f": "Merge-Ordner einrichten",
   "45397d1d786b5fed": "Dateien mit Regeln prüfen",
   "2b9843b0a636d593": "Fortschritt wird fortlaufend gespeichert.",
+  "46e954cf7e4ec256": "Vollständige Ausgabe",
   "be9195b368e24871": "Merge wird neu erstellt…",
   "055fd8f6555afc7e": "Merge neu erstellen",
   "3f26df4c4183171b": "Neuer Versuch…",

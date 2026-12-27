@@ -201,7 +201,7 @@ function failedCiCheckCount(run: Run): number {
 
 function aiFixedDetail(run: Run, gt: Translate): string | null {
   const count = run.checks.fixed?.ai ?? 0;
-  if (run.ai?.purpose === "ci" && count === 0) return null;
+  if (count === 0) return null;
   return gt`AI fixed ${{ checks: mergeCheckCount(count, gt) }}`;
 }
 
@@ -209,8 +209,17 @@ function userDecidedEverything(counts: MergeCounts): boolean {
   return counts.ai === 0 && counts.you === counts.total;
 }
 
+function waitsForChecks(run: Run): boolean {
+  if (run.step !== "ai" || run.status !== "waiting") return false;
+  if (run.ai?.requests.some((request) => request.answer === undefined)) return false;
+  return run.items.every(
+    (item) => item.decision !== undefined && (item.decision.by !== "you" || item.locked === true),
+  );
+}
+
 function currentRunStep(run: Run): Step {
   if (run.status === "removing" && run.removal?.reason === "rebuild") return "rules";
+  if (waitsForChecks(run)) return "checks";
   return run.step === "ship" && (run.ship?.stage === "ready" || run.ship?.stage === "main-moved")
     ? "land"
     : run.step;
@@ -490,7 +499,7 @@ function shipMapping(input: RunMappingInput, gt: Translate): RunMapping {
     return {
       screen: "main-moved",
       tone: "failed",
-      detail: gt`Stopped: ${{ step: mergeStepName(run.step, gt) }}`,
+      detail: gt`Stopped: ${{ step: mergeStepName(currentRunStep(run), gt) }}`,
       headline: mainMovedReason(run, gt),
       need: null,
     };
@@ -605,7 +614,9 @@ function runMapping(input: RunMappingInput, gt: Translate): RunMapping {
     };
   }
   if (run.step === "decide") return decideMapping(input, gt);
-  if (run.step === "ai") return aiMapping(input, gt);
+  if (run.step === "ai") {
+    return currentRunStep(run) === "checks" ? checksMapping(input, gt) : aiMapping(input, gt);
+  }
   if (run.step === "checks") return checksMapping(input, gt);
   if (run.step === "commit") {
     if (run.status === "running") {
@@ -708,7 +719,10 @@ function stepDetail(
     if (run.ship?.pushedSha !== undefined) return gt`Branch pushed`;
     return gt`Ready to push`;
   }
-  return run.status === "done" ? gt`${{ tag: run.tag }} is in main` : gt`Ready to merge`;
+  if (run.status === "done" || run.removal?.reason === "close") {
+    return gt`${{ tag: run.tag }} is in main`;
+  }
+  return null;
 }
 
 function mergeStepState(input: {

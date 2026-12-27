@@ -275,6 +275,16 @@
     ["forAi"],
     " för AI."
   ],
+  "304575dd541c1184": ["AI rättar ", ["checks"]],
+  "7be0698f538bc669": "Kontroller körs",
+  "f79d21d0e4104fa0": ["Fel: ", ["checks"]],
+  "2b9bb9a723bf910c": ["Fel: ", ["checks"], "."],
+  "e27c4baab63adf88": "Rätta dem här eller låt AI göra det.",
+  "28f960f10eccdde2": "Kontroller godkända",
+  "a85437ff6c2e58fc": "Alla kontroller passerar.",
+  "6c7884150669510b": "Slutför sammanfogningen på den här datorn.",
+  "59a3609305e649fb": "Alla objekt är bestämda.",
+  "d80a0d5f7e2adb32": "Kör kontrollerna härnäst.",
   "b648a9ea50e44805": "Väntar på dig: 1 fråga",
   "249e62b6d3e4c1fa": "AI har en fråga.",
   "a8b773e508c6562d": "Väntar på dig: 1 val",
@@ -287,16 +297,6 @@
   "7e3adae087af0a94": ["Bestäm ", ["path"], "."],
   "e306cf9a24eba2c6": [["count"], " kvar för AI"],
   "7e480734218ea4ac": ["AI arbetar. Kvar för AI: ", ["items"], "."],
-  "304575dd541c1184": ["AI rättar ", ["checks"]],
-  "7be0698f538bc669": "Kontroller körs",
-  "f79d21d0e4104fa0": ["Fel: ", ["checks"]],
-  "2b9bb9a723bf910c": ["Fel: ", ["checks"], "."],
-  "e27c4baab63adf88": "Rätta dem här eller låt AI göra det.",
-  "28f960f10eccdde2": "Kontroller godkända",
-  "a85437ff6c2e58fc": "Alla kontroller passerar.",
-  "6c7884150669510b": "Slutför sammanfogningen på den här datorn.",
-  "59a3609305e649fb": "Alla objekt är bestämda.",
-  "d80a0d5f7e2adb32": "Kör kontrollerna härnäst.",
   "bc7e8bfb38e6583f": "Redo för en PR",
   "63763fd9bc5fa44c": "Grenen är pushad.",
   "e810fb96903b03be": "Öppna pull requesten.",
@@ -324,7 +324,6 @@
     ]
   ],
   "b5d7d99775d1b5d5": [["you"], " av dig"],
-  "cd139c8134b949ce": ["AI rättade ", ["checks"]],
   "745049b5907419b8": [["ai"], " av AI, ", ["forAi"], " kvar för AI"],
   "afbaa0c15c5884c9": "Alla godkända",
   "5e3f6d35a8bc3638": "Redo att köras",
@@ -339,6 +338,7 @@
   "c4b6635d4d971f45": "Ny version",
   "b6d1f21e8c31a5fc": "Main har ändrats, så pull requesten kan inte sammanfogas.",
   "4d78eea9d826c759": "Steget stoppades.",
+  "cd139c8134b949ce": ["AI rättade ", ["checks"]],
   "ccf31c2f20a8563e": [
     [
       "count",
@@ -396,6 +396,16 @@
     ]
   ],
   "95296b2901f02c03": ["Ytterligare ", ["count"], " av dessa filer ändrades"],
+  "8c1f6092f70c187c": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileCount"], " fil finns fortfarande i den gamla mappen."],
+        "other": [["fileCount"], " filer finns fortfarande i den gamla mappen."]
+      }
+    ]
+  ],
   "5d4b16777d8d0444": "Avbryter…",
   "837c1b7c9f8e221f": [
     "Uppskattning från en testsammanfogning: Git försökte sammanfoga på ungefär ",
@@ -408,16 +418,6 @@
     " och skrev inget. Den exakta listan kommer efter regelkörningen. Du kan lämna vilken som helst av dem till AI."
   ],
   "9e410ca1fdcc5124": ["Se vad ", ["tag"], " innehåller"],
-  "8c1f6092f70c187c": [
-    [
-      "fileCount",
-      "plural",
-      {
-        "one": [["fileCount"], " fil finns fortfarande i den gamla mappen."],
-        "other": [["fileCount"], " filer finns fortfarande i den gamla mappen."]
-      }
-    ]
-  ],
   "7bff528653417534": "Starta sammanfogning",
   "f62d447c61173b71": "Behåller den här…",
   "9145a516edab8a43": "Inte nu",
@@ -493,6 +493,8 @@
   "f1b3633c66af9ae1": "Sammanfogningssteg",
   "62063d2276e4602c": "Dölj stegdetaljer",
   "ee5407ccd9498a3e": "Visa stegdetaljer",
+  "25f0a986670a5f04": "aktuellt",
+  "95cb323d0cbca788": "överhoppat",
   "52bad44875e5f25d": [
     "Steg ",
     {
@@ -611,20 +613,21 @@
   "9a55179b52dd022d": "Kastar…",
   "dfb480218048edef": "Behåll den här sammanfogningen",
   "5e1fe35ea6a98807": "Kasta arbetet med sammanfogningen",
+  "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": [["done"], " av ", ["total"], " filer kontrollerade"],
   "341f4e7d42c9dc9b": ["av ", ["total"], " filer kontrollerade"],
-  "f2f503305fd3e4ef": [["elapsed"], " min"],
   "17152d416321cf84": "Regelförlopp",
+  "64e8cc263803129d": "förflutet",
   "3189213cbd13e68b": "Bygger om sammanfogningen",
   "c39d9a5e4d925770": "Regler: kontrollerar filer",
   "c4e41392325947a0": "Inget väntar på dig. Du kan lämna sidan och komma tillbaka.",
   "241c867be6ae7d6b": "Regler tar allt som din fork aldrig har ändrat och återställer dina registrerade ändringar.",
-  "64e8cc263803129d": "förflutet",
   "17c811e2c1975f60": "Aktuellt steg",
   "aa2ad90853635134": "Taggen är lokal.",
   "80ac6c53dfa75b1f": "Skapa sammanfogningsmappen",
   "45397d1d786b5fed": "Kontrollera filer med regler",
   "2b9843b0a636d593": "Förloppet sparas allt eftersom.",
+  "46e954cf7e4ec256": "Fullständiga utdata",
   "be9195b368e24871": "Bygger om sammanfogningen…",
   "055fd8f6555afc7e": "Bygg om sammanfogningen",
   "3f26df4c4183171b": "Försöker igen…",

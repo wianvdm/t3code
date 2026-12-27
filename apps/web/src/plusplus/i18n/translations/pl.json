@@ -288,6 +288,16 @@
     ["forAi"],
     " dla AI."
   ],
+  "304575dd541c1184": ["AI naprawia ", ["checks"]],
+  "7be0698f538bc669": "Trwa wykonywanie sprawdzeń",
+  "f79d21d0e4104fa0": ["Nieudane: ", ["checks"]],
+  "2b9bb9a723bf910c": ["Nieudane: ", ["checks"], "."],
+  "e27c4baab63adf88": "Napraw je tutaj lub pozwól AI to zrobić.",
+  "28f960f10eccdde2": "Sprawdzenia zaliczone",
+  "a85437ff6c2e58fc": "Wszystkie sprawdzenia przechodzą.",
+  "6c7884150669510b": "Zakończ scalanie na tym komputerze.",
+  "59a3609305e649fb": "Wszystkie elementy mają decyzję.",
+  "d80a0d5f7e2adb32": "Następnie uruchom sprawdzenia.",
   "b648a9ea50e44805": "Czeka na ciebie: 1 pytanie",
   "249e62b6d3e4c1fa": "AI ma pytanie.",
   "a8b773e508c6562d": "Czeka na ciebie: 1 wybór",
@@ -300,16 +310,6 @@
   "7e3adae087af0a94": ["Zdecyduj o ", ["path"], "."],
   "e306cf9a24eba2c6": ["Dla AI: ", ["count"]],
   "7e480734218ea4ac": ["AI pracuje. Pozostało dla AI: ", ["items"], "."],
-  "304575dd541c1184": ["AI naprawia ", ["checks"]],
-  "7be0698f538bc669": "Trwa wykonywanie sprawdzeń",
-  "f79d21d0e4104fa0": ["Nieudane: ", ["checks"]],
-  "2b9bb9a723bf910c": ["Nieudane: ", ["checks"], "."],
-  "e27c4baab63adf88": "Napraw je tutaj lub pozwól AI to zrobić.",
-  "28f960f10eccdde2": "Sprawdzenia zaliczone",
-  "a85437ff6c2e58fc": "Wszystkie sprawdzenia przechodzą.",
-  "6c7884150669510b": "Zakończ scalanie na tym komputerze.",
-  "59a3609305e649fb": "Wszystkie elementy mają decyzję.",
-  "d80a0d5f7e2adb32": "Następnie uruchom sprawdzenia.",
   "bc7e8bfb38e6583f": "Gotowe na PR",
   "63763fd9bc5fa44c": "Push gałęzi wykonany.",
   "e810fb96903b03be": "Otwórz pull request.",
@@ -339,7 +339,6 @@
     ]
   ],
   "b5d7d99775d1b5d5": [["you"], " przez ciebie"],
-  "cd139c8134b949ce": ["AI naprawiło ", ["checks"]],
   "745049b5907419b8": [["ai"], ": AI, ", ["forAi"], ": dla AI"],
   "afbaa0c15c5884c9": "Wszystkie zaliczone",
   "5e3f6d35a8bc3638": "Gotowe do uruchomienia",
@@ -354,6 +353,7 @@
   "c4b6635d4d971f45": "Nowe wydanie",
   "b6d1f21e8c31a5fc": "Main się zmienił, więc pull request nie może zostać scalony.",
   "4d78eea9d826c759": "Krok został zatrzymany.",
+  "cd139c8134b949ce": ["AI naprawiło ", ["checks"]],
   "ccf31c2f20a8563e": [
     [
       "count",
@@ -421,18 +421,6 @@
     ]
   ],
   "95296b2901f02c03": ["Zmieniono też ", ["count"], " z tych plików"],
-  "5d4b16777d8d0444": "Anulowanie…",
-  "837c1b7c9f8e221f": [
-    "Szacunek z próbnego scalania: Git próbował scalić przez około ",
-    ["duration"],
-    " i niczego nie zapisał. Dokładna lista pojawi się po uruchomieniu reguł. Każdy z nich możesz przekazać AI. Rozpoczęcie niczego nie zmienia w main."
-  ],
-  "cb4af4486e8cdd1d": [
-    "Szacunek z próbnego scalania: Git próbował scalić przez około ",
-    ["duration"],
-    " i niczego nie zapisał. Dokładna lista pojawi się po uruchomieniu reguł. Każdy z nich możesz przekazać AI."
-  ],
-  "9e410ca1fdcc5124": ["Zobacz, co zawiera ", ["tag"]],
   "8c1f6092f70c187c": [
     [
       "fileCount",
@@ -445,6 +433,18 @@
       }
     ]
   ],
+  "5d4b16777d8d0444": "Anulowanie…",
+  "837c1b7c9f8e221f": [
+    "Szacunek z próbnego scalania: Git próbował scalić przez około ",
+    ["duration"],
+    " i niczego nie zapisał. Dokładna lista pojawi się po uruchomieniu reguł. Każdy z nich możesz przekazać AI. Rozpoczęcie niczego nie zmienia w main."
+  ],
+  "cb4af4486e8cdd1d": [
+    "Szacunek z próbnego scalania: Git próbował scalić przez około ",
+    ["duration"],
+    " i niczego nie zapisał. Dokładna lista pojawi się po uruchomieniu reguł. Każdy z nich możesz przekazać AI."
+  ],
+  "9e410ca1fdcc5124": ["Zobacz, co zawiera ", ["tag"]],
   "7bff528653417534": "Rozpocznij scalanie",
   "f62d447c61173b71": "Zachowywanie tutaj…",
   "9145a516edab8a43": "Nie teraz",
@@ -526,6 +526,8 @@
   "f1b3633c66af9ae1": "Kroki scalania",
   "62063d2276e4602c": "Ukryj szczegóły kroku",
   "ee5407ccd9498a3e": "Pokaż szczegóły kroku",
+  "25f0a986670a5f04": "bieżący",
+  "95cb323d0cbca788": "pominięty",
   "52bad44875e5f25d": [
     "Krok ",
     {
@@ -640,20 +642,21 @@
   "9a55179b52dd022d": "Odrzucanie…",
   "dfb480218048edef": "Zachowaj to scalanie",
   "5e1fe35ea6a98807": "Odrzuć pracę nad scalaniem",
+  "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": ["Sprawdzono ", ["done"], " z ", ["total"], " plików"],
   "341f4e7d42c9dc9b": ["z ", ["total"], " plików sprawdzonych"],
-  "f2f503305fd3e4ef": [["elapsed"], " min"],
   "17152d416321cf84": "Postęp reguł",
+  "64e8cc263803129d": "upłynęło",
   "3189213cbd13e68b": "Ponowne budowanie scalania",
   "c39d9a5e4d925770": "Reguły: sprawdzanie plików",
   "c4e41392325947a0": "Nic nie czeka na ciebie. Możesz opuścić tę stronę i wrócić.",
   "241c867be6ae7d6b": "Reguły pobierają wszystko, czego twój fork nigdy nie zmieniał, i przywracają zapisane edycje.",
-  "64e8cc263803129d": "upłynęło",
   "17c811e2c1975f60": "Bieżący krok",
   "aa2ad90853635134": "Tag jest lokalny.",
   "80ac6c53dfa75b1f": "Przygotuj folder scalania",
   "45397d1d786b5fed": "Sprawdź pliki regułami",
   "2b9843b0a636d593": "Postęp jest zapisywany na bieżąco.",
+  "46e954cf7e4ec256": "Pełne wyjście",
   "be9195b368e24871": "Ponowne budowanie scalania…",
   "055fd8f6555afc7e": "Odbuduj scalanie",
   "3f26df4c4183171b": "Ponawianie…",

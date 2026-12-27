@@ -279,6 +279,16 @@
     ["forAi"],
     " para a IA."
   ],
+  "304575dd541c1184": ["A IA está corrigindo ", ["checks"]],
+  "7be0698f538bc669": "Verificações em execução",
+  "f79d21d0e4104fa0": [["checks"], " com falha"],
+  "2b9bb9a723bf910c": [["checks"], " com falha."],
+  "e27c4baab63adf88": "Corrija-as aqui ou deixe a IA fazer isso.",
+  "28f960f10eccdde2": "Verificações passaram",
+  "a85437ff6c2e58fc": "Todas as verificações passaram.",
+  "6c7884150669510b": "Conclua o merge nesta máquina.",
+  "59a3609305e649fb": "Todos os itens estão decididos.",
+  "d80a0d5f7e2adb32": "Execute as verificações a seguir.",
   "b648a9ea50e44805": "Aguardando você: 1 pergunta",
   "249e62b6d3e4c1fa": "A IA tem uma pergunta.",
   "a8b773e508c6562d": "Aguardando você: 1 escolha",
@@ -291,16 +301,6 @@
   "7e3adae087af0a94": ["Decida ", ["path"], "."],
   "e306cf9a24eba2c6": ["Para IA: ", ["count"]],
   "7e480734218ea4ac": ["A IA está trabalhando. Restantes para a IA: ", ["items"], "."],
-  "304575dd541c1184": ["A IA está corrigindo ", ["checks"]],
-  "7be0698f538bc669": "Verificações em execução",
-  "f79d21d0e4104fa0": [["checks"], " com falha"],
-  "2b9bb9a723bf910c": [["checks"], " com falha."],
-  "e27c4baab63adf88": "Corrija-as aqui ou deixe a IA fazer isso.",
-  "28f960f10eccdde2": "Verificações passaram",
-  "a85437ff6c2e58fc": "Todas as verificações passaram.",
-  "6c7884150669510b": "Conclua o merge nesta máquina.",
-  "59a3609305e649fb": "Todos os itens estão decididos.",
-  "d80a0d5f7e2adb32": "Execute as verificações a seguir.",
   "bc7e8bfb38e6583f": "Pronto para um PR",
   "63763fd9bc5fa44c": "Push da branch feito.",
   "e810fb96903b03be": "Abra o pull request.",
@@ -328,7 +328,6 @@
     ]
   ],
   "b5d7d99775d1b5d5": [["you"], " por você"],
-  "cd139c8134b949ce": ["A IA corrigiu ", ["checks"]],
   "745049b5907419b8": [["ai"], " por IA, ", ["forAi"], " para IA"],
   "afbaa0c15c5884c9": "Todas passaram",
   "5e3f6d35a8bc3638": "Pronto para executar",
@@ -343,6 +342,7 @@
   "c4b6635d4d971f45": "Nova versão",
   "b6d1f21e8c31a5fc": "A main mudou, então o pull request não pode ser mesclado.",
   "4d78eea9d826c759": "A etapa parou.",
+  "cd139c8134b949ce": ["A IA corrigiu ", ["checks"]],
   "ccf31c2f20a8563e": [
     [
       "count",
@@ -400,6 +400,16 @@
     ]
   ],
   "95296b2901f02c03": ["Também alterados: ", ["count"], " desses arquivos"],
+  "8c1f6092f70c187c": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileCount"], " arquivo ainda está na pasta antiga."],
+        "other": [["fileCount"], " arquivos ainda estão na pasta antiga."]
+      }
+    ]
+  ],
   "5d4b16777d8d0444": "Cancelando…",
   "837c1b7c9f8e221f": [
     "Estimativa de um merge de teste: o Git tentou o merge em cerca de ",
@@ -412,16 +422,6 @@
     " e não gravou nada. A lista exata aparece depois da execução das regras. Você pode entregar qualquer um deles à IA."
   ],
   "9e410ca1fdcc5124": ["Veja o que há em ", ["tag"]],
-  "8c1f6092f70c187c": [
-    [
-      "fileCount",
-      "plural",
-      {
-        "one": [["fileCount"], " arquivo ainda está na pasta antiga."],
-        "other": [["fileCount"], " arquivos ainda estão na pasta antiga."]
-      }
-    ]
-  ],
   "7bff528653417534": "Iniciar merge",
   "f62d447c61173b71": "Mantendo aqui…",
   "9145a516edab8a43": "Agora não",
@@ -497,6 +497,8 @@
   "f1b3633c66af9ae1": "Etapas do merge",
   "62063d2276e4602c": "Ocultar detalhes da etapa",
   "ee5407ccd9498a3e": "Mostrar detalhes da etapa",
+  "25f0a986670a5f04": "atual",
+  "95cb323d0cbca788": "ignorada",
   "52bad44875e5f25d": [
     "Etapa ",
     {
@@ -611,20 +613,21 @@
   "9a55179b52dd022d": "Descartando…",
   "dfb480218048edef": "Manter este merge",
   "5e1fe35ea6a98807": "Descartar o trabalho do merge",
+  "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": [["done"], " de ", ["total"], " arquivos verificados"],
   "341f4e7d42c9dc9b": ["de ", ["total"], " arquivos verificados"],
-  "f2f503305fd3e4ef": [["elapsed"], " min"],
   "17152d416321cf84": "Progresso das regras",
+  "64e8cc263803129d": "decorrido",
   "3189213cbd13e68b": "Refazendo o merge",
   "c39d9a5e4d925770": "Regras: verificando arquivos",
   "c4e41392325947a0": "Nada está esperando por você. Você pode sair desta página e voltar.",
   "241c867be6ae7d6b": "As regras pegam tudo o que seu fork nunca alterou e reaplicam suas edições registradas.",
-  "64e8cc263803129d": "decorrido",
   "17c811e2c1975f60": "Etapa atual",
   "aa2ad90853635134": "A tag é local.",
   "80ac6c53dfa75b1f": "Preparar a pasta do merge",
   "45397d1d786b5fed": "Verificar arquivos com regras",
   "2b9843b0a636d593": "O progresso é salvo à medida que avança.",
+  "46e954cf7e4ec256": "Saída completa",
   "be9195b368e24871": "Refazendo o merge…",
   "055fd8f6555afc7e": "Refazer o merge",
   "3f26df4c4183171b": "Tentando novamente…",

@@ -694,6 +694,13 @@ describe("source and visibility precedence", () => {
 });
 
 describe("counts and steps", () => {
+  it("leaves decisions editable before handoff and locks them from AI onwards", () => {
+    for (const name of ["decide", "self-decide", "handoff"] as const) {
+      expect(mergeFixtures[name].snapshot.run?.items.some((item) => item.locked)).toBe(false);
+    }
+    expect(mergeFixtures["ai-working"].snapshot.run?.items.some((item) => item.locked)).toBe(true);
+  });
+
   it("keeps the item tallies disjoint and excludes rule-settled items", () => {
     const run = mergeFixtures.decide.snapshot.run;
     if (run === null) throw new Error("Decide fixture needs a run");
@@ -755,6 +762,24 @@ describe("counts and steps", () => {
       expect(mergeFixtures[name].snapshot.run?.files).toBeUndefined();
       expect(view(name).steps[0]?.detail).toBe("Checking files");
     }
+  });
+
+  it("maps a waiting AI step with no work left to the checks", () => {
+    const ai = mergeFixtures["ai-working"].snapshot.run?.ai;
+    if (ai === undefined) throw new Error("AI fixture needs AI state");
+    const waiting = updatedRunFixture(mergeFixtures.checks, (run) => ({
+      ...run,
+      step: "ai",
+      status: "waiting",
+      ai,
+    }));
+    expect(mergeView(source(waiting), null, gt)).toMatchObject({
+      screen: "checks",
+      headline: "Every item is decided.",
+      button: { label: "Merge v9.9.0", detail: "Ready for the checks", badge: false },
+      currentStep: { number: 4, name: "Checks" },
+    });
+    expect(mergeView(source(waiting), null, gt).steps[3]?.state).toBe("current");
   });
 
   it("builds seven named steps with details only on current, done or skipped rows", () => {
@@ -925,6 +950,16 @@ describe("counts and steps", () => {
       screen: "ship-merge",
       currentStep: { number: 7, name: "Merge into main" },
     });
+    expect(view("ship-merge").steps[6]?.detail).toBeNull();
+    const mainMoved = updatedRunFixture(mergeFixtures["ship-merge"], (run) => {
+      if (run.ship === undefined) throw new Error("Ship fixture needs shipping state");
+      return { ...run, ship: { ...run.ship, stage: "main-moved" } };
+    });
+    expect(mergeView(source(mainMoved), null, gt)).toMatchObject({
+      button: { detail: "Stopped: Merge into main" },
+      currentStep: { number: 7, name: "Merge into main" },
+    });
+    expect(mergeView(source(mainMoved), null, gt).steps[6]?.detail).toBeNull();
     expect(
       view("ship-merge")
         .steps.slice(5)
@@ -1006,14 +1041,16 @@ describe("counts and steps", () => {
       }));
       expect(mergeView(source(passed), null, gt).steps[2]?.detail).toBe("AI fixed 2 checks");
     }
-    const nothingCounted = updatedRunFixture(mergeFixtures["ci-failed"], (run) => ({
-      ...run,
-      items,
-      ai: { ...ai, purpose: "ci" },
-    }));
-    expect(mergeView(source(nothingCounted), null, gt).steps[2]?.detail).toBe(
-      "0 by AI, 0 left for AI",
+    const nothingCounted = (["checks", "ci"] as const).map((purpose) =>
+      updatedRunFixture(mergeFixtures["ci-failed"], (run) => ({
+        ...run,
+        items,
+        ai: { ...ai, purpose },
+      })),
     );
+    for (const fixture of nothingCounted) {
+      expect(mergeView(source(fixture), null, gt).steps[2]?.detail).toBe("0 by AI, 0 left for AI");
+    }
   });
 
   it("keeps merge into main done while a close removal runs", () => {
@@ -1026,7 +1063,10 @@ describe("counts and steps", () => {
         from: { step: "land", status: "done" },
       },
     }));
-    expect(mergeView(source(closing), null, gt).steps[6]?.state).toBe("done");
+    expect(mergeView(source(closing), null, gt).steps[6]).toMatchObject({
+      state: "done",
+      detail: "v9.9.0 is in main",
+    });
   });
 
   it("does not claim an outside run was entirely decided without user decisions", () => {

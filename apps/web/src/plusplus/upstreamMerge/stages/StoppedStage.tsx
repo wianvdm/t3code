@@ -7,7 +7,20 @@ import { Button } from "../../facade";
 import { useMergeCommand, useStopOutput, useStopOutputRetry } from "../mergeState";
 import type { StageProps } from "../mergeView.logic";
 
+function focusOnAttach(element: HTMLElement | null) {
+  element?.focus();
+}
+
 function FullOutput({ run }: { readonly run: Run }) {
+  const gt = useGT();
+  return (
+    <div ref={focusOnAttach} tabIndex={-1} role="region" aria-label={gt`Full output`}>
+      <OutputContent run={run} />
+    </div>
+  );
+}
+
+function OutputContent({ run }: { readonly run: Run }) {
   const output = useStopOutput(run);
   const retry = useStopOutputRetry(run);
   if (output === null || AsyncResult.isInitial(output) || output.waiting) {
@@ -23,7 +36,15 @@ function FullOutput({ run }: { readonly run: Run }) {
         <p role="alert" className="text-sm text-destructive-foreground">
           <T>Could not read full output.</T>
         </p>
-        <Button variant="outline" size="sm" onClick={retry}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={(event) => {
+            // The button gives way to the loading text, so the region keeps the focus.
+            event.currentTarget.closest<HTMLElement>("[role=region]")?.focus();
+            retry();
+          }}
+        >
           <T>Try again</T>
         </Button>
       </div>
@@ -47,13 +68,12 @@ function FullOutput({ run }: { readonly run: Run }) {
 export function StoppedStage({ run, view }: StageProps) {
   const gt = useGT();
   const [showOutput, setShowOutput] = useState(false);
-  const [attemptedRun, setAttemptedRun] = useState<{
-    readonly runId: string;
-    readonly revision: number;
-  } | null>(null);
+  const [attemptedStop, setAttemptedStop] = useState<string | null>(null);
   const action = run.stop?.action;
   const command = useMergeCommand(action === "rebuild" ? "rebuild" : "continueRun");
   const lines = run.stop?.lines ?? [];
+  // Unrelated saves raise the revision, so the stop itself says whether an error is still current.
+  const stopKey = JSON.stringify([run.runId, run.stop?.step, run.stop?.code, lines]);
   const actionLabel =
     action === "rebuild"
       ? command.pending
@@ -83,9 +103,7 @@ export function StoppedStage({ run, view }: StageProps) {
           ))}
         </div>
       )}
-      {command.error === null ||
-      attemptedRun?.runId !== run.runId ||
-      attemptedRun.revision !== run.revision ? null : (
+      {command.error === null || attemptedStop !== stopKey ? null : (
         <p role="alert" className="text-sm text-destructive-foreground">
           {command.error.message}
         </p>
@@ -95,7 +113,7 @@ export function StoppedStage({ run, view }: StageProps) {
           <Button
             disabled={!command.allowed || command.pending}
             onClick={() => {
-              setAttemptedRun({ runId: run.runId, revision: run.revision });
+              setAttemptedStop(stopKey);
               void command.run({ runId: run.runId });
             }}
           >

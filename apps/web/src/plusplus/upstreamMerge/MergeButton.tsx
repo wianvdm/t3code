@@ -28,8 +28,8 @@ function useNarrowPanel(): boolean {
 const toneBorder: Readonly<Record<Tone, string>> = {
   idle: "border-transparent",
   new: "border-info/40 bg-info/5",
-  ready: "border-transparent",
-  working: "border-transparent",
+  ready: "border-border",
+  working: "border-border",
   waiting: "border-warning/50",
   failed: "border-destructive/50",
   done: "border-transparent",
@@ -46,17 +46,44 @@ export function MergeButtonView({
   const [open, setOpen] = useState(false);
   const narrow = useNarrowPanel();
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const sentSeenRun = useRef<string | null>(null);
-  const pendingSeenRun = useRef<string | null>(null);
+  const sentSeenTarget = useRef<string | null>(null);
+  const pendingSeenTarget = useRef<string | null>(null);
   const pathname = useLocation({ select: (location) => location.pathname });
   const button = merge.view.button;
-  const buttonHidden = button === null;
+  const [lastButton, setLastButton] = useState(button);
+  const shownButton = button ?? (open && merge.source.state === "loading" ? lastButton : null);
+  const targetGone = button === null && merge.source.state !== "loading";
 
-  const markDoneSeen = useEffectEvent(async (runId: string) => {
-    if (!markSeen.allowed || sentSeenRun.current === runId) return;
-    sentSeenRun.current = runId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the trigger survives a transient loading snapshot while open
+  useEffect(() => {
+    if (button === null) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- retain the last renderable trigger for loading
+    setLastButton((current) =>
+      current?.label === button.label &&
+      current.detail === button.detail &&
+      current.badge === button.badge
+        ? current
+        : button,
+    );
+  }, [button]);
+
+  const markDoneSeen = useEffectEvent(async (targetKey: string, runId: string) => {
+    const currentRun = merge.source.state === "ready" ? merge.source.snapshot.run : null;
+    const project = merge.projectRef;
+    const currentTarget =
+      project === null || currentRun === null
+        ? null
+        : `${project.environmentId}:${project.projectId}:${currentRun.runId}`;
+    if (
+      currentTarget !== targetKey ||
+      currentRun?.status !== "done" ||
+      currentRun.seenAt !== undefined
+    )
+      return;
+    if (!markSeen.allowed || sentSeenTarget.current === targetKey) return;
+    sentSeenTarget.current = targetKey;
     const succeeded = await markSeen.run({ runId });
-    if (!succeeded && sentSeenRun.current === runId) sentSeenRun.current = null;
+    if (!succeeded && sentSeenTarget.current === targetKey) sentSeenTarget.current = null;
   });
 
   const closePanel = useEffectEvent(() => setOpen(false));
@@ -66,11 +93,11 @@ export function MergeButtonView({
     if (pathname.length > 0) closePanel();
   }, [pathname]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden trigger cannot leave its panel open for the next offer
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a removed offer or run cannot leave its panel open
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- losing the trigger resets local popup state
-    if (buttonHidden) closePanel();
-  }, [buttonHidden]);
+    // oxlint-disable-next-line react/set-state-in-effect -- losing the target resets local popup state
+    if (targetGone) closePanel();
+  }, [targetGone]);
 
   const doneRunId =
     open && merge.source.state === "ready" && merge.source.snapshot.run?.status === "done"
@@ -78,29 +105,35 @@ export function MergeButtonView({
         ? merge.source.snapshot.run.runId
         : null
       : null;
+  const doneTargetKey =
+    doneRunId === null || merge.projectRef === null
+      ? null
+      : `${merge.projectRef.environmentId}:${merge.projectRef.projectId}:${doneRunId}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving a done panel sends the server-owned seen marker
   useEffect(() => {
-    if (doneRunId === null) return;
-    if (pendingSeenRun.current === doneRunId) pendingSeenRun.current = null;
+    if (doneTargetKey === null || doneRunId === null) return;
+    if (pendingSeenTarget.current === doneTargetKey) pendingSeenTarget.current = null;
     return () => {
-      pendingSeenRun.current = doneRunId;
+      pendingSeenTarget.current = doneTargetKey;
       queueMicrotask(() => {
-        if (pendingSeenRun.current !== doneRunId) return;
-        pendingSeenRun.current = null;
-        void markDoneSeen(doneRunId);
+        if (pendingSeenTarget.current !== doneTargetKey) return;
+        pendingSeenTarget.current = null;
+        void markDoneSeen(doneTargetKey, doneRunId);
       });
     };
-  }, [doneRunId]);
+  }, [doneTargetKey, doneRunId]);
 
-  if (button === null) return null;
+  if (shownButton === null) return null;
 
-  const changeOpen = (next: boolean) => {
+  const changeOpen = (next: boolean, reason?: string) => {
     setOpen(next);
-    if (!next) queueMicrotask(() => triggerRef.current?.focus());
+    if (!next && reason !== "outside-press" && reason !== "focus-out") {
+      queueMicrotask(() => triggerRef.current?.focus());
+    }
   };
 
   return (
-    <Popover open={open} onOpenChange={changeOpen}>
+    <Popover open={open} onOpenChange={(next, details) => changeOpen(next, details.reason)}>
       <PopoverTrigger
         render={
           <button
@@ -108,7 +141,7 @@ export function MergeButtonView({
             type="button"
             aria-haspopup="dialog"
             aria-expanded={open}
-            aria-label={gt`Open upstream merge: ${{ label: button.label }}, ${{ detail: button.detail }}`}
+            aria-label={gt`Open upstream merge: ${{ label: shownButton.label }}, ${{ detail: shownButton.detail }}`}
             className={cn(
               "flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-md border px-2 py-1.5 text-left text-sidebar-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               toneBorder[merge.view.tone],
@@ -120,13 +153,15 @@ export function MergeButtonView({
             />
             <span className="min-w-0 flex-1">
               <span className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate text-xs font-medium">{button.label}</span>
-                {button.badge ? (
-                  <span className="ml-auto shrink-0 text-3xs font-medium text-info">{gt`New`}</span>
+                <span className="truncate text-xs font-medium">{shownButton.label}</span>
+                {shownButton.badge ? (
+                  <span className="ml-auto shrink-0 text-3xs font-medium text-info-foreground">
+                    {gt`New`}
+                  </span>
                 ) : null}
               </span>
               <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                {button.detail}
+                {shownButton.detail}
               </span>
             </span>
           </button>

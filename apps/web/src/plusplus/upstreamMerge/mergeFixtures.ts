@@ -50,6 +50,7 @@ export type FixtureName =
 
 function makeItems(
   states: ReadonlyArray<ItemState> = ["undecided", "undecided", "for-ai", "you", "ai"],
+  lockDecisions = true,
 ): Item[] {
   return states.map((state, index) => {
     const decidedBy = DECIDED_BY[state];
@@ -73,14 +74,16 @@ function makeItems(
               at: TIME,
             },
           }),
-      ...(decidedBy !== undefined && state !== "you-finishing" ? { locked: true as const } : {}),
+      ...(decidedBy !== undefined && state !== "you-finishing" && lockDecisions
+        ? { locked: true as const }
+        : {}),
       ...(assigned === null ? {} : { assigned }),
     };
   });
 }
 
-function allByYou(): Item[] {
-  return makeItems(["you", "you", "you", "you", "you"]);
+function allByYou(lockDecisions = true): Item[] {
+  return makeItems(["you", "you", "you", "you", "you"], lockDecisions);
 }
 
 function makeRequest(kind: Request["kind"]): Request {
@@ -150,7 +153,7 @@ function makeRun(overrides: Partial<Run> = {}): Run {
     updatedAt: TIME,
     ...(overrides.step === "rules" ? {} : { files: 12 }),
     estimate: 5,
-    items: makeItems(),
+    items: makeItems(undefined, overrides.step !== undefined && overrides.step !== "decide"),
     checks: makeChecks("not-run"),
     facts: makeFacts(),
     activity: [],
@@ -262,7 +265,7 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     progress: { label: "Checking files", done: 12_400, total: 34_198 },
   }),
   decide: runFixture({}),
-  "self-decide": runFixture({ items: allByYou() }),
+  "self-decide": runFixture({ items: allByYou(false) }),
   handoff: runFixture({}, "handoff"),
   "ai-question": runFixture({
     step: "ai",
