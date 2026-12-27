@@ -731,8 +731,8 @@
   "a7feef2620b0dac2": "Vorheriges Element",
   "4b0fd90100b02f9e": "Nächstes Element",
   "1299dac3a7f27025": "Ähnliche unentschiedene Elemente klären",
-  "d4a1644b4efcb973": "Element wird geladen…",
   "7e28998e7537abaa": "Dieses Element konnte nicht geladen werden.",
+  "d4a1644b4efcb973": "Element wird geladen…",
   "3b656203a5e3edf0": "von der KI gewählt",
   "bd215e9d48f419f6": "durch eine Regel gewählt",
   "bee132851aba5400": "von dir gewählt",
@@ -743,8 +743,8 @@
   "4a913de98a95b904": "Diese Entscheidung liegt bei dir. Bis dahin wird hier nichts gespeichert.",
   "accc332a550048df": "Wenn du das offen lässt, wird hier nichts gespeichert und die KI bekommt dieses Element.",
   "7614a97175bb46ec": "Die Zeilen unten sind die Version, von der beide Seiten ausgegangen sind.",
-  "6981983c7f63aa6a": "Hier stand vorher nichts",
   "a723d7e341d3dab1": "Die Version, von der beide Seiten ausgegangen sind",
+  "6981983c7f63aa6a": "Hier stand vorher nichts",
   "b56968f59f773b84": "Zeilen, die gespeichert werden",
   "848472c8a4ac15f4": "Diese Zeilen verwenden",
   "aa460fd6e752fdd6": ["Deine Änderung: ", ["label"]],
@@ -754,7 +754,6 @@
   "9ce6fe29d6812aca": "Gib den zusammengeführten Dateiinhalt ein.",
   "026b1e918602b4a2": "Füge die Änderung deines Forks selbst in den neu geschriebenen Upstream-Code ein. Beim Bearbeiten dieser Zeilen bleibt der Rest der Upstream-Änderung erhalten.",
   "5d6a45f8250823f4": "Es zählt erst, wenn du diese Zeilen verwendest oder eigene eingibst.",
-  "05535e2ebb3876e7": ["Ganze Seite ", ["side"], " für ", ["change"], " wählen"],
   "5447a3136c11d619": [["side"], ", Zeile ", ["line"], " von ", ["change"], " wählen"],
   "52c6689700735f97": "Diese ganze Seite wählen",
   "ed9d5c34eecbb7ff": [
@@ -781,10 +780,6 @@
     "Die Schätzung von ",
     ["estimate"],
     " zählte nur Dateien, die Git nicht zusammenführen kann. Die Regeln listen auch zu prüfende Fork-Änderungen auf."
-  ],
-  "6f720ebbf700b5b7": [
-    ["count"],
-    " Elemente sind nicht fertig. Verwende ihre Zeilen oder wähle erneut."
   ],
   "272c31b916ebbf98": "Nebeneinander",
   "f3c1e1569d194fdb": "Direkt im Code",
@@ -836,8 +831,20 @@
     },
     " ist nicht fertig. Verwende die Zeilen oder wähle erneut."
   ],
-  "1bdc79c93ee90d95": "Deine Auswahl wird beim Fortfahren gesperrt.",
+  "8eb33c154fcfe619": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " und ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " weitere sind nicht fertig. Verwende ihre Zeilen oder wähle erneut."
+  ],
   "a729b9e85ec407a7": "Deine Auswahl wird gespeichert…",
+  "1bdc79c93ee90d95": "Deine Auswahl wird beim Fortfahren gesperrt.",
   "86b4fc790e61f9a8": "Weiter zu den Prüfungen",
   "26939cf98bac6cd2": "Deine Entscheidungen",
   "9a55179b52dd022d": "Wird verworfen…",

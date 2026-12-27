@@ -231,6 +231,13 @@ async function openEditors() {
   await expect.element(editor()).toBeVisible();
 }
 
+/** Types without a browser command: while one is pending, the fake clock moves with real time. */
+function typeAtOnce(field: Element, text: string) {
+  const value = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  value?.set?.call(field, text);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 const textWrite = (text: string) => ({ changes: [{ id: "change-1", choice: "custom", text }] });
 
 function answerWithReadOnlySession(stack: AsyncDisposableStack) {
@@ -319,7 +326,7 @@ it("sends ticked lines, collapsing later ticks of one change into the newest", a
   const release = holdNextWrite(app.server);
   const side = (name: string) =>
     page.getByRole("checkbox", {
-      name: `Choose the whole ${name} side for Change the retry default`,
+      name: `Choose this whole side ${name} Change the retry default`,
     });
 
   await side("Upstream").click();
@@ -342,13 +349,16 @@ it("sends typed text once after 600 ms", async () => {
   await openEditors();
 
   using _timers = fakeTimers();
-  await editor().fill("const placed = 1;");
+  typeAtOnce(editor().element(), "const placed = 1;");
   await vi.advanceTimersByTimeAsync(599);
   expect(app.server.writes).toEqual([]);
   await vi.advanceTimersByTimeAsync(1);
 
   await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
-  expect(app.server.writes[0]?.decision).toEqual(textWrite("const placed = 1;"));
+  await vi.advanceTimersByTimeAsync(600);
+  expect(app.server.writes.map(({ decision }) => decision)).toEqual([
+    textWrite("const placed = 1;"),
+  ]);
 });
 
 it("sends typed text at once on blur, and not again", async () => {
@@ -356,7 +366,8 @@ it("sends typed text at once on blur, and not again", async () => {
   await openEditors();
 
   using _timers = fakeTimers();
-  await editor().fill("const placed = 2;");
+  editor().element().focus();
+  typeAtOnce(editor().element(), "const placed = 2;");
   editor().element().blur();
   // Waiting advances the fake clock, by less than the debounce in all.
   await vi.waitFor(() => expect(app.server.writes).toHaveLength(1), { timeout: 500 });
@@ -492,6 +503,28 @@ const handDecision = {
   at: "2026-12-27T08:00:00.000Z",
 } as const;
 
+/** Saves typed change text as the server does: the item records the choice, the content the text. */
+function saveChangeText(server: ReturnType<typeof mergeServer>) {
+  return ({ path, decision }: DecideInput) =>
+    Effect.sync(() => {
+      const [saved] = "changes" in decision ? decision.changes : [];
+      const content = server.content(path);
+      server.contents.set(path, {
+        ...content,
+        changes: content.changes.map((change) =>
+          change.id === saved?.id ? { ...change, text: saved.text ?? "" } : change,
+        ),
+      });
+      return server.change(path, (item) => {
+        const changes = item.changes.map((change) =>
+          change.id === saved?.id ? { ...change, choice: "custom" as const } : change,
+        );
+        const placed = changes.every((change) => change.choice === "custom");
+        return { ...item, changes, ...(placed ? { decision: handDecision } : {}) };
+      });
+    });
+}
+
 const unfinishedNote = () =>
   page.getByText("1 item you started by hand is not finished. It goes to AI.", { exact: true });
 
@@ -501,24 +534,7 @@ it("finishes a hand placing once the server has every change of it", async () =>
     changes: [...byHand.changes, { id: "change-2", label: "Place the log line", line: 20 }],
   };
   await using app = await setup([twoPlaces]);
-  app.server.decide = ({ path, decision }) =>
-    Effect.sync(() => {
-      const [saved] = "changes" in decision ? decision.changes : [];
-      const content = app.server.content(path);
-      app.server.contents.set(path, {
-        ...content,
-        changes: content.changes.map((change) =>
-          change.id === saved?.id ? { ...change, text: saved.text ?? "" } : change,
-        ),
-      });
-      return app.server.change(path, (item) => {
-        const changes = item.changes.map((change) =>
-          change.id === saved?.id ? { ...change, choice: "custom" as const } : change,
-        );
-        const placed = changes.every((change) => change.choice === "custom");
-        return { ...item, changes, ...(placed ? { decision: handDecision } : {}) };
-      });
-    });
+  app.server.decide = saveChangeText(app.server);
   const second = () => page.getByRole("textbox", { name: "Your change: Place the log line" });
   await openEditors();
 
@@ -655,7 +671,7 @@ it("leaves an item alone when it was decided while a bulk choice waited for it",
   const release = holdNextWrite(app.server);
   await page
     .getByRole("checkbox", {
-      name: "Choose the whole Upstream side for Change the retry default",
+      name: "Choose this whole side Upstream Change the retry default",
     })
     .click();
   await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
@@ -677,7 +693,7 @@ it("sends the text a refused choice had dropped, ahead of that choice, on retry"
   app.server.decide = () => Effect.fail(diskFull);
   await openEditors();
   using _timers = fakeTimers();
-  await editor().fill("const dropped = 1;");
+  typeAtOnce(editor().element(), "const dropped = 1;");
   // A click without focus: no blur sends the text first.
   button("Drop my change, use upstream's code")
     .element()
@@ -699,14 +715,16 @@ it("sends the text a refused choice had dropped, ahead of that choice, on retry"
 it("keeps a refused choice to retry when a running debounce saves afterwards", async () => {
   await using app = await setup([twoSided]);
   const answer = Deferred.makeUnsafe<never, MergeFailure>();
-  const saveAtOnce = app.server.decide;
+  const saveAtOnce = saveChangeText(app.server);
   app.server.decide = () => {
     app.server.decide = saveAtOnce;
     return Deferred.await(answer);
   };
   using _timers = fakeTimers();
   await button("Take upstream").click();
-  await page.getByRole("textbox", { name: "Lines that will be saved" }).first().fill("retries: 9");
+  const result = page.getByRole("textbox", { name: "Lines that will be saved" }).first();
+  await expect.element(result).toBeVisible();
+  typeAtOnce(result.element(), "retries: 9");
   Deferred.doneUnsafe(answer, Effect.fail(diskFull));
   await expect.element(page.getByText("The disk is full.", { exact: true })).toBeVisible();
 
@@ -717,9 +735,7 @@ it("keeps a refused choice to retry when a running debounce saves afterwards", a
   await button("Try again").click();
 
   await expect.element(page.getByText("The disk is full.")).not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("textbox", { name: "Lines that will be saved" }).first())
-    .toHaveValue("retries: 9");
+  await expect.element(result).toHaveValue("retries: 9");
   expect(app.server.writes).toHaveLength(2);
 });
 
@@ -727,7 +743,7 @@ it("sends what is still typed on pagehide and warns before unloading", async () 
   await using app = await setup([byHand]);
   await openEditors();
   using _timers = fakeTimers();
-  await editor().fill("const leaving = 1;");
+  typeAtOnce(editor().element(), "const leaving = 1;");
 
   const unload = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(unload);
@@ -809,8 +825,15 @@ it("takes back finished whole-file text that is edited again", async () => {
   await using app = await setup([
     { ...fixtureItem("src/generated/manual.ts"), decision: handDecision },
   ]);
-  app.server.decide = ({ path }) =>
-    Effect.sync(() => app.server.change(path, ({ decision: _decision, ...item }) => item));
+  app.server.decide = ({ path, decision }) =>
+    Effect.sync(() => {
+      const result = "text" in decision ? decision.text : null;
+      app.server.contents.set(path, { ...app.server.content(path), result });
+      return app.server.change(path, ({ decision: _decision, ...item }) => ({
+        ...item,
+        draft: "sha-draft",
+      }));
+    });
   const merged = page.getByRole("textbox", { name: "The merged lines" });
 
   await merged.fill("const again = 1;");
@@ -829,7 +852,7 @@ it("sends typed text on the revision it was typed on after someone else changed 
   await using app = await setup([byHand]);
   await openEditors();
   using _timers = fakeTimers();
-  await editor().fill("const mine = 1;");
+  typeAtOnce(editor().element(), "const mine = 1;");
 
   app.server.change(byHand.path, (item) => ({ ...item, title: "Changed elsewhere" }));
   await expect.element(page.getByRole("heading", { name: "Changed elsewhere" })).toBeVisible();

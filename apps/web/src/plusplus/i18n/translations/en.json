@@ -719,8 +719,8 @@
   "a7feef2620b0dac2": "Previous item",
   "4b0fd90100b02f9e": "Next item",
   "1299dac3a7f27025": "Settle similar undecided items",
-  "d4a1644b4efcb973": "Loading this item…",
   "7e28998e7537abaa": "Could not load this item.",
+  "d4a1644b4efcb973": "Loading this item…",
   "3b656203a5e3edf0": "chosen by AI",
   "bd215e9d48f419f6": "chosen by a rule",
   "bee132851aba5400": "chosen by you",
@@ -731,8 +731,8 @@
   "4a913de98a95b904": "This one is yours to decide. Nothing is saved here until you do.",
   "accc332a550048df": "If you leave this undecided, nothing is saved here and AI gets this item.",
   "7614a97175bb46ec": "The lines below are the version both sides started from.",
-  "6981983c7f63aa6a": "Nothing here before",
   "a723d7e341d3dab1": "The version both sides started from",
+  "6981983c7f63aa6a": "Nothing here before",
   "b56968f59f773b84": "Lines that will be saved",
   "848472c8a4ac15f4": "Use these lines",
   "aa460fd6e752fdd6": ["Your change: ", ["label"]],
@@ -742,7 +742,6 @@
   "9ce6fe29d6812aca": "Enter the merged file contents.",
   "026b1e918602b4a2": "Place your fork's change by hand in upstream's rewritten code. Editing these lines keeps the rest of upstream's change.",
   "5d6a45f8250823f4": "It counts once you use these lines or enter your own.",
-  "05535e2ebb3876e7": ["Choose the whole ", ["side"], " side for ", ["change"]],
   "5447a3136c11d619": ["Choose ", ["side"], " line ", ["line"], " of ", ["change"]],
   "52c6689700735f97": "Choose this whole side",
   "ed9d5c34eecbb7ff": [
@@ -770,7 +769,6 @@
     ["estimate"],
     " counted only files git cannot merge. The rules also list fork edits to check."
   ],
-  "6f720ebbf700b5b7": [["count"], " items are not finished. Use their lines or choose again."],
   "272c31b916ebbf98": "Side by side",
   "f3c1e1569d194fdb": "In place",
   "1632a8363b6f3ebb": "One at a time",
@@ -815,8 +813,20 @@
     },
     " is not finished. Use its lines or choose again."
   ],
-  "1bdc79c93ee90d95": "Your choices are locked once you continue.",
+  "8eb33c154fcfe619": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " and ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " more are not finished. Use their lines or choose again."
+  ],
   "a729b9e85ec407a7": "Saving your choices…",
+  "1bdc79c93ee90d95": "Your choices are locked once you continue.",
   "86b4fc790e61f9a8": "Continue to checks",
   "26939cf98bac6cd2": "Your decisions",
   "9a55179b52dd022d": "Discarding…",

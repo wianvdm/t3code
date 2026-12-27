@@ -740,8 +740,8 @@
   "a7feef2620b0dac2": "Élément précédent",
   "4b0fd90100b02f9e": "Élément suivant",
   "1299dac3a7f27025": "Régler les éléments similaires sans décision",
-  "d4a1644b4efcb973": "Chargement de cet élément…",
   "7e28998e7537abaa": "Impossible de charger cet élément.",
+  "d4a1644b4efcb973": "Chargement de cet élément…",
   "3b656203a5e3edf0": "choisi par l’IA",
   "bd215e9d48f419f6": "choisi par une règle",
   "bee132851aba5400": "choisi par vous",
@@ -752,8 +752,8 @@
   "4a913de98a95b904": "C’est à vous de décider. Rien n’est enregistré ici avant cela.",
   "accc332a550048df": "Sans décision de votre part, rien n’est enregistré ici et l’IA reçoit cet élément.",
   "7614a97175bb46ec": "Les lignes ci-dessous sont la version de départ des deux côtés.",
-  "6981983c7f63aa6a": "Il n’y avait rien ici auparavant",
   "a723d7e341d3dab1": "La version de départ des deux côtés",
+  "6981983c7f63aa6a": "Il n’y avait rien ici auparavant",
   "b56968f59f773b84": "Lignes qui seront enregistrées",
   "848472c8a4ac15f4": "Utiliser ces lignes",
   "aa460fd6e752fdd6": ["Votre modification : ", ["label"]],
@@ -763,7 +763,6 @@
   "9ce6fe29d6812aca": "Saisissez le contenu fusionné du fichier.",
   "026b1e918602b4a2": "Placez à la main la modification de votre fork dans le code réécrit de l’upstream. Modifier ces lignes conserve le reste de la modification upstream.",
   "5d6a45f8250823f4": "Cela compte dès que vous utilisez ces lignes ou saisissez les vôtres.",
-  "05535e2ebb3876e7": ["Choisir tout le côté ", ["side"], " pour ", ["change"]],
   "5447a3136c11d619": ["Choisir la ligne ", ["line"], " (", ["side"], ") de ", ["change"]],
   "52c6689700735f97": "Choisir tout ce côté",
   "ed9d5c34eecbb7ff": [
@@ -790,10 +789,6 @@
     "L’estimation de ",
     ["estimate"],
     " ne comptait que les fichiers que git ne peut pas fusionner. Les règles listent aussi des modifications du fork à vérifier."
-  ],
-  "6f720ebbf700b5b7": [
-    ["count"],
-    " éléments ne sont pas terminés. Utilisez leurs lignes ou choisissez à nouveau."
   ],
   "272c31b916ebbf98": "Côte à côte",
   "f3c1e1569d194fdb": "Dans le fichier",
@@ -845,8 +840,20 @@
     },
     " n’est pas terminé. Utilisez ses lignes ou choisissez à nouveau."
   ],
-  "1bdc79c93ee90d95": "Vos choix sont verrouillés dès que vous continuez.",
+  "8eb33c154fcfe619": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " et ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " de plus ne sont pas terminés. Utilisez leurs lignes ou choisissez à nouveau."
+  ],
   "a729b9e85ec407a7": "Enregistrement de vos choix…",
+  "1bdc79c93ee90d95": "Vos choix sont verrouillés dès que vous continuez.",
   "86b4fc790e61f9a8": "Passer aux vérifications",
   "26939cf98bac6cd2": "Vos décisions",
   "9a55179b52dd022d": "Abandon en cours…",

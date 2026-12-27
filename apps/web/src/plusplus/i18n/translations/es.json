@@ -732,8 +732,8 @@
   "a7feef2620b0dac2": "Elemento anterior",
   "4b0fd90100b02f9e": "Elemento siguiente",
   "1299dac3a7f27025": "Resolver elementos similares sin decidir",
-  "d4a1644b4efcb973": "Cargando este elemento…",
   "7e28998e7537abaa": "No se pudo cargar este elemento.",
+  "d4a1644b4efcb973": "Cargando este elemento…",
   "3b656203a5e3edf0": "elegido por la IA",
   "bd215e9d48f419f6": "elegido por una regla",
   "bee132851aba5400": "elegido por ti",
@@ -744,8 +744,8 @@
   "4a913de98a95b904": "Esta decisión es tuya. No se guarda nada aquí hasta que la tomes.",
   "accc332a550048df": "Si lo dejas sin decidir, no se guarda nada aquí y la IA recibe este elemento.",
   "7614a97175bb46ec": "Las líneas de abajo son la versión de la que partieron ambos lados.",
-  "6981983c7f63aa6a": "Antes no había nada aquí",
   "a723d7e341d3dab1": "La versión de la que partieron ambos lados",
+  "6981983c7f63aa6a": "Antes no había nada aquí",
   "b56968f59f773b84": "Líneas que se guardarán",
   "848472c8a4ac15f4": "Usar estas líneas",
   "aa460fd6e752fdd6": ["Tu cambio: ", ["label"]],
@@ -755,7 +755,6 @@
   "9ce6fe29d6812aca": "Introduce el contenido fusionado del archivo.",
   "026b1e918602b4a2": "Coloca a mano el cambio de tu fork en el código reescrito de upstream. Al editar estas líneas se conserva el resto del cambio de upstream.",
   "5d6a45f8250823f4": "Cuenta cuando uses estas líneas o escribas las tuyas.",
-  "05535e2ebb3876e7": ["Elegir todo el lado ", ["side"], " para ", ["change"]],
   "5447a3136c11d619": ["Elegir la línea ", ["line"], " de ", ["side"], " en ", ["change"]],
   "52c6689700735f97": "Elegir todo este lado",
   "ed9d5c34eecbb7ff": [
@@ -782,10 +781,6 @@
     "La estimación de ",
     ["estimate"],
     " solo contaba archivos que git no puede fusionar. Las reglas también listan cambios del fork que revisar."
-  ],
-  "6f720ebbf700b5b7": [
-    ["count"],
-    " elementos no están terminados. Usa sus líneas o elige de nuevo."
   ],
   "272c31b916ebbf98": "En paralelo",
   "f3c1e1569d194fdb": "En el código",
@@ -837,8 +832,20 @@
     },
     " no está terminado. Usa sus líneas o elige de nuevo."
   ],
-  "1bdc79c93ee90d95": "Tus elecciones se bloquean al continuar.",
+  "8eb33c154fcfe619": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " y ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " más no están terminados. Usa sus líneas o elige de nuevo."
+  ],
   "a729b9e85ec407a7": "Guardando tus elecciones…",
+  "1bdc79c93ee90d95": "Tus elecciones se bloquean al continuar.",
   "86b4fc790e61f9a8": "Continuar a las comprobaciones",
   "26939cf98bac6cd2": "Tus decisiones",
   "9a55179b52dd022d": "Descartando…",

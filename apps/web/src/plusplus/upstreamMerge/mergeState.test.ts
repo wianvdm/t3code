@@ -31,7 +31,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect } from "vite-plus/test";
 
 import { createUpstreamMergeAtoms } from "./mergeState";
@@ -248,6 +248,34 @@ it.effect("reports a load failure and recovers on retry", () =>
     server.atoms.retry(server.registry, PROJECT_REF);
     yield* Queue.offer(yield* Queue.take(server.subscriptions), snapshot("v9.9.0"));
     yield* until(server.registry, source, mergedTag("v9.9.0"));
+  }),
+);
+
+it.effect("asks the server again when a failed item load is retried", () =>
+  Effect.gen(function* () {
+    let requests = 0;
+    const server = yield* makeServer({
+      answers: {
+        [UPSTREAM_MERGE_WS_METHODS.itemContent]: Effect.suspend(() => {
+          requests += 1;
+          return requests === 1
+            ? Effect.fail(
+                new MergeFailure({ code: "operation_failed", message: "Could not read it." }),
+              )
+            : Effect.succeed({});
+        }),
+      },
+    });
+    const content = server.atoms.itemContent({
+      environmentId: ENVIRONMENT_ID,
+      input: { ...PROJECT_INPUT, runId: "run-1", path: "a.ts" },
+    });
+    server.registry.mount(content);
+    yield* until(server.registry, content, AsyncResult.isFailure);
+
+    server.registry.refresh(content);
+    yield* until(server.registry, content, AsyncResult.isSuccess);
+    expect(requests).toBe(2);
   }),
 );
 

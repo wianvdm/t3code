@@ -731,8 +731,8 @@
   "a7feef2620b0dac2": "Föregående objekt",
   "4b0fd90100b02f9e": "Nästa objekt",
   "1299dac3a7f27025": "Avgör liknande objekt utan beslut",
-  "d4a1644b4efcb973": "Läser in objektet…",
   "7e28998e7537abaa": "Kunde inte läsa in objektet.",
+  "d4a1644b4efcb973": "Läser in objektet…",
   "3b656203a5e3edf0": "valt av AI",
   "bd215e9d48f419f6": "valt av en regel",
   "bee132851aba5400": "valt av dig",
@@ -743,8 +743,8 @@
   "4a913de98a95b904": "Det här beslutet är ditt. Inget sparas här förrän du gör det.",
   "accc332a550048df": "Om du lämnar det utan beslut sparas inget här och AI får objektet.",
   "7614a97175bb46ec": "Raderna nedan är versionen båda sidor utgick från.",
-  "6981983c7f63aa6a": "Inget fanns här tidigare",
   "a723d7e341d3dab1": "Versionen båda sidor utgick från",
+  "6981983c7f63aa6a": "Inget fanns här tidigare",
   "b56968f59f773b84": "Rader som sparas",
   "848472c8a4ac15f4": "Använd de här raderna",
   "aa460fd6e752fdd6": ["Din ändring: ", ["label"]],
@@ -754,7 +754,6 @@
   "9ce6fe29d6812aca": "Ange filens sammanfogade innehåll.",
   "026b1e918602b4a2": "Placera din forks ändring för hand i uppströms omskrivna kod. Att redigera raderna behåller resten av uppströms ändring.",
   "5d6a45f8250823f4": "Det räknas när du använder raderna eller anger egna.",
-  "05535e2ebb3876e7": ["Välj hela sidan ", ["side"], " för ", ["change"]],
   "5447a3136c11d619": ["Välj rad ", ["line"], " från ", ["side"], " i ", ["change"]],
   "52c6689700735f97": "Välj hela den här sidan",
   "ed9d5c34eecbb7ff": [
@@ -782,7 +781,6 @@
     ["estimate"],
     " räknade bara filer som git inte kan sammanfoga. Reglerna listar även forkändringar att kontrollera."
   ],
-  "6f720ebbf700b5b7": [["count"], " objekt är inte klara. Använd deras rader eller välj igen."],
   "272c31b916ebbf98": "Sida vid sida",
   "f3c1e1569d194fdb": "På plats",
   "1632a8363b6f3ebb": "En i taget",
@@ -827,8 +825,20 @@
     },
     " är inte klart. Använd dess rader eller välj igen."
   ],
-  "1bdc79c93ee90d95": "Dina val låses när du fortsätter.",
+  "8eb33c154fcfe619": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " och ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " till är inte klara. Använd deras rader eller välj igen."
+  ],
   "a729b9e85ec407a7": "Sparar dina val…",
+  "1bdc79c93ee90d95": "Dina val låses när du fortsätter.",
   "86b4fc790e61f9a8": "Fortsätt till kontrollerna",
   "26939cf98bac6cd2": "Dina beslut",
   "9a55179b52dd022d": "Kastar…",

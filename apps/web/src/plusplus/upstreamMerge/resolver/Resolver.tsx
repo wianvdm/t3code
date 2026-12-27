@@ -2,12 +2,11 @@ import type { Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
-import { useRef, useState, type RefObject } from "react";
-import { flushSync } from "react-dom";
+import { useRef, type RefObject } from "react";
 
 import { Button } from "../../facade";
 import { Spinner } from "../../facade.upstreamMerge";
-import { useItemContent } from "../mergeState";
+import { useItemContent, useItemContentRetry } from "../mergeState";
 import { InPlace } from "./InPlace";
 import { OneAtATime } from "./OneAtATime";
 import {
@@ -56,14 +55,10 @@ function LoadFailure({ onRetry }: { readonly onRetry: () => void }) {
 function Content(input: ContentProps) {
   const { run, path, view, filter, resolver, onSelectPath, focusTargetRef } = input;
   const gt = useGT();
-  const [loadPath, setLoadPath] = useState<string | null>(path);
-  const result = useItemContent(run, loadPath);
+  const result = useItemContent(run, path);
+  const retry = useItemContentRetry(run, path);
   const content = result === null ? null : Option.getOrNull(AsyncResult.value(result));
   const failed = result !== null && AsyncResult.isFailure(result) && !result.waiting;
-  const retry = () => {
-    flushSync(() => setLoadPath(null));
-    setLoadPath(path);
-  };
   // The heading mounts with the content, which can arrive long after the move.
   const takeFocus = (node: HTMLDivElement | null) => {
     if (node === null || focusTargetRef.current !== path) return;

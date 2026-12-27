@@ -764,8 +764,8 @@
   "a7feef2620b0dac2": "Poprzedni element",
   "4b0fd90100b02f9e": "Następny element",
   "1299dac3a7f27025": "Rozstrzygnij podobne elementy bez decyzji",
-  "d4a1644b4efcb973": "Ładowanie elementu…",
   "7e28998e7537abaa": "Nie udało się wczytać elementu.",
+  "d4a1644b4efcb973": "Ładowanie elementu…",
   "3b656203a5e3edf0": "wybrane przez AI",
   "bd215e9d48f419f6": "wybrane przez regułę",
   "bee132851aba5400": "wybrane przez ciebie",
@@ -776,8 +776,8 @@
   "4a913de98a95b904": "Ta decyzja należy do ciebie. Do tego czasu nic tu nie zostanie zapisane.",
   "accc332a550048df": "Jeśli zostawisz to bez decyzji, nic się nie zapisze, a element trafi do AI.",
   "7614a97175bb46ec": "Poniższe linie to wersja, od której zaczęły obie strony.",
-  "6981983c7f63aa6a": "Wcześniej nic tu nie było",
   "a723d7e341d3dab1": "Wersja, od której zaczęły obie strony",
+  "6981983c7f63aa6a": "Wcześniej nic tu nie było",
   "b56968f59f773b84": "Linie, które zostaną zapisane",
   "848472c8a4ac15f4": "Użyj tych linii",
   "aa460fd6e752fdd6": ["Twoja zmiana: ", ["label"]],
@@ -787,7 +787,6 @@
   "9ce6fe29d6812aca": "Wpisz scaloną zawartość pliku.",
   "026b1e918602b4a2": "Ręcznie umieść zmianę swojego forka w przepisanym kodzie z upstream. Edycja tych linii zachowuje resztę zmiany z upstream.",
   "5d6a45f8250823f4": "Liczy się dopiero, gdy użyjesz tych linii lub wpiszesz własne.",
-  "05535e2ebb3876e7": ["Wybierz całą stronę ", ["side"], " dla: ", ["change"]],
   "5447a3136c11d619": ["Wybierz linię ", ["line"], " (", ["side"], ") w: ", ["change"]],
   "52c6689700735f97": "Wybierz całą tę stronę",
   "ed9d5c34eecbb7ff": [
@@ -818,11 +817,6 @@
     "Szacunek ",
     ["estimate"],
     " obejmował tylko pliki, których git nie potrafi scalić. Reguły wskazują też zmiany forka do sprawdzenia."
-  ],
-  "6f720ebbf700b5b7": [
-    "Niedokończone elementy: ",
-    ["count"],
-    ". Użyj ich linii lub wybierz ponownie."
   ],
   "272c31b916ebbf98": "Obok siebie",
   "f3c1e1569d194fdb": "W miejscu",
@@ -878,8 +872,21 @@
     },
     " nie jest skończony. Użyj jego linii lub wybierz ponownie."
   ],
-  "1bdc79c93ee90d95": "Po przejściu dalej twoje wybory zostaną zablokowane.",
+  "8eb33c154fcfe619": [
+    "Niedokończone elementy: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " i jeszcze ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ". Użyj ich linii lub wybierz ponownie."
+  ],
   "a729b9e85ec407a7": "Zapisywanie twoich wyborów…",
+  "1bdc79c93ee90d95": "Po przejściu dalej twoje wybory zostaną zablokowane.",
   "86b4fc790e61f9a8": "Przejdź do sprawdzeń",
   "26939cf98bac6cd2": "Twoje decyzje",
   "9a55179b52dd022d": "Odrzucanie…",

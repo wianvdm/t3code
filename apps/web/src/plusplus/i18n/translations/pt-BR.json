@@ -731,8 +731,8 @@
   "a7feef2620b0dac2": "Item anterior",
   "4b0fd90100b02f9e": "Próximo item",
   "1299dac3a7f27025": "Resolver itens semelhantes sem decisão",
-  "d4a1644b4efcb973": "Carregando este item…",
   "7e28998e7537abaa": "Não foi possível carregar este item.",
+  "d4a1644b4efcb973": "Carregando este item…",
   "3b656203a5e3edf0": "escolhido pela IA",
   "bd215e9d48f419f6": "escolhido por uma regra",
   "bee132851aba5400": "escolhido por você",
@@ -743,8 +743,8 @@
   "4a913de98a95b904": "Esta decisão é sua. Nada é salvo aqui até você decidir.",
   "accc332a550048df": "Se você deixar sem decidir, nada é salvo aqui e a IA recebe este item.",
   "7614a97175bb46ec": "As linhas abaixo são a versão de onde os dois lados partiram.",
-  "6981983c7f63aa6a": "Não havia nada aqui antes",
   "a723d7e341d3dab1": "A versão de onde os dois lados partiram",
+  "6981983c7f63aa6a": "Não havia nada aqui antes",
   "b56968f59f773b84": "Linhas que serão salvas",
   "848472c8a4ac15f4": "Usar estas linhas",
   "aa460fd6e752fdd6": ["Sua mudança: ", ["label"]],
@@ -754,7 +754,6 @@
   "9ce6fe29d6812aca": "Digite o conteúdo mesclado do arquivo.",
   "026b1e918602b4a2": "Posicione à mão a mudança do seu fork no código reescrito do upstream. Editar estas linhas mantém o restante da mudança do upstream.",
   "5d6a45f8250823f4": "Só vale quando você usar estas linhas ou digitar as suas.",
-  "05535e2ebb3876e7": ["Escolher todo o lado ", ["side"], " para ", ["change"]],
   "5447a3136c11d619": ["Escolher a linha ", ["line"], " de ", ["side"], " em ", ["change"]],
   "52c6689700735f97": "Escolher este lado inteiro",
   "ed9d5c34eecbb7ff": [
@@ -781,10 +780,6 @@
     "A estimativa de ",
     ["estimate"],
     " contava apenas arquivos que o git não consegue mesclar. As regras também listam edições do fork para verificar."
-  ],
-  "6f720ebbf700b5b7": [
-    ["count"],
-    " itens não estão concluídos. Use as linhas deles ou escolha de novo."
   ],
   "272c31b916ebbf98": "Lado a lado",
   "f3c1e1569d194fdb": "No próprio código",
@@ -836,8 +831,20 @@
     },
     " não está concluído. Use as linhas dele ou escolha de novo."
   ],
-  "1bdc79c93ee90d95": "Suas escolhas são bloqueadas quando você continuar.",
+  "8eb33c154fcfe619": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " e mais ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " não estão concluídos. Use as linhas deles ou escolha de novo."
+  ],
   "a729b9e85ec407a7": "Salvando suas escolhas…",
+  "1bdc79c93ee90d95": "Suas escolhas são bloqueadas quando você continuar.",
   "86b4fc790e61f9a8": "Continuar para as verificações",
   "26939cf98bac6cd2": "Suas decisões",
   "9a55179b52dd022d": "Descartando…",
