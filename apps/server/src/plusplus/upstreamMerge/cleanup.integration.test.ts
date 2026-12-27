@@ -191,6 +191,9 @@ const expectGone = (fixture: Fixture) => {
 };
 
 const removingRun = (fixture: Fixture, runId: string, reason: RemovalReason): Run => {
+  if (reason === "close") {
+    NodeFS.rmSync(NodePath.join(fixture.folder, "untracked.txt"), { force: true });
+  }
   const run = createRun({
     runId,
     projectId: PROJECT_ID,

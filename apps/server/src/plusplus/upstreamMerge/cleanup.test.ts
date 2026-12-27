@@ -162,6 +162,10 @@ interface HarnessOptions {
   readonly removeErrorText?: string;
   readonly workerErrorOutput?: string;
   readonly secondProject?: boolean;
+  readonly onGit?: (args: ReadonlyArray<string>, fixture: Fixture) => Effect.Effect<void>;
+  readonly onRename?: (fixture: Fixture) => void;
+  readonly afterRename?: (fixture: Fixture) => void;
+  readonly configFails?: boolean;
 }
 
 const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: HarnessOptions = {}) {
@@ -199,7 +203,8 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
       Ref.get(renameFails).pipe(
         Effect.flatMap((fails) =>
           fails
-            ? Deferred.succeed(renameFailed, undefined).pipe(
+            ? Effect.sync(() => options.onRename?.(fixture)).pipe(
+                Effect.andThen(Deferred.succeed(renameFailed, undefined)),
                 Effect.andThen(
                   Effect.fail(
                     PlatformError.badArgument({
@@ -210,7 +215,10 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
                   ),
                 ),
               )
-            : baseFileSystem.rename(from, to),
+            : Effect.sync(() => options.onRename?.(fixture)).pipe(
+                Effect.andThen(baseFileSystem.rename(from, to)),
+                Effect.tap(() => Effect.sync(() => options.afterRename?.(fixture))),
+              ),
         ),
       ),
   };
@@ -272,10 +280,12 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
       yield* Ref.update(events, (entries) => [...entries, `git:${args.join(" ")}`]);
       if (args[0] === "worktree" && args[1] === "list") {
         const listed = yield* Ref.get(registrations);
+        const allRefs = yield* Ref.get(refs);
+        const head = allRefs.get(`refs/heads/${BRANCH}`) ?? HEAD;
         const records = [...listed].map(([path, state]) =>
           [
             `worktree ${path}`,
-            `HEAD ${HEAD}`,
+            `HEAD ${head}`,
             `branch refs/heads/${BRANCH}`,
             ...(state === "locked" ? ["locked"] : []),
           ].join("\0"),
@@ -333,6 +343,12 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
       if (args[0] === "rev-parse" && args.includes("--git-common-dir")) {
         return result(0, ".git\n");
       }
+      if (args[0] === "rev-parse" && args.includes("--show-prefix")) return result(0);
+      if (args.includes("status") && args.includes("--porcelain=v1")) return result(0);
+      if (args[0] === "for-each-ref") return result(0);
+      if (args[0] === "config" && args[1] === "--remove-section") {
+        return result(options.configFails === true ? 128 : 0, "", "fatal: localized failure");
+      }
       if (args[0] === "merge-base") {
         if (options.realGit === true) {
           const executed = NodeChildProcess.spawnSync("git", ["-C", fixture.checkout, ...args], {
@@ -386,6 +402,14 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
       }),
   } as unknown as GitVcsDriver.GitVcsDriver["Service"];
   const actualGit = options.realDriver === true ? yield* GitVcsDriver.GitVcsDriver : null;
+  const hookedGit =
+    actualGit !== null && options.onGit !== undefined
+      ? {
+          ...actualGit,
+          execute: (input: Parameters<typeof actualGit.execute>[0]) =>
+            options.onGit!(input.args, fixture).pipe(Effect.andThen(actualGit.execute(input))),
+        }
+      : actualGit;
 
   const runner: ProcessRunner.ProcessRunner["Service"] = {
     run: (input) =>
@@ -435,7 +459,7 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
         Layer.succeed(FileSystem.FileSystem, fileSystem),
         Layer.succeed(Path.Path, pathService),
         Layer.succeed(RunStore, store),
-        Layer.succeed(GitVcsDriver.GitVcsDriver, actualGit ?? git),
+        Layer.succeed(GitVcsDriver.GitVcsDriver, hookedGit ?? git),
         Layer.succeed(ProcessRunner.ProcessRunner, runner),
         Layer.succeed(LegacyRuns, { read: Effect.succeed({ runs: [], unreadable: [] }) }),
         Layer.succeed(MergeConfig, { tag: null, baseBranch: "main", error: null }),
@@ -1315,6 +1339,30 @@ const linkFixtureSentinel = (fixture: Fixture) => {
   );
 };
 
+const addRealMergedWorktree = (fixture: Fixture) => {
+  const history = makeRealHistory(fixture);
+  realGit(fixture.checkout, "update-ref", BASE_REF, history.merged);
+  realGit(fixture.checkout, "worktree", "add", fixture.folder, BRANCH);
+  linkFixtureSentinel(fixture);
+  return history;
+};
+
+const commitInMerge = (fixture: Fixture, name: string) => {
+  NodeFS.writeFileSync(NodePath.join(fixture.folder, name), `${name}\n`);
+  realGit(fixture.folder, "add", name);
+  realGit(fixture.folder, "commit", "-m", name);
+  return realGit(fixture.folder, "rev-parse", "HEAD");
+};
+
+const makeCloseRun = (harness: Harness, sha: string, outside = false) =>
+  Ref.update(harness.current, (run): Run => ({
+    ...run,
+    step: "land",
+    ...(outside ? { outside: true as const, pins: { ...run.pins, upstreamSha: sha } } : {}),
+    commit: { sha, parents: [sha, sha], tree: sha },
+    removal: { reason: "close", stage: "stop-work", from: { step: "land", status: "done" } },
+  }));
+
 it.live("close names a newer unmerged branch tip and preserves a rescued commit", () =>
   withHarness(
     ({ fixture, harness }) =>
@@ -1391,9 +1439,7 @@ it.live("clear repairs a registered worktree whose admin HEAD is missing", () =>
   withHarness(
     ({ fixture }) =>
       Effect.gen(function* () {
-        makeRealHistory(fixture);
-        realGit(fixture.checkout, "worktree", "add", fixture.folder, BRANCH);
-        linkFixtureSentinel(fixture);
+        addRealMergedWorktree(fixture);
         const gitFile = NodePath.join(fixture.folder, ".git");
         const contents = NodeFS.readFileSync(gitFile, "utf8");
         const admin = NodePath.resolve(fixture.folder, contents.replace(/^gitdir: /u, "").trim());
@@ -1402,6 +1448,8 @@ it.live("clear repairs a registered worktree whose admin HEAD is missing", () =>
         NodeFS.unlinkSync(adminHead);
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
+        const unconfirmed = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
+        expect(unconfirmed.code).toBe("has_files");
         yield* cleanup.clear(leftover, leftover.realFiles.count);
         expect(NodeFS.existsSync(fixture.folder)).toBe(false);
         expect(realGit(fixture.checkout, "worktree", "list", "--porcelain")).not.toContain(
@@ -1562,4 +1610,513 @@ it.effect("resumeDeletes scans every project", () =>
       { secondProject: true },
     );
   }),
+);
+
+it.live("close names a detached commit after an interrupted rename and retries safely", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        const history = addRealMergedWorktree(fixture);
+        realGit(fixture.folder, "checkout", "--detach");
+        const detached = commitInMerge(fixture, "detached-close.txt");
+        NodeFS.renameSync(fixture.folder, `${fixture.folder}.removing-run-1`);
+        yield* makeCloseRun(harness, history.merged);
+        const cleanup = yield* CleanupModule;
+        const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
+        const lines = "stopped" in refused ? refused.stopped.lines.join("\n") : "";
+        expect(lines).toContain(detached);
+        expect(lines).toContain("git branch");
+        expect(lines).toContain("try again");
+        expect(realGit(fixture.checkout, "worktree", "list", "--porcelain")).toContain(
+          fixture.folder.replaceAll("\\", "/"),
+        );
+
+        realGit(fixture.checkout, "branch", "keep", detached);
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+          status: "closed",
+        });
+        expect(realGit(fixture.checkout, "rev-parse", "keep")).toBe(detached);
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live("close of an outside merge names a later branch commit", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        const history = addRealMergedWorktree(fixture);
+        const later = commitInMerge(fixture, "outside-later.txt");
+        yield* makeCloseRun(harness, history.merged, true);
+        const cleanup = yield* CleanupModule;
+        const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
+        expect("stopped" in refused ? refused.stopped.lines.join("\n") : "").toContain(later);
+        realGit(fixture.checkout, "branch", "keep", later);
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+          status: "closed",
+        });
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live.each(["branch", "detached"] as const)(
+  "close rechecks a %s commit added after the first guard",
+  (kind) =>
+    Effect.gen(function* () {
+      let later = "";
+      let addCommit = () => {};
+      yield* withHarness(
+        ({ fixture, harness }) =>
+          Effect.gen(function* () {
+            const history = addRealMergedWorktree(fixture);
+            yield* makeCloseRun(harness, history.merged);
+            addCommit = () => {
+              if (later !== "") return;
+              if (kind === "detached") realGit(fixture.folder, "checkout", "--detach");
+              later = commitInMerge(fixture, `after-guard-${kind}.txt`);
+            };
+            const cleanup = yield* CleanupModule;
+            const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
+            expect("stopped" in refused ? refused.stopped.lines.join("\n") : "").toContain(later);
+            realGit(fixture.checkout, "branch", "keep", later);
+            expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+              status: "closed",
+            });
+            expect(realGit(fixture.checkout, "rev-parse", "keep")).toBe(later);
+          }),
+        {
+          realDriver: true,
+          onSaved: (run) =>
+            run.removal?.stage === "folder" ? Effect.sync(() => addCommit()) : Effect.void,
+        },
+      );
+    }),
+);
+
+it.live("close deletes only the checked branch value and removes its config section", () =>
+  Effect.gen(function* () {
+    let later = "";
+    let branchReads = 0;
+    let activeFixture: Fixture | undefined;
+    yield* withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          activeFixture = fixture;
+          const history = addRealMergedWorktree(fixture);
+          later = commitInMerge(fixture, "race.txt");
+          realGit(fixture.folder, "reset", "--hard", history.merged);
+          realGit(fixture.checkout, "config", `branch.${BRANCH}.remote`, "origin");
+          yield* makeCloseRun(harness, history.merged);
+          const cleanup = yield* CleanupModule;
+          const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
+          expect("stopped" in refused ? refused.stopped.lines.join("\n") : "").toContain(later);
+          expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(later);
+          realGit(fixture.checkout, "branch", "keep", later);
+          expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+            status: "closed",
+          });
+          const config = NodeChildProcess.spawnSync(
+            "git",
+            ["-C", fixture.checkout, "config", "--get", `branch.${BRANCH}.remote`],
+            { stdio: "ignore" },
+          );
+          expect(config.status).toBe(1);
+          expect(realGit(fixture.checkout, "rev-parse", "keep")).toBe(later);
+        }),
+      {
+        realDriver: true,
+        onGit: (args) =>
+          Effect.sync(() => {
+            if (args[0] === "show-ref" && args.includes("--hash")) {
+              branchReads++;
+              if (branchReads === 3) {
+                realGit(activeFixture!.checkout, "update-ref", `refs/heads/${BRANCH}`, later);
+              }
+            }
+            if (args[0] === "update-ref" && args[2] === `refs/heads/${BRANCH}`) {
+              realGit(activeFixture!.checkout, "update-ref", `refs/heads/${BRANCH}`, later);
+            }
+          }),
+      },
+    );
+  }),
+);
+
+it.live("a finished retry also starts the bare worker aside", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        addRealMergedWorktree(fixture);
+        const bare = `${fixture.folder}.removing-abc123`;
+        NodeFS.mkdirSync(bare);
+        NodeFS.writeFileSync(NodePath.join(bare, "moved.txt"), "moved\n");
+        const cleanup = yield* CleanupModule;
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "discard")).toMatchObject({
+          status: "discarded",
+        });
+        yield* Effect.forEach(harness.workerFinishes.slice(0, 2), Deferred.await);
+        expect(NodeFS.existsSync(bare)).toBe(false);
+        expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live.each(["clear", "close"] as const)(
+  "%s does not report a detached commit held by another ref",
+  (operation) =>
+    withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          const history = addRealMergedWorktree(fixture);
+          realGit(fixture.folder, "checkout", "--detach");
+          const detached = commitInMerge(fixture, `held-${operation}.txt`);
+          realGit(fixture.checkout, "branch", "keep", detached);
+          const cleanup = yield* CleanupModule;
+          if (operation === "close") {
+            yield* makeCloseRun(harness, history.merged);
+            expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+              status: "closed",
+            });
+          } else {
+            const leftover = yield* cleanup.inspect(fixture.folder);
+            const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
+            expect(error.code).toBe("has_files");
+            expect(error.message).not.toContain(detached);
+            yield* cleanup.clear(leftover, leftover.realFiles.count);
+          }
+          expect(realGit(fixture.checkout, "rev-parse", "keep")).toBe(detached);
+        }),
+      { realDriver: true },
+    ),
+);
+
+it.live("clear refuses an empty gitfile in an unregistered folder", () =>
+  withHarness(
+    ({ fixture }) =>
+      Effect.gen(function* () {
+        makeRealHistory(fixture);
+        NodeFS.mkdirSync(fixture.folder);
+        NodeFS.writeFileSync(NodePath.join(fixture.folder, ".git"), "");
+        const cleanup = yield* CleanupModule;
+        const leftover = yield* cleanup.inspect(fixture.folder);
+        expect(leftover.ownedBy).toBeNull();
+        expect((yield* cleanup.clear(leftover, 0).pipe(Effect.flip)).code).toBe("operation_failed");
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live.each(["modified", "staged", "untracked"] as const)(
+  "close refuses %s work and allows committing it to another branch",
+  (kind) =>
+    withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          const history = addRealMergedWorktree(fixture);
+          yield* makeCloseRun(harness, history.merged);
+          const name = `${kind}.txt`;
+          NodeFS.writeFileSync(NodePath.join(fixture.folder, name), kind);
+          if (kind === "staged") realGit(fixture.folder, "add", name);
+          const cleanup = yield* CleanupModule;
+          const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
+          const lines = "stopped" in refused ? refused.stopped.lines.join("\n") : "";
+          expect(lines).toContain(name);
+          expect(lines).toContain("1");
+          expect(lines).toContain("another branch");
+          expect(NodeFS.existsSync(NodePath.join(fixture.folder, name))).toBe(true);
+
+          realGit(fixture.folder, "checkout", "-b", "keep");
+          realGit(fixture.folder, "add", name);
+          realGit(fixture.folder, "commit", "-m", "keep uncommitted work");
+          expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+            status: "closed",
+          });
+          expect(realGit(fixture.checkout, "rev-parse", "keep")).not.toBe(history.merged);
+        }),
+      { realDriver: true },
+    ),
+);
+
+it.live("close ignores ignored files and paths below junctions", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        const history = addRealMergedWorktree(fixture);
+        const exclude = NodePath.join(fixture.checkout, ".git", "info", "exclude");
+        NodeFS.appendFileSync(exclude, "ignored.txt\n");
+        NodeFS.writeFileSync(NodePath.join(fixture.folder, "ignored.txt"), "ignored");
+        yield* makeCloseRun(harness, history.merged);
+        const cleanup = yield* CleanupModule;
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+          status: "closed",
+        });
+        expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live("close retries an in-place removal whose tracked files look deleted", () =>
+  Effect.gen(function* () {
+    const renameFails = yield* Ref.make(true);
+    yield* withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          const history = addRealMergedWorktree(fixture);
+          NodeFS.rmSync(NodePath.join(fixture.folder, "history.txt"));
+          yield* makeCloseRun(harness, history.merged);
+          const cleanup = yield* CleanupModule;
+          expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+            status: "closed",
+          });
+        }),
+      { realDriver: true, renameFails },
+    );
+  }),
+);
+
+it.live("close refuses work written after the first guard before renaming", () =>
+  Effect.gen(function* () {
+    let changed = false;
+    let change = () => {};
+    yield* withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          const history = addRealMergedWorktree(fixture);
+          yield* makeCloseRun(harness, history.merged);
+          change = () => {
+            if (changed) return;
+            changed = true;
+            NodeFS.appendFileSync(NodePath.join(fixture.folder, "history.txt"), "late\n");
+          };
+          const cleanup = yield* CleanupModule;
+          const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
+          expect("stopped" in refused ? refused.stopped.lines.join("\n") : "").toContain(
+            "history.txt",
+          );
+          expect(NodeFS.existsSync(`${fixture.folder}.removing-run-1`)).toBe(false);
+          realGit(fixture.folder, "checkout", "-b", "keep");
+          realGit(fixture.folder, "commit", "-am", "keep late edit");
+          expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+            status: "closed",
+          });
+        }),
+      {
+        realDriver: true,
+        onSaved: (run) =>
+          run.removal?.stage === "folder" ? Effect.sync(() => change()) : Effect.void,
+      },
+    );
+  }),
+);
+
+it.live("close refuses unreadable folders with files but allows an empty one", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        const history = makeRealHistory(fixture);
+        realGit(fixture.checkout, "update-ref", BASE_REF, history.merged);
+        NodeFS.mkdirSync(fixture.folder);
+        NodeFS.writeFileSync(NodePath.join(fixture.folder, "work.txt"), "work");
+        yield* makeCloseRun(harness, history.merged);
+        const cleanup = yield* CleanupModule;
+        const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
+        expect("stopped" in refused ? refused.stopped.lines.join("\n") : "").toContain("move");
+        expect(NodeFS.existsSync(NodePath.join(fixture.folder, "work.txt"))).toBe(true);
+        NodeFS.rmSync(NodePath.join(fixture.folder, "work.txt"));
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+          status: "closed",
+        });
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live("close rechecks HEAD after the rename and before deregistration", () =>
+  Effect.gen(function* () {
+    let later = "";
+    let moveCommit = () => {};
+    yield* withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          const history = addRealMergedWorktree(fixture);
+          yield* makeCloseRun(harness, history.merged);
+          moveCommit = () => {
+            if (later !== "") return;
+            realGit(fixture.folder, "checkout", "--detach");
+            later = commitInMerge(fixture, "during-rename.txt");
+          };
+          const cleanup = yield* CleanupModule;
+          const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
+          expect("stopped" in refused ? refused.stopped.lines.join("\n") : "").toContain(later);
+          realGit(fixture.checkout, "branch", "keep", later);
+          expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+            status: "closed",
+          });
+          expect(realGit(fixture.checkout, "rev-parse", "keep")).toBe(later);
+        }),
+      { realDriver: true, onRename: () => moveCommit() },
+    );
+  }),
+);
+
+it.effect("close drops registration before deleting branch and tag", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(harness.registrations, new Map([[fixture.folder, "registered"]]));
+      yield* Ref.update(harness.current, (run): Run => ({
+        ...run,
+        commit: { sha: HEAD, parents: [HEAD, HEAD], tree: HEAD },
+        removal: { reason: "close", stage: "stop-work", from: { step: "land", status: "done" } },
+      }));
+      const cleanup = yield* CleanupModule;
+      expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+        status: "closed",
+      });
+      const events = yield* Ref.get(harness.events);
+      const registration = events.findIndex((event) => event.startsWith("remove:"));
+      const branch = events.findIndex(
+        (event) => event === `git:update-ref -d refs/heads/${BRANCH} ${HEAD}`,
+      );
+      const tag = events.findIndex((event) => event === `git:update-ref -d ${TAG_REF}`);
+      expect(registration).toBeGreaterThanOrEqual(0);
+      expect(registration).toBeLessThan(branch);
+      expect(branch).toBeLessThan(tag);
+    }),
+  ),
+);
+
+it.live("unconfirmed clear deletes only the branch value it checked", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    let racing = true;
+    let later = "";
+    yield* withHarness(
+      ({ fixture }) =>
+        Effect.gen(function* () {
+          const history = addRealMergedWorktree(fixture);
+          later = commitInMerge(fixture, "clear-race.txt");
+          realGit(fixture.folder, "reset", "--hard", history.merged);
+          realGit(fixture.folder, "rm", "history.txt");
+          const cleanup = yield* CleanupModule;
+          const leftover = yield* cleanup.inspect(fixture.folder);
+          expect(leftover.realFiles.count).toBe(0);
+          const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
+          expect(error.message).toContain(later);
+          expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(later);
+          realGit(fixture.checkout, "branch", "keep", later);
+          racing = false;
+          yield* cleanup.clear(leftover, 0);
+          expect(realGit(fixture.checkout, "rev-parse", "keep")).toBe(later);
+        }),
+      {
+        realDriver: true,
+        onGit: (args, fixture) =>
+          Effect.sync(() => {
+            if (!racing) return;
+            if (args[0] === "show-ref" && args.includes("--hash")) reads++;
+            if (reads === 2 || (args[0] === "update-ref" && args[2] === `refs/heads/${BRANCH}`)) {
+              realGit(fixture.checkout, "update-ref", `refs/heads/${BRANCH}`, later);
+            }
+          }),
+      },
+    );
+  }),
+);
+
+it.effect("a folder recreated after rename is left in place", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        harness.addFolder(["work.txt"]);
+        yield* Ref.set(harness.registrations, new Map([[fixture.folder, "registered"]]));
+        const cleanup = yield* CleanupModule;
+        const outcome = yield* cleanup.remove(yield* Ref.get(harness.current), "discard");
+        expect(outcome).toHaveProperty("stopped");
+        expect((yield* Ref.get(harness.events)).some((event) => event.startsWith("remove:"))).toBe(
+          false,
+        );
+        expect(NodeFS.readFileSync(NodePath.join(fixture.folder, "foreign.txt"), "utf8")).toBe(
+          "foreign",
+        );
+      }),
+    {
+      afterRename: (fixture) => {
+        NodeFS.mkdirSync(fixture.folder);
+        NodeFS.writeFileSync(NodePath.join(fixture.folder, "foreign.txt"), "foreign");
+      },
+    },
+  ),
+);
+
+it.live("close repeats its work guard between a failed rename and the worker", () =>
+  Effect.gen(function* () {
+    const renameFails = yield* Ref.make(true);
+    yield* withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          const history = addRealMergedWorktree(fixture);
+          yield* makeCloseRun(harness, history.merged);
+          const cleanup = yield* CleanupModule;
+          const outcome = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
+          expect(outcome).toHaveProperty("stopped");
+          expect(NodeFS.existsSync(NodePath.join(fixture.folder, "history.txt"))).toBe(true);
+        }),
+      {
+        realDriver: true,
+        renameFails,
+        onRename: (fixture) => {
+          NodeFS.appendFileSync(NodePath.join(fixture.folder, "history.txt"), "late\n");
+        },
+      },
+    );
+  }),
+);
+
+it.live("close accepts a checkout below a linked parent", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        const history = addRealMergedWorktree(fixture);
+        const alias = NodePath.join(fixture.root, "linked-parent");
+        NodeFS.symlinkSync(fixture.root, alias, "junction");
+        const checkout = NodePath.join(alias, "repo");
+        yield* makeCloseRun(harness, history.merged);
+        yield* Ref.update(harness.current, (run) => ({
+          ...run,
+          forkCheckoutPath: checkout,
+          worktreePath: `${checkout}-upstream-sync-${TAG}`,
+        }));
+        const cleanup = yield* CleanupModule;
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+          status: "closed",
+        });
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.effect("a branch config removal failure is logged without stopping close", () =>
+  withHarness(
+    ({ harness }) =>
+      Effect.gen(function* () {
+        yield* Ref.update(harness.current, (run): Run => ({
+          ...run,
+          commit: { sha: HEAD, parents: [HEAD, HEAD], tree: HEAD },
+          removal: { reason: "close", stage: "stop-work", from: { step: "land", status: "done" } },
+        }));
+        const messages: string[] = [];
+        const logger = Logger.make(({ message }) => messages.push(String(message)));
+        const cleanup = yield* CleanupModule;
+        expect(
+          yield* cleanup
+            .remove(yield* Ref.get(harness.current), "close")
+            .pipe(Effect.withLogger(logger)),
+        ).toMatchObject({ status: "closed" });
+        expect(messages.some((message) => message.includes("config"))).toBe(true);
+      }),
+    { configFails: true },
+  ),
 );
