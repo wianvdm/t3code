@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- names blobs with node:crypto, as git would.
+import * as NodeCrypto from "node:crypto";
+
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -24,9 +27,13 @@ import {
   LOCKFILE_PATH,
   INDEX_ABSENT,
 } from "./core.ts";
-import { parseNameStatus, parseNullSeparated } from "./parsers.ts";
+import { parseConflictStages, parseNameStatus, parseNullSeparated } from "./parsers.ts";
 import { renderStops } from "./events.ts";
-import { type ResolverRecord, writeResolverRecord } from "./records.ts";
+import {
+  readResolverRecordIfPresent,
+  type ResolverRecord,
+  writeResolverRecord,
+} from "./records.ts";
 import { treeBlobs, regenerateLockfile, type RoutedStop, mergeRoutedStops } from "./lockfile.ts";
 import type { ResolverReport } from "./render.ts";
 
@@ -40,6 +47,7 @@ const NEWLINE_BYTE = 0x0a;
 const UNREGISTERED_FORK_DELTA_STOP = 3 as const;
 const STRAY_CONFLICT_REASON = "git left a conflict the resolver has no rule for";
 const NULL_SHA = "0".repeat(40);
+const TAG_PLACEHOLDER = "<tag>";
 
 // A blob with a NUL byte is binary: its text is a marker keyed by sha, so equal blobs compare equal
 // and nothing lossy ever reaches a replay.
@@ -68,13 +76,19 @@ export const readBlobTexts = Effect.fn("upstream-sync.readBlobTexts")(function* 
 export const renameSimilarityOf = (registry: SeamRegistry): number =>
   registry.renameSimilarity ?? DEFAULT_RENAME_SIMILARITY;
 
+interface ClassifyInput {
+  readonly registry: SeamRegistry;
+  readonly targetRef: string;
+  readonly forkRef?: string;
+}
+
 // Facts for every path upstream touched between the registry's upstreamRef and the target. A
 // renamed path is read at its old name at the base and on the fork.
 const gatherPathFacts = Effect.fn("upstream-sync.gatherPathFacts")(function* (
   cwd: string,
-  input: { readonly registry: SeamRegistry; readonly targetRef: string },
+  input: ClassifyInput,
 ) {
-  const { registry, targetRef } = input;
+  const { registry, targetRef, forkRef = "HEAD" } = input;
   const changes = parseNameStatus(
     yield* git(cwd, [
       "diff",
@@ -88,7 +102,7 @@ const gatherPathFacts = Effect.fn("upstream-sync.gatherPathFacts")(function* (
   );
   const baseTree = yield* treeBlobs(cwd, registry.upstreamRef);
   const theirTree = yield* treeBlobs(cwd, targetRef);
-  const forkTree = yield* treeBlobs(cwd, "HEAD");
+  const forkTree = yield* treeBlobs(cwd, forkRef);
   const shaFacts = changes.map((change) => {
     const baseKey = change.renamedFrom ?? change.path;
     return {
@@ -117,10 +131,58 @@ const gatherPathFacts = Effect.fn("upstream-sync.gatherPathFacts")(function* (
 
 export const classifyUpstreamPaths = Effect.fn("upstream-sync.classifyUpstreamPaths")(function* (
   cwd: string,
-  input: { readonly registry: SeamRegistry; readonly targetRef: string },
+  input: ClassifyInput,
 ) {
   const paths = yield* gatherPathFacts(cwd, input);
   return resolveUpstreamPaths({ registry: input.registry, paths });
+});
+
+interface PathInputs {
+  readonly base: string | null;
+  readonly ours: string | null;
+  readonly theirs: string | null;
+}
+
+// The blobs each path is decided from. A path upstream renamed is read at its old name at the
+// merge base and on the fork.
+export const readPathInputs = Effect.fn("upstream-sync.readPathInputs")(function* (
+  cwd: string,
+  input: {
+    readonly paths: ReadonlyArray<string>;
+    readonly pins: {
+      readonly baseSha: string;
+      readonly upstreamSha: string;
+      readonly mergeBaseSha: string;
+    };
+  },
+) {
+  const { baseSha, upstreamSha, mergeBaseSha } = input.pins;
+  const similarity = `-M${DEFAULT_RENAME_SIMILARITY}%`;
+  const diffArgs = ["diff", "--name-status", similarity, "-z", mergeBaseSha, upstreamSha, "--"];
+  const [base, ours, theirs, diff] = yield* Effect.all(
+    [
+      treeBlobs(cwd, mergeBaseSha),
+      treeBlobs(cwd, baseSha),
+      treeBlobs(cwd, upstreamSha),
+      git(cwd, diffArgs),
+    ],
+    { concurrency: "unbounded" },
+  );
+  const oldNames = new Map(
+    parseNameStatus(diff).map((change) => [change.path, change.renamedFrom ?? change.path]),
+  );
+  const inputsOf = (path: string): PathInputs => {
+    const oldName = oldNames.get(path) ?? path;
+    return {
+      base: base.get(oldName) ?? null,
+      ours: ours.get(oldName) ?? null,
+      theirs: theirs.get(path) ?? null,
+    };
+  };
+  const inputs: ReadonlyMap<string, PathInputs> = new Map(
+    input.paths.map((path) => [path, inputsOf(path)]),
+  );
+  return inputs;
 });
 
 const pathsOfAction = (
@@ -189,15 +251,15 @@ const renameForkFile = Effect.fn("upstream-sync.renameForkFile")(function* (
   yield* rewriteImporters(cwd, { path: input.path, targetBlobs: input.targetBlobs });
 });
 
-const blobEntryAt = Effect.fn("upstream-sync.blobEntryAt")(function* (
-  cwd: string,
-  input: { readonly ref: string | undefined; readonly path: string },
-) {
-  if (input.ref === undefined) return undefined;
-  const listing =
-    (yield* git(cwd, ["ls-tree", "-z", input.ref, "--", input.path])).split("\0")[0] ?? "";
-  const [mode, , sha] = listing.slice(0, listing.indexOf("\t")).split(" ");
-  return mode === undefined || sha === undefined ? undefined : { mode, sha };
+// `<mode> <sha>` of every path at a ref, the form `stagedStates` gives index entries.
+const treeEntries = Effect.fn("upstream-sync.treeEntries")(function* (cwd: string, ref: string) {
+  const entries = new Map<string, string>();
+  for (const record of parseNullSeparated(yield* git(cwd, ["ls-tree", "-r", "-z", ref]))) {
+    const tab = record.indexOf("\t");
+    const [mode, , sha] = record.slice(0, tab).split(" ");
+    entries.set(record.slice(tab + 1), `${mode} ${sha}`);
+  }
+  return entries;
 });
 
 const mergeBaseOf = Effect.fn("upstream-sync.mergeBaseOf")(function* (
@@ -206,6 +268,31 @@ const mergeBaseOf = Effect.fn("upstream-sync.mergeBaseOf")(function* (
 ) {
   const result = yield* runGit(cwd, ["merge-base", "HEAD", targetRef]);
   return result.exitCode === 0 ? result.stdout.trim() : undefined;
+});
+
+interface MergeSides {
+  readonly base: ReadonlyMap<string, string>;
+  readonly ours: ReadonlyMap<string, string>;
+  readonly theirs: ReadonlyMap<string, string>;
+}
+
+const mergeSidesOf = Effect.fn("upstream-sync.mergeSidesOf")(function* (
+  cwd: string,
+  targetRef: string,
+) {
+  const baseRef = yield* mergeBaseOf(cwd, targetRef);
+  const sides: MergeSides = yield* Effect.all(
+    {
+      base:
+        baseRef === undefined
+          ? Effect.succeed(new Map<string, string>())
+          : treeEntries(cwd, baseRef),
+      ours: treeEntries(cwd, "HEAD"),
+      theirs: treeEntries(cwd, targetRef),
+    },
+    { concurrency: "unbounded" },
+  );
+  return sides;
 });
 
 // A stop leaves the path unmerged so the sync service lists it as a conflict and `resolve` reads a
@@ -219,22 +306,38 @@ const leaveStopsUnmerged = Effect.fn("upstream-sync.leaveStopsUnmerged")(functio
   const unmerged = new Set(yield* unmergedPathsOf(cwd));
   const mergedPaths = input.paths.filter((path) => !unmerged.has(path));
   if (mergedPaths.length === 0) return;
-  const baseRef = yield* mergeBaseOf(cwd, input.targetRef);
-  for (const path of mergedPaths) {
-    const stages = [
-      yield* blobEntryAt(cwd, { ref: baseRef, path }),
-      yield* blobEntryAt(cwd, { ref: "HEAD", path }),
-      yield* blobEntryAt(cwd, { ref: input.targetRef, path }),
-    ];
-    const stageLines = stages.flatMap((entry, index) =>
-      entry === undefined ? [] : [`${entry.mode} ${entry.sha} ${index + 1}\t${path}\0`],
-    );
-    yield* gitBytes(
-      cwd,
-      ["update-index", "-z", "--index-info"],
-      [`0 ${NULL_SHA}\t${path}\0`, ...stageLines].join(""),
-    );
-  }
+  const { base, ours, theirs } = yield* mergeSidesOf(cwd, input.targetRef);
+  const indexInfo = mergedPaths.flatMap((path) => [
+    `0 ${NULL_SHA}\t${path}\0`,
+    ...[base, ours, theirs].flatMap((side, position) => {
+      const entry = side.get(path);
+      return entry === undefined ? [] : [`${entry} ${position + 1}\t${path}\0`];
+    }),
+  ]);
+  yield* gitBytes(cwd, ["update-index", "-z", "--index-info"], indexInfo.join(""));
+});
+
+// Paths git's own merge already left as upstream has them, in the index and the working tree.
+const pathsAlreadyUpstream = Effect.fn("upstream-sync.pathsAlreadyUpstream")(function* (
+  cwd: string,
+  input: { readonly paths: ReadonlyArray<string>; readonly targetRef: string },
+) {
+  if (input.paths.length === 0) return new Set<string>();
+  const [staged, upstream, unstagedChanges] = yield* Effect.all(
+    [
+      stagedStates(cwd),
+      treeEntries(cwd, input.targetRef),
+      git(cwd, ["diff", "--name-only", "-z", "--"]),
+    ],
+    { concurrency: "unbounded" },
+  );
+  const changed = new Set(parseNullSeparated(unstagedChanges));
+  return new Set(
+    input.paths.filter((path) => {
+      const entry = upstream.get(path);
+      return entry !== undefined && staged.get(path) === entry && !changed.has(path);
+    }),
+  );
 });
 
 // Applies each decision to the pending merge.
@@ -248,13 +351,15 @@ export const applyResolution = Effect.fn("upstream-sync.applyResolution")(functi
     ["checkout", "HEAD"],
     pathsOfAction(decisions, (action) => action._tag === "KeepOurs"),
   );
+  const upstreamPaths = pathsOfAction(
+    decisions,
+    (action) => action._tag === "TakeUpstream" && action.text !== undefined,
+  );
+  const alreadyUpstream = yield* pathsAlreadyUpstream(cwd, { paths: upstreamPaths, targetRef });
   yield* gitPaths(
     cwd,
     ["checkout", targetRef],
-    pathsOfAction(
-      decisions,
-      (action) => action._tag === "TakeUpstream" && action.text !== undefined,
-    ),
+    upstreamPaths.filter((path) => !alreadyUpstream.has(path)),
   );
   const rekeyedPaths = decisions.flatMap((entry) =>
     entry.action._tag === "Replay" && entry.action.rekeyedFrom !== undefined
@@ -337,12 +442,33 @@ export const resolutionStops = Effect.fn("upstream-sync.resolutionStops")(functi
   ]);
 });
 
-export const indexStates = Effect.fn("upstream-sync.indexStates")(function* (cwd: string) {
+const stagedStates = Effect.fn("upstream-sync.stagedStates")(function* (cwd: string) {
   const states = new Map<string, string>();
   for (const entry of parseNullSeparated(yield* git(cwd, ["ls-files", "-s", "-z"]))) {
     const tab = entry.indexOf("\t");
     const [mode, sha, stage] = entry.slice(0, tab).split(" ");
     states.set(entry.slice(tab + 1), stage === "0" ? `${mode} ${sha}` : INDEX_UNMERGED);
+  }
+  return states;
+});
+
+// `recordResolution` always records the stops with the conflicts, so conflicts without stops mean
+// the run was killed while it changed the index.
+const isUnfinished = (facts: Omit<ResolverRecord, "paths">): boolean =>
+  facts.conflicts !== undefined && facts.stops === undefined;
+
+// Index states as `resolve` compares them with the record. A stop git merged clean is recorded as
+// unmerged before the resolver unmerges it. In a run killed in between, the entry still holds
+// git's merged text, which is nobody's edit, so it counts as unmerged too.
+export const indexStates = Effect.fn("upstream-sync.indexStates")(function* (cwd: string) {
+  const states = yield* stagedStates(cwd);
+  const record = yield* readResolverRecordIfPresent(cwd, TAG_PLACEHOLDER);
+  if (record === undefined || !isUnfinished(record)) return states;
+  for (const [path, recorded] of Object.entries(record.paths)) {
+    if (!recorded.halted || recorded.index !== INDEX_UNMERGED) continue;
+    const entry = states.get(path);
+    const stagedSha = entry === undefined ? INDEX_ABSENT : entry.split(" ")[1];
+    if (stagedSha === recorded.worktree) states.set(path, INDEX_UNMERGED);
   }
   return states;
 });
@@ -369,7 +495,7 @@ export const recordResolution = Effect.fn("upstream-sync.recordResolution")(func
     readonly carried?: Omit<ResolverRecord, "paths">;
   },
 ) {
-  const states = yield* indexStates(cwd);
+  const states = yield* stagedStates(cwd);
   const paths: Record<string, ResolverRecord["paths"][string]> = { ...input.kept };
   for (const { path, halted } of input.entries) {
     const index = states.get(path) ?? INDEX_ABSENT;
@@ -377,8 +503,74 @@ export const recordResolution = Effect.fn("upstream-sync.recordResolution")(func
       ? { index, halted, worktree: yield* worktreeHash(cwd, path) }
       : { index, halted };
   }
-  yield* writeResolverRecord(cwd, { paths, ...input.carried });
+  const { conflicts, ...carried } = input.carried ?? {};
+  const isCompletePair = conflicts !== undefined && carried.stops !== undefined;
+  yield* writeResolverRecord(cwd, {
+    paths,
+    ...carried,
+    ...(isCompletePair ? { conflicts } : {}),
+  });
 });
+
+const blobSha = (text: string): string => {
+  const bytes = Buffer.from(text, "utf8");
+  return NodeCrypto.createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+};
+
+// The index state `applyResolution` gives a decision's path.
+function intendedState(
+  entry: PathDecision,
+  before: { readonly staged: ReadonlyMap<string, string>; readonly sides: MergeSides },
+): string {
+  const { path, action } = entry;
+  const { base, ours, theirs } = before.sides;
+  switch (action._tag) {
+    case "KeepOurs":
+      return ours.get(path) ?? INDEX_ABSENT;
+    case "TakeUpstream":
+    case "RenameForkFile":
+      return theirs.get(path) ?? INDEX_ABSENT;
+    case "Stop":
+      return [base, ours, theirs].some((side) => side.has(path)) ? INDEX_UNMERGED : INDEX_ABSENT;
+    case "Replay": {
+      const merged = before.staged.get(path);
+      const current = merged === INDEX_UNMERGED ? ours.get(path) : merged;
+      const [mode] = (current ?? theirs.get(path) ?? "").split(" ");
+      return `${mode} ${blobSha(action.text)}`;
+    }
+  }
+}
+
+// Written before `applyResolution` changes the index, so the staging of a run killed before
+// `recordResolution` never looks like a person's.
+export const recordIntendedResolution = Effect.fn("upstream-sync.recordIntendedResolution")(
+  function* (
+    cwd: string,
+    input: {
+      readonly decisions: ReadonlyArray<PathDecision>;
+      readonly targetRef: string;
+      readonly kept: ResolverRecord["paths"];
+    },
+  ) {
+    const before = {
+      staged: yield* stagedStates(cwd),
+      sides: yield* mergeSidesOf(cwd, input.targetRef),
+    };
+    const conflicts = parseConflictStages(
+      yield* unmergedPathsOf(cwd),
+      yield* git(cwd, ["ls-files", "-u", "-s", "-z", "--"]),
+    );
+    const paths: Record<string, ResolverRecord["paths"][string]> = { ...input.kept };
+    for (const entry of input.decisions) {
+      const index = intendedState(entry, before);
+      paths[entry.path] =
+        entry.action._tag === "Stop"
+          ? { index, halted: true, worktree: yield* worktreeHash(cwd, entry.path) }
+          : { index, halted: false };
+    }
+    yield* writeResolverRecord(cwd, { paths, conflicts });
+  },
+);
 
 export const recordedEntries = (decisions: ReadonlyArray<PathDecision>) =>
   decisions.map((entry) => ({ path: entry.path, halted: entry.action._tag === "Stop" }));

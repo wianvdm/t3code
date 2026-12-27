@@ -1014,6 +1014,39 @@ it.live(
     ).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.live("prepare reads the stored origin, whatever a redirect turns it into", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeRepositoryFixture({ variant: "clean", upstreamRemote: false });
+      const spawner = yield* localFetchSpawner(fixture);
+      const options = { tag: TAG, cwd: fixture.cwd };
+      const redirectOrigin = (url: string) =>
+        fixture.git(["config", `url.${fixture.originLocalUrl}.insteadOf`, url]);
+
+      yield* Effect.gen(function* () {
+        const wrongOrigin = "https://github.com/example/other.git";
+        yield* fixture.git(["remote", "set-url", "origin", wrongOrigin]);
+        yield* redirectOrigin(wrongOrigin);
+        const error = yield* Effect.flip(prepareUpstreamSync(options));
+        assert.equal(
+          error.message,
+          `Wrong origin remote "${wrongOrigin}". Expected ${EXPECTED_REMOTES.origin}.`,
+        );
+
+        yield* fixture.git(["remote", "set-url", "origin", ORIGIN_REMOTE]);
+        yield* redirectOrigin(ORIGIN_REMOTE);
+        assert.equal(
+          (yield* fixture.git(["remote", "get-url", "origin"])).trim(),
+          fixture.originLocalUrl,
+        );
+        assert.deepStrictEqual(yield* prepareUpstreamSync(options), {
+          branch: `sync/upstream-${TAG}`,
+        });
+      }).pipe(withSpawner(spawner));
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
 // Read as text: the composite scripts project cannot import server sources (TS6307).
 it.live("uses the same upstream URL as server preflight", () =>
   Effect.gen(function* () {

@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
+import { Script as ScriptService } from "./modules.ts";
 import * as Process from "./process.ts";
 import * as Script from "./script.ts";
 
@@ -577,7 +578,7 @@ const signalledRunner = Layer.succeed(
 
 it.effect("the script diagnostic names the signal that ended the child", () =>
   Effect.gen(function* () {
-    const script = yield* Script.Script;
+    const script = yield* ScriptService;
 
     const error = yield* script
       .run("verify", [], { onEvent: () => Effect.void, onSpawn: () => Effect.void })

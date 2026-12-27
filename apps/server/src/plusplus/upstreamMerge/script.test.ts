@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import type { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -10,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
+import { Script as ScriptService, type SpawnedChild } from "./modules.ts";
 import * as Process from "./process.ts";
 import * as Script from "./script.ts";
 
@@ -20,7 +22,11 @@ const quietOptions = {
   onSpawn: () => Effect.void,
 } satisfies ScriptOptions;
 
-type ScriptOptions = Parameters<Script.Script["Service"]["run"]>[2];
+// The service's options at no error and no requirement, with limits for the fake runner.
+type ScriptOptions = Pick<Process.ProcessCommand<never, never>, "idleLimit" | "totalLimit"> & {
+  readonly onEvent: (event: ScriptEvent) => Effect.Effect<void>;
+  readonly onSpawn: (child: SpawnedChild) => Effect.Effect<void>;
+};
 type OnStderrLine = (line: string) => Effect.Effect<void>;
 
 const realServices = Layer.merge(Process.layer, NodeServices.layer);
@@ -39,6 +45,8 @@ const runFake = (
           ...input,
           command: NODE,
           args: ["-e", source, "--", ...input.args],
+          ...(options.idleLimit === undefined ? {} : { idleLimit: options.idleLimit }),
+          ...(options.totalLimit === undefined ? {} : { totalLimit: options.totalLimit }),
           onStderrLine,
         }),
     });
@@ -47,7 +55,7 @@ const runFake = (
         Layer.merge(Layer.succeed(Process.ProcessRunner, fakeRunner), NodeServices.layer),
       ),
     );
-    const script = yield* Script.Script.pipe(Effect.provide(scriptLayer));
+    const script = yield* ScriptService.pipe(Effect.provide(scriptLayer));
     return yield* script.run("fake", args, options);
   }).pipe(Effect.provide(realServices));
 
@@ -187,7 +195,7 @@ it.live("runs the real entry and reports git's own line as a git failure", () =>
       const runner = yield* Process.ProcessRunner;
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-script-test-" });
       yield* runner.run<never, never>({ command: "git", args: ["init"], cwd: directory });
-      const script = yield* Script.Script.pipe(
+      const script = yield* ScriptService.pipe(
         Effect.provide(Script.layer.pipe(Layer.provide(realServices))),
       );
 
@@ -256,6 +264,23 @@ it.effect.each(["idle", "total"] as const)(
       expect(error.code).toBe("timeout");
       expect(error.lines).toEqual([`Process exceeded its ${limit} time limit.`]);
     }),
+);
+
+it.effect("ends a child that stays silent for 10 minutes as a timeout", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const run = yield* runFake(
+      'console.log(JSON.stringify({ _tag: "progress", label: "started" })); setInterval(() => {}, 1000)',
+      { ...quietOptions, onEvent: () => Deferred.succeed(started, undefined) },
+    ).pipe(Effect.flip, Effect.forkChild);
+
+    yield* Deferred.await(started);
+    yield* TestClock.adjust(Duration.minutes(10));
+    const error = yield* Fiber.join(run);
+
+    expect(error.code).toBe("timeout");
+    expect(error.lines).toEqual(["Process exceeded its idle time limit."]);
+  }),
 );
 
 it.effect("keeps a failed event's lines when a limit fires after it", () =>
@@ -397,7 +422,7 @@ it.effect.each(["idle", "total"] as const)(
 it.live("maps a child that cannot start to tool", () =>
   Effect.gen(function* () {
     const error = yield* Effect.gen(function* () {
-      const script = yield* Script.Script;
+      const script = yield* ScriptService;
       return yield* script.run("fake", ["--cwd", process.cwd()], quietOptions);
     }).pipe(
       Effect.provide(Script.layer.pipe(Layer.provide(realServices))),

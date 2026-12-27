@@ -256,7 +256,8 @@ const withoutAiStart = (before: Run, current: Run): Run => {
 
 /**
  * What a job changed since it read `base`, put on `current`. A check or repair takes minutes, and
- * the offer may change meanwhile.
+ * the offer may change meanwhile. `attention` belongs to a tag, so a click on one release must not
+ * reach another.
  */
 const mergeRelease = (base: Release, returned: Release, current: Release): Release => {
   const before: Readonly<Record<string, unknown>> = base;
@@ -266,7 +267,13 @@ const mergeRelease = (base: Release, returned: Release, current: Release): Relea
     .filter((field) => !Equal.equals(before[field], after[field]))
     .map((field) => [field, after[field]]);
   const merged = Object.entries({ ...current, ...Object.fromEntries(changed) });
-  return Object.fromEntries(merged.filter(([, value]) => value !== undefined)) as Release;
+  const release = Object.fromEntries(merged.filter(([, value]) => value !== undefined)) as Release;
+  if (release.tag !== undefined && release.skipped.includes(release.tag)) {
+    return { ...release, attention: "quiet" };
+  }
+  if (returned.tag !== base.tag) return { ...release, attention: returned.attention };
+  if (current.tag !== base.tag) return { ...release, attention: current.attention };
+  return release;
 };
 
 /** `fiber` is null when the command left no work to wait for. */

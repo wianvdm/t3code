@@ -35,6 +35,7 @@ import {
   TAG_REF_PREFIX,
   asSyncError,
   jsonText,
+  storedOriginUrl,
 } from "./core.ts";
 import {
   parseGitHubRepository,
@@ -53,7 +54,7 @@ import { featuresOf } from "./impact.ts";
 export const requireExpectedRemotes = Effect.fn("upstream-sync.requireExpectedRemotes")(function* (
   cwd: string,
 ) {
-  const url = (yield* git(cwd, ["remote", "get-url", "origin"])).trim();
+  const url = yield* storedOriginUrl(cwd);
   if (parseGitHubRepository(url) !== EXPECTED_REMOTES.origin.toLowerCase()) {
     return yield* new UpstreamSyncError({
       message: `Wrong origin remote "${url}". Expected ${EXPECTED_REMOTES.origin}.`,

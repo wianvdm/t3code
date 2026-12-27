@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import { expect, expectTypeOf, it } from "@effect/vitest";
 import {
   CommandId,
@@ -101,6 +102,7 @@ import { provideVcsPlusPlus } from "../serverLayers.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
 import * as UpstreamMergeLayers from "./layers.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
+import * as Process from "./process.ts";
 import {
   AgentStatus,
   AiModule,
@@ -595,4 +597,75 @@ it.layer(Layer.mergeAll(layerWsHandlers, layerMcpHandlers).pipe(Layer.provideMer
       }).pipe(Effect.scoped),
     );
   },
+);
+
+// The self-exit only covers a grandchild that the test failed to end.
+const holdSocketSource = (port: number) => `
+  require("node:net").connect(${port}, "127.0.0.1");
+  setTimeout(() => process.exit(), 300000);
+`;
+
+const grandchildParentSource = (port: number) => `
+  const { spawn } = require("node:child_process");
+  const child = spawn(process.execPath, ["-e", ${JSON.stringify(holdSocketSource(port))}], { stdio: "ignore" });
+  console.log(child.pid);
+  setInterval(() => {}, 1000);
+`;
+
+// The socket closes only when its process dies, even while that process is still an unreaped zombie.
+const watchSocket = Effect.gen(function* () {
+  const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 });
+  if (server.address._tag !== "InetAddressV4") return yield* Effect.die("Unexpected address.");
+  const connected = yield* Deferred.make<void>();
+  const closed = yield* Deferred.make<void>();
+  yield* server
+    .run((socket) =>
+      socket.reader.pipe(
+        Effect.flatMap(({ pull }) =>
+          Deferred.succeed(connected, undefined).pipe(Effect.andThen(Effect.forever(pull))),
+        ),
+        Effect.scoped,
+        Effect.ignore,
+        Effect.ensuring(Deferred.succeed(closed, undefined)),
+      ),
+    )
+    .pipe(Effect.forkScoped);
+  return {
+    port: server.address.port,
+    connected: Deferred.await(connected),
+    closed: Deferred.await(closed),
+  };
+});
+
+it.live("ends a child and its grandchild, and accepts a process that is already gone", () =>
+  Effect.gen(function* () {
+    const socket = yield* watchSocket;
+    const runner = yield* Process.ProcessRunner;
+    const children = yield* Store.ChildProcesses;
+    const childPid = yield* Deferred.make<number>();
+    const grandchildPid = yield* Deferred.make<number>();
+    const running = yield* runner
+      .run({
+        command: process.execPath,
+        args: ["-e", grandchildParentSource(socket.port)],
+        cwd: process.cwd(),
+        onSpawn: (child) => Deferred.succeed(childPid, child.pid),
+        onStdoutLine: (line) => Deferred.succeed(grandchildPid, Number(line)),
+      })
+      .pipe(Effect.forkScoped);
+    const child = yield* Deferred.await(childPid);
+    const grandchild = yield* Deferred.await(grandchildPid);
+    yield* socket.connected;
+    expect([child, grandchild].map(isProcessAlive)).toEqual([true, true]);
+
+    yield* children.end(child);
+    yield* Fiber.join(running);
+    yield* socket.closed;
+
+    expect(isProcessAlive(child)).toBe(false);
+    yield* children.end(child);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(UpstreamMergeLayers.layerChildProcesses.pipe(Layer.provideMerge(Process.layer))),
+  ),
 );

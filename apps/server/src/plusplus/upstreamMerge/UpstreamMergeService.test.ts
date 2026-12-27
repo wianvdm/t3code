@@ -33,7 +33,6 @@ import * as Checks from "./checks.ts";
 import * as Cleanup from "./cleanup.ts";
 import * as Decisions from "./decisions.ts";
 import * as Facts from "./facts.ts";
-import * as Folder from "./folder.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
   AiModule,
@@ -50,8 +49,6 @@ import {
   RunStore,
   ShipModule,
 } from "./modules.ts";
-import * as ReleaseStub from "./release.ts";
-import * as Rules from "./rules.ts";
 import { createRun } from "./runMachine.ts";
 import { MergeState } from "./runStore.ts";
 import * as Ship from "./ship.ts";
@@ -285,11 +282,14 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
     Layer.succeed(ReleaseModule, {
       check: (project) =>
         record("release.check", behaviour.releaseCheck?.(project) ?? Effect.succeed(READY)),
-      setOffer: (project, _tag, to) =>
-        Effect.succeed({
+      setOffer: (project, tag, to) => {
+        const others = project.release.skipped.filter((skipped) => skipped !== tag);
+        return Effect.succeed({
           ...project.release,
           attention: to === "show" ? ("new" as const) : ("quiet" as const),
-        }),
+          ...(to !== "later" && { skipped: to === "skip" ? [...others, tag] : others }),
+        });
+      },
       fixBlocker: (project) =>
         record("release.fixBlocker", behaviour.fixBlocker?.(project) ?? Effect.succeed(READY)),
       cancelFix: (project) => record("release.cancelFix", Effect.succeed(project.release)),
@@ -363,9 +363,14 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
     }),
   );
   const layerStubs = Layer.mergeAll(
-    ReleaseStub.layer,
-    Folder.layer,
-    Rules.layer,
+    Layer.succeed(ReleaseModule, {
+      check: notBuilt,
+      setOffer: notBuilt,
+      fixBlocker: notBuilt,
+      cancelFix: notBuilt,
+    }),
+    Layer.succeed(FolderModule, { validate: notBuilt }),
+    Layer.succeed(RulesModule, { run: notBuilt, rebuild: notBuilt }),
     Decisions.layer,
     Checks.layer,
     Ai.layer,
@@ -1391,6 +1396,65 @@ it.effect("a cancelled repair ends, and an offer set meanwhile is kept", () =>
     yield* world.service.cancelFix({ projectId: PROJECT_ID });
     expect(Exit.isSuccess(yield* Fiber.await(repair))).toBe(true);
     expect(yield* world.release).toEqual({ ...BLOCKED, attention: "quiet" });
+  }),
+);
+
+const NEWER = "v1.2.4";
+const QUIET: Release = { ...READY, attention: "quiet" };
+const duringCheck = [
+  {
+    name: "Not now does not hide a newer release",
+    saved: READY,
+    to: "later",
+    checked: { tag: NEWER },
+    expected: { tag: NEWER, attention: "new", skipped: [] },
+  },
+  {
+    name: "Skip does not hide a newer release",
+    saved: READY,
+    to: "skip",
+    checked: { tag: NEWER },
+    expected: { tag: NEWER, attention: "new", skipped: [TAG] },
+  },
+  {
+    name: "Not now is kept for the same release",
+    saved: READY,
+    to: "later",
+    checked: {},
+    expected: { tag: TAG, attention: "quiet", skipped: [] },
+  },
+  {
+    name: "Skip is kept when the check calls the same release news again",
+    saved: QUIET,
+    to: "skip",
+    checked: { attention: "new" },
+    expected: { tag: TAG, attention: "quiet", skipped: [TAG] },
+  },
+  {
+    name: "Show brings a skipped release back",
+    saved: { ...QUIET, skipped: [TAG] },
+    to: "show",
+    checked: {},
+    expected: { tag: TAG, attention: "new", skipped: [] },
+  },
+] as const;
+
+it.effect.each(duringCheck)("during a check, $name", ({ saved, to, checked, expected }) =>
+  Effect.gen(function* () {
+    const answer = yield* Deferred.make<void>();
+    const world = yield* makeWorld({
+      release: saved,
+      behaviour: {
+        releaseCheck: ({ release }) =>
+          Effect.as(Deferred.await(answer), { ...release, ...checked }),
+      },
+    });
+    const check = yield* Effect.forkChild(world.service.checkRelease({ projectId: PROJECT_ID }));
+    yield* world.called("release.check");
+    yield* world.service.setOffer({ ...START, to });
+    yield* Deferred.succeed(answer, undefined);
+    yield* Fiber.join(check);
+    expect(yield* world.release).toMatchObject(expected);
   }),
 );
 
