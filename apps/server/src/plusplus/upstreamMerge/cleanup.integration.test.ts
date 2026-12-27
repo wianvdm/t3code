@@ -25,6 +25,7 @@ import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../../config.ts";
 import { isProcessAlive, ProjectService } from "../facade.ts";
@@ -52,8 +53,10 @@ import * as Store from "./runStore.ts";
 import * as Service from "./UpstreamMergeService.ts";
 
 const IS_WINDOWS = HostProcess.Platform.defaultValue() === "win32";
-const TIMEOUT_MS = 180_000;
 const PROJECT_ID = ProjectId.make("project-1");
+// Real run ids are UUIDs, and the hyphens matter to whatever reads an aside's name.
+const RUN_ID = "3f2b8c1e-9a47-4d0b-8e65-1c7a2f94d3b6";
+const SECOND_RUN_ID = "b81d6a03-52ce-4f7a-a1d9-6e30c5b8f214";
 const TAG = "v1.2.3";
 const BRANCH = `sync/upstream-${TAG}`;
 const TAG_REF = `refs/upstream-sync/${TAG}`;
@@ -240,6 +243,27 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture) {
   const workers = yield* SubscriptionRef.make({ started: 0, finished: 0 });
   const saved = yield* SubscriptionRef.make<Run | null>(null);
   const failDeregistration = yield* Ref.make(false);
+  const endedWorkers: Array<{ readonly target: string; readonly exitCode: number }> = [];
+  const layerSpawner = Layer.effect(
+    ChildProcessSpawner.ChildProcessSpawner,
+    Effect.map(ChildProcessSpawner.ChildProcessSpawner, (real) =>
+      ChildProcessSpawner.make((command) =>
+        real.spawn(command).pipe(
+          Effect.tap((handle) => {
+            if (command._tag !== "StandardCommand") return Effect.void;
+            if (!command.args.includes(WORKER_COMMAND)) return Effect.void;
+            const target = String(command.args.at(-1) ?? "");
+            return Effect.addFinalizer(() =>
+              handle.exitCode.pipe(
+                Effect.map((exitCode) => void endedWorkers.push({ target, exitCode })),
+                Effect.ignore,
+              ),
+            );
+          }),
+        ),
+      ),
+    ),
+  );
   const defaults: Hooks = {
     onSaved: () => Effect.void,
     workerGate: Effect.void,
@@ -252,7 +276,7 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture) {
       ServerConfig.layerTest(fixture.checkout, fixture.state),
       SecureRandom.layerWebCrypto,
       Digest.layerWebCrypto,
-    ).pipe(Layer.provideMerge(NodeServices.layer));
+    ).pipe(Layer.provideMerge(layerSpawner.pipe(Layer.provideMerge(NodeServices.layer))));
     const layerState = Store.layer.pipe(
       Layer.provide(Layer.succeed(Store.ChildProcesses, hooks.children)),
       Layer.provideMerge(LegacyRuns.layer),
@@ -336,6 +360,7 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture) {
     layerFor,
     saved,
     failDeregistration,
+    endedWorkers,
     reached,
     workersStarted: SubscriptionRef.changes(workers).pipe(
       Stream.filter(({ started }) => started > 0),
@@ -413,50 +438,44 @@ const BROKEN_CASES = (Object.keys(BROKEN_STATES) as Array<keyof typeof BROKEN_ST
   (state) => (["discard", "rebuild"] as const).map((reason) => ({ state, reason })),
 );
 
-it.live.each(BROKEN_CASES)(
-  "$reason removes a folder that is $state",
-  ({ state, reason }) =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture;
-      const harness = yield* makeHarness(fixture);
-      BROKEN_STATES[state](fixture);
-      yield* inServer(harness, {}, (services) =>
-        Effect.gen(function* () {
-          const run = yield* services.store.create(removingRun(fixture, "run-1", reason));
-          yield* removeAndSave(services, fixture, run);
-          yield* harness.asidesGone;
-        }),
-      );
-      assertSentinel(fixture);
-    }),
-  TIMEOUT_MS,
+it.live.each(BROKEN_CASES)("$reason removes a folder that is $state", ({ state, reason }) =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    BROKEN_STATES[state](fixture);
+    yield* inServer(harness, {}, (services) =>
+      Effect.gen(function* () {
+        const run = yield* services.store.create(removingRun(fixture, RUN_ID, reason));
+        yield* removeAndSave(services, fixture, run);
+        yield* harness.asidesGone;
+      }),
+    );
+    assertSentinel(fixture);
+  }),
 );
 
-it.live(
-  "discard keeps another missing worktree registered, and the path can be used again",
-  () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture;
-      const harness = yield* makeHarness(fixture);
-      const other = NodePath.join(fixture.root, "other");
-      git(fixture.checkout, "worktree", "add", "-b", "other", other, "main");
-      removeByHand(fixture, other);
-      addMergeFolder(fixture);
-      yield* inServer(harness, {}, (services) =>
-        Effect.gen(function* () {
-          const first = yield* services.store.create(removingRun(fixture, "run-1", "discard"));
-          yield* removeAndSave(services, fixture, first);
-          expect(isRegistered(fixture, other)).toBe(true);
+it.live("discard keeps another missing worktree registered, and the path can be used again", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    const other = NodePath.join(fixture.root, "other");
+    git(fixture.checkout, "worktree", "add", "-b", "other", other, "main");
+    removeByHand(fixture, other);
+    addMergeFolder(fixture);
+    yield* inServer(harness, {}, (services) =>
+      Effect.gen(function* () {
+        const first = yield* services.store.create(removingRun(fixture, RUN_ID, "discard"));
+        yield* removeAndSave(services, fixture, first);
+        expect(isRegistered(fixture, other)).toBe(true);
 
-          addMergeFolder(fixture);
-          const second = yield* services.store.create(removingRun(fixture, "run-2", "discard"));
-          yield* removeAndSave(services, fixture, second);
-          expect(isRegistered(fixture, other)).toBe(true);
-          yield* harness.asidesGone;
-        }),
-      );
-    }),
-  TIMEOUT_MS,
+        addMergeFolder(fixture);
+        const second = yield* services.store.create(removingRun(fixture, SECOND_RUN_ID, "discard"));
+        yield* removeAndSave(services, fixture, second);
+        expect(isRegistered(fixture, other)).toBe(true);
+        yield* harness.asidesGone;
+      }),
+    );
+  }),
 );
 
 // Restarts
@@ -486,7 +505,7 @@ it.live.each(RESTARTS)(
 
       yield* inServer(harness, { onSaved: stopThere }, ({ cleanup, store }) =>
         Effect.gen(function* () {
-          const run = yield* store.create(removingRun(fixture, "run-1", reason));
+          const run = yield* store.create(removingRun(fixture, RUN_ID, reason));
           const removal = yield* Effect.forkChild(cleanup.remove(run, reason));
           const first = yield* Effect.raceFirst(
             Deferred.await(reachedStage).pipe(Effect.as("reached the stage" as const)),
@@ -499,7 +518,7 @@ it.live.each(RESTARTS)(
 
       yield* inServer(harness, {}, (services) =>
         Effect.gen(function* () {
-          const cutOff = yield* services.store.get("run-1");
+          const cutOff = yield* services.store.get(RUN_ID);
           expect(cutOff.status).toBe("removing");
           expect(cutOff.removal?.stage).toBe(stage);
           const resumed = yield* services.cleanup.remove(cutOff, reason);
@@ -515,7 +534,6 @@ it.live.each(RESTARTS)(
       );
       assertSentinel(fixture);
     }),
-  TIMEOUT_MS,
 );
 
 // Slow deletion
@@ -528,32 +546,69 @@ const writeManyFiles = (folder: string) => {
   }
 };
 
-it.live(
-  "frees the slot while 5,000 files still wait to be deleted",
-  () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture;
-      const harness = yield* makeHarness(fixture);
-      addMergeFolder(fixture);
-      writeManyFiles(fixture.folder);
-      const release = yield* Deferred.make<void>();
-      yield* inServer(harness, { workerGate: Deferred.await(release) }, (services) =>
-        Effect.gen(function* () {
-          const first = yield* services.store.create(removingRun(fixture, "run-1", "discard"));
-          const done = yield* removeAndSave(services, fixture, first);
-          expect(done.status).toBe("discarded");
-          yield* harness.workersStarted;
-          yield* services.store.create(removingRun(fixture, "run-2", "discard"));
-          expect(yield* harness.workersFinished).toBe(0);
-          expect(asidesOf(fixture)).not.toEqual([]);
+it.live("frees the slot while 5,000 files still wait to be deleted", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    addMergeFolder(fixture);
+    writeManyFiles(fixture.folder);
+    const release = yield* Deferred.make<void>();
+    yield* inServer(harness, { workerGate: Deferred.await(release) }, (services) =>
+      Effect.gen(function* () {
+        const first = yield* services.store.create(removingRun(fixture, RUN_ID, "discard"));
+        const done = yield* removeAndSave(services, fixture, first);
+        expect(done.status).toBe("discarded");
+        yield* harness.workersStarted;
+        yield* services.store.create(removingRun(fixture, SECOND_RUN_ID, "discard"));
+        expect(yield* harness.workersFinished).toBe(0);
+        expect(asidesOf(fixture)).not.toEqual([]);
 
-          yield* Deferred.succeed(release, undefined);
-          yield* harness.asidesGone;
-        }),
-      );
-      assertSentinel(fixture);
-    }),
-  TIMEOUT_MS,
+        yield* Deferred.succeed(release, undefined);
+        yield* harness.asidesGone;
+      }),
+    );
+    assertSentinel(fixture);
+  }),
+);
+
+// Background deletion after a restart
+
+const asideAsLeft = (_aside: string) => {};
+
+/** What a contents worker leaves when it is killed: part of the tree already moved out. */
+const asideOfCutOffWorker = (aside: string) => {
+  const moved = `${aside}.removing-Ab3dE9`;
+  NodeFS.mkdirSync(moved);
+  NodeFS.renameSync(NodePath.join(aside, "untracked.txt"), NodePath.join(moved, "untracked.txt"));
+};
+
+it.live.each([
+  { left: "a held back deletion", leave: asideAsLeft },
+  { left: "a cut off contents worker", leave: asideOfCutOffWorker },
+])("resumeDeletes after a restart removes what $left left behind", ({ leave }) =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    addMergeFolder(fixture);
+    yield* inServer(harness, { workerGate: Effect.never }, (services) =>
+      Effect.gen(function* () {
+        const run = yield* services.store.create(removingRun(fixture, RUN_ID, "discard"));
+        yield* removeAndSave(services, fixture, run);
+        yield* harness.workersStarted;
+      }),
+    );
+    const [aside] = asidesOf(fixture);
+    expect(aside).toBe(`${NodePath.basename(fixture.folder)}.removing-${RUN_ID}`);
+    leave(NodePath.join(fixture.root, aside ?? ""));
+
+    yield* inServer(harness, {}, ({ cleanup }) =>
+      Effect.gen(function* () {
+        yield* cleanup.resumeDeletes();
+        yield* harness.asidesGone;
+      }),
+    );
+    assertSentinel(fixture);
+  }),
 );
 
 // The real service
@@ -609,7 +664,7 @@ const THREADS = { stop: unchanged, resume: unchanged, archive: unchanged };
 
 /** A run that waits for the user, which `discard` accepts. */
 const waitingRun = (fixture: Fixture): Run => {
-  const { removal: _removal, ...run } = removingRun(fixture, "run-1", "discard");
+  const { removal: _removal, ...run } = removingRun(fixture, RUN_ID, "discard");
   return { ...run, status: "waiting" };
 };
 
@@ -651,98 +706,87 @@ const refusedStart = (service: Service.UpstreamMergeService["Service"]) =>
 
 const isDiscarded = (run: Run) => run.status === "discarded";
 
-it.live(
-  "interrupting the caller of discard does not stop the removal",
-  () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture;
-      const harness = yield* makeHarness(fixture);
-      addMergeFolder(fixture);
-      yield* seed(harness, waitingRun(fixture));
-      const stopping = yield* Deferred.make<void>();
-      const released = yield* Deferred.make<void>();
-      yield* serve(fixture, harness, {
-        body: ({ service }) =>
-          Effect.gen(function* () {
-            const caller = yield* Effect.forkChild(
-              service.discard({ runId: "run-1" }, (run) =>
-                Deferred.succeed(stopping, undefined).pipe(
-                  Effect.andThen(Deferred.await(released)),
-                  Effect.as(run),
-                ),
+it.live("interrupting the caller of discard does not stop the removal", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    addMergeFolder(fixture);
+    yield* seed(harness, waitingRun(fixture));
+    const stopping = yield* Deferred.make<void>();
+    const released = yield* Deferred.make<void>();
+    yield* serve(fixture, harness, {
+      body: ({ service }) =>
+        Effect.gen(function* () {
+          const caller = yield* Effect.forkChild(
+            service.discard({ runId: RUN_ID }, (run) =>
+              Deferred.succeed(stopping, undefined).pipe(
+                Effect.andThen(Deferred.await(released)),
+                Effect.as(run),
               ),
-            );
-            yield* Deferred.await(stopping);
-            yield* Fiber.interrupt(caller);
-            yield* Deferred.succeed(released, undefined);
-            yield* harness.reached(isDiscarded);
-            expectGone(fixture);
-            yield* harness.asidesGone;
-          }),
-      });
-    }),
-  TIMEOUT_MS,
+            ),
+          );
+          yield* Deferred.await(stopping);
+          yield* Fiber.interrupt(caller);
+          yield* Deferred.succeed(released, undefined);
+          yield* harness.reached(isDiscarded);
+          expectGone(fixture);
+          yield* harness.asidesGone;
+        }),
+    });
+  }),
 );
 
-it.live(
-  "finishes a persisted removal at boot",
-  () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture;
-      const harness = yield* makeHarness(fixture);
-      addMergeFolder(fixture);
-      yield* seed(harness, removingRun(fixture, "run-1", "discard"));
-      yield* serve(fixture, harness, {
-        body: () =>
-          Effect.gen(function* () {
-            yield* harness.reached(isDiscarded);
-            expectGone(fixture);
-            yield* harness.asidesGone;
-          }),
-      });
-    }),
-  TIMEOUT_MS,
+it.live("finishes a persisted removal at boot", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    addMergeFolder(fixture);
+    yield* seed(harness, removingRun(fixture, RUN_ID, "discard"));
+    yield* serve(fixture, harness, {
+      body: () =>
+        Effect.gen(function* () {
+          yield* harness.reached(isDiscarded);
+          expectGone(fixture);
+          yield* harness.asidesGone;
+        }),
+    });
+  }),
 );
 
-it.live(
-  "refuses start while removing and after a failed removal, which continueRun retries",
-  () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture;
-      const harness = yield* makeHarness(fixture);
-      addMergeFolder(fixture);
-      yield* seed(harness, waitingRun(fixture));
-      yield* Ref.set(harness.failDeregistration, true);
-      const inFolderStage = yield* Deferred.make<void>();
-      const released = yield* Deferred.make<void>();
-      const pauseInFolder = (run: Run) =>
-        run.removal?.stage === "folder" && run.removal.error === undefined
-          ? Deferred.succeed(inFolderStage, undefined).pipe(
-              Effect.andThen(Deferred.await(released)),
-            )
-          : Effect.void;
-      yield* serve(fixture, harness, {
-        hooks: { onSaved: pauseInFolder },
-        body: ({ service, store }) =>
-          Effect.gen(function* () {
-            yield* service.discard({ runId: "run-1" }, unchanged);
-            yield* Deferred.await(inFolderStage);
-            expect(yield* refusedStart(service)).toBe("run_active");
-            yield* Deferred.succeed(released, undefined);
+it.live("refuses start while removing and after a failed removal, which continueRun retries", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    addMergeFolder(fixture);
+    yield* seed(harness, waitingRun(fixture));
+    yield* Ref.set(harness.failDeregistration, true);
+    const inFolderStage = yield* Deferred.make<void>();
+    const released = yield* Deferred.make<void>();
+    const pauseInFolder = (run: Run) =>
+      run.removal?.stage === "folder" && run.removal.error === undefined
+        ? Deferred.succeed(inFolderStage, undefined).pipe(Effect.andThen(Deferred.await(released)))
+        : Effect.void;
+    yield* serve(fixture, harness, {
+      hooks: { onSaved: pauseInFolder },
+      body: ({ service, store }) =>
+        Effect.gen(function* () {
+          yield* service.discard({ runId: RUN_ID }, unchanged);
+          yield* Deferred.await(inFolderStage);
+          expect(yield* refusedStart(service)).toBe("run_active");
+          yield* Deferred.succeed(released, undefined);
 
-            yield* harness.reached((run) => run.removal?.error !== undefined);
-            expect((yield* store.get("run-1")).status).toBe("removing");
-            expect(yield* refusedStart(service)).toBe("run_active");
+          yield* harness.reached((run) => run.removal?.error !== undefined);
+          expect((yield* store.get(RUN_ID)).status).toBe("removing");
+          expect(yield* refusedStart(service)).toBe("run_active");
 
-            yield* Ref.set(harness.failDeregistration, false);
-            yield* service.continueRun({ runId: "run-1" }, THREADS);
-            yield* harness.reached(isDiscarded);
-            expectGone(fixture);
-            yield* harness.asidesGone;
-          }),
-      });
-    }),
-  TIMEOUT_MS,
+          yield* Ref.set(harness.failDeregistration, false);
+          yield* service.continueRun({ runId: RUN_ID }, THREADS);
+          yield* harness.reached(isDiscarded);
+          expectGone(fixture);
+          yield* harness.asidesGone;
+        }),
+    });
+  }),
 );
 
 const spawnChild = (command: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
@@ -777,51 +821,48 @@ const endOf = (child: NodeChildProcess.ChildProcess) =>
       }),
   );
 
-it.live(
-  "ends a recorded live child before the folder goes",
-  () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture;
-      const harness = yield* makeHarness(fixture);
-      addMergeFolder(fixture);
-      yield* seed(harness, waitingRun(fixture));
-      const child = yield* spawnChild(process.execPath, [
-        "-e",
-        "console.log('ready'); setInterval(() => {}, 1000)",
-      ]);
-      yield* firstOutput(child);
-      const pid = child.pid ?? 0;
-      const startedAt = yield* processStartedAt(pid);
-      expect(startedAt).not.toBeNull();
-      const folderAtEnd: Array<boolean> = [];
-      // Only the child spawned above can be ended.
-      const children: Store.ChildProcesses["Service"] = {
-        isAlive: (target) => Effect.sync(() => isProcessAlive(target)),
-        processStartedAt,
-        end: (target) => {
-          if (target !== pid) return Effect.die(new Error(`not the test child: ${target}`));
-          folderAtEnd.push(NodeFS.existsSync(fixture.folder));
-          return Effect.suspend(() => {
-            child.kill();
-            return endOf(child);
-          });
-        },
-      };
-      yield* serve(fixture, harness, {
-        hooks: { children },
-        body: ({ service, store }) =>
-          Effect.gen(function* () {
-            yield* store.trackChild("run-1", { pid, startedAt: startedAt ?? 0, label: "test" });
-            yield* service.discard({ runId: "run-1" }, unchanged);
-            yield* harness.reached(isDiscarded);
-            expect(folderAtEnd).toEqual([true]);
-            expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
-            expectGone(fixture);
-            yield* harness.asidesGone;
-          }),
-      });
-    }),
-  TIMEOUT_MS,
+it.live("ends a recorded live child before the folder goes", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    addMergeFolder(fixture);
+    yield* seed(harness, waitingRun(fixture));
+    const child = yield* spawnChild(process.execPath, [
+      "-e",
+      "console.log('ready'); setInterval(() => {}, 1000)",
+    ]);
+    yield* firstOutput(child);
+    const pid = child.pid ?? 0;
+    const startedAt = yield* processStartedAt(pid);
+    expect(startedAt).not.toBeNull();
+    const folderAtEnd: Array<boolean> = [];
+    // Only the child spawned above can be ended.
+    const children: Store.ChildProcesses["Service"] = {
+      isAlive: (target) => Effect.sync(() => isProcessAlive(target)),
+      processStartedAt,
+      end: (target) => {
+        if (target !== pid) return Effect.die(new Error(`not the test child: ${target}`));
+        folderAtEnd.push(NodeFS.existsSync(fixture.folder));
+        return Effect.suspend(() => {
+          child.kill();
+          return endOf(child);
+        });
+      },
+    };
+    yield* serve(fixture, harness, {
+      hooks: { children },
+      body: ({ service, store }) =>
+        Effect.gen(function* () {
+          yield* store.trackChild(RUN_ID, { pid, startedAt: startedAt ?? 0, label: "test" });
+          yield* service.discard({ runId: RUN_ID }, unchanged);
+          yield* harness.reached(isDiscarded);
+          expect(folderAtEnd).toEqual([true]);
+          expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+          expectGone(fixture);
+          yield* harness.asidesGone;
+        }),
+    });
+  }),
 );
 
 // A handle opened without sharing is the lock only Windows has.
@@ -849,24 +890,29 @@ it.live.runIf(IS_WINDOWS)(
       yield* serve(fixture, harness, {
         body: ({ service, store }) =>
           Effect.gen(function* () {
-            yield* service.discard({ runId: "run-1" }, unchanged);
+            yield* service.discard({ runId: RUN_ID }, unchanged);
             yield* harness.reached((run) => run.removal?.error !== undefined);
-            const blocked = yield* store.get("run-1");
+            const blocked = yield* store.get(RUN_ID);
             expect(blocked.status).toBe("removing");
-            expect(samePathKey(blocked.removal?.lockedPath ?? "")).toContain(
-              samePathKey(fixture.folder),
+            // The folder could not be renamed, so deleting it in place was tried and gave up.
+            const inPlace = harness.endedWorkers.filter(
+              ({ target }) => samePathKey(target) === samePathKey(fixture.folder),
+            );
+            expect(inPlace).not.toEqual([]);
+            expect(inPlace.map(({ exitCode }) => exitCode)).not.toContain(0);
+            expect(samePathKey(blocked.removal?.lockedPath ?? "")).toBe(
+              samePathKey(NodePath.join(fixture.folder, "a.txt")),
             );
             expect(NodeFS.existsSync(fixture.folder)).toBe(true);
             expect(yield* refusedStart(service)).toBe("run_active");
 
             holder.stdin?.end("\n");
             yield* endOf(holder);
-            yield* service.continueRun({ runId: "run-1" }, THREADS);
+            yield* service.continueRun({ runId: RUN_ID }, THREADS);
             yield* harness.reached(isDiscarded);
             expectGone(fixture);
             yield* harness.asidesGone;
           }),
       });
     }),
-  TIMEOUT_MS,
 );

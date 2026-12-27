@@ -1,5 +1,7 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- only Node can create the NTFS junctions these tests need.
+// oxlint-disable effecttsgo/node-builtin-import -- Node creates junctions and resolves Windows 8.3 names.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -12,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { ServerConfig } from "../facade.ts";
 import { GitVcsDriver } from "../facade.server.ts";
@@ -267,9 +270,14 @@ it.live("distinguishes old runs, patterns, and foreign paths without changing ol
 
       expect(yield* leftovers.inspect(oldMerge)).toMatchObject({ ownedBy: "old-run" });
       expect(yield* leftovers.inspect(patternMerge)).toMatchObject({ ownedBy: "pattern" });
-      expect(yield* leftovers.inspect(path.join(root, "foreign"))).toMatchObject({
+      const foreign = path.join(root, "foreign");
+      yield* fileSystem.makeDirectory(foreign);
+      yield* fileSystem.writeFileString(path.join(foreign, "do-not-read.txt"), "foreign");
+      expect(yield* leftovers.inspect(foreign)).toMatchObject({
+        exists: true,
         ownedBy: null,
         registered: false,
+        realFiles: { paths: [], count: 0 },
       });
       const old = yield* LegacyRuns.LegacyRuns;
       expect((yield* old.read).unreadable.map((file) => file.path)).toContain(badFile);
@@ -336,7 +344,8 @@ it.live("fails unexpected link reads and counts special directory entries", () =
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-leftovers-special-" });
-      const unreadable = path.join(root, "unreadable");
+      const checkout = yield* makeRepository(root);
+      const unreadable = mergePath(checkout, "v5.0.0");
       yield* fileSystem.makeDirectory(unreadable);
       const denied = PlatformError.systemError({
         _tag: "PermissionDenied",
@@ -360,7 +369,7 @@ it.live("fails unexpected link reads and counts special directory entries", () =
       expect(error.message).toContain(unreadable);
       expect(error.message).toContain("link permission denied");
 
-      const special = path.join(root, "special");
+      const special = mergePath(checkout, "v6.0.0");
       const socket = path.join(special, "socket");
       yield* fileSystem.makeDirectory(special);
       const specialEntries = FileSystem.FileSystem.of({
@@ -485,6 +494,71 @@ it.live("counts real files without following junctions and caps only the returne
       expect(yield* fileSystem.readFileString(path.join(external, "sentinel.txt"))).toBe(
         "untouched",
       );
+    }),
+  ),
+);
+
+it.live.runIf(NodePath.sep === "\\")("accepts a checkout addressed through its 8.3 name", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-leftovers-short-" });
+      const checkout = yield* makeRepository(root);
+      const output = NodeChildProcess.execFileSync(
+        "cmd.exe",
+        ["/d", "/c", `for %I in ("${checkout}") do @echo %~sI`],
+        { encoding: "utf8" },
+      );
+      const short =
+        [...output.matchAll(/[a-zA-Z]:[\\/][^"\r\n]*/gu)]
+          .map((match) => match[0])
+          .sort((left, right) => right.length - left.length)[0] ?? "";
+      if (short === "" || short.toLowerCase() === checkout.toLowerCase()) {
+        yield* Effect.logWarning(
+          "Skipping the 8.3 assertion: this volume has no short fixture name",
+        );
+        return;
+      }
+      const merge = mergePath(checkout);
+      yield* git(checkout, ["worktree", "add", "-b", `sync/upstream-${TAG}`, merge]);
+      const leftovers = yield* make;
+      const folder = (yield* leftovers.mergeFolder(merge))!;
+      expect(yield* leftovers.ownsGitMetadata({ ...folder, checkout: short })).toBe(true);
+    }),
+  ),
+);
+
+it.live("accepts git metadata when git and realPath use different spellings", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-leftovers-spelling-" });
+      const checkout = yield* makeRepository(root);
+      const merge = mergePath(checkout);
+      yield* git(checkout, ["worktree", "add", "-b", `sync/upstream-${TAG}`, merge]);
+      const alias = path.join(root, "checkout-alias");
+      yield* Effect.promise(() => NodeFSP.symlink(checkout, alias, "junction"));
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const alternateGit = GitVcsDriver.GitVcsDriver.of({
+        ...driver,
+        execute: (input) =>
+          input.args[0] === "rev-parse"
+            ? Effect.succeed({
+                exitCode: ChildProcessSpawner.ExitCode(0),
+                stdout: `${path.join(alias, ".git")}\n`,
+                stderr: "",
+                stdoutTruncated: false,
+                stderrTruncated: false,
+              })
+            : driver.execute(input),
+      });
+      const leftovers = yield* make.pipe(
+        Effect.provideService(GitVcsDriver.GitVcsDriver, alternateGit),
+      );
+      const folder = (yield* leftovers.mergeFolder(merge))!;
+      expect(yield* fileSystem.realPath(alias)).not.toBe(alias);
+      expect(yield* leftovers.ownsGitMetadata({ ...folder, checkout: alias })).toBe(true);
     }),
   ),
 );

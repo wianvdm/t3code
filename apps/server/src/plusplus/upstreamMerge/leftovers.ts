@@ -139,19 +139,23 @@ export const make = Effect.gen(function* () {
     const result = yield* git.execute({
       operation: "Leftovers.gitCommonDir",
       cwd: folder.checkout,
-      args: ["rev-parse", "--git-common-dir"],
+      args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
     });
     const checkout = yield* fileSystem.realPath(folder.checkout);
-    const commonDirectory = path.resolve(checkout, result.stdout.trim());
     const gitDirectory = path.resolve(folder.path, target);
-    const relative = path.relative(path.join(commonDirectory, "worktrees"), gitDirectory);
-    return (
-      relative !== "" &&
-      relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative) &&
-      !relative.includes(path.sep)
-    );
+    const isOwned = (commonDirectory: string) => {
+      const relative = path.relative(path.join(commonDirectory, "worktrees"), gitDirectory);
+      return (
+        relative !== "" &&
+        relative !== ".." &&
+        !relative.startsWith(`..${path.sep}`) &&
+        !path.isAbsolute(relative) &&
+        !relative.includes(path.sep)
+      );
+    };
+    const gitCommon = path.resolve(folder.checkout, result.stdout.trim());
+    const realGitCommon = yield* fileSystem.realPath(gitCommon);
+    return isOwned(path.resolve(checkout, result.stdout.trim())) || isOwned(realGitCommon);
   });
 
   const inventory = Effect.fnUntraced(function* (
@@ -198,10 +202,10 @@ export const make = Effect.gen(function* () {
   const inspect = Effect.fn("Leftovers.inspect")(function* (candidate: string) {
     const folder = yield* guardedMergeFolder(candidate);
     if (folder === null) {
-      const contents = yield* inventory(candidate);
       return {
         path: candidate,
-        ...contents,
+        exists: yield* fileSystem.exists(candidate),
+        realFiles: { paths: [], count: 0 },
         registered: false,
         ownedBy: null,
       };
@@ -236,6 +240,7 @@ export const make = Effect.gen(function* () {
   return {
     mergeFolder: guardedMergeFolder,
     registration: guardedRegistration,
+    ownsGitMetadata,
     inspect: guardedInspect,
   };
 });

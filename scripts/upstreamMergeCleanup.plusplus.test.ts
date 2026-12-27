@@ -31,6 +31,8 @@ const BRANCH = `sync/upstream-${TAG}`;
 const TAG_REF = `refs/upstream-sync/${TAG}`;
 const SENTINEL = "must survive the removal\n";
 const NOW = "2026-01-01T00:00:00.000Z";
+// Real run ids are UUIDs, and the hyphens matter to whatever reads an aside's name.
+const RUN_ID = "7c9e1f40-2b8a-4c63-9d17-e5a0b4c82f31";
 
 const assertInside = (root: string, target: string) => {
   const relative = NodePath.relative(root, NodeFS.realpathSync.native(target));
@@ -184,7 +186,7 @@ const discardMergeFolder = Effect.fn("test.discardMergeFolder")(function* (root:
   const moved = yield* createMovedWorktree(repo);
 
   const created = createRun({
-    runId: "run-1",
+    runId: RUN_ID,
     projectId: ProjectId.make("project-1"),
     forkCheckoutPath: repo,
     tag: TAG,
