@@ -997,6 +997,8 @@ it.effect("a hanging archive does not keep the next merge from starting", () =>
     yield* Effect.forkChild(world.service.start(START, { ...removalThreads(world), archive }));
     yield* world.called("hang");
     yield* TestClock.adjust("2 minutes");
+    // Start looks at the real file system first, which the test clock does not wait for.
+    yield* world.called(`create ${TAG}`);
     expect(yield* world.calls).toContain(`create ${TAG}`);
   }),
 );
