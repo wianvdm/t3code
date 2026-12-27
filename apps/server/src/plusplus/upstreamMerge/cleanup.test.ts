@@ -360,16 +360,19 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
         return result(0);
       }
       if (args[0] === "update-ref" && args[1] === "-d") {
-        const current = (yield* Ref.get(refs)).get(args[2]!);
-        if (args[3] !== undefined && current !== undefined && current !== args[3]) {
+        const refIndex = args[2] === "--no-deref" ? 3 : 2;
+        const ref = args[refIndex]!;
+        const current = (yield* Ref.get(refs)).get(ref);
+        const expected = args[refIndex + 1];
+        if (expected !== undefined && current !== undefined && current !== expected) {
           return result(1, "", "error: cannot lock ref: is at a different value");
         }
-        if (options.realGit === true && (yield* Ref.get(refs)).has(args[2]!)) {
-          realGit(fixture.checkout, "update-ref", "-d", args[2]!);
+        if (options.realGit === true && current !== undefined) {
+          realGit(fixture.checkout, "update-ref", "-d", ref);
         }
         yield* Ref.update(refs, (all) => {
           const next = new Map(all);
-          next.delete(args[2]!);
+          next.delete(ref);
           return next;
         });
         return result(0);
@@ -1841,7 +1844,7 @@ it.live("close deletes only the checked branch value and removes its config sect
                 realGit(activeFixture!.checkout, "update-ref", `refs/heads/${BRANCH}`, later);
               }
             }
-            if (args[0] === "update-ref" && args[2] === `refs/heads/${BRANCH}`) {
+            if (args[0] === "update-ref" && args.includes(`refs/heads/${BRANCH}`)) {
               realGit(activeFixture!.checkout, "update-ref", `refs/heads/${BRANCH}`, later);
             }
           }),
@@ -1982,6 +1985,8 @@ it.live("close offers deletion for an unmerged path and retries after the folder
               encoding: "utf8",
             },
           ).trim();
+        NodeFS.writeFileSync(NodePath.join(fixture.folder, ".gitignore"), "tracked\n");
+        realGit(fixture.folder, "add", ".gitignore");
         const input = [1, 2, 3]
           .map((stage) => `100644 ${blob(`stage-${stage}`)}\t${stage}\thistory.txt`)
           .join("\n");
@@ -1997,11 +2002,14 @@ it.live("close offers deletion for an unmerged path and retries after the folder
           ["-C", fixture.folder, "update-index", "--index-info"],
           { input },
         );
+        NodeFS.rmSync(NodePath.join(fixture.folder, ".gitignore"));
         yield* makeCloseRun(harness, history.merged);
         const cleanup = yield* CleanupModule;
         const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
         const lines = "stopped" in refused ? refused.stopped.lines.join("\n") : "";
         expect(lines).toContain("history.txt");
+        expect(lines).toContain(".gitignore");
+        expect(lines).toContain("another branch");
         expect(lines).toContain("delete the folder");
         removeTree(fixture.root, fixture.folder, fixture.sentinel);
         expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
@@ -2164,9 +2172,9 @@ it.effect("close drops registration before deleting branch and tag", () =>
       const events = yield* Ref.get(harness.events);
       const registration = events.findIndex((event) => event.startsWith("remove:"));
       const branch = events.findIndex(
-        (event) => event === `git:update-ref -d refs/heads/${BRANCH} ${HEAD}`,
+        (event) => event === `git:update-ref -d --no-deref refs/heads/${BRANCH} ${HEAD}`,
       );
-      const tag = events.findIndex((event) => event === `git:update-ref -d ${TAG_REF}`);
+      const tag = events.findIndex((event) => event === `git:update-ref -d --no-deref ${TAG_REF}`);
       expect(registration).toBeGreaterThanOrEqual(0);
       expect(registration).toBeLessThan(branch);
       expect(branch).toBeLessThan(tag);
@@ -2203,7 +2211,10 @@ it.live("unconfirmed clear deletes only the branch value it checked", () =>
           Effect.sync(() => {
             if (!racing) return;
             if (args[0] === "show-ref" && args.includes("--hash")) reads++;
-            if (reads === 2 || (args[0] === "update-ref" && args[2] === `refs/heads/${BRANCH}`)) {
+            if (
+              reads === 2 ||
+              (args[0] === "update-ref" && args.includes(`refs/heads/${BRANCH}`))
+            ) {
               realGit(fixture.checkout, "update-ref", `refs/heads/${BRANCH}`, later);
             }
           }),
@@ -2638,6 +2649,112 @@ it.live("discard leaves a damaged folder for inspect and clear", () =>
         expect(leftover.ownedBy).toBe("pattern");
         yield* cleanup.clear(leftover, leftover.realFiles.count);
         expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live("close names an untracked file in place of a tracked ignore folder", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        addRealMergedWorktree(fixture);
+        NodeFS.mkdirSync(NodePath.join(fixture.folder, "docs"));
+        NodeFS.writeFileSync(NodePath.join(fixture.folder, "docs", ".gitignore"), "ignored.txt\n");
+        realGit(fixture.folder, "add", "docs/.gitignore");
+        realGit(fixture.folder, "commit", "-m", "track docs ignore");
+        const head = realGit(fixture.folder, "rev-parse", "HEAD");
+        realGit(fixture.checkout, "update-ref", BASE_REF, head);
+        NodeFS.rmSync(NodePath.join(fixture.folder, "docs"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(fixture.folder, "docs"), "user file");
+        yield* makeCloseRun(harness, head);
+        const cleanup = yield* CleanupModule;
+        const outcome = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
+        expect("stopped" in outcome ? outcome.stopped.lines.join("\n") : "").toContain("docs");
+        expect(NodeFS.readFileSync(NodePath.join(fixture.folder, "docs"), "utf8")).toBe(
+          "user file",
+        );
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live("close never restores an ignore file through a junction", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        addRealMergedWorktree(fixture);
+        NodeFS.mkdirSync(NodePath.join(fixture.folder, "docs"));
+        NodeFS.writeFileSync(NodePath.join(fixture.folder, "docs", ".gitignore"), "ignored.txt\n");
+        realGit(fixture.folder, "add", "docs/.gitignore");
+        realGit(fixture.folder, "commit", "-m", "track docs ignore");
+        const head = realGit(fixture.folder, "rev-parse", "HEAD");
+        realGit(fixture.checkout, "update-ref", BASE_REF, head);
+        NodeFS.rmSync(NodePath.join(fixture.folder, "docs"), { recursive: true });
+        NodeFS.symlinkSync(
+          NodePath.dirname(fixture.sentinel),
+          NodePath.join(fixture.folder, "docs"),
+          "junction",
+        );
+        yield* makeCloseRun(harness, head);
+        const cleanup = yield* CleanupModule;
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+          status: "closed",
+        });
+        expect(
+          NodeFS.existsSync(NodePath.join(NodePath.dirname(fixture.sentinel), ".gitignore")),
+        ).toBe(false);
+        expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live("a prunable branch checkout gets a targeted removal remedy", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        const history = makeRealHistory(fixture);
+        realGit(fixture.checkout, "update-ref", BASE_REF, history.merged);
+        const other = NodePath.join(fixture.root, "other");
+        realGit(fixture.checkout, "worktree", "add", other, BRANCH);
+        removeTree(fixture.root, other, fixture.sentinel);
+        yield* makeCloseRun(harness, history.merged);
+        const cleanup = yield* CleanupModule;
+        const outcome = yield* cleanup.remove(yield* Ref.get(harness.current), "close");
+        const lines = "stopped" in outcome ? outcome.stopped.lines.join("\n") : "";
+        expect(lines).toContain("if that folder no longer exists");
+        expect(lines.replaceAll("\\", "/")).toContain(
+          `git worktree remove --force ${other.replaceAll("\\", "/")}`,
+        );
+        realGit(fixture.checkout, "worktree", "remove", "--force", other);
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+          status: "closed",
+        });
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live("clear removes a symbolic ref without deleting its target", () =>
+  withHarness(
+    ({ fixture }) =>
+      Effect.gen(function* () {
+        makeRealHistory(fixture);
+        realGit(fixture.checkout, "symbolic-ref", `refs/heads/${BRANCH}`, "refs/heads/main");
+        const cleanup = yield* CleanupModule;
+        yield* cleanup.clear(yield* cleanup.inspect(fixture.folder), 0);
+        expect(realGit(fixture.checkout, "rev-parse", "main")).not.toBe("");
+        expect(
+          NodeChildProcess.spawnSync("git", [
+            "-C",
+            fixture.checkout,
+            "show-ref",
+            "--verify",
+            "--quiet",
+            `refs/heads/${BRANCH}`,
+          ]).status,
+        ).toBe(1);
       }),
     { realDriver: true },
   ),

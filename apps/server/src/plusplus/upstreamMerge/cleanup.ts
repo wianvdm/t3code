@@ -356,7 +356,7 @@ const make = Effect.gen(function* () {
   const deleteTag = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
   ): Effect.fn.Return<void, StageFailure> {
-    const tag = yield* execute(folder, ["update-ref", "-d", folder.tagRef]);
+    const tag = yield* execute(folder, ["update-ref", "-d", "--no-deref", folder.tagRef]);
     if (tag.exitCode !== 0 && (yield* refExists(folder, folder.tagRef))) {
       return yield* stageFailure("git", outputLines(tag));
     }
@@ -401,7 +401,7 @@ const make = Effect.gen(function* () {
       const checkout = yield* branchCheckout(folder);
       if (checkout !== null) {
         return yield* stageFailure("git", [
-          `The branch is checked out at '${checkout}'; switch branch there and try again.`,
+          `The branch is checked out at '${checkout}'; switch branch there and try again. Or, if that folder no longer exists, run 'git worktree remove --force ${checkout}'.`,
         ]);
       }
     }
@@ -410,7 +410,11 @@ const make = Effect.gen(function* () {
         ? yield* execute(folder, ["branch", "-D", "--", folder.branch], true)
         : expected.tip === null
           ? null
-          : yield* execute(folder, ["update-ref", "-d", branchRef, expected.tip], true);
+          : yield* execute(
+              folder,
+              ["update-ref", "-d", "--no-deref", branchRef, expected.tip],
+              true,
+            );
     if (branch !== null && (yield* refExists(folder, branchRef))) {
       const current = yield* branchTip(folder);
       return yield* stageFailure("git", [
@@ -568,13 +572,18 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError((cause) => causedFailure(cause, stageFailure("git", errorLines(cause)))),
       );
-    if (missingIgnores.exitCode === 0 && missingIgnores.stdout !== "") {
+    const restorePaths: string[] = [];
+    for (const name of missingIgnores.stdout.split("\0")) {
+      if (name !== "" && !(yield* belowLink(folder, name))) restorePaths.push(name);
+    }
+    if (missingIgnores.exitCode === 0 && restorePaths.length > 0) {
       yield* git
         .execute({
           operation: "CleanupModule.closeRestoreIgnores",
           cwd: folder.path,
-          args: ["checkout-index", "--force", "-z", "--stdin"],
-          stdin: missingIgnores.stdout,
+          args: ["checkout-index", "-z", "--stdin"],
+          stdin: restorePaths.join("\0"),
+          allowNonZeroExit: true,
         })
         .pipe(
           Effect.mapError((cause) => causedFailure(cause, stageFailure("git", errorLines(cause)))),
