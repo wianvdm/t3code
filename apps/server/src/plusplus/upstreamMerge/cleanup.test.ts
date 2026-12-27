@@ -768,10 +768,9 @@ it.effect("clear names an unreachable real commit and accepts it after the base 
   ),
 );
 
-it.effect("clear accepts a matching zero count for an unreachable branch", () =>
+it.effect("clear accepts a matching zero count for an unreachable branch-only leftover", () =>
   withHarness(({ fixture, harness }) =>
     Effect.gen(function* () {
-      harness.addFolder([]);
       const unreachable = "3333333333333333333333333333333333333333";
       yield* Ref.update(harness.refs, (refs) =>
         new Map(refs).set(`refs/heads/${BRANCH}`, unreachable),

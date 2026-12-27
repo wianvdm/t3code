@@ -179,6 +179,61 @@ it.live("uses current-run ownership before old runs or the naming pattern", () =
   ),
 );
 
+it.live("inspects a branch-only leftover as pattern, old-run, and current-run ownership", () =>
+  runTest(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-leftovers-branch-" });
+      const checkout = yield* makeRepository(root);
+      const merge = mergePath(checkout);
+      yield* git(checkout, ["branch", `sync/upstream-${TAG}`]);
+      expect(yield* fileSystem.exists(merge)).toBe(false);
+      const leftovers = yield* make;
+
+      expect(yield* leftovers.inspect(merge)).toMatchObject({
+        exists: false,
+        registered: false,
+        ownedBy: "pattern",
+        realFiles: { paths: [], count: 0 },
+      });
+
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const oldDirectory = path.join(stateDir, "plusplus", "upstream-sync");
+      yield* fileSystem.makeDirectory(oldDirectory, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(oldDirectory, "branch-only.json"),
+        JSON.stringify({
+          runId: "branch-only",
+          tag: TAG,
+          status: "halted",
+          worktreePath: merge,
+          branch: `sync/upstream-${TAG}`,
+        }),
+      );
+      expect(yield* leftovers.inspect(merge)).toMatchObject({
+        exists: false,
+        registered: false,
+        ownedBy: "old-run",
+        realFiles: { paths: [], count: 0 },
+      });
+
+      const currentLeftovers = yield* make.pipe(
+        Effect.provideService(
+          RunStore,
+          runStore(() => Effect.succeed(activeRun(merge))),
+        ),
+      );
+      expect(yield* currentLeftovers.inspect(merge)).toMatchObject({
+        exists: false,
+        registered: false,
+        ownedBy: "run",
+        realFiles: { paths: [], count: 0 },
+      });
+    }),
+  ),
+);
+
 it.live("distinguishes old runs, patterns, and foreign paths without changing old files", () =>
   runTest(
     Effect.gen(function* () {
@@ -410,8 +465,22 @@ it.live("counts real files without following junctions and caps only the returne
       const leftovers = yield* make;
 
       const inspected = yield* leftovers.inspect(merge);
+      const repeated = yield* leftovers.inspect(merge);
+      const reversedFileSystem = FileSystem.FileSystem.of({
+        ...fileSystem,
+        readDirectoryEntries: (target) =>
+          fileSystem
+            .readDirectoryEntries(target)
+            .pipe(Effect.map((entries) => entries.toReversed())),
+      });
+      const reversedLeftovers = yield* make.pipe(
+        Effect.provideService(FileSystem.FileSystem, reversedFileSystem),
+      );
+      const reversed = yield* reversedLeftovers.inspect(merge);
       expect(inspected.realFiles.count).toBe(55);
       expect(inspected.realFiles.paths).toEqual(names.toSorted().slice(0, 50));
+      expect(repeated.realFiles).toEqual(inspected.realFiles);
+      expect(reversed.realFiles).toEqual(inspected.realFiles);
       expect(inspected.realFiles.paths).not.toContain(".git");
       expect(yield* fileSystem.readFileString(path.join(external, "sentinel.txt"))).toBe(
         "untouched",
