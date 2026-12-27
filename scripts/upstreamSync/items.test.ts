@@ -118,6 +118,22 @@ describe("itemsOf", () => {
     }
   });
 
+  it("says upstream removed a file, and asks for the decision", () => {
+    for (const path of ["src/a.test.ts", "pnpm-lock.yaml"]) {
+      const item = only({ decisions: [halted(path, 3)], inputs: removedUpstream(path) });
+      assert.match(item.title, /^Upstream removed /);
+      assert.notMatch(item.title, /changed upstream|needs an update/);
+      assert.include(item.summary, "Decide whether to keep");
+    }
+  });
+
+  it("says a file that can be rebuilt is rebuilt after the others", () => {
+    const rebuildable = only({ decisions: [halted("pnpm-lock.yaml", 3)] });
+    assert.include(rebuildable.summary, "can be rebuilt once the other files are settled");
+    const other = only({ decisions: [halted("src/gen.ts", 4, { class: "generated" })] });
+    assert.notInclude(other.summary, "rebuilt");
+  });
+
   it("treats test, spec and story paths as fork tests", () => {
     for (const path of ["src/a.test.tsx", "src/a.spec.ts", "stories/A.story.ts"]) {
       assert.strictEqual(only({ decisions: [halted(path, 3)] }).kind, "fork-test");

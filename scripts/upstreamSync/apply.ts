@@ -84,22 +84,26 @@ interface ClassifyInput {
 
 // Facts for every path upstream touched between the registry's upstreamRef and the target. A
 // renamed path is read at its old name at the base and on the fork.
+/** What upstream changed in a range, a rename as one path: the list classification checks. */
+export const upstreamChangesOf = Effect.fn("upstream-sync.upstreamChangesOf")(function* (
+  cwd: string,
+  range: { readonly from: string; readonly to: string; readonly renameSimilarity?: number },
+) {
+  const similarity = `-M${range.renameSimilarity ?? DEFAULT_RENAME_SIMILARITY}%`;
+  const args = ["diff", "--name-status", similarity, "-z", range.from, range.to, "--"];
+  return parseNameStatus(yield* git(cwd, args));
+});
+
 const gatherPathFacts = Effect.fn("upstream-sync.gatherPathFacts")(function* (
   cwd: string,
   input: ClassifyInput,
 ) {
   const { registry, targetRef, forkRef = "HEAD" } = input;
-  const changes = parseNameStatus(
-    yield* git(cwd, [
-      "diff",
-      "--name-status",
-      `-M${renameSimilarityOf(registry)}%`,
-      "-z",
-      registry.upstreamRef,
-      targetRef,
-      "--",
-    ]),
-  );
+  const changes = yield* upstreamChangesOf(cwd, {
+    from: registry.upstreamRef,
+    to: targetRef,
+    renameSimilarity: renameSimilarityOf(registry),
+  });
   const baseTree = yield* treeBlobs(cwd, registry.upstreamRef);
   const theirTree = yield* treeBlobs(cwd, targetRef);
   const forkTree = yield* treeBlobs(cwd, forkRef);
@@ -154,10 +158,12 @@ export const readPathInputs = Effect.fn("upstream-sync.readPathInputs")(function
       readonly upstreamSha: string;
       readonly mergeBaseSha: string;
     };
+    /** The registry's, so a rename is found here when classification finds it. */
+    readonly renameSimilarity?: number;
   },
 ) {
   const { baseSha, upstreamSha, mergeBaseSha } = input.pins;
-  const similarity = `-M${DEFAULT_RENAME_SIMILARITY}%`;
+  const similarity = `-M${input.renameSimilarity ?? DEFAULT_RENAME_SIMILARITY}%`;
   const diffArgs = ["diff", "--name-status", similarity, "-z", mergeBaseSha, upstreamSha, "--"];
   const [base, ours, theirs, diff] = yield* Effect.all(
     [

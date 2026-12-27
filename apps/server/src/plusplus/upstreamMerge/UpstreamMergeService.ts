@@ -895,6 +895,52 @@ const make = Effect.gen(function* () {
     return { baseSha, upstreamSha, mergeBaseSha } satisfies Pins;
   });
 
+  /**
+   * A folder or branch that is there before its run is someone else's. A rebuild or discard of the
+   * run would delete it.
+   */
+  const requireFreeNames = Effect.fn("UpstreamMergeService.requireFreeNames")(function* (run: Run) {
+    // `exists` follows links, and a link without a target still holds the name.
+    const isLink = fileSystem.readLink(run.worktreePath).pipe(
+      Effect.as(true),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(false),
+      ),
+    );
+    const hasFolder = yield* fileSystem.exists(run.worktreePath).pipe(
+      Effect.flatMap((found) => (found ? Effect.succeed(true) : isLink)),
+      Effect.mapError((error) =>
+        failure("operation_failed", `Could not check the merge folder: ${error.message}`),
+      ),
+    );
+    const branch = yield* git
+      .execute({
+        operation: "UpstreamMergeService.requireFreeNames",
+        cwd: run.forkCheckoutPath,
+        args: ["show-ref", "--verify", "--quiet", `refs/heads/${run.branch}`],
+        allowNonZeroExit: true,
+      })
+      .pipe(
+        Effect.mapError((error) =>
+          failure("operation_failed", `Could not check the merge branch: ${error.message}`),
+        ),
+      );
+    // 0 is found and 1 is not found. Anything else says nothing about the branch.
+    if (branch.exitCode !== 0 && branch.exitCode !== 1) {
+      return yield* failure(
+        "operation_failed",
+        `Could not check the merge branch: ${branch.stderr.trim()}`,
+      );
+    }
+    if (hasFolder || branch.exitCode === 0) {
+      return yield* failure(
+        "blocked",
+        "A folder or branch of an earlier merge is in the way. Check the release again.",
+      );
+    }
+  });
+
   const createAfter = Effect.fnUntraced(function* <R>(
     input: StartInput,
     makeRoom: (run: Run) => Effect.Effect<unknown, MergeFailure, R>,
@@ -902,13 +948,21 @@ const make = Effect.gen(function* () {
     const command = { name: "start", input } as const;
     yield* requireAllowed(command);
     const project = yield* resolveProject(input.projectId);
-    const previous = yield* guardProjectCommand(command);
+    const previous = yield* store.current(project.projectId);
+    // One read: a check that ends now must not put another release behind the checked tag.
     const offered = yield* currentRelease;
+    const refusal = checkProjectCommand(command, { release: offered, run: previous });
+    if (refusal?.code === "invalid_tag" && offered.tag !== input.tag) {
+      return yield* failure("stale", "Another release is offered now. Look at it again.");
+    }
+    yield* refuse(refusal);
     const pins = yield* readPins(project, offered);
     if (previous !== null) yield* makeRoom(previous);
     const runId = yield* random.uuidV4();
     const now = yield* currentTime;
     const run = createRun({ ...project, runId, tag: input.tag, release: offered, pins, now });
+    // After `makeRoom`, which removes the folder and branch of the previous run.
+    yield* requireFreeNames(run);
     return yield* runLocks.withLock(runId, launchRun(store.create(run), runRules));
   });
 

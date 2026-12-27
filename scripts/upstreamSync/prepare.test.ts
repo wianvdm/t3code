@@ -38,7 +38,11 @@ const REPOSITORY_CONFIG = `[core]
 const LONG_NAME = `${"d".repeat(130)}/${"f".repeat(130)}`;
 // The shared test setup and the user can turn core.longpaths on, which would hide that the code has
 // to do it.
-const PLAIN_GIT = { GIT_CONFIG_COUNT: "0", GIT_CONFIG_GLOBAL: "/dev/null" };
+const PLAIN_GIT = {
+  GIT_CONFIG_COUNT: "0",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+};
 
 /** Null removes the file. */
 type Files = Readonly<Record<string, string | null>>;
@@ -73,6 +77,11 @@ const registryAt = (upstreamRef: string): SeamRegistry => ({
   siblings: [],
 });
 
+// The fixture's own git has to write the long path too, on a machine without the setting. Passed per
+// command, so that it reaches no repository config that `prepare` would read.
+const fixtureGit = (cwd: string, args: ReadonlyArray<string>) =>
+  git(cwd, ["-c", "core.longpaths=true", ...args]);
+
 const commitFiles = Effect.fn("prepare.test.commitFiles")(function* (cwd: string, files: Files) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -85,15 +94,16 @@ const commitFiles = Effect.fn("prepare.test.commitFiles")(function* (cwd: string
     yield* fs.makeDirectory(path.dirname(target), { recursive: true });
     yield* fs.writeFileString(target, text);
   }
-  yield* git(cwd, ["add", "--all"]);
-  yield* git(cwd, ["commit", "--message", "change"]);
-  return (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+  yield* fixtureGit(cwd, ["add", "--all"]);
+  yield* fixtureGit(cwd, ["commit", "--message", "change"]);
+  return (yield* fixtureGit(cwd, ["rev-parse", "HEAD"])).trim();
 });
 
 const makeRepository = Effect.fn("prepare.test.makeRepository")(function* (sides: {
   readonly base: Files;
   readonly upstream: Files;
   readonly fork: Files;
+  readonly registry?: Pick<SeamRegistry, "renameSimilarity">;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -101,21 +111,21 @@ const makeRepository = Effect.fn("prepare.test.makeRepository")(function* (sides
   const checkout = path.join(root, "checkout");
   const folder = path.join(root, "merge");
   yield* fs.makeDirectory(checkout);
-  yield* git(checkout, ["init", "--initial-branch=main"]);
+  yield* fixtureGit(checkout, ["init", "--initial-branch=main"]);
   yield* fs.writeFileString(path.join(checkout, ".git", "config"), REPOSITORY_CONFIG);
   const mergeBaseSha = yield* commitFiles(checkout, { [LOCKFILE_PATH]: LOCKFILE, ...sides.base });
-  yield* git(checkout, ["switch", "--create", "release"]);
+  yield* fixtureGit(checkout, ["switch", "--create", "release"]);
   const upstreamSha = yield* commitFiles(checkout, {
     [LOCKFILE_PATH]: `${LOCKFILE}# upstream\n`,
     ...sides.upstream,
   });
-  yield* git(checkout, ["switch", "--create", "fork", mergeBaseSha]);
+  yield* fixtureGit(checkout, ["switch", "--create", "fork", mergeBaseSha]);
   const baseSha = yield* commitFiles(checkout, {
     [LOCKFILE_PATH]: `${LOCKFILE}# fork\n`,
-    [SEAM_REGISTRY_PATH]: serializeRegistry(registryAt(mergeBaseSha)),
+    [SEAM_REGISTRY_PATH]: serializeRegistry({ ...registryAt(mergeBaseSha), ...sides.registry }),
     ...sides.fork,
   });
-  yield* git(checkout, ["worktree", "add", "-b", BRANCH, folder, baseSha]);
+  yield* fixtureGit(checkout, ["worktree", "add", "-b", BRANCH, folder, baseSha]);
   return { folder, checkout, pins: { baseSha, upstreamSha, mergeBaseSha } } satisfies Repository;
 });
 
@@ -414,6 +424,39 @@ describe("prepare with pinned commits", () => {
         const item = itemsIn(results).find((entry) => entry.path === "new.txt");
         assert.deepStrictEqual(item?.inputs, inputs);
       }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reads a renamed file's old contents at the registry's rename similarity", () =>
+    Effect.gen(function* () {
+      const [oldName, newName] = ["before.txt", "after.txt"];
+      const linesOf = (side: string, from: number, to: number) =>
+        Array.from(
+          { length: to - from },
+          (_, index) => `${side} line number ${from + index}\n`,
+        ).join("");
+      const original = linesOf("base", 0, 10);
+      const repository = yield* makeRepository({
+        base: { [oldName]: original },
+        // Three of ten lines stay: a rename at 20 percent, two different files at 50.
+        upstream: { [oldName]: null, [newName]: linesOf("base", 0, 3) + linesOf("new!", 3, 10) },
+        fork: { [oldName]: original.replace("number 1", "of the fork 1") },
+        registry: { renameSimilarity: 20 },
+      });
+      const { folder, pins } = repository;
+      const blobAt = (object: string) =>
+        git(folder, ["rev-parse", object]).pipe(Effect.map((text) => text.trim()));
+
+      const { results } = yield* runPrepare(repository, { pnpm: process.execPath });
+
+      const item = results.flatMap((event) =>
+        event._tag === "item" && event.item.path === newName ? [event.item] : [],
+      )[0];
+      assert.deepStrictEqual(item?.inputs, {
+        base: yield* blobAt(`${pins.mergeBaseSha}:${oldName}`),
+        ours: yield* blobAt(`${pins.baseSha}:${oldName}`),
+        theirs: yield* blobAt(`${pins.upstreamSha}:${newName}`),
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

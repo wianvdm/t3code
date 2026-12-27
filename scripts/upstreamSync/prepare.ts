@@ -48,6 +48,7 @@ import {
   prepareFactsOf,
   readBlobTexts,
   readPathInputs,
+  renameSimilarityOf,
   recordIntendedResolution,
 } from "./apply.ts";
 import { workflowGateIssues, workflowStops, renderWorkflowGateHalt } from "./gates.ts";
@@ -390,10 +391,11 @@ const conflictInputs = Effect.fn("upstream-sync.conflictInputs")(function* (cwd:
 const emitItems = Effect.fn("upstream-sync.emitItems")(function* (input: {
   readonly cwd: string;
   readonly pins: Pins;
+  readonly renameSimilarity: number;
   readonly decisions: ReadonlyArray<PathDecision>;
   readonly stops: ReadonlyArray<UpstreamSyncStop>;
 }) {
-  const { cwd, pins, decisions } = input;
+  const { cwd, pins, decisions, renameSimilarity } = input;
   const halted = haltedPathsOf(decisions);
   const uncarried = input.stops.filter(({ path }) => path !== undefined && !halted.has(path));
   const uncarriedPaths = new Set(uncarried.flatMap(({ path }) => path ?? []));
@@ -402,7 +404,10 @@ const emitItems = Effect.fn("upstream-sync.emitItems")(function* (input: {
   const items = itemsOf({
     decisions,
     stops: uncarried,
-    inputs: new Map([...(yield* readPathInputs(cwd, { paths, pins })), ...conflicts]),
+    inputs: new Map([
+      ...(yield* readPathInputs(cwd, { paths, pins, renameSimilarity })),
+      ...conflicts,
+    ]),
     workspaces: yield* workspaceNamesAt(cwd, pins.baseSha),
   });
   for (const item of items) yield* scriptEvents.item({ item });
@@ -434,7 +439,8 @@ const preparePinnedMerge = Effect.fn("upstream-sync.preparePinnedMerge")(functio
   const stops = yield* settlePinnedMerge(options, { cwd, decisions, targetRef });
 
   yield* reportPhase("Listing what needs a decision");
-  yield* emitItems({ cwd, pins, decisions, stops });
+  const renameSimilarity = renameSimilarityOf(registry);
+  yield* emitItems({ cwd, pins, renameSimilarity, decisions, stops });
   yield* scriptEvents.noted({ count: notedCountOf(decisions) });
   yield* scriptEvents.check({ check: workflowCheckOf(workflowIssues) });
   yield* recordCheckedFiles(decisions.length);

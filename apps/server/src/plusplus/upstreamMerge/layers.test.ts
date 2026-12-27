@@ -608,7 +608,8 @@ const holdSocketSource = (port: number) => `
 const grandchildParentSource = (port: number) => `
   const { spawn } = require("node:child_process");
   const child = spawn(process.execPath, ["-e", ${JSON.stringify(holdSocketSource(port))}], { stdio: "ignore" });
-  console.log(child.pid);
+  // Not console.log: with FORCE_COLOR set, it wraps a number in colour codes.
+  process.stdout.write(child.pid + "\\n");
   setInterval(() => {}, 1000);
 `;
 

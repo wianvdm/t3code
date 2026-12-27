@@ -57,7 +57,7 @@ const releaseText = (tag: string) =>
     draft: false,
     prerelease: false,
     published_at: "2026-12-01T00:00:00Z",
-    html_url: `https://github.com/pingdotgg/t3code/releases/tag/${tag}`,
+    html_url: `${UPSTREAM_URL.replace(/\.git$/, "")}/releases/tag/${tag}`,
   });
 
 const commitText = (input: {
@@ -451,16 +451,17 @@ it.layer(layerGit)("ReleaseModule", (it) => {
 
   it.effect("runs every local probe together, and all of them before the network", () =>
     Effect.gen(function* () {
-      const probing = yield* Deferred.make<void>();
-      const inspecting = yield* Deferred.make<void>();
-      // Each waits for the other, so one after the other would never end.
+      const allStarted = yield* Deferred.make<void>();
+      const absent = new Set(["git", "node", "vp", "inspect"]);
+      // Each waits for all the others, so probes run one after the other would never end.
+      const meet = (probe: string) =>
+        Effect.suspend(() => {
+          absent.delete(probe);
+          return absent.size === 0 ? Deferred.succeed(allStarted, undefined) : Effect.void;
+        }).pipe(Effect.andThen(Deferred.await(allStarted)));
       const world = yield* makeWorld({
-        probe: (tool) =>
-          tool === "node"
-            ? Effect.andThen(Deferred.succeed(probing, undefined), Deferred.await(inspecting))
-            : Effect.void,
-        inspect: () =>
-          Effect.andThen(Deferred.succeed(inspecting, undefined), Deferred.await(probing)),
+        probe: (tool) => (tool === "gh" ? Effect.void : meet(tool)),
+        inspect: () => meet("inspect"),
       });
       yield* world.addFolder("v0.9.0", []);
       yield* world.check();
@@ -533,7 +534,7 @@ it.layer(layerGit)("ReleaseModule", (it) => {
     },
     {
       name: "a wrong remote",
-      options: { origin: "https://github.com/pingdotgg/t3code.git" },
+      options: { origin: UPSTREAM_URL },
       says: ['"origin" does not point to WianVDM/t3code'],
       usesNetwork: false,
     },

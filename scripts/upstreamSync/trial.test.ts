@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/cli";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
 
@@ -22,6 +23,7 @@ import {
   upstreamReleaseRef,
 } from "./core.ts";
 import { ScriptOutput } from "./events.ts";
+import type { PathDecision } from "../upstreamResolver.ts";
 import { resolveUpstreamSync } from "./resolve.ts";
 
 const TAG = "v9.9.9";
@@ -159,6 +161,21 @@ describe("upstream-sync trial", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("counts a file upstream renamed once, as the rules check it", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makeValidRepository();
+      yield* git(cwd, ["switch", "release"]);
+      yield* git(cwd, ["mv", "merged.txt", "moved.txt"]);
+      const renamed = yield* commitFiles(cwd, {});
+      yield* git(cwd, ["update-ref", upstreamReleaseRef(TAG), renamed]);
+
+      const [trial] = yield* runTrial(cwd);
+
+      assert.ok(trial?._tag === "trial");
+      assert.deepStrictEqual([trial.filesChanged, trial.filesBoth], [4, 3]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("a registry from a newer app asks for an update, a broken one keeps its error", () =>
     Effect.gen(function* () {
       const { cwd } = yield* makeRepository(() => '{ "version": 99, "rows": [] }\n');
@@ -190,6 +207,67 @@ describe("upstream-sync trial", () => {
           lines: ["fatal: refusing to merge unrelated histories"],
         },
       ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+const takeUpstream = (path: string): PathDecision => ({
+  path,
+  class: "seamed",
+  rule: "take upstream",
+  action: { _tag: "TakeUpstream", text: "not read: git checks the file out" },
+  seamResults: [],
+  stops: [],
+  flags: [],
+});
+
+/** The paths of each `git checkout <ref> --` the effect starts. */
+const checkoutsFrom = Effect.fn("trial.test.checkoutsFrom")(function* <A, E, R>(
+  ref: string,
+  effect: Effect.Effect<A, E, R>,
+) {
+  const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const checkouts: Array<ReadonlyArray<string>> = [];
+  const spawner = ChildProcessSpawner.make((command) => {
+    if (ChildProcess.isStandardCommand(command)) {
+      const start = command.args.indexOf("checkout");
+      if (start >= 0 && command.args[start + 1] === ref) {
+        checkouts.push(command.args.slice(start + 3).filter((arg) => typeof arg === "string"));
+      }
+    }
+    return native.spawn(command);
+  });
+  yield* effect.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+  return checkouts;
+});
+
+describe("taking upstream's file", () => {
+  it.effect("leaves only a file that already has upstream's content and mode", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { cwd, upstreamSha } = yield* makeValidRepository();
+      // So that only the staged mode differs, on every platform.
+      yield* git(cwd, ["config", "core.filemode", "false"]);
+      const [same, otherMode, edited] = ["upstream.txt", "merged.txt", "conflict.txt"] as const;
+      yield* git(cwd, ["checkout", upstreamSha, "--", same, otherMode, edited]);
+      yield* git(cwd, ["update-index", "--chmod=+x", otherMode]);
+      yield* fs.writeFileString(path.join(cwd, edited), HAND_STAGED);
+
+      const checkouts = yield* checkoutsFrom(
+        upstreamSha,
+        applyResolution(cwd, {
+          decisions: [same, otherMode, edited].map(takeUpstream),
+          targetRef: upstreamSha,
+        }),
+      );
+
+      assert.deepStrictEqual(checkouts, [[otherMode, edited]]);
+      assert.match(yield* git(cwd, ["ls-files", "--stage", "--", otherMode]), /^100644 /);
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(cwd, edited)),
+        TEXT.replace("one", "one-upstream"),
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

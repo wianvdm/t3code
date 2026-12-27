@@ -39,7 +39,7 @@ import {
 } from "./modules.ts";
 import * as Process from "./process.ts";
 
-const UPSTREAM_REPOSITORY = "pingdotgg/t3code";
+const UPSTREAM_REPOSITORY = new URL(UPSTREAM_URL).pathname.slice(1).replace(/\.git$/, "");
 const LATEST_RELEASE_FIELDS = "{tag_name,draft,prerelease,published_at,html_url}";
 const PROBE_LIMIT = Duration.seconds(30);
 const FETCH_LIMIT_MS = Duration.toMillis(Duration.minutes(10));

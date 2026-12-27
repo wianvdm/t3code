@@ -75,6 +75,9 @@ const limited = <A, E, R>(
 const allowedNow = (run: Run): Allowed =>
   run.status === "removing" ? { status: ["removing"] } : { step: ["rules"], status: ["running"] };
 
+/** `createRun` sets revision 1, and a run that is continued or rebuilt was saved again before that. */
+const isFirstAttempt = ({ status, revision }: Run) => status === "running" && revision === 1;
+
 /** Only a shipped merge that waits can be rebuilt without a stop, and then because main moved. */
 const wasMovedMain = ({ removal }: Run) =>
   removal?.from.step === "ship" && removal.from.status === "waiting";
@@ -184,10 +187,34 @@ const make = Effect.gen(function* () {
     return { stopped: { ...stop, step: "rules", hasOutput: true } } satisfies Outcome;
   });
 
+  const gitUnavailable = {
+    GitCommandError: (error: { readonly message: string }) => Effect.fail(failure(error.message)),
+  };
+
+  const hasBranch = Effect.fn("RulesModule.hasBranch")(function* (run: Run) {
+    const { exitCode } = yield* git.execute({
+      operation: "RulesModule.hasBranch",
+      cwd: run.forkCheckoutPath,
+      args: ["show-ref", "--verify", "--quiet", `refs/heads/${run.branch}`],
+      allowNonZeroExit: true,
+    });
+    return exitCode === 0;
+  }, Effect.catchTags(gitUnavailable));
+
   const readyFolder = Effect.fn("RulesModule.readyFolder")(function* (run: Run) {
     const exists = yield* fileSystem
       .exists(run.worktreePath)
       .pipe(Effect.mapError(() => failure("Could not look for the merge folder.")));
+    if (isFirstAttempt(run) && (exists || (yield* hasBranch(run)))) {
+      const found = exists ? `The folder ${run.worktreePath}` : `The branch ${run.branch}`;
+      return {
+        step: "rules",
+        code: "folder",
+        lines: [`${found} already exists and was not made by this merge.`],
+        action: "none",
+        hasOutput: false,
+      } satisfies Stop;
+    }
     if (exists) return yield* folder.validate(run);
     return yield* limited(createMergeFolder(run), {
       duration: FOLDER_LIMIT,
@@ -253,9 +280,6 @@ const make = Effect.gen(function* () {
   }, Effect.provideContext(services));
 
   const trackingRef = `refs/remotes/origin/${baseBranch}`;
-  const gitUnavailable = {
-    GitCommandError: (error: { readonly message: string }) => Effect.fail(failure(error.message)),
-  };
 
   const fetchBase = Effect.fn("RulesModule.fetchBase")(function* (run: Run) {
     const fetched = yield* limited(
@@ -288,17 +312,38 @@ const make = Effect.gen(function* () {
   }, Effect.catchTags(gitUnavailable));
 
   /**
+   * No merge commit is made in step `rules`, so one in the folder shows that an earlier rebuild
+   * stopped before it removed anything.
+   */
+  const keptFinishedMerge = Effect.fn("RulesModule.keptFinishedMerge")(function* (run: Run) {
+    if (run.removal?.from.step !== "rules") return false;
+    return yield* git
+      .execute({
+        operation: "RulesModule.keptFinishedMerge",
+        cwd: run.worktreePath,
+        args: ["merge-base", "--is-ancestor", run.pins.upstreamSha, "HEAD"],
+        allowNonZeroExit: true,
+      })
+      .pipe(
+        Effect.map(({ exitCode }) => exitCode === 0),
+        Effect.orElseSucceed(() => false),
+      );
+  });
+
+  /**
    * False when origin refused and the old base will do, so that a rebuild after a stop also works
    * offline. When main moved, the old base would only end in the same place again.
    */
   const refreshBase = Effect.fn("RulesModule.refreshBase")(function* (run: Run) {
     const keepBase = (refused: RulesFailed) =>
       log(run, [...refused.lines, "The merge keeps its base."].join("\n")).pipe(Effect.as(false));
+    const settleRefusal = Effect.fnUntraced(function* (refused: RulesFailed) {
+      const needsNewBase = wasMovedMain(run) || (yield* keptFinishedMerge(run));
+      return yield* needsNewBase ? Effect.fail(refused) : keepBase(refused);
+    });
     return yield* fetchBase(run).pipe(
       Effect.as(true),
-      Effect.catchTags({
-        RulesFailed: (refused) => (wasMovedMain(run) ? Effect.fail(refused) : keepBase(refused)),
-      }),
+      Effect.catchTags({ RulesFailed: settleRefusal }),
     );
   });
 
@@ -336,15 +381,16 @@ const make = Effect.gen(function* () {
   });
 
   const repeatRules = Effect.fn("RulesModule.repeatRules")(function* (current: Run) {
-    yield* saveProgress(current, { label: "Removing the old merge folder" });
-    const removed = yield* cleanup.remove(current, "rebuild");
-    if ("stopped" in removed) return removed;
-
+    // Everything that can refuse comes before the removal, so a refusal leaves the old folder whole.
     const pins = yield* currentPins(current);
-    // Then the base contains the release: it was merged elsewhere.
+    // Then the base contains the release: it was merged elsewhere. Closing removes the folder.
     if (pins.mergeBaseSha === pins.upstreamSha) {
       return { next: "land", status: "done", patch: { outside: true } } satisfies Outcome;
     }
+
+    yield* saveProgress(current, { label: "Removing the old merge folder" });
+    const removed = yield* cleanup.remove(current, "rebuild");
+    if ("stopped" in removed) return removed;
 
     const result = yield* applyRules({ ...current, step: "rules", pins });
     if ("stopped" in result) return result;

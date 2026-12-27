@@ -79,10 +79,16 @@ const WORDING: Record<ItemKind, (path: string, file: string) => Wording> = {
 
 function deletedWording(kind: ItemKind, path: string): Partial<Wording> {
   if (kind === "fork-test") {
-    return { summary: `Upstream removed the test ${path}, which you had edited.` };
+    return {
+      title: `Upstream removed a test you changed: ${fileNameOf(path)}`,
+      summary: `Upstream removed the test ${path}, which you had edited. Decide whether to keep your test.`,
+    };
   }
   if (kind === "generated") {
-    return { summary: `Upstream removed the generated file ${path}.` };
+    return {
+      title: `Upstream removed the generated file ${fileNameOf(path)}`,
+      summary: `Upstream removed the generated file ${path}. Decide whether to keep it.`,
+    };
   }
   return {};
 }
@@ -112,14 +118,18 @@ function itemOf(open: OpenPath, sources: ItemSources): Item {
     ...(isDeleted ? deletedWording(kind, path) : {}),
   };
   const groupPaths = [...open.groupPaths].filter((member) => member !== path);
+  const canRebuild = kind === "generated" && REGENERATED_PATHS.has(path);
+  const summary = canRebuild
+    ? `${wording.summary} It can be rebuilt once the other files are settled.`
+    : wording.summary;
   return {
     path,
     kind,
     area: areaOf(path, sources.workspaces),
     title: cut(wording.title, TITLE_LIMIT),
-    summary: cut(wording.summary, SUMMARY_LIMIT),
+    summary: cut(summary, SUMMARY_LIMIT),
     ...(groupPaths.length === 0 ? {} : { groupPaths }),
-    ...(kind === "generated" && REGENERATED_PATHS.has(path) ? { canRebuild: true } : {}),
+    ...(canRebuild ? { canRebuild: true } : {}),
     ...(isDeleted ? { upstreamDeleted: true } : {}),
     inputs: sources.inputs.get(path) ?? { base: null, ours: null, theirs: null },
     changes: [],

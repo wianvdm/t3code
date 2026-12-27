@@ -392,10 +392,35 @@ describe("run", () => {
         expect(seen).toEqual(["Applying the rules"]);
         expect(yield* test.gitIn(test.folder, "rev-parse", "HEAD")).toBe(test.pins.baseSha);
 
-        // Continued after an interrupt: the folder is there, so it is checked and not made again.
-        yield* test.rules.run(started);
+        // Cut off after the folder was made: it is this merge's own, so it is checked and used.
+        yield* test.rules.run(yield* test.store.get(RUN_ID));
         expect(test.calls).toEqual(["prepare", "validate", "prepare"]);
         expect(test.labels[1]).toBe("Preparing the merge folder");
+      }),
+    ),
+  );
+
+  it.live("never adopts a folder or branch that was there before the merge", () =>
+    withRules(
+      Effect.fnUntraced(function* (test) {
+        const started = yield* test.create();
+        const stop = { step: "rules", code: "folder", action: "none", hasOutput: false };
+        yield* test.gitIn(test.fork, "branch", started.branch);
+        expect(yield* test.rules.run(started)).toEqual({
+          stopped: {
+            ...stop,
+            lines: [`The branch ${started.branch} already exists and was not made by this merge.`],
+          },
+        });
+
+        yield* test.gitIn(test.fork, "worktree", "add", "--quiet", test.folder, started.branch);
+        expect(yield* test.rules.run(started)).toEqual({
+          stopped: {
+            ...stop,
+            lines: [`The folder ${test.folder} already exists and was not made by this merge.`],
+          },
+        });
+        expect(test.calls).toEqual([]);
       }),
     ),
   );
@@ -403,13 +428,13 @@ describe("run", () => {
   it.live("offers a retry only when the folder can go on, and keeps git's lines", () =>
     withRules(
       Effect.fnUntraced(function* (test) {
-        const started = yield* test.create();
+        yield* test.create();
         const stopOf = Effect.fnUntraced(function* (code: Stop["code"], folderStop?: Stop) {
           test.behave({
             script: Effect.fail(new ScriptFailed({ code, lines: [FATAL_LINE] })),
             ...(folderStop === undefined ? {} : { folderStop }),
           });
-          const outcome = yield* test.rules.run(started);
+          const outcome = yield* test.rules.run(yield* test.store.get(RUN_ID));
           return "stopped" in outcome ? outcome.stopped : null;
         });
         const stop = { step: "rules", lines: [FATAL_LINE], hasOutput: true };
@@ -542,28 +567,69 @@ describe("rebuild", () => {
     ),
   );
 
-  it.live("stops when main moved and origin refuses, with the choices still saved", () =>
+  it.live(
+    "keeps the finished folder while main moved and origin refuses, however often asked",
+    () =>
+      withRules(
+        Effect.fnUntraced(function* (test) {
+          const removing = yield* test.create(MAIN_MOVED);
+          const { baseSha, upstreamSha } = test.pins;
+          const { branch } = removing;
+          yield* test.gitIn(test.fork, "worktree", "add", "-q", "-b", branch, test.folder, baseSha);
+          const identity = ["-c", "user.name=Test", "-c", "user.email=test@test.com"];
+          yield* test.gitIn(test.folder, ...identity, "merge", "-q", "-m", "merge", upstreamSha);
+          const finished = yield* test.gitIn(test.folder, "rev-parse", "HEAD");
+          test.behave({
+            events: found(FOUND),
+            git: ({ args }) => (args[0] === "fetch" ? REFUSED_FETCH : undefined),
+          });
+          const stopped = {
+            stopped: {
+              step: "rules",
+              code: "git",
+              lines: REFUSED_LINES,
+              action: "rebuild",
+              hasOutput: true,
+            },
+          };
+
+          expect(yield* test.rules.rebuild(removing)).toEqual(stopped);
+          // Asked again after that stop, which is all the run then knows about where it came from.
+          const again = yield* test.store.change(RUN_ID, {}, (current) => ({
+            ...current,
+            step: "rules",
+            removal: {
+              reason: "rebuild",
+              stage: "stop-work",
+              from: { step: "rules", status: "stopped" },
+            },
+          }));
+          expect(yield* test.rules.rebuild(again)).toEqual(stopped);
+
+          expect(test.calls).toEqual([]);
+          expect(yield* test.gitIn(test.folder, "rev-parse", "HEAD")).toBe(finished);
+          const saved = yield* test.store.get(RUN_ID);
+          expect(saved.items).toEqual(removing.items);
+          expect(saved.pins).toEqual(test.pins);
+
+          test.behave({ events: found(FOUND) });
+          expect(yield* test.rules.rebuild(saved)).toEqual(DECIDE_NEXT);
+          expect((yield* test.store.get(RUN_ID)).items).toEqual([KEPT, item("new.ts")]);
+        }),
+      ),
+  );
+
+  it.live("removes nothing when the new main shares no history with the release", () =>
     withRules(
       Effect.fnUntraced(function* (test) {
-        const removing = yield* test.create(MAIN_MOVED);
-        test.behave({
-          events: found(FOUND),
-          git: ({ args }) => (args[0] === "fetch" ? REFUSED_FETCH : undefined),
-        });
+        const removing = yield* test.create(REBUILDING);
+        const unrelated = yield* test.gitIn(test.origin, "commit-tree", "main^{tree}", "-m", "new");
+        yield* test.gitIn(test.origin, "update-ref", "refs/heads/main", unrelated);
 
-        expect(yield* test.rules.rebuild(removing)).toEqual({
-          stopped: {
-            step: "rules",
-            code: "git",
-            lines: REFUSED_LINES,
-            action: "rebuild",
-            hasOutput: true,
-          },
+        expect(yield* test.rules.rebuild(removing)).toMatchObject({
+          stopped: { step: "rules", code: "git", action: "rebuild" },
         });
-        expect(test.calls).toEqual(["remove rebuild"]);
-        const saved = yield* test.store.get(RUN_ID);
-        expect(saved.items).toEqual(removing.items);
-        expect(saved.pins).toEqual(test.pins);
+        expect(test.calls).toEqual([]);
       }),
     ),
   );
@@ -615,7 +681,7 @@ describe("rebuild", () => {
         expect(yield* Fiber.join(fiber)).toMatchObject({
           stopped: { step: "rules", code: "timeout", action: "rebuild" },
         });
-        expect(test.calls).toEqual(["remove rebuild"]);
+        expect(test.calls).toEqual([]);
       }),
     ),
   );
@@ -642,7 +708,7 @@ describe("rebuild", () => {
           status: "done",
           patch: { outside: true },
         });
-        expect(test.calls).toEqual(["remove rebuild"]);
+        expect(test.calls).toEqual([]);
         const fileSystem = yield* FileSystem.FileSystem;
         expect(yield* fileSystem.exists(test.folder)).toBe(false);
       }),

@@ -11,7 +11,12 @@ import {
   SeamRegistry,
 } from "../seamRegistry.ts";
 import type { PathDecision } from "../upstreamResolver.ts";
-import { classifyUpstreamPaths, haltedPathsOf } from "./apply.ts";
+import {
+  classifyUpstreamPaths,
+  haltedPathsOf,
+  renameSimilarityOf,
+  upstreamChangesOf,
+} from "./apply.ts";
 import {
   asSyncError,
   DEFAULT_BASE_REF,
@@ -118,20 +123,26 @@ const trialMerge = Effect.fn("upstream-sync.trial")(function* (input: {
   // Before merge-base, which says nothing about unrelated histories.
   const conflicts = yield* mergeTreeConflicts(cwd, baseSha, upstreamSha);
   const mergeBase = (yield* git(cwd, ["merge-base", baseSha, upstreamSha])).trim();
-  const upstreamPaths = yield* changedPaths(cwd, { from: mergeBase, to: upstreamSha });
   const forkPaths = new Set(yield* changedPaths(cwd, { from: mergeBase, to: baseSha }));
   const registry = yield* readTrialRegistry(cwd, baseSha);
   const decisions =
     registry === undefined
       ? []
       : yield* classifyUpstreamPaths(cwd, { registry, targetRef: upstreamSha, forkRef: baseSha });
+  const upstreamChanges = yield* upstreamChangesOf(cwd, {
+    from: registry?.upstreamRef ?? mergeBase,
+    to: upstreamSha,
+    ...(registry === undefined ? {} : { renameSimilarity: renameSimilarityOf(registry) }),
+  });
+  const forkChanged = ({ path, renamedFrom = path }: (typeof upstreamChanges)[number]) =>
+    forkPaths.has(path) || forkPaths.has(renamedFrom);
   const commits = yield* git(cwd, ["rev-list", "--count", `${baseSha}..${upstreamSha}`]);
   yield* scriptEvents.trial({
     baseSha,
     upstreamSha,
     commits: Number(commits),
-    filesChanged: upstreamPaths.length,
-    filesBoth: upstreamPaths.filter((path) => forkPaths.has(path)).length,
+    filesChanged: upstreamChanges.length,
+    filesBoth: upstreamChanges.filter(forkChanged).length,
     estimate: openPathCount(conflicts, decisions),
     durationMs: (yield* Clock.currentTimeMillis) - startedAt,
   });

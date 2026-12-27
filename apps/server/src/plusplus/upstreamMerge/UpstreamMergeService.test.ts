@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -58,6 +59,7 @@ import { snapshotOf } from "./view.ts";
 const PROJECT_ID = ProjectId.make("project-1");
 const RUN_ID = "run-1";
 const TAG = "v1.2.3";
+const NEWER = "v1.2.4";
 const NOW = "2026-01-01T00:00:00.000Z";
 const SHA = "a".repeat(40);
 const INPUT = { runId: RUN_ID };
@@ -169,6 +171,11 @@ interface WorldOptions {
   readonly access?: Access;
   readonly configError?: string;
   readonly mergeBase?: string;
+  /** What a check saves right after the service reads the release for the first time. */
+  readonly releaseAfterFirstRead?: Release;
+  /** Exit code of the lookup for the merge branch. */
+  readonly branch?: Effect.Effect<number>;
+  readonly files?: Partial<FileSystem.FileSystem>;
   readonly behaviour?: Behaviour;
   /** Uses the modules of the server build, which are not built yet. */
   readonly stubs?: true;
@@ -244,7 +251,7 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
   });
   const state = MergeState.of({
     runs: open,
-    release: Ref.get(release),
+    release: Ref.getAndUpdate(release, (now) => options.releaseAfterFirstRead ?? now),
     changeRelease: (f) => Ref.updateAndGet(release, f),
     showRelease: (next) => Ref.update(shown, (before) => [...before, next]),
     showAccess: (next) => record(`showAccess ${next}`, Effect.void),
@@ -384,6 +391,21 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
 
   const layerLogger = Logger.layer([logger], { mergeWithExisting: false });
 
+  const gitResult = (exitCode: number, stdout: string, stderr = "") => ({
+    exitCode: exitCode as GitVcsDriver.ExecuteGitResult["exitCode"],
+    stdout,
+    stderr,
+    stdoutTruncated: false,
+    stderrTruncated: false,
+  });
+  const branchLookup = Effect.map(options.branch ?? Effect.succeed(1), (exitCode) =>
+    gitResult(exitCode, "", exitCode > 1 ? "fatal: no repository\n" : ""),
+  );
+  const layerFiles = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(FileSystem.FileSystem, (real) => ({ ...real, ...options.files })),
+  ).pipe(Layer.provideMerge(NodeServices.layer));
+
   const layer = Service.layer.pipe(
     Layer.provide(options.stubs === true ? layerStubs : layerFakes),
     Layer.provide(
@@ -398,22 +420,18 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
         Layer.succeed(UpstreamMergeAccessState, { access: Ref.get(access) }),
         Layer.succeed(ProjectService.ProjectService, projectsAt("/checkout")),
         Layer.succeed(GitVcsDriver.GitVcsDriver, {
-          execute: () =>
-            Effect.succeed({
-              exitCode: (options.mergeBase === ""
-                ? 1
-                : 0) as GitVcsDriver.ExecuteGitResult["exitCode"],
-              stdout: options.mergeBase ?? "merge-base\n",
-              stderr: "",
-              stdoutTruncated: false,
-              stderrTruncated: false,
-            }),
+          execute: ({ args }) =>
+            args[0] === "show-ref"
+              ? branchLookup
+              : Effect.succeed(
+                  gitResult(options.mergeBase === "" ? 1 : 0, options.mergeBase ?? "merge-base\n"),
+                ),
         } as Pick<
           GitVcsDriver.GitVcsDriver["Service"],
           "execute"
         > as GitVcsDriver.GitVcsDriver["Service"]),
         SecureRandom.layerWebCrypto,
-        NodeServices.layer,
+        layerFiles,
       ),
     ),
     Layer.provideMerge(layerLogger),
@@ -485,6 +503,100 @@ it.effect("start refuses a release without a merge base before it closes the fin
     const refusal = yield* Effect.flip(world.service.start(START, removalThreads(world)));
 
     expect(refusal.code).toBe("blocked");
+    expect(yield* world.runs).toEqual([DONE]);
+    expect(yield* world.calls).not.toContain("ai.stop");
+  }),
+);
+
+const UNREADABLE = PlatformError.systemError({
+  _tag: "PermissionDenied",
+  module: "FileSystem",
+  method: "access",
+  description: "permission denied",
+});
+const IN_THE_WAY = "A folder or branch of an earlier merge is in the way. Check the release again.";
+const takenNames = [
+  {
+    name: "the folder is there",
+    options: { files: { exists: () => Effect.succeed(true) } },
+    code: "blocked",
+    message: IN_THE_WAY,
+  },
+  {
+    name: "a link without a target is there",
+    options: { files: { readLink: () => Effect.succeed("gone") } },
+    code: "blocked",
+    message: IN_THE_WAY,
+  },
+  {
+    name: "the branch is there",
+    options: { branch: Effect.succeed(0) },
+    code: "blocked",
+    message: IN_THE_WAY,
+  },
+  {
+    name: "the folder cannot be checked",
+    options: { files: { exists: () => Effect.fail(UNREADABLE) } },
+    code: "operation_failed",
+    message: "permission denied",
+  },
+  {
+    name: "the branch cannot be checked",
+    options: { branch: Effect.succeed(128) },
+    code: "operation_failed",
+    message: "fatal: no repository",
+  },
+] as const;
+
+it.effect.each(takenNames)("start makes no run when $name", ({ options, code, message }) =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld(options);
+    const refusal = yield* Effect.flip(world.service.start(START, removalThreads(world)));
+
+    expect(refusal.code).toBe(code);
+    expect(refusal.message).toContain(message);
+    expect(yield* world.runs).toEqual([]);
+  }),
+);
+
+it.effect("start takes the names again once closing the finished run has freed them", () =>
+  Effect.gen(function* () {
+    const taken = yield* Ref.make(true);
+    const world = yield* makeWorld({
+      run: DONE,
+      files: { exists: () => Ref.get(taken) },
+      branch: Effect.map(Ref.get(taken), (isTaken) => (isTaken ? 0 : 1)),
+      behaviour: { remove: Effect.as(Ref.set(taken, false), removed("closed")) },
+    });
+    const started = yield* world.service.start(START, removalThreads(world));
+
+    yield* world.called("install");
+    expect(started.branch).toBe(DONE.branch);
+  }),
+);
+
+const NEWER_READY: Release = {
+  ...READY,
+  tag: NEWER,
+  trial: { ...TRIAL, upstreamSha: "newer", estimate: 8 },
+};
+
+it.effect("start takes tag, estimate and pins from one read of the release", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ releaseAfterFirstRead: NEWER_READY });
+    const started = yield* world.service.start(START, removalThreads(world));
+    yield* world.called("install");
+
+    expect(started).toMatchObject({ tag: TAG, estimate: 7, pins: base.pins });
+  }),
+);
+
+it.effect("start is stale when another release is offered by now", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ run: DONE, release: NEWER_READY });
+    const refusal = yield* Effect.flip(world.service.start(START, removalThreads(world)));
+
+    expect(refusal.code).toBe("stale");
     expect(yield* world.runs).toEqual([DONE]);
     expect(yield* world.calls).not.toContain("ai.stop");
   }),
@@ -1399,7 +1511,6 @@ it.effect("a cancelled repair ends, and an offer set meanwhile is kept", () =>
   }),
 );
 
-const NEWER = "v1.2.4";
 const QUIET: Release = { ...READY, attention: "quiet" };
 const duringCheck = [
   {
