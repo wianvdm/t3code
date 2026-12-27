@@ -376,7 +376,7 @@ it.live("returns while a grandchild writes faster than the line callback", () =>
         const track = yield* trackGrandchild;
         const ticks = yield* acceptSocket;
         // Two lines a tick against one tick per callback: output is always waiting.
-        const writer = `const tick = require("node:net").connect(${ticks.port}, "127.0.0.1"); process.stdout.on("error", () => {}); setInterval(() => { console.log("noise\\nnoise"); tick.write("."); }, 25); setTimeout(() => process.exit(), 20000);`;
+        const writer = `const tick = require("node:net").connect(${ticks.port}, "127.0.0.1"); process.stdout.on("error", () => {}); setInterval(() => { console.log("noise\\nnoise"); tick.write("."); }, 25); setTimeout(() => process.exit(), 300000);`;
         let grandchild: number | undefined;
         const result = yield* runNode(`${spawnHolderSource(writer)} console.log("child done");`, {
           onStdoutLine: (line) => {
