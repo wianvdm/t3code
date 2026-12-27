@@ -3,7 +3,12 @@ import * as NodeBuffer from "node:buffer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts";
-import { type Item, type Run, type RunId } from "@t3tools/contracts/plusplus/upstreamMerge";
+import {
+  type Item,
+  type Run,
+  type RunId,
+  SubscriptionEvent,
+} from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
@@ -14,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -21,6 +27,10 @@ import * as ServerConfig from "../../config.ts";
 import { LegacyRuns } from "./legacyRuns.ts";
 import { RunStore } from "./modules.ts";
 import { ChildProcesses, layer, MergeState } from "./runStore.ts";
+
+const SubscriptionEventJson = Schema.fromJsonString(SubscriptionEvent);
+const encodeSubscriptionEvent = Schema.encodeEffect(SubscriptionEventJson);
+const decodeSubscriptionEvent = Schema.decodeEffect(SubscriptionEventJson);
 
 const PROJECT = ProjectId.make("project-1");
 const AT = "2026-01-01T00:00:00.000Z";
@@ -522,6 +532,10 @@ describe("restart and recovery", () => {
         futureRoot: "kept",
         pins: { baseSha: "a", upstreamSha: "b", mergeBaseSha: "c", futurePin: "kept" },
       };
+      const secondRun = {
+        ...run("run-2", "/fork-two", { items: [seededItem] }),
+        futureRoot: "second-run-kept",
+      };
       const release = {
         state: "ready",
         attention: "new",
@@ -543,7 +557,24 @@ describe("restart and recovery", () => {
           yield* store.change("run-1", {}, (current) => ({ ...current, noted: 1 }));
           yield* state.changeRelease((current) => ({ ...current, attention: "quiet" }));
           const pull = yield* Stream.toPull(state.subscribe(PROJECT, "allowed"));
-          expect(JSON.stringify(yield* pull)).not.toContain("future");
+          const snapshot = (yield* pull)[0]!;
+          expect(JSON.stringify(snapshot)).toContain("futureRoot");
+          const clientSnapshot = yield* decodeSubscriptionEvent(
+            yield* encodeSubscriptionEvent(snapshot),
+          );
+          expect(JSON.stringify(clientSnapshot)).not.toContain("future");
+          expect(clientSnapshot._tag).toBe("snapshot");
+
+          yield* store.change("run-1", {}, (current) => ({
+            ...current,
+            noted: 2,
+            items: [{ ...current.items[0]!, summary: "changed" }],
+          }));
+          const delta = (yield* pull)[0]!;
+          expect(JSON.stringify(delta)).toContain("futureItem");
+          const clientDelta = yield* decodeSubscriptionEvent(yield* encodeSubscriptionEvent(delta));
+          expect(JSON.stringify(clientDelta)).not.toContain("future");
+          expect(clientDelta._tag).toBe("changed");
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const root = path.join(stateDir, "plusplus", "upstream-merge");
@@ -561,6 +592,9 @@ describe("restart and recovery", () => {
             ],
           });
           expect(
+            JSON.parse(yield* fs.readFileString(path.join(root, "runs", "run-2", "run.json"))),
+          ).toMatchObject({ futureRoot: "second-run-kept" });
+          expect(
             JSON.parse(yield* fs.readFileString(path.join(root, "release.json"))),
           ).toMatchObject({
             futureRelease: "kept",
@@ -568,7 +602,10 @@ describe("restart and recovery", () => {
           });
         }),
         {
-          seeds: [{ runId: "run-1", text: JSON.stringify(seededRun) }],
+          seeds: [
+            { runId: "run-1", text: JSON.stringify(seededRun) },
+            { runId: "run-2", text: JSON.stringify(secondRun) },
+          ],
           releaseText: JSON.stringify(release),
         },
       );

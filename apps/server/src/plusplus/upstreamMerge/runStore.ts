@@ -142,35 +142,21 @@ const errorText = (error: unknown) =>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const arrayIdentity = (value: unknown) => {
-  if (!isRecord(value)) return undefined;
-  if (typeof value.path === "string") return `path:${value.path}`;
-  if (typeof value.id === "string") return `id:${value.id}`;
-  return undefined;
-};
-
-const mergeUnknown = (raw: unknown, known: unknown): unknown => {
+const restoreUnknown = (raw: unknown, known: unknown): unknown => {
   if (Array.isArray(known)) {
     const previous = Array.isArray(raw) ? raw : [];
-    return known.map((entry, index) => {
-      const identity = arrayIdentity(entry);
-      const rawEntry =
-        identity === undefined
-          ? previous[index]
-          : previous.find((candidate) => arrayIdentity(candidate) === identity);
-      return mergeUnknown(rawEntry, entry);
-    });
+    return known.map((entry, index) => restoreUnknown(previous[index], entry));
   }
   if (!isRecord(known)) return known;
   const previous = isRecord(raw) ? raw : {};
-  const merged = { ...previous };
+  const restored = { ...previous };
   for (const [key, value] of Object.entries(known)) {
-    merged[key] = mergeUnknown(previous[key], value);
+    restored[key] = restoreUnknown(previous[key], value);
   }
-  return merged;
+  return restored;
 };
 
-const withUnknown = <A>(text: string, known: A): A => mergeUnknown(JSON.parse(text), known) as A;
+const withUnknown = <A>(text: string, known: A): A => restoreUnknown(JSON.parse(text), known) as A;
 
 const outputTail = (bytes: Uint8Array) => {
   let start = Math.max(0, bytes.length - OUTPUT_LIMIT);
@@ -241,19 +227,17 @@ const make = Effect.gen(function* () {
     writeAtomically(target, (temporary) => fs.writeFileString(temporary, text));
   const saveRun = Effect.fn("RunStore.saveRun")(
     function* (run: Run) {
-      const knownText = yield* encodeRun(run);
+      yield* encodeRun(run);
       const persistedText = yield* encodeUnknown(run);
       yield* writeTextAtomically(runPath(run.runId), persistedText);
-      return yield* decodeRun(knownText);
     },
     Effect.mapError(() => failure("save_failed", "Could not save the upstream merge run.")),
   );
   const saveRelease = Effect.fn("RunStore.saveRelease")(
     function* (release: Release) {
-      const knownText = yield* encodeRelease(release);
+      yield* encodeRelease(release);
       const persistedText = yield* encodeUnknown(release);
       yield* writeTextAtomically(releasePath, persistedText);
-      return yield* decodeRelease(knownText);
     },
     Effect.mapError(() => failure("save_failed", "Could not save the upstream merge release.")),
   );
@@ -282,11 +266,10 @@ const make = Effect.gen(function* () {
 
   const loaded = yield* Effect.gen(function* () {
     if (!(yield* fs.exists(runsRoot))) {
-      return { runs: new Map<RunId, Run>(), wireRuns: new Map<RunId, Run>(), unreadable: [] };
+      return { runs: new Map<RunId, Run>(), unreadable: [] };
     }
     const names = (yield* fs.readDirectory(runsRoot)).sort();
     const runs = new Map<RunId, Run>();
-    const wireRuns = new Map<RunId, Run>();
     const unreadable: UnreadableRun[] = [];
     for (const name of names) {
       const filePath = path.join(runsRoot, name, "run.json");
@@ -317,14 +300,12 @@ const make = Effect.gen(function* () {
         continue;
       }
       runs.set(run.runId, withUnknown(text, run));
-      wireRuns.set(run.runId, run);
     }
-    return { runs, wireRuns, unreadable };
+    return { runs, unreadable };
   }).pipe(
     Effect.catch((error) =>
       Effect.succeed({
         runs: new Map<RunId, Run>(),
-        wireRuns: new Map<RunId, Run>(),
         unreadable: [{ path: runsRoot, error: errorText(error) }],
       }),
     ),
@@ -332,29 +313,26 @@ const make = Effect.gen(function* () {
 
   const initialRelease = yield* Effect.gen(function* () {
     if (!(yield* fs.exists(releasePath))) {
-      return { release: DEFAULT_RELEASE, wireRelease: DEFAULT_RELEASE, unreadable: [] };
+      return { release: DEFAULT_RELEASE, unreadable: [] };
     }
     const text = yield* fs.readFileString(releasePath);
     const release = yield* decodeRelease(text);
-    return { release: withUnknown(text, release), wireRelease: release, unreadable: [] };
+    return { release: withUnknown(text, release), unreadable: [] };
   }).pipe(
     Effect.catch((error) =>
       Effect.succeed({
         release: DEFAULT_RELEASE,
-        wireRelease: DEFAULT_RELEASE,
         unreadable: [{ path: releasePath, error: errorText(error) }],
       }),
     ),
   );
 
   const runsRef = yield* Ref.make(loaded.runs);
-  const wireRunsRef = yield* Ref.make(loaded.wireRuns);
   const unreadableRef = yield* Ref.make<ReadonlyArray<UnreadableRun>>([
     ...loaded.unreadable,
     ...initialRelease.unreadable,
   ]);
   const releaseRef = yield* Ref.make(initialRelease.release);
-  const wireReleaseRef = yield* Ref.make(initialRelease.wireRelease);
   const lastReports = yield* Ref.make(new Map<RunId, number>());
   const lock = yield* Semaphore.make(1);
   const outputLocks = yield* KeyedLock.make<RunId>();
@@ -478,10 +456,9 @@ const make = Effect.gen(function* () {
               "This checkout already has an active upstream merge.",
             );
           }
-          const wireRun = yield* saveRun(run);
+          yield* saveRun(run);
           yield* Ref.set(runsRef, new Map(runs).set(run.runId, run));
-          yield* Ref.set(wireRunsRef, new Map(runs).set(run.runId, wireRun));
-          yield* publish(run.projectId, () => savedRunEvent(null, wireRun));
+          yield* publish(run.projectId, () => savedRunEvent(null, run));
           return run;
         }),
       ),
@@ -512,11 +489,9 @@ const make = Effect.gen(function* () {
           }
           const now = DateTime.formatIso(yield* DateTime.now);
           const after = { ...f(before), revision: before.revision + 1, updatedAt: now };
-          const wireAfter = yield* saveRun(after);
-          const wireBefore = (yield* Ref.get(wireRunsRef)).get(runId) ?? before;
+          yield* saveRun(after);
           yield* Ref.set(runsRef, new Map(runs).set(runId, after));
-          yield* Ref.set(wireRunsRef, new Map(runs).set(runId, wireAfter));
-          yield* publish(before.projectId, () => savedRunEvent(wireBefore, wireAfter));
+          yield* publish(before.projectId, () => savedRunEvent(before, after));
           return after;
         }),
       ),
@@ -666,9 +641,7 @@ const make = Effect.gen(function* () {
     const now = DateTime.formatIso(yield* DateTime.now);
     const entries = yield* Ref.get(unreadableRef);
     let runs = yield* Ref.get(runsRef);
-    let wireRuns = yield* Ref.get(wireRunsRef);
     let release = yield* Ref.get(releaseRef);
-    let wireRelease = yield* Ref.get(wireReleaseRef);
     const kept: UnreadableRun[] = [];
     for (const entry of entries) {
       const exists = yield* Effect.result(fs.exists(entry.path));
@@ -694,7 +667,6 @@ const make = Effect.gen(function* () {
           continue;
         }
         release = withUnknown(text, decoded.success);
-        wireRelease = decoded.success;
         continue;
       }
       const decoded = yield* Effect.result(decodeRun(text));
@@ -716,13 +688,10 @@ const make = Effect.gen(function* () {
         continue;
       }
       runs = new Map(runs).set(run.runId, applyRestart(withUnknown(text, run), now));
-      wireRuns = new Map(wireRuns).set(run.runId, applyRestart(run, now));
     }
     yield* Ref.set(unreadableRef, kept);
     yield* Ref.set(runsRef, runs);
-    yield* Ref.set(wireRunsRef, wireRuns);
     yield* Ref.set(releaseRef, release);
-    yield* Ref.set(wireReleaseRef, wireRelease);
   });
 
   const subscribe = (
@@ -742,8 +711,8 @@ const make = Effect.gen(function* () {
             yield* refreshUnreadable();
             const snapshot = snapshotOf({
               access,
-              release: yield* Ref.get(wireReleaseRef),
-              run: currentFrom(yield* Ref.get(wireRunsRef), projectId),
+              release: yield* Ref.get(releaseRef),
+              run: currentFrom(yield* Ref.get(runsRef), projectId),
               unreadable: [...(yield* Ref.get(unreadableRef)), ...old.unreadable],
             });
             yield* Queue.offer(publications, {
@@ -770,10 +739,9 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const before = yield* Ref.get(releaseRef);
             const after = f(before);
-            const wireAfter = yield* saveRelease(after);
+            yield* saveRelease(after);
             yield* Ref.set(releaseRef, after);
-            yield* Ref.set(wireReleaseRef, wireAfter);
-            yield* publish(null, (run) => unsavedEvent(run, { release: wireAfter }));
+            yield* publish(null, (run) => unsavedEvent(run, { release: after }));
             return after;
           }),
         ),
