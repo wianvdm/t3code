@@ -178,6 +178,8 @@ const WATCH_INTERVAL = Duration.seconds(10);
 const CI_REFRESH_TICKS = 3;
 const REFRESH_TICKS = 6;
 const RELEASE_CHECK_INTERVAL = Duration.toMillis(Duration.hours(6));
+/** `CleanupModule` waits up to 60 seconds for a turn to end. */
+const THREAD_CALL_TIMEOUT = Duration.minutes(2);
 /** An hour of attempts. */
 const SAVE_RETRY = { schedule: Schedule.spaced(Duration.seconds(10)), times: 360 };
 /** Registers a fiber before it runs. Otherwise a cancel in between would find no fiber. */
@@ -199,6 +201,15 @@ const withoutDefects = <A, R>(call: Effect.Effect<A, MergeFailure, R>) =>
         Effect.andThen(Effect.fail(failure("operation_failed", UNEXPECTED_FAILURE))),
       ),
     ),
+  );
+
+/** Thread calls hold the run's lock, so a hanging one would block every way out of the run. */
+const callThread = <R>(call: Effect.Effect<Run, MergeFailure, R>) =>
+  withoutDefects(call).pipe(
+    Effect.timeoutOrElse({
+      duration: THREAD_CALL_TIMEOUT,
+      orElse: () => Effect.fail(failure("operation_failed", "The AI thread did not respond.")),
+    }),
   );
 
 const stopAt = (run: Run, code: Stop["code"], message: string): Outcome => ({
@@ -635,7 +646,9 @@ const make = Effect.gen(function* () {
       return yield* failure("invalid_state", "This merge is not being removed.");
     }
     const { reason } = run.removal;
-    return yield* reason === "rebuild" ? rules.rebuild(run) : cleanup.remove(run, reason);
+    if (reason !== "rebuild") return yield* cleanup.remove(run, reason);
+    yield* state.clearOutput(run.runId, "rules");
+    return yield* rules.rebuild(run);
   });
 
   const remove = Effect.fn("UpstreamMergeService.remove")(function* (run: Run) {
@@ -711,7 +724,7 @@ const make = Effect.gen(function* () {
   });
 
   const startThreadWork = <R>(before: Run, call: Effect.Effect<Run, MergeFailure, R>) =>
-    withoutDefects(call).pipe(
+    callThread(call).pipe(
       Effect.tapError(() =>
         store
           .change(before.runId, {}, (current) => withoutAiStart(before, current))
@@ -788,7 +801,7 @@ const make = Effect.gen(function* () {
     const command = { name: "continueRun", input } as const;
     const run = yield* guardRunCommand(command);
     if (run.status === "removing") {
-      const stopped = yield* quiesce(yield* threads.stop(run));
+      const stopped = yield* quiesce(yield* callThread(threads.stop(run)));
       return yield* launch(save(command, stopped), remove);
     }
     const current = yield* quiesce(run);
@@ -815,7 +828,7 @@ const make = Effect.gen(function* () {
         closed.removal?.error ?? "The merge folder could not be removed.",
       );
     }
-    yield* withoutDefects(archive(closed)).pipe(
+    yield* callThread(archive(closed)).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Upstream merge closed, but its thread was not archived", error),
       ),
@@ -828,7 +841,7 @@ const make = Effect.gen(function* () {
     stop: ThreadCall<R>,
   ): Effect.fn.Return<Launched, MergeFailure, R> {
     const command = { name: "close", input } as const;
-    const stopped = yield* stop(yield* guardRunCommand(command));
+    const stopped = yield* callThread(stop(yield* guardRunCommand(command)));
     const current = yield* quiesce(stopped);
     if (current.status === "done") return yield* launch(save(command, current), remove);
     const closed = yield* save(command, current);
@@ -885,7 +898,7 @@ const make = Effect.gen(function* () {
     const previous = yield* guardProjectCommand(command);
     const offered = yield* currentRelease;
     const pins = yield* readPins(project, offered);
-    if (previous !== null && previous.status !== "closed") yield* makeRoom(previous);
+    if (previous !== null) yield* makeRoom(previous);
     const runId = yield* random.uuidV4();
     const now = yield* currentTime;
     const run = createRun({ ...project, runId, tag: input.tag, release: offered, pins, now });
@@ -1123,7 +1136,7 @@ const make = Effect.gen(function* () {
             return yield* failure("invalid_state", "That question is not open.");
           }
           const answered = { ...request, answer: { value: input.answer, at: yield* currentTime } };
-          return yield* withoutDefects(answer(run, answered)).pipe(
+          return yield* callThread(answer(run, answered)).pipe(
             Effect.tapError((error) => settleFailedAnswer(run, request.id, error)),
           );
         }),
@@ -1192,7 +1205,7 @@ const make = Effect.gen(function* () {
     rebuild: Effect.fn("UpstreamMergeService.rebuild")((input, stop) => {
       const command = { name: "rebuild", input } as const;
       return runCommand(command, (run) =>
-        stop(run).pipe(
+        callThread(stop(run)).pipe(
           Effect.flatMap(quiesce),
           Effect.flatMap((current) => launchRun(save(command, current), remove)),
         ),
@@ -1201,7 +1214,7 @@ const make = Effect.gen(function* () {
     discard: Effect.fn("UpstreamMergeService.discard")((input, stop) => {
       const command = { name: "discard", input } as const;
       return runCommand(command, (run) =>
-        stop(run).pipe(
+        callThread(stop(run)).pipe(
           Effect.flatMap(quiesce),
           Effect.flatMap((current) => launchRun(save(command, current), remove)),
         ),

@@ -267,7 +267,7 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
       ),
     unreadable: Effect.succeed([]),
     readOutput: () => Effect.succeed({ text: "output", truncated: false }),
-    clearOutput: () => Effect.void,
+    clearOutput: (_runId, step) => record(`clearOutput ${step}`, Effect.void),
     endChildren: () => record("endChildren", behaviour.endChildren ?? Effect.void),
   });
 
@@ -464,7 +464,13 @@ it.effect("start pins the merge base, runs the rules and installs while the user
     expect(started.estimate).toBe(7);
     expect(yield* world.run).toMatchObject({ step: "decide", status: "waiting" });
     // The first rules run makes the folder, so there is none to validate.
-    expect(yield* world.calls).toEqual(["resumeDeletes", `create ${TAG}`, "rules.run", "install"]);
+    expect(yield* world.calls).toEqual([
+      "resumeDeletes",
+      `create ${TAG}`,
+      "clearOutput rules",
+      "rules.run",
+      "install",
+    ]);
   }),
 );
 
@@ -560,7 +566,7 @@ const removals = [
     name: "rebuild",
     run: runOf({ step: "checks", status: "stopped", stop: STOP }),
     invoke: (world: World) => world.service.rebuild(INPUT, world.thread("ai.stop")),
-    expected: ["ai.stop", "endChildren", "rules.rebuild", "install"],
+    expected: ["ai.stop", "endChildren", "clearOutput rules", "rules.rebuild", "install"],
     last: "install",
   },
   {
@@ -596,6 +602,7 @@ const removals = [
       "remove close",
       "ai.archive",
       `create ${TAG}`,
+      "clearOutput rules",
       "rules.run",
     ],
     last: "rules.run",
@@ -604,7 +611,14 @@ const removals = [
     name: "start over a discarded run",
     run: DISCARDED,
     invoke: (world: World) => world.service.start(START, removalThreads(world)),
-    expected: ["ai.stop", "endChildren", "ai.archive", `create ${TAG}`, "rules.run"],
+    expected: [
+      "ai.stop",
+      "endChildren",
+      "ai.archive",
+      `create ${TAG}`,
+      "clearOutput rules",
+      "rules.run",
+    ],
     last: "rules.run",
   },
 ] as const;
@@ -752,6 +766,93 @@ it.effect("an answer that was saved but not delivered can be sent by continuing"
   }),
 );
 
+const REOPEN_ANSWER = { ...INPUT, requestId: "request-1", answer: "first" };
+const hanging = [
+  {
+    name: "stop in discard",
+    run: runOf({ step: "decide", status: "waiting" }),
+    invoke: (world: World, hang: ReturnType<World["thread"]>) => world.service.discard(INPUT, hang),
+  },
+  {
+    name: "stop in rebuild",
+    run: runOf({ step: "checks", status: "stopped", stop: STOP }),
+    invoke: (world: World, hang: ReturnType<World["thread"]>) => world.service.rebuild(INPUT, hang),
+  },
+  {
+    name: "stop in close",
+    run: DONE,
+    invoke: (world: World, hang: ReturnType<World["thread"]>) =>
+      world.service.close(INPUT, { ...removalThreads(world), stop: hang }),
+  },
+  {
+    name: "start in handToAi",
+    run: runOf({ step: "decide", status: "waiting", items: [itemOf("a.ts")] }),
+    invoke: (world: World, hang: ReturnType<World["thread"]>) =>
+      world.service.handToAi(INPUT, hang),
+  },
+  {
+    name: "answer in answerRequest",
+    run: runOf({
+      step: "ai",
+      status: "waiting",
+      ai: aiOf({ state: "waiting", requests: [questionOf()] }),
+    }),
+    invoke: (world: World, hang: ReturnType<World["thread"]>) =>
+      world.service.answerRequest(REOPEN_ANSWER, hang),
+  },
+  {
+    name: "resume in continueRun",
+    run: runOf({ step: "ai", status: "interrupted", ai: aiOf({ state: "stopped" }) }),
+    invoke: (world: World, hang: ReturnType<World["thread"]>) =>
+      world.service.continueRun(INPUT, { ...removalThreads(world), resume: hang }),
+  },
+] as const;
+
+it.effect.each(hanging)("a hanging $name fails after 2 minutes and frees the run", (entry) =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ run: entry.run });
+    const command = yield* Effect.forkChild(
+      Effect.flip(
+        entry.invoke(
+          world,
+          world.thread("hang", () => Effect.never),
+        ),
+      ),
+    );
+    yield* world.called("hang");
+    yield* TestClock.adjust("2 minutes");
+
+    const exit = command.pollUnsafe();
+    expect(exit).toMatchObject({ _tag: "Success", value: { code: "operation_failed" } });
+    const { step, status } = entry.run;
+    expect(yield* world.run).toMatchObject({ step, status });
+    expect((yield* world.calls).filter((call) => /^remove|^rules/.test(call))).toEqual([]);
+  }),
+);
+
+it.effect("discard works again after a stop that hung", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ run: runOf({ step: "decide", status: "waiting" }) });
+    const hung = world.thread("hang", () => Effect.never);
+    yield* Effect.forkChild(Effect.exit(world.service.discard(INPUT, hung)));
+    yield* world.called("hang");
+    yield* Effect.forkChild(world.service.discard(INPUT, world.thread("ai.stop")));
+    yield* TestClock.adjust("2 minutes");
+    expect(yield* world.run).toMatchObject({ status: "discarded" });
+  }),
+);
+
+it.effect("a hanging archive does not keep the next merge from starting", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ run: DONE });
+    const archive = world.thread("hang", () => Effect.never);
+    yield* Effect.forkChild(world.service.start(START, { ...removalThreads(world), archive }));
+    yield* world.called("hang");
+    yield* TestClock.adjust("2 minutes");
+    expect(yield* world.calls).toContain(`create ${TAG}`);
+  }),
+);
+
 // Folder validation
 
 const folderCommands = [
@@ -883,7 +984,8 @@ it.effect("a client that disconnects does not end a close, archive included", ()
     yield* world.called("ai.archive");
 
     expect((yield* world.runs)[0]?.status).toBe("closed");
-    yield* world.called("release.check");
+    yield* TestClock.adjust("1 second");
+    expect(yield* world.count("release.check")).toBe(1);
   }),
 );
 
@@ -1039,14 +1141,16 @@ const removingFor = (reason: "discard" | "close" | "rebuild") =>
 it.effect("boot finishes a removal, and a rebuild goes on through the rules", () =>
   Effect.gen(function* () {
     const discarding = yield* makeWorld({ run: removingFor("discard") });
-    yield* discarding.reached((run) => run.status === "discarded");
+    yield* TestClock.adjust("1 second");
+    expect((yield* discarding.run).status).toBe("discarded");
     expect((yield* discarding.calls).filter((call) => call !== "resumeDeletes")).toEqual([
       "endChildren",
       "remove discard",
     ]);
 
     const rebuilding = yield* makeWorld({ run: removingFor("rebuild") });
-    yield* rebuilding.reached((run) => run.status === "waiting");
+    yield* TestClock.adjust("1 second");
+    expect((yield* rebuilding.run).status).toBe("waiting");
     expect(yield* rebuilding.calls).toContain("rules.rebuild");
     expect(yield* rebuilding.calls).not.toContain("remove rebuild");
   }),
@@ -1228,11 +1332,16 @@ it.effect("unknown access permits reads and refuses what needs GitHub", () =>
       ship: { stage: "push", requiredChecks: [] },
     });
     const world = yield* makeWorld({ run, access: "unknown" });
-    expect((yield* Effect.flip(world.service.push({ ...INPUT, sha: SHA }))).code).toBe(
-      "access_unknown",
-    );
+    const forGitHub = [
+      world.service.push({ ...INPUT, sha: SHA }),
+      world.service.openPullRequest(INPUT),
+      world.service.mergeIntoMain({ ...INPUT, sha: SHA }),
+    ];
+    for (const command of forGitHub) {
+      expect((yield* Effect.flip(command)).code).toBe("access_unknown");
+    }
     expect(yield* world.service.agent.status(INPUT)).toMatchObject({ step: "ship" });
-    expect(yield* world.calls).not.toContain("push");
+    expect(yield* world.calls).toEqual(["resumeDeletes"]);
   }),
 );
 

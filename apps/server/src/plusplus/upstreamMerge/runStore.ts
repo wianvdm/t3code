@@ -88,6 +88,7 @@ export class MergeState extends Context.Service<
 
 const OUTPUT_LIMIT = 1_048_576;
 const PROGRESS_INTERVAL_MS = 500;
+const CHILD_START_TIME_TOLERANCE_MS = 2_000;
 const DEFAULT_RELEASE: Release = { state: "none", attention: "new", skipped: [] };
 const Child = Schema.Struct({ pid: Schema.Int, startedAt: Schema.Number, label: Schema.String });
 const ChildrenJson = Schema.fromJsonString(Schema.Array(Child));
@@ -225,6 +226,7 @@ const make = Effect.gen(function* () {
 
   const writeTextAtomically = (target: string, text: string) =>
     writeAtomically(target, (temporary) => fs.writeFileString(temporary, text));
+  // Every current field has the same runtime and encoded form; writing the value retains future fields.
   const saveRun = Effect.fn("RunStore.saveRun")(
     function* (run: Run) {
       yield* encodeRun(run);
@@ -233,6 +235,7 @@ const make = Effect.gen(function* () {
     },
     Effect.mapError(() => failure("save_failed", "Could not save the upstream merge run.")),
   );
+  // Every current field has the same runtime and encoded form; writing the value retains future fields.
   const saveRelease = Effect.fn("RunStore.saveRelease")(
     function* (release: Release) {
       yield* encodeRelease(release);
@@ -642,6 +645,8 @@ const make = Effect.gen(function* () {
     const entries = yield* Ref.get(unreadableRef);
     let runs = yield* Ref.get(runsRef);
     let release = yield* Ref.get(releaseRef);
+    const revivedRuns: Run[] = [];
+    let revivedRelease: Release | null = null;
     const kept: UnreadableRun[] = [];
     for (const entry of entries) {
       const exists = yield* Effect.result(fs.exists(entry.path));
@@ -667,6 +672,7 @@ const make = Effect.gen(function* () {
           continue;
         }
         release = withUnknown(text, decoded.success);
+        revivedRelease = release;
         continue;
       }
       const decoded = yield* Effect.result(decodeRun(text));
@@ -687,11 +693,32 @@ const make = Effect.gen(function* () {
         });
         continue;
       }
-      runs = new Map(runs).set(run.runId, applyRestart(withUnknown(text, run), now));
+      let revived = applyRestart(withUnknown(text, run), now);
+      if (
+        revived.status === "removing" &&
+        revived.removal !== undefined &&
+        revived.removal.error === undefined
+      ) {
+        revived = {
+          ...revived,
+          removal: {
+            ...revived.removal,
+            error: "The app could not read this merge before. Try again.",
+          },
+        };
+      }
+      revivedRuns.push(revived);
+      runs = new Map(runs).set(run.runId, revived);
     }
     yield* Ref.set(unreadableRef, kept);
     yield* Ref.set(runsRef, runs);
     yield* Ref.set(releaseRef, release);
+    for (const revived of revivedRuns) {
+      yield* publish(revived.projectId, () => savedRunEvent(null, revived));
+    }
+    if (revivedRelease !== null) {
+      yield* publish(null, (run) => unsavedEvent(run, { release: revivedRelease }));
+    }
   });
 
   const subscribe = (
@@ -737,6 +764,15 @@ const make = Effect.gen(function* () {
       return yield* lock.withPermits(1)(
         Effect.uninterruptible(
           Effect.gen(function* () {
+            const unreadable = (yield* Ref.get(unreadableRef)).find(
+              (entry) => entry.path === releasePath,
+            );
+            if (unreadable !== undefined) {
+              return yield* failure(
+                "save_failed",
+                `Unreadable release file ${releasePath}. Repair or remove it before changing the offer.`,
+              );
+            }
             const before = yield* Ref.get(releaseRef);
             const after = f(before);
             yield* saveRelease(after);
@@ -811,7 +847,7 @@ const make = Effect.gen(function* () {
                 `Cannot verify the start time of live child process ${child.pid}.`,
               );
             }
-            if (startedAt === child.startedAt) {
+            if (Math.abs(startedAt - child.startedAt) <= CHILD_START_TIME_TOLERANCE_MS) {
               yield* childProcesses.end(child.pid);
               if (yield* childProcesses.isAlive(child.pid)) {
                 return yield* failure(

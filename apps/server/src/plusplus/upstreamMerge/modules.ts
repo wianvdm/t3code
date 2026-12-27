@@ -205,7 +205,10 @@ export class RulesModule extends Context.Service<
   RulesModule,
   {
     readonly run: (run: Run) => Effect.Effect<Outcome, MergeFailure>;
-    /** Calls `CleanupModule.remove` and `DecisionsModule.reapply` itself. */
+    /**
+     * Calls `CleanupModule.remove` and `DecisionsModule.reapply` itself. Bounds its scripts in
+     * time, because a rebuild cannot be cancelled.
+     */
     readonly rebuild: (run: Run) => Effect.Effect<Outcome, MergeFailure>;
   }
 >()("t3/plusplus/upstreamMerge/modules/RulesModule") {}
@@ -260,7 +263,7 @@ export interface AgentRequest {
 
 /**
  * Functions that need `ThreadServices` are called by the handlers, the others by the service. The
- * run's lock is held during a thread call, so each one is bounded in time.
+ * service ends a thread call after 2 minutes, so a call must be safe to repeat.
  */
 export class AiModule extends Context.Service<
   AiModule,
@@ -308,6 +311,9 @@ export class ShipModule extends Context.Service<
     readonly push: (run: Run, sha: Sha) => RunResult;
     readonly openPullRequest: (run: Run) => RunResult;
     readonly merge: (run: Run, sha: Sha) => RunResult;
+    /**
+     * Never sets stage `ready` with an empty `requiredChecks`, because `mergeIntoMain` then refuses.
+     */
     readonly refresh: (run: Run) => RunResult;
   }
 >()("t3/plusplus/upstreamMerge/modules/ShipModule") {}

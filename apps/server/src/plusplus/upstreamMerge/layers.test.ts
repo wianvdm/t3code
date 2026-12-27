@@ -9,7 +9,7 @@ import {
   ProviderInstanceId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { SubscriptionEvent } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { type Run, SubscriptionEvent } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -21,11 +21,13 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { Rpc, RpcGroup } from "effect/rpc";
@@ -96,17 +98,20 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { provideVcsPlusPlus } from "../serverLayers.ts";
-import type * as UpstreamMergeLayers from "./layers.ts";
+import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
+import * as UpstreamMergeLayers from "./layers.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
 import {
   AgentStatus,
   AiModule,
   notBuilt,
+  RunStore,
   runTrackedScript,
   Script,
   type ScriptDone,
   ScriptFailed,
 } from "./modules.ts";
+import { createRun } from "./runMachine.ts";
 import * as Store from "./runStore.ts";
 import { UpstreamMergeService } from "./UpstreamMergeService.ts";
 
@@ -278,17 +283,17 @@ const layerProjects = RuntimeLayer.layerProjectService.pipe(
 );
 
 // Below the orchestration runtime, as in server.ts: a thread requirement in ++ has no provider here.
-const layerVcs = Layer.empty.pipe(
-  provideVcsPlusPlus(SourceControlProviderRegistry.layer, PullRequestService.layer),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      VcsStatusBroadcaster.layer.pipe(Layer.provide(VcsStatusBroadcaster.layerAutoPullPolicy)),
-      TaskFolders.layer,
-    ),
-  ),
+const layerVcsBase = Layer.mergeAll(
+  VcsStatusBroadcaster.layer.pipe(Layer.provide(VcsStatusBroadcaster.layerAutoPullPolicy)),
+  TaskFolders.layer,
+).pipe(
   Layer.provideMerge(GitWorkflowService.layer),
   Layer.provideMerge(GitManager.layer.pipe(Layer.provide(PullRequestService.layer))),
   Layer.provideMerge(layerProjects),
+);
+const layerVcs = Layer.empty.pipe(
+  provideVcsPlusPlus(SourceControlProviderRegistry.layer, PullRequestService.layer),
+  Layer.provideMerge(layerVcsBase),
 );
 
 const layerRuntime = RuntimeLayer.layerProduction.pipe(Layer.provideMerge(layerVcs));
@@ -434,7 +439,7 @@ const scriptEndings = [
   },
 ];
 
-const layerRunStore = Store.layer.pipe(
+const layerStoreOnDisk = Store.layer.pipe(
   Layer.provide(
     Layer.succeed(Store.ChildProcesses, {
       isAlive: (pid) => Effect.sync(() => isProcessAlive(pid)),
@@ -443,18 +448,20 @@ const layerRunStore = Store.layer.pipe(
     }),
   ),
   Layer.provide(LegacyRuns.layer),
+);
+const layerRunStore = layerStoreOnDisk.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-tracked-script-" })),
   Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
 );
 
-const recordedChildren = Effect.gen(function* () {
+const readRunFile = Effect.fn("test.readRunFile")(function* (name: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const runDirectory = path.join(stateDir, "plusplus", "upstream-merge", "runs", "run-1");
-  const text = yield* fileSystem.readFileString(path.join(runDirectory, "children.json"));
-  return yield* decodeJson(text);
+  return yield* fileSystem.readFileString(path.join(runDirectory, name));
 });
+const recordedChildren = Effect.flatMap(readRunFile("children.json"), decodeJson);
 
 it.effect.each(scriptEndings)(
   "keeps a script's process recorded until its $ending",
@@ -483,6 +490,76 @@ it.effect.each(scriptEndings)(
     expect(endingOf(yield* Fiber.await(running))).toBe(ending);
     expect(yield* recordedChildren).toEqual([]);
   }, Effect.provide(layerRunStore)),
+);
+
+/** Saved by its own store, as an earlier server process would have. */
+const saveEarlierRun = Effect.fn("test.saveEarlierRun")(function* (
+  projectId: ProjectId,
+  position: Pick<Run, "step" | "status">,
+) {
+  const run = createRun({
+    runId: "run-1",
+    projectId,
+    forkCheckoutPath: "/fork",
+    tag: "v1.2.3",
+    release: { state: "ready", attention: "new", skipped: [] },
+    pins: { baseSha: "a", upstreamSha: "b", mergeBaseSha: "c" },
+    now: "2026-01-01T00:00:00.000Z",
+  });
+  yield* RunStore.use((store) => store.create({ ...run, ...position })).pipe(
+    Effect.provide(layerStoreOnDisk),
+  );
+});
+
+// The server's own composition: the real store under the service, and every module still a stub.
+const layerMerge = UpstreamMergeLayers.layer.pipe(
+  Layer.provide(PullRequestService.layer),
+  Layer.provide(
+    Layer.succeed(UpstreamMergeAccessState, { access: Effect.succeed("allowed" as const) }),
+  ),
+);
+
+it.live("a run saved as running is interrupted after a restart, for clients and on disk", () =>
+  Effect.gen(function* () {
+    const projectId = yield* createProject("restart");
+    yield* saveEarlierRun(projectId, { step: "rules", status: "running" });
+
+    const snapshot = yield* UpstreamMergeService.pipe(
+      Effect.flatMap((merges) => merges.subscribe({ projectId }).pipe(Stream.runHead)),
+      Effect.provide(layerMerge),
+    );
+
+    expect(Option.getOrUndefined(snapshot)).toMatchObject({
+      _tag: "snapshot",
+      run: { runId: "run-1", status: "interrupted" },
+    });
+    expect(yield* readRunFile("run.json").pipe(Effect.flatMap(decodeJson))).toMatchObject({
+      status: "interrupted",
+    });
+  }).pipe(Effect.provide(layerVcsBase), Effect.scoped),
+);
+
+it.effect("a minute of refreshes against stubs leaves a waiting run's file unchanged", () =>
+  Effect.gen(function* () {
+    const projectId = yield* createProject("refresh");
+    yield* saveEarlierRun(projectId, { step: "decide", status: "waiting" });
+    const before = yield* readRunFile("run.json");
+
+    // The ship refresh comes last, and its stub's failure is logged when it is over.
+    const refreshed = yield* Deferred.make<void>();
+    const layerRefreshSignal = Logger.layer([
+      Logger.make(({ message }) => {
+        if (String(message).includes("ship failed")) Deferred.doneUnsafe(refreshed, Effect.void);
+      }),
+    ]);
+    yield* UpstreamMergeService.pipe(
+      Effect.andThen(TestClock.adjust("60 seconds")),
+      Effect.andThen(Deferred.await(refreshed)),
+      Effect.provide(layerMerge.pipe(Layer.provideMerge(layerRefreshSignal))),
+    );
+
+    expect(yield* readRunFile("run.json")).toBe(before);
+  }).pipe(Effect.provide(layerVcsBase), Effect.scoped),
 );
 
 it.layer(Layer.mergeAll(layerWsHandlers, layerMcpHandlers).pipe(Layer.provideMerge(layerRuntime)))(

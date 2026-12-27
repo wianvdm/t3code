@@ -115,7 +115,7 @@ const checkFixBlocker = (release: Release, kind: FixBlockerInput["kind"]) => {
   return allowedIf(fixable && blocker?.kind === kind && blocker.fix !== "running");
 };
 
-const SLOT_GIVEN_UP_BY_START: ReadonlyArray<Status> = ["done", "discarded", "closed"];
+const SLOT_GIVEN_UP_BY_START: ReadonlyArray<Status> = ["done", "discarded"];
 
 const isReleaseTag = Schema.is(Tag);
 

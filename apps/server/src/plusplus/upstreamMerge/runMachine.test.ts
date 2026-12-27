@@ -462,7 +462,8 @@ describe("checkProjectCommand", () => {
   ): Partial<Release> => ({ state: "blocked", blocker: { kind, message: "m", fix: state } });
 
   it("starts over a finished run only", () => {
-    const expected: Record<Status, string | undefined> = {
+    // The store never offers a closed run as the current one.
+    const expected: Record<Exclude<Status, "closed">, string | undefined> = {
       running: "run_active",
       waiting: "run_active",
       stopped: "run_active",
@@ -470,12 +471,11 @@ describe("checkProjectCommand", () => {
       removing: "run_active",
       done: undefined,
       discarded: undefined,
-      closed: undefined,
     };
-    for (const status of STATUSES) {
-      expect({ status, code: check(start, {}, at("land", status)) }).toEqual({
+    for (const [status, code] of Object.entries(expected)) {
+      expect({ status, code: check(start, {}, at("land", status as Status)) }).toEqual({
         status,
-        code: expected[status],
+        code,
       });
     }
   });
