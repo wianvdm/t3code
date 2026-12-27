@@ -28,7 +28,7 @@ function testLayer(
       options?.includeGitHubDriver === false ? [] : [instance],
     ),
   );
-  return Layer.effect(UpstreamMergeAccess.UpstreamMergeAccess, UpstreamMergeAccess.make).pipe(
+  return UpstreamMergeAccess.layer.pipe(
     Layer.provide(drivers),
     Layer.provideMerge(TestClock.layer()),
   );
@@ -95,5 +95,38 @@ it.effect("expires a false result after ten minutes", () => {
     yield* TestClock.adjust("1 minute");
     expect(yield* access.check).toBe(true);
     expect(canPush).toHaveBeenCalledTimes(2);
+  }).pipe(Effect.provide(testLayer(canPush)));
+});
+
+it.effect("reports a failed lookup as unknown and looks again after 30 seconds", () => {
+  const canPush = vi
+    .fn<CanPush>()
+    .mockReturnValueOnce(Effect.fail(new TestCanPushError()))
+    .mockReturnValueOnce(Effect.succeed(false));
+  return Effect.gen(function* () {
+    const state = yield* UpstreamMergeAccess.UpstreamMergeAccessState;
+    expect(yield* state.access).toBe("unknown");
+    yield* TestClock.adjust("29 seconds");
+    expect(yield* state.access).toBe("unknown");
+    expect(canPush).toHaveBeenCalledTimes(1);
+    yield* TestClock.adjust("1 second");
+    expect(yield* state.access).toBe("denied");
+    expect(canPush).toHaveBeenCalledTimes(2);
+  }).pipe(Effect.provide(testLayer(canPush)));
+});
+
+it.effect("keeps a failed lookup false for ten minutes in check", () => {
+  const canPush = vi
+    .fn<CanPush>()
+    .mockReturnValueOnce(Effect.fail(new TestCanPushError()))
+    .mockReturnValueOnce(Effect.succeed(true));
+  return Effect.gen(function* () {
+    const access = yield* UpstreamMergeAccess.UpstreamMergeAccess;
+    expect(yield* access.check).toBe(false);
+    yield* TestClock.adjust("9 minutes");
+    expect(yield* access.check).toBe(false);
+    expect(canPush).toHaveBeenCalledTimes(1);
+    yield* TestClock.adjust("1 minute");
+    expect(yield* access.check).toBe(true);
   }).pipe(Effect.provide(testLayer(canPush)));
 });

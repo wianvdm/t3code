@@ -23,6 +23,14 @@
       "types": "./src/plusplus/tokenEfficiency.ts",
       "import": "./src/plusplus/tokenEfficiency.ts"
     },
+    "./plusplus/upstreamMerge": {
+      "types": "./src/plusplus/upstreamMerge.ts",
+      "import": "./src/plusplus/upstreamMerge.ts"
+    },
+    "./plusplus/upstreamMergeScript": {
+      "types": "./src/plusplus/upstreamMergeScript.ts",
+      "import": "./src/plusplus/upstreamMergeScript.ts"
+    },
     "./plusplus/upstreamSync": {
       "types": "./src/plusplus/upstreamSync.ts",
       "import": "./src/plusplus/upstreamSync.ts"

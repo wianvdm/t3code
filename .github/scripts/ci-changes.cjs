@@ -65,6 +65,18 @@ const EXTRA_OWNERS = [
     /^apps\/mobile\/modules\/t3-preview-tunnel\/ios\/T3SocksListener\.swift$/,
     ["@t3tools/mobile-nitro"],
   ],
+  // The server ships these scripts.
+  [/^scripts\/upstreamSync\//, ["t3"]],
+  [/^scripts\/(upstream-sync|seamRegistry|seamReplay|upstreamResolver|identityScan)\.ts$/, ["t3"]],
+  // Removal behaves differently on Windows, where the scripts lane covers it.
+  [
+    /^apps\/server\/src\/plusplus\/upstreamMerge\/(cleanup|leftovers)(\.test)?\.ts$/,
+    ["@t3tools/scripts"],
+  ],
+  [
+    /^apps\/server\/src\/vcs\/(worktreeRemoval|worktreeContentsWorker|GitVcsDriverCore)(\.test)?\.ts$/,
+    ["@t3tools/scripts"],
+  ],
 ];
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 

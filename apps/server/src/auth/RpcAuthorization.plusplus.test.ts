@@ -5,6 +5,7 @@ import {
   WsRpcGroup,
 } from "@t3tools/contracts";
 import { TOKEN_EFFICIENCY_WS_METHODS } from "@t3tools/contracts/plusplus/tokenEfficiency";
+import { UPSTREAM_MERGE_WS_METHODS } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { UPSTREAM_SYNC_WS_METHODS } from "@t3tools/contracts/plusplus/upstreamSync";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -93,5 +94,19 @@ it("guards upstream sync reads with orchestration-read and every run change with
     UPSTREAM_SYNC_WS_METHODS.discard,
   ]) {
     expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+  }
+});
+
+it("guards upstream merge reads with orchestration-read and every other method with orchestration-operate", () => {
+  const reads: ReadonlyArray<string> = [
+    UPSTREAM_MERGE_WS_METHODS.subscribe,
+    UPSTREAM_MERGE_WS_METHODS.itemContent,
+    UPSTREAM_MERGE_WS_METHODS.stopOutput,
+  ];
+  for (const method of Object.values(UPSTREAM_MERGE_WS_METHODS)) {
+    expect([method, requiredScopeForRpcMethod(method)]).toEqual([
+      method,
+      reads.includes(method) ? AuthOrchestrationReadScope : AuthOrchestrationOperateScope,
+    ]);
   }
 });

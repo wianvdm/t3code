@@ -275,6 +275,49 @@ for (const file of ["apps/server/src/ws.ts", "apps/web/src/App.tsx", "apps/mobil
   });
 }
 
+// The server ships these scripts, so its tests cover them too.
+for (const file of [
+  "scripts/upstreamSync/merge.ts",
+  "scripts/upstream-sync.ts",
+  "scripts/seamRegistry.ts",
+  "scripts/seamReplay.ts",
+  "scripts/upstreamResolver.ts",
+  "scripts/identityScan.ts",
+]) {
+  test(`a server-shipped script change ${file} selects the server tests`, () => {
+    const { outputs } = decide([file], packages, false);
+    assert.equal(outputs.test_server, true);
+  });
+}
+
+// Removal behaves differently on Windows, where the scripts lane covers it.
+for (const file of [
+  "apps/server/src/plusplus/upstreamMerge/cleanup.ts",
+  "apps/server/src/plusplus/upstreamMerge/cleanup.test.ts",
+  "apps/server/src/plusplus/upstreamMerge/leftovers.ts",
+  "apps/server/src/plusplus/upstreamMerge/leftovers.test.ts",
+  "apps/server/src/vcs/worktreeRemoval.ts",
+  "apps/server/src/vcs/worktreeContentsWorker.ts",
+  "apps/server/src/vcs/GitVcsDriverCore.ts",
+  "apps/server/src/vcs/GitVcsDriverCore.test.ts",
+]) {
+  test(`a removal change ${file} selects the Windows scripts tests`, () => {
+    const { outputs } = decide([file], packages, false);
+    assert.equal(outputs.test_server, true);
+    assert.equal(outputs.windows, true);
+    assert.equal(outputs.windows_packages, "scripts");
+  });
+}
+
+test("a detector edit runs every job", () => {
+  for (const file of [".github/scripts/ci-changes.cjs", ".github/scripts/ci-changes.test.cjs"]) {
+    const { outputs } = decide([file], packages, false);
+    assert.equal(outputs.test_packages, "", file);
+    assert.equal(outputs.rust, true, file);
+    assert.equal(outputs.windows, true, file);
+  }
+});
+
 // The protected upstream-sync designation (#50): a verified claim forces the
 // full run plus the merge job; an invalid or unproven claim forces the same
 // full run and additionally fails Check; no claim keeps ordinary filtering.

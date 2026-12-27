@@ -565,7 +565,10 @@ const layerReview = ReviewService.layer.pipe(
 );
 
 const layerVcs = Layer.empty.pipe(
-  provideVcsPlusPlus(layerSourceControlProviderRegistry),
+  provideVcsPlusPlus(
+    layerSourceControlProviderRegistry,
+    layerPullRequestService.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
+  ),
   Layer.provideMerge(VcsProjectConfig.layer),
   Layer.provideMerge(layerVcsDriverRegistry),
   Layer.provideMerge(VcsProvisioningService.layer.pipe(Layer.provide(layerVcsDriverRegistry))),

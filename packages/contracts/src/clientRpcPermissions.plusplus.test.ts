@@ -8,6 +8,11 @@ import {
 import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { TOKEN_EFFICIENCY_WS_METHODS } from "./plusplus/tokenEfficiency.ts";
 import {
+  UPSTREAM_MERGE_GUARDED_RPC_SCOPES,
+  UPSTREAM_MERGE_SERVER_RPC_SCOPES,
+  UPSTREAM_MERGE_WS_METHODS,
+} from "./plusplus/upstreamMerge.ts";
+import {
   UPSTREAM_SYNC_GUARDED_RPC_SCOPES,
   UPSTREAM_SYNC_SERVER_RPC_SCOPES,
   UPSTREAM_SYNC_WS_METHODS,
@@ -50,5 +55,31 @@ describe("upstream-sync client RPC permissions", () => {
         UPSTREAM_SYNC_SERVER_RPC_SCOPES[method as keyof typeof UPSTREAM_SYNC_SERVER_RPC_SCOPES],
       ).toBe(AuthOrchestrationReadScope);
     }
+  });
+});
+
+describe("upstream-merge client RPC permissions", () => {
+  const reads: ReadonlyArray<string> = [
+    UPSTREAM_MERGE_WS_METHODS.subscribe,
+    UPSTREAM_MERGE_WS_METHODS.itemContent,
+    UPSTREAM_MERGE_WS_METHODS.stopOutput,
+  ];
+
+  it("requires operate authority for every method but the three reads", () => {
+    for (const method of Object.keys(UPSTREAM_MERGE_GUARDED_RPC_SCOPES)) {
+      expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationOperateScope]);
+    }
+    expect(Object.keys(UPSTREAM_MERGE_GUARDED_RPC_SCOPES).toSorted()).toEqual(
+      Object.values(UPSTREAM_MERGE_WS_METHODS)
+        .filter((method) => !reads.includes(method))
+        .toSorted(),
+    );
+  });
+
+  it("lets readers watch a run and open its items and output", () => {
+    expect(UPSTREAM_MERGE_SERVER_RPC_SCOPES).toEqual(
+      Object.fromEntries(reads.map((method) => [method, AuthOrchestrationReadScope])),
+    );
+    for (const method of reads) expect(clientRpcRequiredScopes(method, {})).toEqual([]);
   });
 });

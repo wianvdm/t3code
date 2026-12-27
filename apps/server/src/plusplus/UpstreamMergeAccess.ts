@@ -11,33 +11,59 @@ import { SourceControlBuiltInDrivers } from "./facade.ts";
 
 const ACCESS_TTL = Duration.hours(1);
 const NO_ACCESS_TTL = Duration.minutes(10);
+const UNKNOWN_ACCESS_TTL = Duration.seconds(30);
 const CACHE_KEY = "fork-push-access";
 const GITHUB_KIND = SourceControlProviderKind.make("github");
+
+type Access = "allowed" | "denied" | "unknown";
 
 export class UpstreamMergeAccess extends Context.Service<
   UpstreamMergeAccess,
   { readonly check: Effect.Effect<boolean> }
 >()("t3/plusplus/UpstreamMergeAccess") {}
 
-/** @public */
-export const make = Effect.gen(function* () {
+export class UpstreamMergeAccessState extends Context.Service<
+  UpstreamMergeAccessState,
+  { readonly access: Effect.Effect<Access> }
+>()("t3/plusplus/UpstreamMergeAccess/UpstreamMergeAccessState") {}
+
+const makeCachedAccess = Effect.fn("UpstreamMergeAccess.makeCachedAccess")(function* (
+  unknownTtl: Duration.Duration,
+) {
   const drivers = yield* SourceControlBuiltInDrivers.SourceControlDrivers;
   const lookup = Effect.fn("UpstreamMergeAccess.lookup")(
     function* () {
       const canPush = (yield* drivers.get(GITHUB_KIND))?.canPushRepository;
-      return canPush === undefined ? false : yield* canPush(FORK_HOST, FORK_REPOSITORY);
+      if (canPush === undefined) return "denied" as const;
+      return (yield* canPush(FORK_HOST, FORK_REPOSITORY))
+        ? ("allowed" as const)
+        : ("denied" as const);
     },
-    Effect.orElseSucceed(() => false),
+    Effect.orElseSucceed(() => "unknown" as const),
   );
-  const cache = yield* Cache.makeWith(lookup, {
+  const cache = yield* Cache.makeWith(() => lookup(), {
     capacity: 1,
-    timeToLive: (exit) => (Exit.isSuccess(exit) && exit.value ? ACCESS_TTL : NO_ACCESS_TTL),
+    timeToLive: (exit) => {
+      if (!Exit.isSuccess(exit) || exit.value === "unknown") return unknownTtl;
+      return exit.value === "allowed" ? ACCESS_TTL : NO_ACCESS_TTL;
+    },
   });
-
-  const check = Effect.fn("UpstreamMergeAccess.check")(function* () {
-    return yield* Cache.get(cache, CACHE_KEY);
-  });
-  return UpstreamMergeAccess.of({ check: Effect.suspend(check) });
+  return Cache.get(cache, CACHE_KEY);
 });
 
-export const layer = Layer.effect(UpstreamMergeAccess, make);
+// Separate caches: the boolean flow holds a failed lookup as long as a denial.
+const layerCheck = Layer.effect(
+  UpstreamMergeAccess,
+  Effect.map(makeCachedAccess(NO_ACCESS_TTL), (access) =>
+    UpstreamMergeAccess.of({ check: Effect.map(access, (value) => value === "allowed") }),
+  ),
+);
+
+const layerState = Layer.effect(
+  UpstreamMergeAccessState,
+  Effect.map(makeCachedAccess(UNKNOWN_ACCESS_TTL), (access) =>
+    UpstreamMergeAccessState.of({ access }),
+  ),
+);
+
+export const layer = Layer.merge(layerCheck, layerState);
