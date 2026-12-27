@@ -2,7 +2,7 @@ import type { Item, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { part, plural, T, useGT, useLocale, Var } from "gt-react";
 
 import { Button } from "../../facade";
-import { openReview, useMergeCommand } from "../mergeState";
+import { closeReview, openReview, useMergeCommand } from "../mergeState";
 import {
   mergeCounts,
   type ConflictSelection,
@@ -57,15 +57,28 @@ function RunFacts({ run }: { readonly run: Run }) {
   );
 }
 
+// Set by "Keep deciding", so the stage it returns to takes the focus the review had.
+let returningFromReview = false;
+
+export function keepDeciding(): void {
+  returningFromReview = true;
+  closeReview();
+}
+
+function focusOnReturn(heading: HTMLHeadingElement | null): void {
+  if (heading === null || !returningFromReview) return;
+  returningFromReview = false;
+  heading.focus();
+}
+
 /** Says which items the server still holds a decision for that the screen no longer shows. */
-export function UnconfirmedNote({
+function UnconfirmedNote({
   items,
   onOpen,
 }: {
   readonly items: ReadonlyArray<Item>;
-  readonly onOpen?: (path: string) => void;
+  readonly onOpen: ((path: string) => void) | undefined;
 }) {
-  const gt = useGT();
   const number = new Intl.NumberFormat(useLocale());
   const [first] = items;
   if (first === undefined) return null;
@@ -78,15 +91,40 @@ export function UnconfirmedNote({
       </Button>
     );
   return (
-    <p role="status" className="text-xs text-warning-foreground">
+    <p role="status" className="truncate text-xs text-warning-foreground">
       {items.length === 1 ? (
         <T>
           <Var>{title}</Var> is not finished. Use its lines or choose again.
         </T>
       ) : (
-        gt`${{ count: number.format(items.length) }} items are not finished. Use their lines or choose again.`
+        <T>
+          <Var>{title}</Var> and <Var>{number.format(items.length - 1)}</Var> more are not finished.
+          Use their lines or choose again.
+        </T>
       )}
     </p>
+  );
+}
+
+/** Keeps its height, so a note appearing beside the primary button moves nothing below it. */
+export function StatusLine({
+  saving,
+  items,
+  onOpen,
+}: {
+  readonly saving: boolean;
+  readonly items: ReadonlyArray<Item>;
+  readonly onOpen?: (path: string) => void;
+}) {
+  return (
+    <div className="flex h-8 min-w-48 flex-1 items-center justify-end gap-2 overflow-hidden">
+      <UnconfirmedNote items={items} onOpen={onOpen} />
+      {saving ? (
+        <p role="status" className="shrink-0 text-xs text-muted-foreground">
+          <T>Saving your choices…</T>
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -191,11 +229,6 @@ function ContinueToChecks({
           {error}
         </p>
       )}
-      {resolver.saving ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          <T>Saving your choices…</T>
-        </p>
-      ) : null}
       <Button
         disabled={
           blocked || !command.allowed || command.pending || resolver.saving || unsaved !== undefined
@@ -273,24 +306,30 @@ export function DecideStage({
   return (
     <section className="space-y-4">
       <header className="space-y-2">
-        <h1 className="text-lg font-semibold">
+        <h1 ref={focusOnReturn} tabIndex={-1} className="text-lg font-semibold">
           <T>Your decisions</T>
         </h1>
         <RunFacts run={run} />
       </header>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <ViewSwitch mode={mode} onChange={setView} />
-        {view.screen === "self-decide" ? (
-          <ContinueToChecks run={run} resolver={resolver} blocked={unconfirmed.length > 0} />
-        ) : (
-          <HandOver
-            run={run}
-            counts={counts}
-            disabled={!resolver.allowed || unconfirmed.length > 0}
+        <div className="flex min-w-0 flex-1 flex-wrap items-end justify-end gap-3">
+          <StatusLine
+            saving={view.screen === "self-decide" && resolver.saving}
+            items={unconfirmed}
+            onOpen={openItem}
           />
-        )}
+          {view.screen === "self-decide" ? (
+            <ContinueToChecks run={run} resolver={resolver} blocked={unconfirmed.length > 0} />
+          ) : (
+            <HandOver
+              run={run}
+              counts={counts}
+              disabled={!resolver.allowed || unconfirmed.length > 0}
+            />
+          )}
+        </div>
       </div>
-      <UnconfirmedNote items={unconfirmed} onOpen={openItem} />
       <DecidedProgress counts={counts} />
       <UnfinishedNote count={startedItems(items, resolver.drafts).length} />
       {path === null ? (

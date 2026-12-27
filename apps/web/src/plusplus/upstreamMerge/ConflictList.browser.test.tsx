@@ -19,12 +19,12 @@ import {
   ALL_ITEMS,
   EMPTY_DRAFT,
   filterItems,
+  openPath,
   resolveItem,
   visibleItems,
   type ResolvedItem,
 } from "./resolver/resolver.logic";
 import { useResolver } from "./resolver/useResolver";
-import { UpstreamMergePage } from "./UpstreamMergePage";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -102,7 +102,7 @@ async function setup(
     surface = "list",
     onSelection,
   }: {
-    readonly surface?: "list" | "page" | "pin";
+    readonly surface?: "list" | "pin";
     readonly onSelection?: ((path: string | null) => void) | undefined;
   } = {},
 ) {
@@ -136,9 +136,7 @@ async function setup(
   const screen = stack.use(
     await render(
       <AppAtomRegistryProvider>
-        {surface === "page" ? (
-          <UpstreamMergePage />
-        ) : surface === "pin" ? (
+        {surface === "pin" ? (
           <>
             <ListSubject run={run} onSelection={onSelection} />
             <ChooseUpstream run={run} />
@@ -265,6 +263,17 @@ it("closes the open row for user filters but keeps it when deciding", async () =
   await using app = await setup(run, { surface: "pin", onSelection });
   const first = run.items[0]!;
   const row = app.screen.getByRole("button", { name: rowName(first) });
+  const opened = openPath({
+    items: visibleItems(run),
+    filter: ALL_ITEMS,
+    drafts: {},
+    view: "side-by-side",
+    selectedPath: null,
+  });
+  const openedItem = run.items.find((item) => item.path === opened)!;
+  await expect
+    .element(app.screen.getByRole("button", { name: rowName(openedItem) }))
+    .toHaveAttribute("aria-current", "true");
 
   await userEvent.click(row);
   await userEvent.click(app.screen.getByRole("button", { name: "You", exact: true }));
@@ -400,19 +409,10 @@ it("toggles peeks after deciding and expands whole and partial skipped rows", as
   expect(skipped.getByText("AI", { exact: true }).all()).toHaveLength(2);
 });
 
-it("shows the skipped empty text and swaps the page list at narrow width", async () => {
-  const run = makeDecideRun({ runId: "run-narrow", items: manyItems(10) });
-  await using app = await setup(run, { surface: "page" });
-  await page.viewport(799, 900);
-
-  await expect.element(page.getByRole("button", { name: "Conflicts", exact: true })).toBeVisible();
-  const stage = page.elementLocator(app.screen.container.querySelector("[data-merge-stage]")!);
-  await userEvent.click(page.getByRole("button", { name: "Conflicts", exact: true }));
-  await expect.element(page.getByRole("complementary", { name: "Conflicts" })).toBeVisible();
-  await expect.element(stage).not.toBeVisible();
-  const skipped = page.getByRole("region", { name: "Skipped upstream changes" });
+it("says when no upstream changes have been skipped", async () => {
+  const run = makeDecideRun({ runId: "run-none-skipped", items: manyItems(10) });
+  await using app = await setup(run);
+  const skipped = app.screen.getByRole("region", { name: "Skipped upstream changes" });
   await userEvent.click(skipped.getByRole("button", { name: /Skipped upstream changes/ }));
   await expect.element(skipped.getByText("No upstream changes have been skipped.")).toBeVisible();
-  await userEvent.click(page.getByRole("button", { name: "Back to stage" }));
-  await expect.element(stage).toBeVisible();
 });

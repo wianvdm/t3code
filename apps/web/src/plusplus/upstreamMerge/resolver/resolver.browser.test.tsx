@@ -2,9 +2,12 @@
 import {
   MergeFailure,
   UPSTREAM_MERGE_WS_METHODS,
+  type ChangeDecision,
   type DecideInput,
   type DecideManyInput,
+  type Decision,
   type Item,
+  type ItemContent,
   type ItemInput,
   type Run,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
@@ -13,6 +16,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -26,7 +30,8 @@ import {
   type FakeDriver,
 } from "../../../../test/fakeEnvironment";
 import { render } from "../../../../test/render";
-import { ALL_ITEMS, type ViewMode } from "./resolver.logic";
+import { useMerge } from "../mergeState";
+import { ALL_ITEMS, changeResult, openPath, visibleItems, type ViewMode } from "./resolver.logic";
 import { contentFor, decideItems, decideSnapshot, makeDecideRun } from "./resolverFixtures";
 import { Resolver } from "./Resolver";
 
@@ -53,13 +58,8 @@ const twoSided = fixtureItem("src/feature.ts");
 const byHand = fixtureItem("src/rewritten.ts");
 const views: ReadonlyArray<ViewMode> = ["side-by-side", "in-place", "one-at-a-time"];
 
-async function setup(
-  items: ReadonlyArray<Item>,
-  runId: string,
-  view: ViewMode = "side-by-side",
-  overrides: Partial<Run> = {},
-) {
-  const project = {
+function fakeProject() {
+  return {
     id: newProjectId(),
     title: "fork",
     repositoryIdentity: {
@@ -71,6 +71,22 @@ async function setup(
       },
     },
   };
+}
+
+/** Like the page, renders only once the run has arrived, and then follows it. */
+function Live({ children }: { readonly children: (run: Run) => ReactNode }) {
+  const { source } = useMerge();
+  if (source.state !== "ready" || source.snapshot.run === null) return null;
+  return children(source.snapshot.run);
+}
+
+async function setup(
+  items: ReadonlyArray<Item>,
+  runId: string,
+  view: ViewMode = "side-by-side",
+  overrides: Partial<Run> = {},
+) {
+  const project = fakeProject();
   const run = makeDecideRun({ runId, projectId: project.id, items: [...items], ...overrides });
   const stack = new AsyncDisposableStack();
   await page.viewport(1200, 900);
@@ -105,13 +121,17 @@ async function setup(
   const draw = (mode: ViewMode, path = items[0]?.path ?? "", width?: number) => (
     <div className="@container/merge" style={width === undefined ? undefined : { width }}>
       <AppAtomRegistryProvider>
-        <Resolver
-          run={run}
-          path={path}
-          view={mode}
-          filter={ALL_ITEMS}
-          onSelectPath={onSelectPath}
-        />
+        <Live>
+          {(live) => (
+            <Resolver
+              run={live}
+              path={path}
+              view={mode}
+              filter={ALL_ITEMS}
+              onSelectPath={onSelectPath}
+            />
+          )}
+        </Live>
       </AppAtomRegistryProvider>
     </div>
   );
@@ -129,24 +149,54 @@ async function setup(
   };
 }
 
-async function setupRefetch(item: Item, runId: string, view: ViewMode) {
-  const project = {
-    id: newProjectId(),
-    title: "fork",
-    repositoryIdentity: {
-      canonicalKey: "github.com/wianvdm/t3code",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "https://example.invalid",
-      },
-    },
-  };
-  let run = makeDecideRun({ runId, projectId: project.id, items: [item] });
-  const initialRun = run;
+/** The item as the server holds it once the decision is saved. */
+function saved(item: Item, decision: Decision): Item {
+  const revision = item.revision + 1;
+  const decisionOf = (choice: NonNullable<Item["decision"]>["choice"]) => ({
+    by: "you" as const,
+    choice,
+    result: "sha-saved",
+    at: "2026-12-27T08:00:00.000Z",
+  });
+  if ("choice" in decision) return { ...item, revision, decision: decisionOf(decision.choice) };
+  if (!("changes" in decision)) return { ...item, revision };
+  const sent = new Set(decision.changes.map((change) => change.id));
+  const changes = item.changes.map((change) =>
+    sent.has(change.id) ? { ...change, choice: "custom" as const } : change,
+  );
+  const complete = changes.every((change) => change.choice !== undefined);
+  return { ...item, revision, changes, ...(complete ? { decision: decisionOf("custom") } : {}) };
+}
+
+function HeldSelection({ view }: { readonly view: ViewMode }) {
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  return (
+    <Live>
+      {(run) => {
+        const items = visibleItems(run);
+        const path = openPath({ items, filter: ALL_ITEMS, drafts: {}, view, selectedPath });
+        return path === null ? null : (
+          <Resolver
+            run={run}
+            path={path}
+            view={view}
+            filter={ALL_ITEMS}
+            onSelectPath={setSelectedPath}
+          />
+        );
+      }}
+    </Live>
+  );
+}
+
+async function setupRefetch(items: ReadonlyArray<Item>, runId: string, view: ViewMode) {
+  const project = fakeProject();
+  let run = makeDecideRun({ runId, projectId: project.id, items: [...items] });
   const queues = new Set<Queue.Queue<ReturnType<typeof decideSnapshot>>>();
-  const refetch = Deferred.makeUnsafe<Awaited<ReturnType<typeof contentFor>>>();
-  let attempts = 0;
+  const refetch = Deferred.makeUnsafe<ReturnType<typeof contentFor>, MergeFailure>();
+  const decisions: DecideInput[] = [];
+  let reloads = 0;
+  let healthy = false;
   const stack = new AsyncDisposableStack();
   localStorage.setItem("t3code:upstream-merge-preview", "1");
   stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
@@ -165,54 +215,58 @@ async function setupRefetch(item: Item, runId: string, view: ViewMode) {
     ),
   );
   stack.use(
-    answerRpc(UPSTREAM_MERGE_WS_METHODS.itemContent, () => {
-      attempts += 1;
-      return attempts === 1 ? Effect.succeed(contentFor(item.path)) : Deferred.await(refetch);
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.itemContent, ({ path }: ItemInput) => {
+      if (decisions.length === 0) return Effect.succeed(contentFor(path));
+      reloads += 1;
+      return healthy ? Effect.succeed(contentFor(path)) : Deferred.await(refetch);
     }),
   );
   stack.use(
-    answerRpc(UPSTREAM_MERGE_WS_METHODS.decide, () =>
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.decide, (input: DecideInput) =>
       Effect.sync(() => {
+        decisions.push(input);
         run = {
           ...run,
           revision: run.revision + 1,
-          items: run.items.map((current) => ({ ...current, revision: current.revision + 1 })),
+          items: run.items.map((item) =>
+            item.path === input.path ? saved(item, input.decision) : item,
+          ),
         };
         for (const queue of queues) Queue.offerUnsafe(queue, decideSnapshot(run));
         return { runId, revision: run.revision };
       }),
     ),
   );
-  const onSelectPath = vi.fn<(path: string | null) => void>();
   stack.use(
     await render(
       <AppAtomRegistryProvider>
-        <Resolver
-          run={initialRun}
-          path={item.path}
-          view={view}
-          filter={ALL_ITEMS}
-          onSelectPath={onSelectPath}
-        />
+        <HeldSelection view={view} />
       </AppAtomRegistryProvider>,
     ),
   );
   return {
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
-    onSelectPath,
-    attempts: () => attempts,
+    reloads: () => reloads,
     finishRefetch: (content: ReturnType<typeof contentFor>) =>
       Deferred.doneUnsafe(refetch, Effect.succeed(content)),
+    failRefetch: () =>
+      Deferred.doneUnsafe(
+        refetch,
+        Effect.fail(new MergeFailure({ code: "operation_failed", message: "Could not read it." })),
+      ),
+    recover: () => {
+      healthy = true;
+    },
   };
 }
 
 it("keeps the same focused textarea while saved content refetches", async () => {
-  await using app = await setupRefetch(byHand, "run-refetch-text", "side-by-side");
+  await using app = await setupRefetch([byHand], "run-refetch-text", "side-by-side");
   await button("Place my change by hand").click();
   const editor = page.getByRole("textbox", { name: "Your change: Place the retry guard" });
   const original = editor.element();
   await button("Use these lines").click();
-  await vi.waitFor(() => expect(app.attempts()).toBe(2));
+  await vi.waitFor(() => expect(app.reloads()).toBe(1));
   await editor.click();
   await editor.fill("const typed = true;");
   const content = contentFor(byHand.path);
@@ -225,20 +279,19 @@ it("keeps the same focused textarea while saved content refetches", async () => 
     })),
   });
   await expect.element(page.getByRole("heading", { name: /Saved retry guard/ })).toBeVisible();
-  await expect.element(editor).toHaveValue("const typed = true;");
-  await expect.element(editor).toHaveFocus();
-  expect(editor.element()).toBe(original);
+  await expect.element(original).toHaveValue("const typed = true;");
+  await expect.element(original).toHaveFocus();
 });
 
 it("keeps the same focused line checkbox while picked content refetches", async () => {
-  await using app = await setupRefetch(twoSided, "run-refetch-tick", "side-by-side");
+  await using app = await setupRefetch([twoSided], "run-refetch-tick", "side-by-side");
   const line = page.getByRole("checkbox", {
     name: "Choose Upstream line 1 of Change the retry default",
     exact: true,
   });
   const original = line.element();
   await line.click();
-  await vi.waitFor(() => expect(app.attempts()).toBe(2));
+  await vi.waitFor(() => expect(app.reloads()).toBe(1));
   await expect.element(line).toHaveFocus();
   const content = contentFor(twoSided.path);
   app.finishRefetch({
@@ -250,9 +303,52 @@ it("keeps the same focused line checkbox while picked content refetches", async 
     ),
   });
   await expect.element(page.getByRole("heading", { name: /Saved retry default/ })).toBeVisible();
+  await expect.element(original).toBeChecked();
+  await expect.element(original).toHaveFocus();
+});
+
+it("keeps the content and offers a retry when a refetch fails", async () => {
+  await using app = await setupRefetch([twoSided], "run-refetch-failed", "side-by-side");
+  const line = page.getByRole("checkbox", {
+    name: "Choose Upstream line 1 of Change the retry default",
+    exact: true,
+  });
+  await line.click();
+  await vi.waitFor(() => expect(app.reloads()).toBe(1));
+  app.failRefetch();
+  await expect.element(page.getByText("Could not load this item.")).toBeVisible();
   await expect.element(line).toBeChecked();
-  await expect.element(line).toHaveFocus();
-  expect(line.element()).toBe(original);
+  app.recover();
+  await button("Try again").click();
+  await expect.element(page.getByText("Could not load this item.")).not.toBeInTheDocument();
+  await expect.element(line).toBeVisible();
+});
+
+it("keeps the automatically opened item when a key decides the last one", async () => {
+  const done: Item = {
+    ...twoSided,
+    path: "src/done.ts",
+    title: "Already decided",
+    decision: {
+      by: "you",
+      choice: "upstream",
+      result: "sha-done",
+      at: "2026-12-27T08:00:00.000Z",
+    },
+  };
+  await using app = await setupRefetch([done, twoSided], "run-last-key", "one-at-a-time");
+  await expect.element(page.getByRole("heading", { name: twoSided.title })).toBeVisible();
+  await userEvent.keyboard("u");
+  await vi.waitFor(() => expect(app.reloads()).toBe(1));
+  const content = contentFor(twoSided.path);
+  app.finishRefetch({
+    ...content,
+    changes: content.changes.map((change, index) =>
+      index === 0 ? { ...change, label: "Reviewed retry default" } : change,
+    ),
+  });
+  await expect.element(page.getByRole("heading", { name: /Reviewed retry default/ })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: twoSided.title })).toBeVisible();
 });
 
 it("preserves choices, ticks and typed text when switching views", async () => {
@@ -269,7 +365,7 @@ it("preserves choices, ticks and typed text when switching views", async () => {
 
   await app.setView("side-by-side");
   const side = page.getByRole("checkbox", {
-    name: "Choose the whole Your fork side for Change the retry default",
+    name: "Choose this whole side Your fork Change the retry default",
     exact: true,
   });
   await side.click();
@@ -286,7 +382,7 @@ it("preserves choices, ticks and typed text when switching views", async () => {
     .toHaveValue("retries: 4;");
 });
 
-it.each(views)("supports whole and line decisions in %s", async (view) => {
+it.each(["side-by-side", "in-place"] as const)("decides by line or change in %s", async (view) => {
   await using _app = await setup([twoSided], `run-lines-${view}`, view);
   if (view === "side-by-side") {
     const line = page.getByRole("checkbox", {
@@ -298,7 +394,7 @@ it.each(views)("supports whole and line decisions in %s", async (view) => {
     await expect
       .element(page.getByRole("textbox", { name: "Lines that will be saved" }).first())
       .toHaveValue("  retries: 3;");
-  } else if (view === "in-place") {
+  } else {
     const upstream = page
       .getByRole("checkbox", { name: "Choose this change: Upstream", exact: true })
       .first();
@@ -310,75 +406,380 @@ it.each(views)("supports whole and line decisions in %s", async (view) => {
     await button("Clear decision").click();
     await expect.element(upstream).not.toBeChecked();
     await expect.element(ours).not.toBeChecked();
-  } else {
-    await expect
-      .element(page.getByText("One conflict per screen, with keys. It moves on after each choice."))
-      .toBeVisible();
   }
 });
 
-const DECISION_CASES: ReadonlyArray<{
-  readonly path: string;
-  readonly choice: string;
-  readonly hand: boolean;
-  readonly sent: string;
-}> = [
-  { path: "src/feature.ts", choice: "Take upstream", hand: false, sent: "upstream" },
-  { path: "src/rewritten.ts", choice: "Place my change by hand", hand: true, sent: "custom" },
-  { path: "src/removed.ts", choice: "Keep my file", hand: false, sent: "ours" },
-  { path: "test/feature.test.ts", choice: "Re-apply my edit", hand: false, sent: "reapply" },
-  { path: "test/removed.test.ts", choice: "Keep my file", hand: false, sent: "ours" },
-  { path: "src/generated/schema.ts", choice: "Rebuild it", hand: false, sent: "rebuild" },
-  { path: "src/generated/manual.ts", choice: "Merge it by hand", hand: true, sent: "custom" },
-  { path: "src/no-excerpt.ts", choice: "Place my change by hand", hand: true, sent: "custom" },
-  { path: "assets/logo.png", choice: "Take upstream", hand: false, sent: "upstream" },
-  { path: "assets/large.txt", choice: "Take upstream", hand: false, sent: "upstream" },
-  { path: "src/generated/large.ts", choice: "Take upstream", hand: false, sent: "upstream" },
-  { path: "src/many-changes.ts", choice: "Take upstream", hand: false, sent: "upstream" },
-];
+const WHOLE_FILE_CASES = [
+  { path: "src/generated/manual.ts", choice: "Merge it by hand", sent: "custom" },
+  { path: "src/no-excerpt.ts", choice: "Place my change by hand", sent: "custom" },
+  { path: "assets/logo.png", choice: "Take upstream", sent: "upstream" },
+] as const;
 
-const VIEW_DECISION_CASES = [
-  ...DECISION_CASES.map((entry) => ({ ...entry, view: "side-by-side" as const })),
-  { ...DECISION_CASES[0]!, view: "in-place" as const },
-  { ...DECISION_CASES[0]!, view: "one-at-a-time" as const },
-];
-
-it.each(VIEW_DECISION_CASES)("decides $path in $view", async (entry) => {
-  const { view } = entry;
-  await using _app = await setup(
-    [fixtureItem(entry.path)],
-    `run-${view}-${entry.path.replaceAll(/[^a-z0-9]/gi, "-")}`,
-    view,
+it.each(WHOLE_FILE_CASES)("decides the whole file of $path", async ({ path, choice, sent }) => {
+  await using app = await setup(
+    [fixtureItem(path)],
+    `run-file-${path.replaceAll(/[^a-z0-9]/gi, "-")}`,
   );
-  await expect.element(page.getByText(entry.path, { exact: true })).toBeVisible();
-  await button(entry.choice).click();
-  if (entry.hand) {
-    if (fixtureItem(entry.path).changes.length > 0) {
-      await button("Use these lines").click();
-    } else {
-      await page.getByRole("textbox").first().fill("const merged = true;");
-      await button("Use these lines").click();
-    }
-    await vi.waitFor(() => expect(_app.decisions).toHaveLength(1));
-    expect(_app.decisions[0]?.path).toBe(entry.path);
-  } else {
-    await expect
-      .element(page.getByRole("heading", { name: /Will be saved/ }).first())
-      .toBeVisible();
-    await vi.waitFor(() => expect(_app.decisions).toHaveLength(1));
-    expect(_app.decisions[0]?.decision).toEqual({ choice: entry.sent });
+  await expect.element(page.getByText(path, { exact: true })).toBeVisible();
+  await button(choice).click();
+  if (sent === "custom") {
+    await page.getByRole("textbox").first().fill("const merged = true;");
+    await button("Use these lines").click();
+    await vi.waitFor(() => expect(app.decisions).toHaveLength(1));
+    // Leaving the editor saves the draft first; completing it waits for that save's revision.
+    expect(app.decisions[0]?.decision).toMatchObject({ text: "const merged = true;" });
+    return;
   }
+  await expect.element(page.getByRole("heading", { name: /Will be saved/ }).first()).toBeVisible();
+  await vi.waitFor(() => expect(app.decisions).toHaveLength(1));
+  expect(app.decisions[0]?.decision).toEqual({ choice: sent });
+});
+
+type ChangeContent = ItemContent["changes"][number];
+
+function changeContent(
+  id: string,
+  label: string,
+  sides: Pick<ChangeContent, "upstream" | "ours">,
+): ChangeContent {
+  return { id, label, line: 3, before: [], base: [`base of ${id}`], after: [], ...sides };
+}
+
+const TWO_CHANGES = [
+  changeContent("change-1", "First change", { upstream: ["up one"], ours: ["fork one"] }),
+  changeContent("change-2", "Second change", {
+    upstream: ["up two", "up three"],
+    ours: ["fork two"],
+  }),
+];
+const DELETING = [
+  changeContent("change-1", "Deleting change", { upstream: [], ours: ["fork line"] }),
+];
+
+/** What the contract applies to each change for a whole choice. */
+const PER_CHANGE = {
+  upstream: "upstream",
+  ours: "ours",
+  both: "both",
+  reapply: "ours",
+  rebuild: "upstream",
+  custom: "custom",
+} as const;
+
+function decisionsAfter(
+  saved: ReadonlyMap<string, ChangeDecision>,
+  changes: ReadonlyArray<ChangeContent>,
+  decision: Decision,
+): Map<string, ChangeDecision> {
+  if ("choice" in decision) {
+    const choice = PER_CHANGE[decision.choice];
+    return new Map(changes.map(({ id }) => [id, { id, choice }]));
+  }
+  if (!("changes" in decision)) return new Map();
+  const next = new Map(saved);
+  for (const sent of decision.changes) {
+    const undecided =
+      sent.choice === "custom" && sent.text === undefined && sent.upstreamLines === undefined;
+    if (undecided) next.delete(sent.id);
+    else next.set(sent.id, sent);
+  }
+  return next;
+}
+
+/** A server that applies what was sent, pushes the new revision and serves the saved picks. */
+async function setupApplying(
+  kind: Partial<Item> & Pick<Item, "kind">,
+  changes: ReadonlyArray<ChangeContent>,
+  view: ViewMode,
+) {
+  const project = fakeProject();
+  const path = `src/applied/${kind.kind}-${changes.length}.ts`;
+  const title = "Applied item";
+  let item: Item = {
+    ...twoSided,
+    ...kind,
+    path,
+    title,
+    changes: changes.map(({ id, label, line }) => ({ id, label, line })),
+  };
+  let saved = new Map<string, ChangeDecision>();
+  const runId = `run-applied-${view}-${kind.kind}-${changes.length}`;
+  let run = makeDecideRun({ runId, projectId: project.id, items: [item] });
+  const queues = new Set<Queue.Queue<ReturnType<typeof decideSnapshot>>>();
+  const decisions: Decision[] = [];
+  const stack = new AsyncDisposableStack();
+  localStorage.setItem("t3code:upstream-merge-preview", "1");
+  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
+  stack.use(installFakeEnvironment([], { extraProjects: [project] }));
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<ReturnType<typeof decideSnapshot>>();
+          yield* Queue.offer(queue, decideSnapshot(run));
+          queues.add(queue);
+          yield* Effect.addFinalizer(() => Effect.sync(() => queues.delete(queue)));
+          return Stream.fromQueue(queue);
+        }),
+      ),
+    ),
+  );
+  const content = (): ItemContent => ({
+    path,
+    result: null,
+    binary: false,
+    tooLarge: false,
+    changes: changes.map((change) => {
+      const picks = saved.get(change.id);
+      if (picks?.choice !== "custom") return change;
+      const { id: _id, choice: _choice, ...lines } = picks;
+      return { ...change, ...lines };
+    }),
+  });
+  stack.use(answerRpc(UPSTREAM_MERGE_WS_METHODS.itemContent, () => Effect.sync(() => content())));
+  const apply = (decision: Decision) => {
+    saved = decisionsAfter(saved, changes, decision);
+    const { decision: _old, assigned: _assigned, ...rest } = item;
+    const chosen =
+      "choice" in decision
+        ? decision.choice
+        : saved.size === changes.length
+          ? ("custom" as const)
+          : null;
+    item = {
+      ...rest,
+      revision: item.revision + 1,
+      title: `${title} (saved ${item.revision + 1})`,
+      changes: item.changes.map(({ id, label, line }) => {
+        const choice = saved.get(id)?.choice;
+        return { id, label, line, ...(choice === undefined ? {} : { choice }) };
+      }),
+      ...("leaveForAi" in decision ? { assigned: "ai" as const } : {}),
+      ...(chosen === null
+        ? {}
+        : {
+            decision: {
+              by: "you" as const,
+              choice: chosen,
+              result: "sha-applied",
+              at: "2026-12-27T08:00:00.000Z",
+            },
+          }),
+    };
+    run = { ...run, revision: run.revision + 1, items: [item] };
+    for (const queue of queues) Queue.offerUnsafe(queue, decideSnapshot(run));
+  };
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.decide, (input: DecideInput) =>
+      Effect.sync(() => {
+        decisions.push(input.decision);
+        apply(input.decision);
+        return { runId, revision: run.revision };
+      }),
+    ),
+  );
+  stack.use(
+    await render(
+      <AppAtomRegistryProvider>
+        <HeldSelection view={view} />
+      </AppAtomRegistryProvider>,
+    ),
+  );
+  return {
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+    decisions,
+    title: () => item.title,
+    /** The lines the contract saves for each change, from what was sent; null while undecided. */
+    expected: () =>
+      changes.map((change) => {
+        const decision = saved.get(change.id);
+        return decision === undefined ? null : changeResult(change, decision);
+      }),
+    shown: () => changes.map((change) => shownLines(change.label)),
+  };
+}
+
+/** The lines the screen says will be saved for one change, in whichever form it shows them. */
+function shownLines(label: string): string[] | null {
+  const hand = page.getByRole("textbox", { name: `Your change: ${label}`, exact: true }).query();
+  const section = page.getByRole("region", { name: label, exact: true }).query();
+  const editor = hand ?? section?.querySelector("textarea");
+  if (editor instanceof HTMLTextAreaElement) {
+    return editor.value === "" ? [] : editor.value.split("\n");
+  }
+  const saved = section?.querySelector("[role='group'][aria-label='Lines that will be saved']");
+  if (saved) return Array.from(saved.querySelectorAll("code"), (line) => line.textContent);
+  return section?.textContent?.includes("Will be saved") ? [] : null;
+}
+
+type Applying = Awaited<ReturnType<typeof setupApplying>>;
+type Step = (app: Applying, view: ViewMode) => Promise<void>;
+
+async function sent(app: Applying, count: number) {
+  await vi.waitFor(() => expect(app.decisions).toHaveLength(count));
+}
+
+/** Waits until the pushed revision is on screen, then compares every change. */
+async function showsWhatWasSaved(app: Applying) {
+  await expect.element(page.getByRole("heading", { name: app.title() })).toBeVisible();
+  await expect.poll(() => app.shown()).toEqual(app.expected());
+}
+
+const choose =
+  (label: string): Step =>
+  async (app) => {
+    const count = app.decisions.length;
+    await button(label).click();
+    await sent(app, count + 1);
+    await showsWhatWasSaved(app);
+  };
+
+/** Hand placing is saved per change, once its lines are used. */
+const byHandChoice =
+  (label: string): Step =>
+  async (app) => {
+    await button(label).click();
+    for (const _change of app.expected()) {
+      const count = app.decisions.length;
+      await button("Use these lines").click();
+      await sent(app, count + 1);
+    }
+    await showsWhatWasSaved(app);
+  };
+
+const editFirstChange: Step = async (app) => {
+  const count = app.decisions.length;
+  const editor = page
+    .getByRole("region", { name: "First change", exact: true })
+    .getByRole("textbox", { name: "Lines that will be saved" });
+  await editor.fill("edited one");
+  await userEvent.tab();
+  await sent(app, count + 1);
+  await showsWhatWasSaved(app);
+};
+
+/** Ticks a line of each side, or both sides of a change, where the view offers it. */
+const tickBothSides: Step = async (app, view) => {
+  if (view === "one-at-a-time") return;
+  const section = page.getByRole("region", { name: "Second change", exact: true });
+  const names =
+    view === "side-by-side"
+      ? ["Choose Upstream line 1 of Second change", "Choose Your fork line 1 of Second change"]
+      : ["Choose this change: Upstream", "Choose this change: Your fork"];
+  for (const name of names) {
+    const count = app.decisions.length;
+    await section.getByRole("checkbox", { name, exact: true }).click();
+    await sent(app, count + 1);
+  }
+  await showsWhatWasSaved(app);
+};
+
+type Row = {
+  readonly name: string;
+  readonly item: Partial<Item> & Pick<Item, "kind">;
+  readonly changes: ReadonlyArray<ChangeContent>;
+  readonly steps: ReadonlyArray<Step>;
+};
+
+const APPLIED_ROWS: ReadonlyArray<Row> = [
+  {
+    name: "both sides changed",
+    item: { kind: "both-changed" },
+    changes: TWO_CHANGES,
+    steps: [
+      tickBothSides,
+      choose("Take upstream"),
+      choose("Keep ours"),
+      choose("Keep both"),
+      choose("Leave for AI"),
+    ],
+  },
+  {
+    name: "a side without lines",
+    item: { kind: "both-changed" },
+    changes: DELETING,
+    steps: [choose("Take upstream"), choose("Keep ours"), choose("Keep both")],
+  },
+  {
+    name: "a file upstream deleted",
+    item: { kind: "upstream-deleted" },
+    changes: DELETING,
+    steps: [
+      choose("Keep my file"),
+      choose("Delete it too, drop my changes"),
+      choose("Let AI move my changes to the new code"),
+    ],
+  },
+  {
+    name: "a fork test",
+    item: { kind: "fork-test" },
+    changes: TWO_CHANGES,
+    steps: [
+      choose("Re-apply my edit"),
+      choose("Use upstream's file, drop my edit"),
+      choose("Leave for AI"),
+    ],
+  },
+  {
+    name: "a change that needs a new place",
+    item: { kind: "needs-place" },
+    changes: TWO_CHANGES,
+    steps: [
+      byHandChoice("Place my change by hand"),
+      choose("Drop my change, use upstream's code"),
+      editFirstChange,
+      choose("Let AI place my change"),
+    ],
+  },
+  {
+    name: "a rebuildable file",
+    item: { kind: "generated", canRebuild: true },
+    changes: TWO_CHANGES,
+    steps: [choose("Rebuild it"), choose("Keep my file as it is"), choose("Leave for AI")],
+  },
+  {
+    name: "a file with no rebuild step",
+    item: { kind: "generated", canRebuild: false },
+    changes: TWO_CHANGES,
+    steps: [byHandChoice("Merge it by hand"), choose("Let AI merge it")],
+  },
+];
+
+const APPLIED = views.flatMap((view) => APPLIED_ROWS.map((row) => ({ ...row, view })));
+
+it.each(APPLIED)("shows what each choice saves for $name in $view", async (row) => {
+  await using app = await setupApplying(row.item, row.changes, row.view);
+  for (const step of row.steps) await step(app, row.view);
+});
+
+it.each([
+  { view: "side-by-side", name: "Choose this whole side Upstream Remove the legacy server" },
+  { view: "in-place", name: "Choose this change: Upstream" },
+] as const)("sets a change to a side without lines in $view", async ({ view, name }) => {
+  const emptyUpstream: Item = {
+    ...twoSided,
+    path: "src/removed.ts",
+    changes: fixtureItem("src/removed.ts").changes,
+  };
+  await using app = await setup([emptyUpstream], `run-empty-side-${view}`, view);
+  const side = page.getByRole("checkbox", { name, exact: true });
+  await side.click();
+  await expect.element(side).toBeChecked();
+  await vi.waitFor(() => expect(app.decisions).toHaveLength(1));
+  expect(app.decisions[0]?.decision).toEqual({
+    changes: [{ id: "change-1", choice: "upstream" }],
+  });
 });
 
 it.each(views)("keeps keyboard focus after a choice in %s", async (view) => {
-  await using app = await setupRefetch(twoSided, `run-keyboard-${view}`, view);
+  await using app = await setupRefetch([twoSided], `run-keyboard-${view}`, view);
   const choice = button("Take upstream");
   await expect.element(choice).toBeVisible();
   await userEvent.tab();
   await expect.element(choice).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   await expect.element(choice).toHaveAttribute("aria-pressed", "true");
-  await vi.waitFor(() => expect(app.attempts()).toBe(2));
+  await vi.waitFor(() => expect(app.reloads()).toBe(1));
   const content = contentFor(twoSided.path);
   app.finishRefetch({
     ...content,
@@ -396,6 +797,11 @@ it("advances after a keyed choice and stops at the queue ends", async () => {
   await expect.element(button("Previous item")).toBeDisabled();
   await expect.element(button("Next item")).toBeEnabled();
   await expect.element(page.getByRole("heading", { name: twoSided.title })).not.toHaveFocus();
+  const code = page.getByRole("group", { name: "Change the retry default", exact: true });
+  await expect.element(code).toBeVisible();
+  (code.element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(app.onSelectPath).not.toHaveBeenCalled();
   await userEvent.keyboard("o");
   await vi.waitFor(() => expect(app.onSelectPath).toHaveBeenCalledWith(second.path));
   await vi.waitFor(() => expect(app.decisions).toHaveLength(1));
@@ -437,17 +843,28 @@ it("settles only similar undecided items from the bulk block", async () => {
   });
 });
 
-it("offers only applicable keys and ignores keys while typing or modified", async () => {
+it("ignores modified and held keys", async () => {
+  await using app = await setup([byHand], "run-key-modifiers", "one-at-a-time");
+  await expect.element(button("Place my change by hand")).toBeVisible();
+  await userEvent.keyboard("{Control>}u{/Control}");
+  await userEvent.keyboard("{Meta>}u{/Meta}");
+  await userEvent.keyboard("{Alt>}u{/Alt}");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "u", repeat: true }));
+  await userEvent.keyboard("a");
+  await vi.waitFor(() => expect(app.decisions).toHaveLength(1));
+  expect(app.decisions[0]?.decision).toEqual({ leaveForAi: true });
+});
+
+it("offers only applicable keys and ignores keys while typing", async () => {
   await using app = await setup([byHand], "run-key-guards", "one-at-a-time");
   await userEvent.keyboard("b");
-  expect(app.onSelectPath).not.toHaveBeenCalled();
-  await userEvent.keyboard("{Control>}a{/Control}");
   expect(app.onSelectPath).not.toHaveBeenCalled();
   await expect
     .element(page.getByText(/^Keys: O place my change by hand, U drop my change/))
     .toBeVisible();
   await button("Place my change by hand").click();
-  expect(app.onSelectPath).not.toHaveBeenCalled();
+  expect(app.onSelectPath).toHaveBeenLastCalledWith(byHand.path);
+  app.onSelectPath.mockClear();
   const editor = page.getByRole("textbox", { name: "Your change: Place the retry guard" });
   await editor.click();
   await userEvent.keyboard("a");
@@ -460,7 +877,7 @@ it("offers only applicable keys and ignores keys while typing or modified", asyn
 it("stays on the current item when no undecided item remains", async () => {
   await using app = await setup([twoSided], "run-no-next", "one-at-a-time");
   await button("Take upstream").click();
-  expect(app.onSelectPath).not.toHaveBeenCalled();
+  expect(app.onSelectPath).toHaveBeenLastCalledWith(twoSided.path);
   await expect.element(button("Take upstream")).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -493,7 +910,7 @@ it("keeps locked results visible and decision controls disabled", async () => {
     .element(page.getByRole("textbox", { name: "Lines that will be saved" }).first())
     .toBeDisabled();
   await expect
-    .element(page.getByRole("checkbox", { name: /Choose the whole/ }).first())
+    .element(page.getByRole("checkbox", { name: /Choose this whole side/ }).first())
     .toBeDisabled();
 });
 
@@ -508,18 +925,7 @@ it("stacks side-by-side columns at a 640 pixel container", async () => {
 });
 
 it("retries a failed item content load", async () => {
-  const project = {
-    id: newProjectId(),
-    title: "fork",
-    repositoryIdentity: {
-      canonicalKey: "github.com/wianvdm/t3code",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "https://example.invalid",
-      },
-    },
-  };
+  const project = fakeProject();
   const run = makeDecideRun({
     runId: "run-content-retry",
     projectId: project.id,
@@ -528,7 +934,9 @@ it("retries a failed item content load", async () => {
   await using stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment([], { extraProjects: [project] }));
   stack.use(
-    answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () => Stream.succeed(decideSnapshot(run))),
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () =>
+      Stream.concat(Stream.succeed(decideSnapshot(run)), Stream.never),
+    ),
   );
   let attempts = 0;
   let healthy = false;
@@ -547,13 +955,17 @@ it("retries a failed item content load", async () => {
   stack.use(
     await render(
       <AppAtomRegistryProvider>
-        <Resolver
-          run={run}
-          path={twoSided.path}
-          view="side-by-side"
-          filter={ALL_ITEMS}
-          onSelectPath={() => {}}
-        />
+        <Live>
+          {(live) => (
+            <Resolver
+              run={live}
+              path={twoSided.path}
+              view="side-by-side"
+              filter={ALL_ITEMS}
+              onSelectPath={() => {}}
+            />
+          )}
+        </Live>
       </AppAtomRegistryProvider>,
     ),
   );

@@ -20,10 +20,12 @@ export type ChoiceOption = {
   readonly warning: string | null;
 };
 export type ContentLimits = { readonly binary: boolean; readonly tooLarge: boolean };
+type WholeChoice = Exclude<ChangeDecision["choice"], "custom">;
 export type ChangeEdit = {
   readonly upstreamLines: number[];
   readonly oursLines: number[];
   readonly text: string | null;
+  readonly whole: WholeChoice | null;
 };
 export type ItemDraft = {
   readonly picked: Slot | null;
@@ -41,7 +43,11 @@ export type ResolvedChange = {
   readonly upstream: string[];
   readonly ours: string[];
   readonly after: string[];
-  readonly picked: { readonly upstream: number[]; readonly ours: number[] };
+  readonly picked: {
+    readonly upstream: number[];
+    readonly ours: number[];
+    readonly sides: { readonly upstream: boolean; readonly ours: boolean };
+  };
   readonly text: string | null;
   readonly decided: boolean;
   readonly locked: boolean;
@@ -83,7 +89,6 @@ type ChangeShape = {
   readonly upstream: ReadonlyArray<string>;
   readonly ours: ReadonlyArray<string>;
 };
-type WholeChoice = Exclude<ChangeDecision["choice"], "custom">;
 type DecidedBy = ResolvedItem["decidedBy"];
 
 const KIND_ORDER: ReadonlyArray<ItemKind> = [
@@ -381,6 +386,7 @@ function lineNumbers(count: number): number[] {
 }
 
 function customDecision(id: string, edit: ChangeEdit): ChangeDecision {
+  if (edit.whole) return { id, choice: edit.whole };
   if (edit.text !== null) return { id, choice: "custom", text: edit.text };
   return {
     id,
@@ -423,7 +429,8 @@ function serverWholeChoice(item: Item): WholeChoice | null {
 function activeWholeChoice(item: Item, draft: ItemDraft, byHand: boolean): WholeChoice | null {
   if (draft.cleared && draft.picked === null) return null;
   if (draft.picked !== null) {
-    if (byHand && draft.picked === "ours") return "upstream";
+    // Hand placing has no whole choice: only a change's own lines decide it.
+    if (byHand && draft.picked === "ours") return null;
     return wholeChoice(draft.picked);
   }
   if (item.assigned === "ai") return null;
@@ -432,8 +439,11 @@ function activeWholeChoice(item: Item, draft: ItemDraft, byHand: boolean): Whole
 
 function handPicked(item: Item, draft: ItemDraft): boolean {
   if (!isPlacedByHand(item)) return false;
-  if (draft.picked !== null) return draft.picked === "ours";
-  if (draft.cleared || item.assigned === "ai") return false;
+  if (draft.picked !== null && draft.picked !== "ai") return draft.picked === "ours";
+  // Beside a locked change the editors are the only place left to decide the others.
+  const open = draft.picked === "ai" || item.assigned === "ai" || item.decision === undefined;
+  if (open && item.changes.some((change) => change.locked === true)) return true;
+  if (draft.picked === "ai" || draft.cleared || item.assigned === "ai") return false;
   if (item.decision !== undefined) {
     return (
       item.decision.by === "you" &&
@@ -447,23 +457,29 @@ function pickedLines(
   change: ChangeContent,
   decision: ChangeDecision | null,
 ): ResolvedChange["picked"] {
-  if (decision === null) return { upstream: [], ours: [] };
-  if (decision.choice === "custom") {
-    return {
-      upstream: [...(decision.upstreamLines ?? [])],
-      ours: [...(decision.oursLines ?? [])],
-    };
+  if (decision === null) {
+    return { upstream: [], ours: [], sides: { upstream: false, ours: false } };
   }
+  if (decision.choice === "custom") {
+    const upstream = [...(decision.upstreamLines ?? [])];
+    const ours = [...(decision.oursLines ?? [])];
+    const sides = {
+      upstream: holdsEveryLine(upstream, change.upstream.length),
+      ours: holdsEveryLine(ours, change.ours.length),
+    };
+    return { upstream, ours, sides };
+  }
+  const sides = { upstream: decision.choice !== "ours", ours: decision.choice !== "upstream" };
   return {
-    upstream:
-      decision.choice === "upstream" || decision.choice === "both"
-        ? lineNumbers(change.upstream.length)
-        : [],
-    ours:
-      decision.choice === "ours" || decision.choice === "both"
-        ? lineNumbers(change.ours.length)
-        : [],
+    upstream: sides.upstream ? lineNumbers(change.upstream.length) : [],
+    ours: sides.ours ? lineNumbers(change.ours.length) : [],
+    sides,
   };
+}
+
+/** A side without lines has nothing to tick, so only a whole choice can pick it. */
+function holdsEveryLine(picked: ReadonlyArray<number>, count: number): boolean {
+  return count > 0 && lineNumbers(count).every((line) => picked.includes(line));
 }
 
 function leavesOutUpstream(
@@ -480,6 +496,15 @@ function leavesOutUpstream(
   return false;
 }
 
+/** "Clear decision" and "Leave for AI" drop what was saved, except under a lock. */
+function ignoresSaved(draft: ItemDraft): boolean {
+  return draft.cleared || draft.picked === "ai";
+}
+
+function savedDecision(change: ChangeContent, choice: ChangeDecision["choice"]): ChangeDecision {
+  return choice === "custom" ? savedCustomDecision(change) : { id: change.id, choice };
+}
+
 function decisionForChange(input: {
   readonly item: Item;
   readonly change: ChangeContent;
@@ -488,21 +513,14 @@ function decisionForChange(input: {
 }): ChangeDecision | null {
   const { item, change, draft, whole } = input;
   const saved = item.changes.find((candidate) => candidate.id === change.id);
-  const ignoreSaved = draft.cleared || draft.picked === "ai";
-  if (!ignoreSaved && saved?.locked === true && saved.choice !== undefined) {
-    return saved.choice === "custom"
-      ? savedCustomDecision(change)
-      : { id: change.id, choice: saved.choice };
+  if (saved?.locked === true && saved.choice !== undefined) {
+    return savedDecision(change, saved.choice);
   }
   const edit = draft.changes[change.id];
   if (edit !== undefined) return customDecision(change.id, edit);
-  const placingByHand = isPlacedByHand(item) && draft.picked === "ours";
-  if (draft.picked !== null && whole !== null && !placingByHand) {
-    return { id: change.id, choice: whole };
-  }
-  if (!ignoreSaved && saved?.choice === "custom") return savedCustomDecision(change);
-  if (!ignoreSaved && saved?.choice !== undefined) {
-    return { id: change.id, choice: saved.choice };
+  if (draft.picked !== null && whole !== null) return { id: change.id, choice: whole };
+  if (!ignoresSaved(draft) && saved?.choice !== undefined) {
+    return savedDecision(change, saved.choice);
   }
   return whole === null ? null : { id: change.id, choice: whole };
 }
@@ -519,19 +537,12 @@ function resolveChange(input: {
   const edit = draft.changes[change.id];
   const saved = item.changes.find((candidate) => candidate.id === change.id);
   let result = decision === null ? null : changeResult(change, decision);
-  let decided = result !== null;
-  const localHandEdit = byHand && (draft.picked === "ours" || item.decision === undefined);
-  if (localHandEdit) {
-    const text = edit?.text ?? (saved?.choice === "custom" ? change.text : undefined);
-    decided = text !== undefined && text.trim() !== "";
-    if (!decided) result = null;
-  }
-  if (typeof edit?.text === "string" && edit.text.trim() === "") {
-    decided = false;
-    result = null;
-  }
-  const text =
-    edit?.text ?? change.text ?? (byHand && localHandEdit ? change.ours.join("\n") : null);
+  if (typeof edit?.text === "string" && edit.text.trim() === "") result = null;
+  const replaced = decision !== null && decision.choice !== "custom";
+  const dropped = saved?.locked !== true && (replaced || ignoresSaved(draft));
+  const ownText = edit?.text ?? (dropped ? undefined : change.text);
+  // A hand editor shows what would be saved, and the fork's lines only while nothing would be.
+  const text = ownText ?? (byHand ? (result ?? change.ours).join("\n") : null);
   return {
     id: change.id,
     label: change.label,
@@ -543,7 +554,7 @@ function resolveChange(input: {
     after: [...change.after],
     picked: pickedLines(change, decision),
     text,
-    decided,
+    decided: result !== null,
     locked: item.locked === true || saved?.locked === true,
     result,
     leavesOutUpstream: leavesOutUpstream(change.upstream, result),
@@ -552,27 +563,18 @@ function resolveChange(input: {
 
 function hasLocalDecision(edit: ChangeEdit | undefined): boolean {
   if (edit === undefined) return false;
+  if (edit.whole) return true;
   if (edit.text !== null) return edit.text.trim() !== "";
   return edit.upstreamLines.length + edit.oursLines.length > 0;
 }
 
 function metadataDecidedChanges(item: Item, draft: ItemDraft, byHand: boolean): number {
-  if (byHand) {
-    const ignoreSaved = draft.cleared || draft.picked === "ai";
-    return item.changes.filter((change) => {
-      const edit = draft.changes[change.id];
-      if (edit !== undefined) {
-        return typeof edit.text === "string" && edit.text.trim() !== "";
-      }
-      return !ignoreSaved && change.choice === "custom";
-    }).length;
-  }
-  const ignoreSaved = draft.cleared || draft.picked === "ai";
   const whole = activeWholeChoice(item, draft, byHand);
   return item.changes.filter((change) => {
+    if (change.locked === true && change.choice !== undefined) return true;
     const edit = draft.changes[change.id];
     if (edit !== undefined) return hasLocalDecision(edit);
-    if (!ignoreSaved && change.choice !== undefined) return true;
+    if (!ignoresSaved(draft) && change.choice !== undefined) return true;
     return whole !== null;
   }).length;
 }
@@ -585,8 +587,18 @@ function decidedCountWithoutContent(item: Item, draft: ItemDraft, byHand: boolea
   return metadataDecidedChanges(item, draft, byHand);
 }
 
+/** The user's pick, or the server's mark until something local supersedes it. */
+function isMarkedForAi(item: Item, draft: ItemDraft): boolean {
+  if (draft.picked === "ai") return true;
+  if (draft.picked !== null || draft.cleared || item.assigned !== "ai") return false;
+  // A blank editor holds nothing that could supersede the mark.
+  return (
+    !draft.text?.trim() && !Object.values(draft.changes).some((edit) => hasLocalDecision(edit))
+  );
+}
+
 function pickedForItem(item: Item, draft: ItemDraft, byHand: boolean): ResolvedItem["picked"] {
-  if (draft.picked === "ai") return "ai";
+  if (isMarkedForAi(item, draft)) return "ai";
   if (byHand) return "ours";
   if (draft.picked !== null) {
     if (Object.keys(draft.changes).length > 0 || draft.text !== null) return "custom";
@@ -595,7 +607,6 @@ function pickedForItem(item: Item, draft: ItemDraft, byHand: boolean): ResolvedI
   if (draft.cleared) {
     return Object.keys(draft.changes).length > 0 || draft.text !== null ? "custom" : null;
   }
-  if (item.assigned === "ai") return "ai";
   if (Object.keys(draft.changes).length > 0 || draft.text !== null) return "custom";
   switch (item.decision?.choice) {
     case "upstream":
@@ -623,8 +634,7 @@ function decidedByForItem(input: {
 }): DecidedBy {
   const { item, draft, byHand, decidedChanges, totalChanges, whole } = input;
   const hasLocalWork = Object.keys(draft.changes).length > 0 || draft.text !== null;
-  if (draft.picked === "ai") return null;
-  if (draft.picked === null && item.assigned === "ai" && !hasLocalWork) return null;
+  if (isMarkedForAi(item, draft)) return null;
   if (!draft.cleared && draft.picked === null && !hasLocalWork && item.decision !== undefined) {
     return item.decision.by;
   }
@@ -654,14 +664,11 @@ function statusForResolution(input: {
   readonly totalChanges: number;
 }): ItemStatus {
   const { item, draft, byHand, decidedBy, decidedChanges, totalChanges } = input;
-  if (decidedBy === null && item.assigned === "you") return "waiting";
-  if (decidedBy === null && hasUnconfirmedEditor(draft)) return "started";
-  if (decidedBy === null && byHand) return "started";
-  const forAi =
-    decidedBy === null && (draft.picked === "ai" || (!draft.cleared && item.assigned === "ai"));
-  if (forAi) return "for-ai";
-  if (decidedBy === null && totalChanges > 1 && decidedChanges > 0) return "partial";
   if (decidedBy !== null) return decidedBy;
+  if (item.assigned === "you") return "waiting";
+  if (isMarkedForAi(item, draft)) return "for-ai";
+  if (hasUnconfirmedEditor(draft) || byHand) return "started";
+  if (totalChanges > 1 && decidedChanges > 0) return "partial";
   return "undecided";
 }
 
@@ -827,11 +834,9 @@ function acceptsBulkChoice(item: Item, option: ChoiceOption): boolean {
 }
 
 function canLeaveForAi(item: Item, draft: ItemDraft): boolean {
-  if (item.assigned === "you" || draft.picked === "ai" || draft.text !== null) return false;
-  const status = itemStatus(item, draft);
-  if (status === "you" || status === "ai" || status === "rule") return false;
-  if (draft.cleared) return true;
-  return item.decision === undefined && item.assigned !== "ai";
+  // A blank whole-file editor holds nothing the user would lose.
+  if (item.assigned === "you" || draft.text?.trim()) return false;
+  return unresolvedStatus(itemStatus(item, draft));
 }
 
 export function bulkPaths(input: {
@@ -930,12 +935,17 @@ export function skippedBreakdown(totals: ReturnType<typeof skippedTotals>, gt: T
   return parts.length > 0 ? parts.join(", ") : gt`No files`;
 }
 
+/** An editor the server has not confirmed, or a hand pick its decision has not yet given way to. */
+function isUnconfirmed(item: Item, draft: ItemDraft): boolean {
+  if (draft.picked === "ai") return false;
+  if (hasUnconfirmedEditor(draft)) return true;
+  if (draft.picked !== "ours" || !isPlacedByHand(item)) return false;
+  return draft.cleared || item.decision?.choice !== "custom";
+}
+
 export function unconfirmedItems(items: ReadonlyArray<Item>, drafts: Drafts): Item[] {
   return items.filter(
-    (item) =>
-      item.decision?.by === "you" &&
-      resolveItem({ item, content: null, draft: drafts[item.path] ?? EMPTY_DRAFT }).decidedBy ===
-        null,
+    (item) => item.decision?.by === "you" && isUnconfirmed(item, drafts[item.path] ?? EMPTY_DRAFT),
   );
 }
 

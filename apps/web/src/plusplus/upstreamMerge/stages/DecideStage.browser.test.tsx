@@ -74,10 +74,11 @@ function contentOf(items: ReadonlyArray<Item>, path: string): ItemContent {
   const [template] = content.changes;
   const item = items.find((candidate) => candidate.path === path);
   if (template === undefined || item === undefined) return content;
-  const changes = item.changes.map(
-    ({ id, label, line }) =>
-      content.changes.find((change) => change.id === id) ?? { ...template, id, label, line },
-  );
+  const changes = item.changes.map(({ id, label, line, choice }) => {
+    const change = content.changes.find((candidate) => candidate.id === id);
+    const shown = change ?? { ...template, id, label, line };
+    return choice === "custom" ? { ...shown, text: "retries: 5;" } : shown;
+  });
   return { ...content, changes };
 }
 
@@ -214,18 +215,13 @@ async function setup(
   const screen = stack.use(
     await render(<AppAtomRegistryProvider>{content}</AppAtomRegistryProvider>),
   );
-  const answerFinish = (onFinish: () => void) =>
-    stack.use(
-      answerRpc(UPSTREAM_MERGE_WS_METHODS.finishItem, ({ path }: { readonly path: string }) => {
-        onFinish();
-        return Effect.sync(() => server.change(path));
-      }),
-    );
+  const answer = (method: string, handler: (input: never) => unknown) =>
+    void stack.use(answerRpc(method, handler));
   return {
     server,
     screen,
     continued,
-    answerFinish,
+    answer,
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
@@ -337,9 +333,7 @@ it("sends ticked lines, collapsing later ticks of one change into the newest", a
   await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
   expect(app.server.writes[1]).toMatchObject({
     revision: 2,
-    decision: {
-      changes: [{ id: "change-1", choice: "custom", upstreamLines: [], oursLines: [1] }],
-    },
+    decision: { changes: [{ id: "change-1", choice: "ours" }] },
   });
 });
 
@@ -718,8 +712,15 @@ it("keeps a refused choice to retry when a running debounce saves afterwards", a
 
   await vi.advanceTimersByTimeAsync(600);
   await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
-
   await expect.element(page.getByText("The disk is full.", { exact: true })).toBeVisible();
+
+  await button("Try again").click();
+
+  await expect.element(page.getByText("The disk is full.")).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("textbox", { name: "Lines that will be saved" }).first())
+    .toHaveValue("retries: 9");
+  expect(app.server.writes).toHaveLength(2);
 });
 
 it("sends what is still typed on pagehide and warns before unloading", async () => {
@@ -763,7 +764,10 @@ it("saves the typed text before finishing an item, and finishes nothing after a 
     sent.push("decide");
     return saveAtOnce(input);
   };
-  app.answerFinish(() => sent.push("finishItem"));
+  app.answer(UPSTREAM_MERGE_WS_METHODS.finishItem, ({ path }: { readonly path: string }) => {
+    sent.push("finishItem");
+    return Effect.sync(() => app.server.change(path));
+  });
   const result = () => page.getByRole("textbox", { name: "Lines that will be saved" }).first();
 
   await result().fill("retries: 7");
@@ -781,6 +785,78 @@ it("saves the typed text before finishing an item, and finishes nothing after a 
   await button("Done with this item").click();
   await button("Try again").click();
   await vi.waitFor(() => expect(sent).toEqual(["decide", "decide"]));
+});
+
+it("goes on with an item that a bulk choice reached the server without changing", async () => {
+  await using app = await setup([twoSided, byHand]);
+  const bulk: unknown[] = [];
+  app.answer(UPSTREAM_MERGE_WS_METHODS.decideMany, (input: unknown) => {
+    bulk.push(input);
+    return Effect.sync(() =>
+      app.server.change(twoSided.path, (item) => ({ ...item, assigned: "ai" })),
+    );
+  });
+  await button("Leave all for AI").click();
+  await vi.waitFor(() => expect(bulk).toHaveLength(1));
+
+  await button("Drop my change, use upstream's code").click();
+
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
+  expect(app.server.writes[0]).toMatchObject({ path: byHand.path, revision: 1 });
+});
+
+it("takes back finished whole-file text that is edited again", async () => {
+  await using app = await setup([
+    { ...fixtureItem("src/generated/manual.ts"), decision: handDecision },
+  ]);
+  app.server.decide = ({ path }) =>
+    Effect.sync(() => app.server.change(path, ({ decision: _decision, ...item }) => item));
+  const merged = page.getByRole("textbox", { name: "The merged lines" });
+
+  await merged.fill("const again = 1;");
+  merged.element().blur();
+
+  await vi.waitFor(() =>
+    expect(app.server.writes.map(({ decision }) => decision)).toEqual([
+      { text: "const again = 1;", complete: false },
+    ]),
+  );
+  await expect.element(button("Hand 1 undecided item to AI")).toBeVisible();
+  await expect.element(merged).toHaveValue("const again = 1;");
+});
+
+it("sends typed text on the revision it was typed on after someone else changed the item", async () => {
+  await using app = await setup([byHand]);
+  await openEditors();
+  using _timers = fakeTimers();
+  await editor().fill("const mine = 1;");
+
+  app.server.change(byHand.path, (item) => ({ ...item, title: "Changed elsewhere" }));
+  await expect.element(page.getByRole("heading", { name: "Changed elsewhere" })).toBeVisible();
+  await vi.advanceTimersByTimeAsync(600);
+
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
+  expect(app.server.writes[0]?.revision).toBe(1);
+});
+
+it("opens the editors when picking by hand right after clearing the decision", async () => {
+  await using app = await setup([{ ...byHand, decision: upstreamDecision }]);
+  holdNextWrite(app.server);
+  await button("In place").click();
+  await button("Clear decision").click();
+
+  await button("Place my change by hand").click();
+
+  await expect.element(editor()).toBeVisible();
+});
+
+it("returns focus to the decide heading on Keep deciding", async () => {
+  await using app = await setup([byHand, twoSided]);
+  openReview("handoff", app.server.runId);
+
+  await button("Keep deciding").click();
+
+  await expect.element(page.getByRole("heading", { name: "Your decisions" })).toHaveFocus();
 });
 
 // Last: the registry is reset so the session is fetched again, and the read-only one stays cached.

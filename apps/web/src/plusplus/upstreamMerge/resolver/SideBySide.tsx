@@ -1,5 +1,6 @@
 import type { ItemContent, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { T, useGT } from "gt-react";
+import { useId } from "react";
 
 import { Checkbox } from "../../facade.upstreamMerge";
 import { CodeBlock, type CodeRow } from "./CodeBlock";
@@ -25,8 +26,9 @@ export type ViewProps = {
 };
 
 function selectedRows(change: ResolvedChange, side: Side): ReadonlySet<number> {
-  const picked = change.picked[side];
-  return new Set(change[side].flatMap((_, index) => (picked.includes(index + 1) ? [index] : [])));
+  // A side can have thousands of lines, so membership must not scan the picks per line.
+  const picked = new Set(change.picked[side]);
+  return new Set(change[side].flatMap((_, index) => (picked.has(index + 1) ? [index] : [])));
 }
 
 function SidePicker({
@@ -35,14 +37,18 @@ function SidePicker({
   change,
   side,
   resolver,
+  changeLabelId,
 }: {
   readonly run: Run;
   readonly resolved: ResolvedItem;
   readonly change: ResolvedChange;
   readonly side: Side;
   readonly resolver: ResolverHandle;
+  readonly changeLabelId: string;
 }) {
   const gt = useGT();
+  const sideLabelId = useId();
+  const wholeLabelId = useId();
   const lines = change[side];
   const label = side === "upstream" ? gt`Upstream` : gt`Your fork`;
   const rows: CodeRow[] = lines.map((text, index) => ({
@@ -52,22 +58,25 @@ function SidePicker({
     tone: side,
   }));
   const disabled = !resolver.allowed || !isEditable(run, resolved.item) || change.locked;
-  const allPicked =
-    lines.length > 0 && lines.every((_, index) => change.picked[side].includes(index + 1));
+  const selected = selectedRows(change, side);
   return (
     <div className="min-w-0 space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-xs font-semibold">{label}</h4>
+        <h4 id={sideLabelId} className="text-xs font-semibold">
+          {label}
+        </h4>
         <label className="flex items-center gap-2 text-xs">
           <Checkbox
-            aria-label={gt`Choose the whole ${{ side: label }} side for ${{ change: change.label }}`}
-            checked={allPicked}
-            disabled={disabled || lines.length === 0}
+            aria-labelledby={`${wholeLabelId} ${sideLabelId} ${changeLabelId}`}
+            checked={change.picked.sides[side]}
+            disabled={disabled}
             onCheckedChange={(on) =>
               resolver.pickSide(resolved.item, { id: change.id, side, on: on === true })
             }
           />
-          <T>Choose this whole side</T>
+          <span id={wholeLabelId}>
+            <T>Choose this whole side</T>
+          </span>
         </label>
       </div>
       <CodeBlock
@@ -75,7 +84,7 @@ function SidePicker({
         label={`${label}: ${change.label}`}
         rows={rows}
         selection={{
-          selected: selectedRows(change, side),
+          selected,
           disabled,
           onToggle: (rowIndex, on) =>
             resolver.pickLine(resolved.item, {
@@ -142,32 +151,40 @@ export function OneSidedChange({
   );
 }
 
+function SideBySideChange(props: ViewProps & { readonly change: ResolvedChange }) {
+  const { run, resolved, change, resolver } = props;
+  const gt = useGT();
+  const changeLabelId = useId();
+  return (
+    <section className="space-y-2" aria-label={change.label}>
+      <h3 className="text-sm font-medium">
+        <span id={changeLabelId}>{change.label}</span>{" "}
+        <span className="text-muted-foreground">{gt`line ${{ line: change.line }}`}</span>
+      </h3>
+      {hasTwoSides(resolved.item) ? (
+        <div
+          data-merge-side-columns
+          className="grid grid-cols-1 gap-3 @min-[641px]/merge:grid-cols-2"
+        >
+          <SidePicker {...props} side="upstream" changeLabelId={changeLabelId} />
+          <SidePicker {...props} side="ours" changeLabelId={changeLabelId} />
+        </div>
+      ) : (
+        <OneSidedChange resolved={resolved} change={change} />
+      )}
+      <ResultPane run={run} resolved={resolved} change={change} resolver={resolver} />
+    </section>
+  );
+}
+
 export function SideBySide(props: ViewProps) {
   const { run, resolved, options, position, resolver } = props;
-  const gt = useGT();
   return (
     <div className="space-y-4">
       <ItemHeader resolved={resolved} position={position} />
       <ItemChoices run={run} resolved={resolved} options={options} resolver={resolver} keyed={[]} />
       {resolved.changes.map((change) => (
-        <section key={change.id} className="space-y-2" aria-label={change.label}>
-          <h3 className="text-sm font-medium">
-            {change.label}{" "}
-            <span className="text-muted-foreground">{gt`line ${{ line: change.line }}`}</span>
-          </h3>
-          {hasTwoSides(resolved.item) ? (
-            <div
-              data-merge-side-columns
-              className="grid grid-cols-1 gap-3 @min-[641px]/merge:grid-cols-2"
-            >
-              <SidePicker {...props} change={change} side="upstream" />
-              <SidePicker {...props} change={change} side="ours" />
-            </div>
-          ) : (
-            <OneSidedChange resolved={resolved} change={change} />
-          )}
-          <ResultPane run={run} resolved={resolved} change={change} resolver={resolver} />
-        </section>
+        <SideBySideChange key={change.id} {...props} change={change} />
       ))}
       {resolved.changes.length === 0 ? (
         <ResultPane run={run} resolved={resolved} change={null} resolver={resolver} />

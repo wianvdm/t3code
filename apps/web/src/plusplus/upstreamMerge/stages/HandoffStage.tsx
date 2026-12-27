@@ -36,7 +36,7 @@ import {
   TableHeader,
   TableRow,
 } from "../../facade.upstreamMerge";
-import { closeReview, useMerge, useMergeCommand } from "../mergeState";
+import { useMerge, useMergeCommand } from "../mergeState";
 import { mergeCounts, type ConflictSelection, type StageProps } from "../mergeView.logic";
 import {
   handoffTable,
@@ -49,7 +49,7 @@ import {
   visibleItems,
 } from "../resolver/resolver.logic";
 import { useResolver } from "../resolver/useResolver";
-import { UnconfirmedNote } from "./DecideStage";
+import { keepDeciding, StatusLine } from "./DecideStage";
 
 // Asked for when the review opens: the config stream reports no failure to show or retry.
 const modelCatalog = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
@@ -366,11 +366,6 @@ function HandoffReview({
           <T>Loading the models…</T>
         </p>
       )}
-      {resolver.saving ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          <T>Saving your choices…</T>
-        </p>
-      ) : null}
       {saveFailure ? (
         <div role="alert" className="text-sm text-destructive-foreground">
           <p>
@@ -384,8 +379,7 @@ function HandoffReview({
           {handToAi.error.message}
         </p>
       ) : null}
-      <UnconfirmedNote items={unconfirmed} />
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button disabled={!canHandOver} onClick={handOver}>
           {gt`${plural(
             { count },
@@ -395,9 +389,10 @@ function HandoffReview({
             },
           )}`}
         </Button>
-        <Button variant="outline" onClick={closeReview}>
+        <Button variant="outline" onClick={keepDeciding}>
           <T>Keep deciding</T>
         </Button>
+        <StatusLine saving={resolver.saving} items={unconfirmed} />
       </div>
     </section>
   );

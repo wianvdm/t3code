@@ -278,7 +278,7 @@ describe("result construction", () => {
       content,
       draft: draft({
         changes: {
-          "change-1": { upstreamLines: [1, 2], oursLines: [], text: null },
+          "change-1": { upstreamLines: [1, 2], oursLines: [], text: null, whole: null },
         },
       }),
     });
@@ -302,7 +302,7 @@ describe("resolved items and statuses", () => {
       draft: draft({
         picked: "ours",
         changes: {
-          "change-2": { upstreamLines: [1], oursLines: [], text: null },
+          "change-2": { upstreamLines: [1], oursLines: [], text: null, whole: null },
         },
       }),
     });
@@ -324,7 +324,7 @@ describe("resolved items and statuses", () => {
       draft: draft({
         picked: "both",
         changes: {
-          "change-1": { upstreamLines: [], oursLines: [], text: null },
+          "change-1": { upstreamLines: [], oursLines: [], text: null, whole: null },
         },
       }),
     });
@@ -346,7 +346,7 @@ describe("resolved items and statuses", () => {
     };
     const local = draft({
       changes: {
-        "change-1": { upstreamLines: [], oursLines: [], text: null },
+        "change-1": { upstreamLines: [], oursLines: [], text: null, whole: null },
       },
     });
     const resolved = resolve({ item, content: contentFor(item.path), draft: local });
@@ -387,6 +387,7 @@ describe("resolved items and statuses", () => {
             upstreamLines: [],
             oursLines: [],
             text: "  if (!canRequest()) return null;\n  return (await request()).data;",
+            whole: null,
           },
         },
       }),
@@ -436,8 +437,160 @@ describe("resolved items and statuses", () => {
   });
 });
 
+describe("choosing a whole side", () => {
+  const item = itemAt("src/feature.ts");
+  const shape = contentFor(item.path);
+  const first = shape.changes[0]!;
+  const content = {
+    ...shape,
+    changes: [{ ...first, upstream: [], ours: ["one", "two"] }, ...shape.changes.slice(1)],
+  };
+  const sidesWith = (local: ItemDraft, saved: Item = item) =>
+    resolve({ item: saved, content, draft: local }).changes[0]?.picked.sides;
+  const ticked = (oursLines: number[]) =>
+    draft({ changes: { "change-1": { upstreamLines: [], oursLines, text: null, whole: null } } });
+
+  it("decides a change through the whole side of its edit, even a side without lines", () => {
+    const local = draft({
+      changes: {
+        "change-1": { upstreamLines: [], oursLines: [], text: null, whole: "upstream" },
+      },
+    });
+    const change = resolve({ item, content, draft: local }).changes[0];
+    expect(change).toMatchObject({ decided: true, result: [] });
+    expect(change?.picked.sides).toEqual({ upstream: true, ours: false });
+    expect(itemStatus(item, local)).toBe("partial");
+  });
+
+  it("marks a side picked by a whole choice or by every one of its lines", () => {
+    expect(sidesWith(ticked([1, 2]))).toEqual({ upstream: false, ours: true });
+    expect(sidesWith(ticked([2]))).toEqual({ upstream: false, ours: false });
+    expect(sidesWith(EMPTY_DRAFT)).toEqual({ upstream: false, ours: false });
+    expect(sidesWith(draft({ picked: "both" }))).toEqual({ upstream: true, ours: true });
+    const saved: Item = { ...item, changes: [{ ...onlyChange(item), choice: "ours" }] };
+    expect(sidesWith(EMPTY_DRAFT, saved)).toEqual({ upstream: false, ours: true });
+  });
+});
+
+describe("by-hand editors and AI marks", () => {
+  const rewritten = itemAt("src/rewritten.ts");
+  const excerpt = contentFor(rewritten.path).changes[0]!;
+  const twoChanges: Item = {
+    ...rewritten,
+    changes: [onlyChange(rewritten), { id: "change-2", label: "Second guard", line: 20 }],
+  };
+  const content = {
+    ...contentFor(rewritten.path),
+    changes: [excerpt, { ...excerpt, id: "change-2", label: "Second guard", line: 20 }],
+  };
+  const upstreamText = excerpt.upstream.join("\n");
+  const savedChanges = (locked: boolean): Item["changes"] => [
+    onlyChange(twoChanges),
+    { ...twoChanges.changes[1]!, choice: "upstream", ...(locked ? { locked: true } : {}) },
+  ];
+
+  it("offers a decided change its real result, never the fork's prefill", () => {
+    const placed: Item = {
+      ...twoChanges,
+      changes: [{ ...onlyChange(twoChanges), choice: "custom" }, savedChanges(false)[1]!],
+      decision: {
+        by: "you",
+        choice: "custom",
+        result: "sha-placed",
+        at: "2026-12-27T08:00:00.000Z",
+      },
+    };
+    const reopened: Item = { ...twoChanges, changes: savedChanges(false), draft: "sha-draft" };
+    const emptied = draft({
+      changes: { "change-1": { upstreamLines: [], oursLines: [], text: "", whole: null } },
+    });
+    for (const [item, local] of [
+      [placed, EMPTY_DRAFT],
+      [reopened, emptied],
+    ] as const) {
+      const resolved = resolve({ item, content, draft: local });
+      expect(resolved.byHand).toBe(true);
+      expect(resolved.changes[1]).toMatchObject({ decided: true, text: upstreamText });
+    }
+  });
+
+  it("opens the editors beside a locked change when marked for AI or undecided", () => {
+    const locked: Item = { ...twoChanges, changes: savedChanges(true) };
+    for (const [item, local, status] of [
+      [locked, EMPTY_DRAFT, "started"],
+      [{ ...locked, assigned: "ai" }, EMPTY_DRAFT, "for-ai"],
+      [locked, draft({ picked: "ai" }), "for-ai"],
+    ] as const) {
+      const resolved = resolve({ item, content, draft: local });
+      expect(resolved).toMatchObject({ byHand: true, status, decidedChanges: 1 });
+      expect(resolved.changes[0]).toMatchObject({ decided: false, locked: false });
+      expect(resolved.changes[1]).toMatchObject({
+        decided: true,
+        locked: true,
+        text: upstreamText,
+      });
+      expect(resolve({ item, content: null, draft: local }).decidedChanges).toBe(1);
+    }
+  });
+
+  it("keeps an item marked for AI as for-ai while a blank editor is left", () => {
+    const manual = itemAt("src/generated/manual.ts");
+    const blank = draft({ text: " \n" });
+    expect(itemStatus(manual, { ...blank, picked: "ai" })).toBe("for-ai");
+    expect(itemStatus({ ...manual, assigned: "ai" }, blank)).toBe("for-ai");
+    expect(itemStatus({ ...manual, assigned: "ai" }, draft({ text: "typed" }))).toBe("started");
+    const emptied = draft({
+      changes: { "change-1": { upstreamLines: [], oursLines: [], text: "", whole: null } },
+    });
+    expect(itemStatus({ ...rewritten, assigned: "ai" }, emptied)).toBe("for-ai");
+  });
+
+  it("leaves a blank whole-file editor for AI but not unsaved text", () => {
+    const manual = itemAt("src/generated/manual.ts");
+    const completed: Item = {
+      ...manual,
+      decision: {
+        by: "you",
+        choice: "custom",
+        result: "sha-file",
+        at: "2026-12-27T08:00:00.000Z",
+      },
+    };
+    const leftForAi = (item: Item, text: string) =>
+      bulkPaths({
+        items: [item],
+        drafts: { [item.path]: draft({ text }) },
+        option: option("ai", "ai"),
+        scope: ALL_ITEMS,
+      });
+    expect(leftForAi(manual, "")).toEqual([manual.path]);
+    expect(leftForAi(completed, "  \n")).toEqual([manual.path]);
+    expect(leftForAi(manual, "typed")).toEqual([]);
+  });
+
+  it("lists as unconfirmed only the items with an unconfirmed editor", () => {
+    const feature = itemAt("src/feature.ts");
+    const decision = {
+      by: "you",
+      choice: "upstream",
+      result: "sha-before",
+      at: "2026-12-27T08:00:00.000Z",
+    } as const;
+    const unconfirmed = (item: Item, local: ItemDraft) =>
+      unconfirmedItems([{ ...item, decision }], { [item.path]: local }).length;
+    const unticked = draft({
+      changes: { "change-1": { upstreamLines: [], oursLines: [], text: null, whole: null } },
+    });
+    expect(unconfirmed(feature, draft({ picked: "ai" }))).toBe(0);
+    expect(unconfirmed(feature, draft({ cleared: true }))).toBe(0);
+    expect(unconfirmed(feature, unticked)).toBe(0);
+    expect(unconfirmed(rewritten, draft({ picked: "ours", cleared: true }))).toBe(1);
+    expect(unconfirmed(rewritten, draft({ picked: "ours" }))).toBe(1);
+  });
+});
+
 describe("server-saved drafts and unconfirmed text", () => {
-  it("F1 restores a server-saved hand draft as started and undecided", () => {
+  it("restores a server-saved hand draft as started and undecided", () => {
     const item: Item = { ...itemAt("src/rewritten.ts"), draft: "sha-saved-draft" };
     const resolved = resolve({ item, content: contentFor(item.path), draft: EMPTY_DRAFT });
     expect(resolved).toMatchObject({ byHand: true, status: "started", decidedBy: null });
@@ -474,7 +627,7 @@ describe("server-saved drafts and unconfirmed text", () => {
     expect(itemStatus({ ...item, assigned: "ai" }, EMPTY_DRAFT)).toBe("for-ai");
   });
 
-  it("F2 keeps whole-file text unconfirmed until the server completes it", () => {
+  it("keeps whole-file text unconfirmed until the server completes it", () => {
     const item = itemAt("src/generated/manual.ts");
     const local = draft({ picked: "ours", text: "export const merged = true;" });
     const resolved = resolve({ item, content: contentFor(item.path), draft: local });
@@ -502,11 +655,11 @@ describe("server-saved drafts and unconfirmed text", () => {
     });
   });
 
-  it("F3 treats trimmed-blank local change text as unconfirmed but saved empty text as decided", () => {
+  it("treats trimmed-blank local change text as unconfirmed but saved empty text as decided", () => {
     const item = itemAt("src/feature.ts");
     const local = draft({
       changes: {
-        "change-1": { upstreamLines: [], oursLines: [], text: "  \n" },
+        "change-1": { upstreamLines: [], oursLines: [], text: "  \n", whole: null },
       },
     });
     const resolved = resolve({ item, content: contentFor(item.path), draft: local });
@@ -530,7 +683,7 @@ describe("server-saved drafts and unconfirmed text", () => {
     expect(saved.changes[0]).toMatchObject({ decided: true, result: [], text: "" });
   });
 
-  it("F4 counts saved custom hand changes without deciding the reloaded item", () => {
+  it("counts saved custom hand changes without deciding the reloaded item", () => {
     const item = savedHandChange(itemAt("src/rewritten.ts"));
     const baseContent = contentFor(item.path);
     const change = baseContent.changes[0];
@@ -557,7 +710,7 @@ describe("server-saved drafts and unconfirmed text", () => {
   });
 });
 
-describe("council resolver fixes", () => {
+describe("open item, bulk choices and take-backs", () => {
   it("pins the open item and inserts it in shownItems in its original place", () => {
     const feature = itemAt("src/feature.ts");
     const rewritten = itemAt("src/rewritten.ts");
@@ -632,7 +785,7 @@ describe("council resolver fixes", () => {
     };
     const drafts = {
       [feature.path]: draft({
-        changes: { "change-1": { upstreamLines: [], oursLines: [], text: "" } },
+        changes: { "change-1": { upstreamLines: [], oursLines: [], text: "", whole: null } },
       }),
       [file.path]: draft({ text: "retyped" }),
     };
@@ -644,7 +797,7 @@ describe("council resolver fixes", () => {
     expect(choiceOptions(itemAt("src/feature.ts"), null, gt)[1]?.warning).toBe(skipWarning(gt));
   });
 
-  it("A6 applies a new whole choice over saved changes except locked ones", () => {
+  it("applies a new whole choice over saved changes except locked ones", () => {
     const base = itemAt("src/feature.ts");
     const second = base.changes[1];
     if (second === undefined) throw new Error("Missing second feature change");
@@ -675,11 +828,11 @@ describe("council resolver fixes", () => {
       ["saved custom"],
       ["  ready: 'Available',"],
     ]);
-    expect(resolved.changes[0]?.picked).toEqual({ upstream: [], ours: [1] });
-    expect(resolved.changes[1]?.picked).toEqual({ upstream: [1], ours: [] });
+    expect(resolved.changes[0]?.picked).toMatchObject({ upstream: [], ours: [1] });
+    expect(resolved.changes[1]?.picked).toMatchObject({ upstream: [1], ours: [] });
   });
 
-  it("A2 leaves wholly decided local work alone but allows partial work for AI", () => {
+  it("leaves wholly decided local work alone but allows partial work for AI", () => {
     const feature = itemAt("src/feature.ts");
     const rewritten = itemAt("src/rewritten.ts");
     const manual = itemAt("src/generated/manual.ts");
@@ -687,7 +840,7 @@ describe("council resolver fixes", () => {
     const untouched = itemAt("test/feature.test.ts");
     const partial = draft({
       changes: {
-        "change-1": { upstreamLines: [1], oursLines: [], text: null },
+        "change-1": { upstreamLines: [1], oursLines: [], text: null, whole: null },
       },
     });
     const drafts = {
@@ -695,7 +848,7 @@ describe("council resolver fixes", () => {
       [rewritten.path]: draft({ picked: "upstream" }),
       [manual.path]: draft({ picked: "ours", text: "merged file" }),
       [large.path]: draft({
-        changes: { "change-1": { upstreamLines: [1], oursLines: [], text: null } },
+        changes: { "change-1": { upstreamLines: [1], oursLines: [], text: null, whole: null } },
       }),
     };
     const items = [feature, rewritten, manual, large, untouched];
@@ -720,7 +873,7 @@ describe("council resolver fixes", () => {
     expect(leftForAi.decidedChanges).toBe(1);
   });
 
-  it("A8 never applies bulk both to an item without changes", () => {
+  it("never applies bulk both to an item without changes", () => {
     const paths = bulkPaths({
       items: [itemAt("assets/logo.png"), itemAt("src/feature.ts")],
       drafts: {},
@@ -751,7 +904,7 @@ describe("council resolver fixes", () => {
     };
     const drafts = {
       [feature.path]: draft({
-        changes: { "change-1": { upstreamLines: [], oursLines: [], text: " " } },
+        changes: { "change-1": { upstreamLines: [], oursLines: [], text: " ", whole: null } },
       }),
       [file.path]: draft({ text: "retyped file" }),
     };
@@ -768,18 +921,24 @@ describe("council resolver fixes", () => {
 });
 
 describe("take-back wire fixtures", () => {
+  function savedItem(before: (typeof TAKE_BACK_CASES)[number]["before"]): Item {
+    const { changes: saved, ...decision } = before;
+    if (saved.length === 0) return { ...itemAt("src/generated/manual.ts"), decision };
+    const base = itemAt(saved.length === 1 ? "src/generated/large.ts" : "src/feature.ts");
+    const changes = base.changes.map((change, index) => ({ ...change, ...saved[index] }));
+    return { ...base, decision, changes };
+  }
+
   it.each(TAKE_BACK_CASES)("$name", ({ before, sent, expected }) => {
+    const item = savedItem(before);
+    const content = contentFor(item.path);
     if ("text" in sent) {
-      const item: Item = { ...itemAt("src/generated/manual.ts"), decision: before };
       const local = sent.complete ? EMPTY_DRAFT : draft({ picked: "ours", text: sent.text });
-      const resolved = resolve({
-        item,
-        content: { ...contentFor(item.path), result: sent.text },
-        draft: local,
-      });
+      const resolved = resolve({ item, content: { ...content, result: sent.text }, draft: local });
       expect(resolved.decidedBy !== null).toBe(expected.decided);
       expect(resolved.text).toBe(sent.text);
       expect(expected.draft).toBe(sent.complete ? null : sent.text);
+      expect(expected.changes).toEqual([]);
       if (!expected.decided) expect(resolved.status).toBe("started");
       return;
     }
@@ -787,34 +946,19 @@ describe("take-back wire fixtures", () => {
     const wire = sent.changes[0];
     if (wire === undefined) throw new Error("Missing take-back change");
     const confirming = wire.text !== undefined;
-    const base = itemAt("src/generated/large.ts");
-    const item: Item = {
-      ...base,
-      decision: before,
-      ...(confirming ? { changes: [{ ...onlyChange(base), choice: "custom" as const }] } : {}),
-    };
-    const local = confirming
-      ? EMPTY_DRAFT
-      : draft({
-          changes: {
-            [wire.id]: { upstreamLines: [], oursLines: [], text: "" },
-          },
-        });
-    const baseContent = contentFor(item.path);
-    const change = baseContent.changes[0];
-    if (change === undefined) throw new Error("Missing take-back content");
+    const emptied = { upstreamLines: [], oursLines: [], text: "", whole: null };
     const resolved = resolve({
-      item,
-      content: {
-        ...baseContent,
-        changes: [{ ...change, ...(confirming ? { text: wire.text } : {}) }],
-      },
-      draft: local,
+      item: confirming ? { ...item, changes: [{ ...onlyChange(item), choice: "custom" }] } : item,
+      content: confirming
+        ? { ...content, changes: [{ ...content.changes[0]!, text: wire.text }] }
+        : content,
+      draft: confirming ? EMPTY_DRAFT : draft({ changes: { [wire.id]: emptied } }),
     });
     expect(resolved.decidedBy !== null).toBe(expected.decided);
-    expect(resolved.changes[0]?.decided).toBe(expected.decided);
+    expect(resolved.changes.map(({ id, decided }) => ({ id, decided }))).toEqual(
+      expected.changes.map(({ id, choice }) => ({ id, decided: choice !== undefined })),
+    );
     expect(expected.draft).toBeNull();
-    if (!expected.decided) expect(resolved.status).toBe("started");
   });
 });
 
@@ -938,7 +1082,7 @@ describe("filtering, selection and bulk rules", () => {
       items,
       drafts: {
         "src/feature.ts": draft({
-          changes: { "change-1": { upstreamLines: [1], oursLines: [], text: null } },
+          changes: { "change-1": { upstreamLines: [1], oursLines: [], text: null, whole: null } },
         }),
       },
       option: option("ai", "ai"),

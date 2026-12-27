@@ -2,7 +2,7 @@ import type { Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 
 import { Button } from "../../facade";
@@ -36,13 +36,40 @@ type ContentProps = Omit<ViewProps, "resolved" | "content" | "options" | "positi
   readonly view: ViewMode;
   readonly filter: ConflictFilter;
   readonly onSelectPath: (path: string | null) => void;
+  /** The item a move inside the view asked for; its heading takes focus once it is on screen. */
+  readonly focusTargetRef: RefObject<string | null>;
 };
 
-function Content({ run, path, view, filter, resolver, onSelectPath }: ContentProps) {
+function LoadFailure({ onRetry }: { readonly onRetry: () => void }) {
+  return (
+    <div role="alert" className="space-y-2 rounded-md border border-destructive/40 p-3">
+      <p className="text-sm text-destructive-foreground">
+        <T>Could not load this item.</T>
+      </p>
+      <Button size="sm" variant="outline" onClick={onRetry}>
+        <T>Try again</T>
+      </Button>
+    </div>
+  );
+}
+
+function Content(input: ContentProps) {
+  const { run, path, view, filter, resolver, onSelectPath, focusTargetRef } = input;
   const gt = useGT();
   const [loadPath, setLoadPath] = useState<string | null>(path);
   const result = useItemContent(run, loadPath);
   const content = result === null ? null : Option.getOrNull(AsyncResult.value(result));
+  const failed = result !== null && AsyncResult.isFailure(result) && !result.waiting;
+  const retry = () => {
+    flushSync(() => setLoadPath(null));
+    setLoadPath(path);
+  };
+  // The heading mounts with the content, which can arrive long after the move.
+  const takeFocus = (node: HTMLDivElement | null) => {
+    if (node === null || focusTargetRef.current !== path) return;
+    focusTargetRef.current = null;
+    node.querySelector<HTMLElement>("[data-item-heading]")?.focus();
+  };
   if (content === null) {
     if (result === null || AsyncResult.isInitial(result) || result.waiting) {
       return (
@@ -52,25 +79,7 @@ function Content({ run, path, view, filter, resolver, onSelectPath }: ContentPro
         </p>
       );
     }
-    if (AsyncResult.isFailure(result)) {
-      return (
-        <div role="alert" className="space-y-2 rounded-md border border-destructive/40 p-3">
-          <p className="text-sm text-destructive-foreground">
-            <T>Could not load this item.</T>
-          </p>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              flushSync(() => setLoadPath(null));
-              setLoadPath(path);
-            }}
-          >
-            <T>Try again</T>
-          </Button>
-        </div>
-      );
-    }
+    if (failed) return <LoadFailure onRetry={retry} />;
     return null;
   }
   const item = run.items.find((candidate) => candidate.path === path);
@@ -90,60 +99,53 @@ function Content({ run, path, view, filter, resolver, onSelectPath }: ContentPro
     resolver,
   };
   const items = visibleItems(run);
-  if (view === "one-at-a-time") {
-    const queue = queueItems(items, filter);
-    const index = queue.findIndex((candidate) => candidate.path === path);
-    return (
-      <OneAtATime
-        {...props}
-        position={{ index: index + 1, total: queue.length }}
-        queue={queue}
-        onSelectPath={onSelectPath}
-      />
+  const body = () => {
+    if (view === "one-at-a-time") {
+      const queue = queueItems(items, filter);
+      const index = queue.findIndex((candidate) => candidate.path === path);
+      return (
+        <OneAtATime
+          {...props}
+          position={{ index: index + 1, total: queue.length }}
+          queue={queue}
+          onSelectPath={onSelectPath}
+        />
+      );
+    }
+    const matching = shownItems({ items, filter, drafts: resolver.drafts, openPath: path });
+    const index = matching.findIndex((candidate) => candidate.path === path);
+    const position = { index: index + 1, total: matching.length };
+    return view === "side-by-side" ? (
+      <SideBySide {...props} position={position} />
+    ) : (
+      <InPlace {...props} position={position} />
     );
-  }
-  const matching = shownItems({
-    items,
-    filter,
-    drafts: resolver.drafts,
-    openPath: path,
-  });
-  const index = matching.findIndex((candidate) => candidate.path === path);
-  const position = { index: index + 1, total: matching.length };
-  return view === "side-by-side" ? (
-    <SideBySide {...props} position={position} />
-  ) : (
-    <InPlace {...props} position={position} />
+  };
+  return (
+    <div ref={takeFocus} className="space-y-4">
+      {failed ? <LoadFailure onRetry={retry} /> : null}
+      {body()}
+    </div>
   );
 }
 
 export function Resolver({ run, path, view, filter, onSelectPath }: ResolverProps) {
   const resolver: ResolverHandle = useResolver(run);
-  const root = useRef<HTMLDivElement>(null);
-  const focusAfterMove = useRef(false);
+  const focusTargetRef = useRef<string | null>(null);
   const selectFromView = (nextPath: string | null) => {
-    focusAfterMove.current = nextPath !== null && nextPath !== path;
+    focusTargetRef.current = nextPath === path ? null : nextPath;
     onSelectPath(nextPath);
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus only after navigation requested inside this view
-  useEffect(() => {
-    if (!focusAfterMove.current) return;
-    const heading = root.current?.querySelector<HTMLElement>("[data-item-heading]");
-    if (heading == null) return;
-    focusAfterMove.current = false;
-    heading.focus();
-  });
   return (
-    <div ref={root}>
-      <Content
-        key={path}
-        run={run}
-        path={path}
-        view={view}
-        filter={filter}
-        resolver={resolver}
-        onSelectPath={selectFromView}
-      />
-    </div>
+    <Content
+      key={path}
+      run={run}
+      path={path}
+      view={view}
+      filter={filter}
+      resolver={resolver}
+      onSelectPath={selectFromView}
+      focusTargetRef={focusTargetRef}
+    />
   );
 }

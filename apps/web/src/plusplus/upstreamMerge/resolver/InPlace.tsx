@@ -53,15 +53,13 @@ function ChangeToggle({
 }) {
   const gt = useGT();
   const label = side === "ours" ? gt`Your fork` : gt`Upstream`;
-  const picked = change.picked[side];
-  const selected = change[side].length > 0 && picked.length === change[side].length;
   const disabled = !resolver.allowed || !isEditable(run, resolved.item) || change.locked;
   return (
     <label className="flex items-center gap-2 text-xs">
       <Checkbox
         aria-label={gt`Choose this change: ${{ side: label }}`}
-        checked={selected}
-        disabled={disabled || change[side].length === 0}
+        checked={change.picked.sides[side]}
+        disabled={disabled}
         onCheckedChange={(on) =>
           resolver.pickSide(resolved.item, { id: change.id, side, on: on === true })
         }

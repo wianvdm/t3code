@@ -6,6 +6,7 @@ import { Button, Label, Textarea } from "../../facade";
 import { CodeBlock, type CodeRow } from "./CodeBlock";
 import {
   blankIsUndecided,
+  isDeleted,
   isEditable,
   refusalText,
   skipWarning,
@@ -25,16 +26,6 @@ type ResultProps = {
   readonly resolved: ResolvedItem;
   readonly resolver: ResolverHandle;
 };
-
-/**
- * "Clear decision" and "Leave for AI" drop the saved text, which the loaded content still carries
- * until the server answers.
- */
-function dropsSavedText(resolver: ResolverHandle, resolved: ResolvedItem, changeId: string | null) {
-  const draft = resolver.drafts[resolved.item.path];
-  const typed = changeId === null ? draft?.text : draft?.changes[changeId]?.text;
-  return typeof typed !== "string" && (draft?.cleared === true || resolved.picked === "ai");
-}
 
 /** A failed save shows beside each change still holding typed text, or else beside the first. */
 function showsFailure(resolver: ResolverHandle, resolved: ResolvedItem, changeId: string): boolean {
@@ -123,13 +114,20 @@ function SavedHeading({ by }: { readonly by: ResolvedItem["decidedBy"] }) {
   );
 }
 
-type NothingChosenProps = {
-  readonly resolved: ResolvedItem;
-  /** The lines both sides started from, or null when there are none to show. */
-  readonly base: { readonly lines: ReadonlyArray<string>; readonly start: number } | null;
+type Base = {
+  readonly id: string;
+  readonly label: string;
+  readonly lines: ReadonlyArray<string>;
+  readonly start: number;
 };
 
-function NothingChosen({ resolved, base }: NothingChosenProps) {
+type NothingChosenProps = {
+  readonly resolved: ResolvedItem;
+  /** The lines both sides started from, one entry per change shown. */
+  readonly bases: ReadonlyArray<Base>;
+};
+
+function NothingChosen({ resolved, bases }: NothingChosenProps) {
   const gt = useGT();
   if (resolved.picked === "ai" || resolved.status === "for-ai") {
     return (
@@ -146,9 +144,18 @@ function NothingChosen({ resolved, base }: NothingChosenProps) {
         {resolved.status === "waiting"
           ? gt`This one is yours to decide. Nothing is saved here until you do.`
           : gt`If you leave this undecided, nothing is saved here and AI gets this item.`}
-        {base === null ? null : ` ${gt`The lines below are the version both sides started from.`}`}
+        {bases.length === 0
+          ? null
+          : ` ${gt`The lines below are the version both sides started from.`}`}
       </p>
-      {base === null ? null : <BaseLines path={resolved.item.path} base={base} />}
+      {bases.map((base) => (
+        <BaseLines
+          key={base.id}
+          path={resolved.item.path}
+          base={base}
+          heading={bases.length > 1 ? base.label : null}
+        />
+      ))}
     </div>
   );
 }
@@ -156,23 +163,32 @@ function NothingChosen({ resolved, base }: NothingChosenProps) {
 function BaseLines({
   path,
   base,
+  heading,
 }: {
   readonly path: string;
-  readonly base: NonNullable<NothingChosenProps["base"]>;
+  readonly base: Base;
+  readonly heading: string | null;
 }) {
   const gt = useGT();
-  if (base.lines.length === 0) return <p className="font-mono">{gt`Nothing here before`}</p>;
+  const version = gt`The version both sides started from`;
   return (
-    <CodeBlock
-      path={path}
-      label={gt`The version both sides started from`}
-      rows={base.lines.map((text, index) => ({
-        kind: "line",
-        text,
-        number: base.start + index,
-        tone: "context",
-      }))}
-    />
+    <div className="space-y-1">
+      {heading === null ? null : <p className="font-semibold">{heading}</p>}
+      {base.lines.length === 0 ? (
+        <p className="font-mono">{gt`Nothing here before`}</p>
+      ) : (
+        <CodeBlock
+          path={path}
+          label={heading === null ? version : `${heading}: ${version}`}
+          rows={base.lines.map((text, index) => ({
+            kind: "line",
+            text,
+            number: base.start + index,
+            tone: "context",
+          }))}
+        />
+      )}
+    </div>
   );
 }
 
@@ -191,6 +207,11 @@ function SkippedWarning({
   return <p className={WARNING_CLASS}>{skipWarning(gt)}</p>;
 }
 
+/** The button goes once the lines count, so the editor it used takes the focus. */
+function focusEditor(button: HTMLElement) {
+  button.parentElement?.querySelector("textarea")?.focus();
+}
+
 function ChangeResult({
   run,
   resolved,
@@ -200,14 +221,21 @@ function ChangeResult({
   const gt = useGT();
   const { item } = resolved;
   // An emptied editor decides nothing, but it stays so the empty result can be confirmed.
-  const dropped = dropsSavedText(resolver, resolved, change.id);
-  if (!change.decided && (change.text === null || dropped)) {
-    return <NothingChosen resolved={resolved} base={{ lines: change.base, start: change.line }} />;
+  const open = !change.decided && (change.text === null || isDeleted(item));
+  if (open) {
+    const base = { id: change.id, label: change.label, lines: change.base, start: change.line };
+    return <NothingChosen resolved={resolved} bases={[base]} />;
   }
   // Ticked lines outrank text saved before them.
   const ticked = change.picked.upstream.length + change.picked.ours.length > 0;
   const result = (change.result ?? []).join("\n");
   const value = ticked ? result : (change.text ?? result);
+  // A removed file is kept or deleted as a whole, so its lines are only shown.
+  if (isDeleted(item)) {
+    return (
+      <SavedFile by={resolved.decidedBy} path={item.path} text={value === "" ? null : value} />
+    );
+  }
   const disabled = !resolver.allowed || !isEditable(run, item) || change.locked;
   return (
     <div className="space-y-1.5">
@@ -223,7 +251,10 @@ function ChangeResult({
         <Button
           size="sm"
           disabled={disabled || (value.trim() === "" && blankIsUndecided(item))}
-          onClick={() => sendLines(resolver, item, { id: change.id, text: value })}
+          onClick={(event) => {
+            focusEditor(event.currentTarget);
+            sendLines(resolver, item, { id: change.id, text: value });
+          }}
         >
           {gt`Use these lines`}
         </Button>
@@ -244,22 +275,31 @@ function fileRows(text: string): CodeRow[] {
   }));
 }
 
-/** An item without changes has nothing to edit here: its result is a whole file. */
-function FileResult({ resolved }: { readonly resolved: ResolvedItem }) {
+/** A result that is read, not edited. */
+function SavedFile({
+  by,
+  path,
+  text,
+}: {
+  readonly by: ResolvedItem["decidedBy"];
+  readonly path: string;
+  readonly text: string | null;
+}) {
   const gt = useGT();
-  if (resolved.decidedBy === null) return <NothingChosen resolved={resolved} base={null} />;
   return (
     <div className="space-y-1.5">
-      <SavedHeading by={resolved.decidedBy} />
-      {resolved.text === null ? null : (
-        <CodeBlock
-          path={resolved.item.path}
-          label={gt`Lines that will be saved`}
-          rows={fileRows(resolved.text)}
-        />
+      <SavedHeading by={by} />
+      {text === null ? null : (
+        <CodeBlock path={path} label={gt`Lines that will be saved`} rows={fileRows(text)} />
       )}
     </div>
   );
+}
+
+/** An item without changes has nothing to edit here: its result is a whole file. */
+function FileResult({ resolved }: { readonly resolved: ResolvedItem }) {
+  if (resolved.decidedBy === null) return <NothingChosen resolved={resolved} bases={[]} />;
+  return <SavedFile by={resolved.decidedBy} path={resolved.item.path} text={resolved.text} />;
 }
 
 export function ResultPane(props: ResultProps & { readonly change: ResolvedChange | null }) {
@@ -305,7 +345,14 @@ function HandEditor(props: HandEditorProps) {
         onBlur={props.onBlur}
       />
       {props.confirmed ? null : (
-        <Button size="sm" disabled={props.disabled || !props.usable} onClick={props.onUse}>
+        <Button
+          size="sm"
+          disabled={props.disabled || !props.usable}
+          onClick={(event) => {
+            focusEditor(event.currentTarget);
+            props.onUse();
+          }}
+        >
           {gt`Use these lines`}
         </Button>
       )}
@@ -319,8 +366,8 @@ function ChangeEditors(props: ResultProps) {
   const { item } = resolved;
   const editable = resolver.allowed && isEditable(run, item);
   return resolved.changes.map((change) => {
-    const saved = dropsSavedText(resolver, resolved, change.id) ? null : change.text;
-    const value = saved ?? change.ours.join("\n");
+    // A hand-placed change always has text: the fork's lines only while nothing would be saved.
+    const value = change.text ?? "";
     const blank = value.trim() === "";
     return (
       <Fragment key={change.id}>
@@ -329,7 +376,7 @@ function ChangeEditors(props: ResultProps) {
           value={value}
           disabled={!editable || change.locked}
           confirmed={change.decided}
-          usable={!blank || (change.text !== null && !blankIsUndecided(item))}
+          usable={!blank || !blankIsUndecided(item)}
           onChange={(text) => resolver.editChange(item, { id: change.id, text })}
           onBlur={() => resolver.flush(item)}
           onUse={() => sendLines(resolver, item, { id: change.id, text: value })}
@@ -344,7 +391,10 @@ function ChangeEditors(props: ResultProps) {
 function WholeFileEditor({ run, resolved, resolver }: ResultProps) {
   const gt = useGT();
   const { item } = resolved;
-  const text = dropsSavedText(resolver, resolved, null) ? null : resolved.text;
+  const typed = resolver.drafts[item.path]?.text;
+  // The loaded content still carries the file "Clear decision" or "Leave for AI" just dropped.
+  const dropped = resolver.drafts[item.path]?.cleared === true || resolved.picked === "ai";
+  const text = typed ?? (dropped ? null : resolved.text);
   const value = text ?? "";
   const blank = value.trim() === "";
   return (
@@ -385,16 +435,18 @@ export function HandEditors(props: ResultProps) {
   const { resolved } = props;
   if (!resolved.byHand) return null;
   const { changes, decidedBy } = resolved;
-  const base =
-    changes.length === 0
-      ? null
-      : { lines: changes.flatMap((change) => change.base), start: changes[0]?.line ?? 1 };
+  const bases = changes.map((change) => ({
+    id: change.id,
+    label: change.label,
+    lines: change.base,
+    start: change.line,
+  }));
   return (
     <section className="space-y-2">
       <HandNotice {...props} />
       {decidedBy === null ? (
         <>
-          <NothingChosen resolved={resolved} base={base} />
+          <NothingChosen resolved={resolved} bases={bases} />
           <p className={HELP_CLASS}>{gt`It counts once you use these lines or enter your own.`}</p>
         </>
       ) : (

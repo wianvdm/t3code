@@ -15,17 +15,20 @@ import {
   type ItemContent,
   type Run,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect } from "react";
 
 import { appAtomRegistry, connectionAtomRuntime } from "../../facade";
+import { isElectron } from "../../facade.upstreamMerge";
 import { createUpstreamMergeAtoms, useItemContent, useMerge } from "../mergeState";
 import {
   ALL_ITEMS,
   blankIsUndecided,
   bulkPaths,
   EMPTY_DRAFT,
+  isEditable,
   isPlacedByHand,
   resolveItem,
   type ChangeEdit,
@@ -33,6 +36,7 @@ import {
   type ConflictFilter,
   type Drafts,
   type ItemDraft,
+  type ResolvedChange,
   type Side,
   type Slot,
   type ViewMode,
@@ -117,6 +121,11 @@ type PathState = {
   readonly settling: ReadonlyArray<Sent>;
   /** A bulk choice waiting for this item's own work, to be judged again afterwards. */
   readonly deferred: ChoiceOption | null;
+  /**
+   * The item revision the user's unsent work was made on. Only this client's own saves raise it, so a
+   * change by someone else in between is refused as stale instead of overwritten.
+   */
+  readonly base: number | null;
   readonly failure: (SaveFailure & { readonly writes: ReadonlyArray<Write> }) | null;
 };
 
@@ -134,6 +143,7 @@ type Store = {
     { readonly path: string; readonly target: string; readonly handle: number }
   >;
   runRevision: number;
+  run: Run | null;
   consumers: number;
   stopWatching: (() => void) | null;
 };
@@ -147,6 +157,7 @@ const IDLE_PATH: PathState = {
   awaiting: null,
   settling: [],
   deferred: null,
+  base: null,
   failure: null,
 };
 
@@ -201,6 +212,7 @@ function storeFor(environmentId: EnvironmentId | null, run: Run): Store {
     items: new Map(),
     timers: new Map(),
     runRevision: 0,
+    run: null,
     consumers: 0,
     stopWatching: null,
   };
@@ -214,6 +226,7 @@ function empty(store: Store): void {
   store.timers.clear();
   store.items.clear();
   store.runRevision = 0;
+  store.run = null;
   if (Object.keys(pathsOf(store)).length > 0) appAtomRegistry.set(store.paths, {});
   stopWhenDrained(store);
 }
@@ -295,17 +308,23 @@ function withoutRefused(
 ): PathState["failure"] {
   if (failure === null) return null;
   const writes = failure.writes.filter((write) => !isReplaced(write));
+  if (writes.length === failure.writes.length) return failure;
   return writes.length === 0 ? null : { ...failure, writes };
 }
 
 /**
  * A user action replaces a refused whole-item pick and what was refused for the same part. A save
- * that only runs later, such as a debounce, leaves the refused pick in place.
+ * that only runs later, such as a debounce, leaves the failure in place.
  */
-const afterUserAction = (state: PathState, target: string) => ({
-  deferred: null,
-  failure: withoutRefused(state.failure, (write) => isWhole(write) || targetOf(write) === target),
-});
+function afterUserAction(state: PathState, target: string) {
+  const failure = withoutRefused(
+    state.failure,
+    (write) => isWhole(write) || targetOf(write) === target,
+  );
+  return { deferred: null, failure: failure?.writes.length === 0 ? null : failure };
+}
+
+const basedOn = (state: PathState, item: Item) => state.base ?? item.revision;
 
 function queueWith(queue: ReadonlyArray<Write>, next: Write): ReadonlyArray<Write> {
   const kept = isWhole(next)
@@ -337,12 +356,14 @@ function pump(store: Store, path: string): void {
   const item = store.items.get(path);
   if (write === undefined || item === undefined) return;
   if (state.inFlight !== null || state.awaiting !== null) return;
+  const revision = basedOn(state, item);
   update(store, path, (current) => ({
     ...current,
     queue: current.queue.slice(1),
     inFlight: write,
+    base: revision,
   }));
-  void send(store, write, item);
+  void send(store, write, { path, revision });
 }
 
 type Attempt = {
@@ -352,11 +373,13 @@ type Attempt = {
   readonly at: number;
 };
 
-async function send(store: Store, write: Write, item: Item): Promise<void> {
+type Target = Pick<Item, "path" | "revision">;
+
+async function send(store: Store, write: Write, target: Target): Promise<void> {
   const { environmentId, runId } = store;
   if (environmentId === null) return;
-  const { path, revision } = item;
-  const attempt = attemptOn(write, item);
+  const { path, revision } = target;
+  const attempt = attemptOn(write, target);
   const result =
     write.decision === null
       ? await runAtomCommand(appAtomRegistry, finishItemCommand, {
@@ -412,25 +435,48 @@ function editorWrites({ changes, text }: ItemDraft): Write[] {
   return text === null ? writes : [...writes, fileWrite(text, false)];
 }
 
+const isSameTarget = (left: Write) => (right: Write) => targetOf(left) === targetOf(right);
+
+/** Whether the user typed or ticked after the whole-item pick the draft was reset for. */
+function hasLaterWork({ picks, typing, draft, queue }: PathState): boolean {
+  return (
+    picks.length > 0 ||
+    typing.length > 0 ||
+    draft.text !== null ||
+    Object.keys(draft.changes).length > 0 ||
+    queue.some((write) => write.decision !== null && !isWhole(write))
+  );
+}
+
+function isInDraft({ changes, text }: ItemDraft, write: Write): boolean {
+  const change = changeOf(write.decision);
+  return change === undefined ? text !== null : changes[change.id] !== undefined;
+}
+
 function refuse(store: Store, attempt: Attempt, failure: SaveFailure): void {
   const { write, path } = attempt;
   update(store, path, (state) => {
     const unsaved = [...(state.failure?.writes ?? []), write, ...state.queue];
-    const writes = unsaved.reduce<ReadonlyArray<Write>>(queueWith, []);
+    // A pick the user has typed or ticked over is not kept: a retry would replace the later work.
+    const overridden = hasLaterWork(state);
+    const writes = unsaved
+      .reduce<ReadonlyArray<Write>>(queueWith, [])
+      .filter((next) => !overridden || !isWhole(next));
     const typed = typedOnly(state.draft, store.items.get(path));
     // A refused whole-item write leaves the saved choice to show, so hand editors close.
     const kept = unsaved.some(isWhole) ? { ...typed, picked: null } : typed;
     // Text a refused pick had dropped is on screen again, so a retry sends it, ahead of that pick.
-    const restored = editorWrites(unsaved.reduce(restoreDiscarded, EMPTY_DRAFT)).filter((dropped) =>
-      writes.every((next) => targetOf(next) !== targetOf(dropped)),
+    const restored = editorWrites(unsaved.reduce(restoreDiscarded, EMPTY_DRAFT)).filter(
+      (dropped) => !writes.some(isSameTarget(dropped)) && !isInDraft(state.draft, dropped),
     );
     return {
       ...state,
       draft: unsaved.reduce(restoreDiscarded, kept),
-      picks: [],
       queue: [],
       inFlight: null,
       deferred: null,
+      // A debounce still running was typed before this refusal, so it keeps the old revision.
+      base: state.typing.length > 0 ? state.base : null,
       failure: { ...failure, writes: [...restored, ...writes] },
     };
   });
@@ -440,17 +486,23 @@ function sameLines(left: ReadonlyArray<number>, right: ReadonlyArray<number>): b
   return left.length === right.length && left.every((line, index) => line === right[index]);
 }
 
+/** Whether the saved change holds exactly what this edit sent. */
+function isSaved(edit: ChangeEdit, change: ChangeDecision): boolean {
+  if (edit.text !== null) return edit.text === change.text;
+  if (edit.whole !== null) return change.choice === edit.whole;
+  return (
+    change.choice === "custom" &&
+    change.text === undefined &&
+    sameLines(edit.upstreamLines, change.upstreamLines ?? []) &&
+    sameLines(edit.oursLines, change.oursLines ?? [])
+  );
+}
+
 function withoutChange(draft: ItemDraft, write: Write): ItemDraft {
   const change = changeOf(write.decision);
   const edit = change === undefined ? undefined : draft.changes[change.id];
-  if (change === undefined || edit === undefined) return draft;
   // A blank editor saved as undecided has no text to match, so it stays blank.
-  const unchanged =
-    edit.text === null
-      ? sameLines(edit.upstreamLines, change.upstreamLines ?? []) &&
-        sameLines(edit.oursLines, change.oursLines ?? [])
-      : edit.text === change.text;
-  if (!unchanged) return draft;
+  if (change === undefined || edit === undefined || !isSaved(edit, change)) return draft;
   const { [change.id]: _saved, ...changes } = draft.changes;
   return { ...draft, changes };
 }
@@ -511,7 +563,11 @@ function withoutGuess(state: PathState, write: Write): ItemDraft {
 function release(store: Store, state: PathState, item: Item | undefined): PathState {
   const { awaiting } = state;
   if (awaiting === null || item === undefined) return state;
-  if (item.revision > awaiting.revision) return { ...state, awaiting: null };
+  if (item.revision > awaiting.revision) {
+    // One higher is this client's save alone. More means someone else changed the item too.
+    const own = item.revision === awaiting.revision + 1;
+    return { ...state, awaiting: null, base: own ? item.revision : awaiting.revision };
+  }
   if (store.runRevision < awaiting.answered) return state;
   const released = {
     ...state,
@@ -527,6 +583,15 @@ const bulkWrite = (option: ChoiceOption & { readonly choice: DecideManyInput["ch
   discarded: null,
 });
 
+/** Shows a whole-item pick in place of the draft, keeping what that drops for a refusal. */
+function replaceDraft(state: PathState, write: Write) {
+  const { changes, text } = state.draft;
+  return {
+    draft: { picked: write.slot, cleared: isClear(write), changes: {}, text: null },
+    write: { ...write, discarded: { changes, text } },
+  };
+}
+
 /** Judges a parked bulk choice by what the item is once its own work is done. */
 function applyDeferred(store: Store, path: string): void {
   const state = stateOf(store, path);
@@ -537,17 +602,25 @@ function applyDeferred(store: Store, path: string): void {
   if (failure !== null || !isBulk(deferred)) return;
   const drafts = { [path]: draft };
   if (bulkPaths({ items: [item], drafts, option: deferred, scope: ALL_ITEMS }).length === 0) return;
-  update(store, path, (current) => ({
-    ...current,
-    draft: { ...current.draft, picked: deferred.slot, cleared: false },
-  }));
-  enqueue(store, path, bulkWrite(deferred));
+  const next = replaceDraft(state, bulkWrite(deferred));
+  update(store, path, (current) => ({ ...current, draft: next.draft, base: null }));
+  enqueue(store, path, next.write);
+}
+
+/** With nothing left to send, the next action is made on whatever the item is then. */
+function rebase(store: Store, path: string): void {
+  update(store, path, (state) =>
+    state.base === null || isUnsent(state) || state.awaiting !== null
+      ? state
+      : { ...state, base: null },
+  );
 }
 
 function proceed(store: Store, path: string): void {
   update(store, path, (state) => closeHandPick(state, store.items.get(path)));
   applyDeferred(store, path);
   pump(store, path);
+  rebase(store, path);
 }
 
 /** Moves a path on once the subscription shows a newer run. */
@@ -563,12 +636,12 @@ function advance(store: Store, path: string): void {
 
 /** A run older than what the store knows replaced it, so nothing awaited will arrive. */
 function rewind(store: Store): void {
-  store.items.clear();
   store.runRevision = 0;
   for (const path of Object.keys(pathsOf(store))) {
     update(store, path, (state) => ({
       ...state,
       awaiting: null,
+      base: null,
       settling: [],
       draft: isUnsent(state) ? state.draft : typedOnly(state.draft, undefined),
     }));
@@ -583,15 +656,58 @@ function observe(store: Store, run: Run): void {
   }
   if (run.revision < store.runRevision) rewind(store);
   store.runRevision = run.revision;
-  for (const item of run.items) note(store, item);
+  store.run = run;
+  // A full run replaces what is known. Only handlers, which may hold an older item, go through note.
+  store.items.clear();
+  for (const item of run.items) store.items.set(item.path, item);
   for (const path of Object.keys(pathsOf(store))) advance(store, path);
 }
 
-function nextLines(current: ReadonlyArray<number>, pick: LinePick, count: number): number[] {
-  const { line, on } = pick;
-  if (line === null) return on ? Array.from({ length: count }, (_, index) => index + 1) : [];
-  const others = current.filter((picked) => picked !== line);
-  return on ? [...others, line].toSorted((left, right) => left - right) : others;
+type Ticks = Pick<ChangeEdit, "upstreamLines" | "oursLines" | "whole">;
+
+const allLines = (lines: ReadonlyArray<string>) =>
+  Array.from({ length: lines.length }, (_, index) => index + 1);
+
+/** How much of one side stays picked: all of it, none, or some lines. */
+function sideAfter(change: ResolvedChange, side: Side, pick: LinePick) {
+  if (side === pick.side) return pick.on ? "all" : "none";
+  if (change.picked.sides[side]) return "all";
+  return change.picked[side].length === 0 ? "none" : "part";
+}
+
+/** A toggled side that leaves every side whole or untouched is that choice, lines or not. */
+function sideTicks(change: ResolvedChange, pick: LinePick): Ticks {
+  const upstream = sideAfter(change, "upstream", pick);
+  const ours = sideAfter(change, "ours", pick);
+  const upstreamLines = upstream === "all" ? allLines(change.upstream) : [];
+  const oursLines = ours === "all" ? allLines(change.ours) : [];
+  if (upstream === "part" || ours === "part") {
+    return {
+      upstreamLines: upstream === "part" ? [...change.picked.upstream] : upstreamLines,
+      oursLines: ours === "part" ? [...change.picked.ours] : oursLines,
+      whole: null,
+    };
+  }
+  if (upstream === "all" && ours === "all") return { upstreamLines, oursLines, whole: "both" };
+  if (upstream === "all") return { upstreamLines, oursLines, whole: "upstream" };
+  return { upstreamLines, oursLines, whole: ours === "all" ? "ours" : null };
+}
+
+function lineTicks(change: ResolvedChange, pick: LinePick & { readonly line: number }): Ticks {
+  const others = change.picked[pick.side].filter((picked) => picked !== pick.line);
+  const lines = pick.on ? [...others, pick.line].toSorted((left, right) => left - right) : others;
+  return {
+    upstreamLines: pick.side === "upstream" ? lines : [...change.picked.upstream],
+    oursLines: pick.side === "ours" ? lines : [...change.picked.ours],
+    whole: null,
+  };
+}
+
+function ticksWrite(id: string, { upstreamLines, oursLines, whole }: Ticks): Write {
+  if (whole !== null) return changeWrite({ id, choice: whole });
+  // Nothing ticked is undecided.
+  if (upstreamLines.length + oursLines.length === 0) return changeWrite({ id, choice: "custom" });
+  return changeWrite({ id, choice: "custom", upstreamLines, oursLines });
 }
 
 function applyPick(store: Store, content: ItemContent, pick: LinePick): void {
@@ -601,14 +717,8 @@ function applyPick(store: Store, content: ItemContent, pick: LinePick): void {
   const { draft } = stateOf(store, path);
   const change = resolveItem({ item, content, draft }).changes.find(({ id }) => id === pick.id);
   if (change === undefined) return;
-  const upstreamLines = [...change.picked.upstream];
-  const oursLines = [...change.picked.ours];
-  const lines = nextLines(change.picked[pick.side], pick, change[pick.side].length);
-  const edit: ChangeEdit = {
-    upstreamLines: pick.side === "upstream" ? lines : upstreamLines,
-    oursLines: pick.side === "ours" ? lines : oursLines,
-    text: null,
-  };
+  const { line } = pick;
+  const ticks = line === null ? sideTicks(change, pick) : lineTicks(change, { ...pick, line });
   cancel(store, path, `change:${pick.id}`);
   update(store, path, (state) => ({
     ...state,
@@ -616,37 +726,27 @@ function applyPick(store: Store, content: ItemContent, pick: LinePick): void {
     draft: {
       ...state.draft,
       picked: state.draft.picked === "ai" ? null : state.draft.picked,
-      changes: { ...state.draft.changes, [pick.id]: edit },
+      changes: { ...state.draft.changes, [pick.id]: { ...ticks, text: null } },
     },
   }));
-  enqueue(store, path, {
-    decision: {
-      changes: [
-        {
-          id: pick.id,
-          choice: "custom",
-          upstreamLines: edit.upstreamLines,
-          oursLines: edit.oursLines,
-        },
-      ],
-    },
-    slot: null,
-    discarded: null,
-  });
+  enqueue(store, path, ticksWrite(pick.id, ticks));
 }
 
-/** `at` is when the content was fetched. */
-function takeContent(store: Store, content: ItemContent, at: number): void {
+/** `freshAt` is when the content was fetched, null while it is refetching or the refetch failed. */
+function takeContent(store: Store, content: ItemContent, freshAt: number | null): void {
   const { path } = content;
   const { picks } = stateOf(store, path);
   if (picks.length > 0) {
     update(store, path, (state) => ({ ...state, picks: [] }));
+    // The sides never change within a run, so the last good content serves.
     for (const pick of picks) applyPick(store, content, pick);
   }
   const revision = store.items.get(path)?.revision ?? 0;
-  update(store, path, (state) =>
-    settle(state, (sent) => needsContent(sent) && sent.revision < revision && sent.at <= at),
-  );
+  if (freshAt !== null) {
+    update(store, path, (state) =>
+      settle(state, (sent) => needsContent(sent) && sent.revision < revision && sent.at <= freshAt),
+    );
+  }
   proceed(store, path);
 }
 
@@ -726,7 +826,12 @@ function withText(draft: ItemDraft, id: string | null, text: string): ItemDraft 
   const edit = draft.changes[id];
   const changes = {
     ...draft.changes,
-    [id]: { upstreamLines: edit?.upstreamLines ?? [], oursLines: edit?.oursLines ?? [], text },
+    [id]: {
+      upstreamLines: edit?.upstreamLines ?? [],
+      oursLines: edit?.oursLines ?? [],
+      whole: null,
+      text,
+    },
   };
   return { ...draft, picked, changes };
 }
@@ -734,9 +839,11 @@ function withText(draft: ItemDraft, id: string | null, text: string): ItemDraft 
 function typeText(store: Store, item: Item, change: { id: string | null; text: string }): void {
   const { path } = note(store, item);
   const target = change.id === null ? FILE_TARGET : `change:${change.id}`;
+  const latest = note(store, item);
   update(store, path, (state) => ({
     ...state,
     ...afterUserAction(state, target),
+    base: basedOn(state, latest),
     draft: withText(state.draft, change.id, change.text),
   }));
 }
@@ -758,25 +865,19 @@ function confirmLines(store: Store, item: Item, change: { id: string | null; tex
 
 /** Replaces the whole item: line picks and typed text go with it. */
 function decideWhole(store: Store, item: Item, write: Write): void {
-  const { path } = note(store, item);
+  const latest = note(store, item);
+  const { path } = latest;
   cancelAll(store, path);
-  const { draft } = stateOf(store, path);
+  const next = replaceDraft(stateOf(store, path), write);
   update(store, path, (state) => ({
     ...state,
     picks: [],
     deferred: null,
     failure: null,
-    draft: {
-      picked: write.slot,
-      cleared: isClear(write),
-      changes: {},
-      text: null,
-    },
+    base: basedOn(state, latest),
+    draft: next.draft,
   }));
-  enqueue(store, path, {
-    ...write,
-    discarded: { changes: draft.changes, text: draft.text },
-  });
+  enqueue(store, path, next.write);
 }
 
 function wholeDecision(choice: Exclude<ChoiceOption["choice"], "by-hand">): Decision {
@@ -801,10 +902,14 @@ function placeByHand(store: Store, item: Item, slot: Slot): void {
   }
   // Only the editors open. Nothing is saved until there is text. A saved hand placement opens
   // them by itself, and a pick on top of it would show it as unfinished.
+  const { draft, ...current } = stateOf(store, path);
+  const clearing = latestFor({ draft, ...current }, "whole") !== null;
+  if (latest.decision?.choice === "custom" && !clearing) return;
   update(store, path, (state) => ({
     ...state,
     ...afterUserAction(state, "whole"),
-    draft: latest.decision === undefined ? { ...state.draft, picked: slot } : state.draft,
+    base: basedOn(state, latest),
+    draft: { ...state.draft, picked: slot },
   }));
 }
 
@@ -818,8 +923,13 @@ function choose(store: Store, item: Item, option: ChoiceOption): void {
 }
 
 function addPick(store: Store, item: Item, pick: LinePick): void {
-  const { path } = note(store, item);
-  update(store, path, (state) => ({ ...state, deferred: null, picks: [...state.picks, pick] }));
+  const latest = note(store, item);
+  update(store, latest.path, (state) => ({
+    ...state,
+    deferred: null,
+    base: basedOn(state, latest),
+    picks: [...state.picks, pick],
+  }));
 }
 
 function finish(store: Store, item: Item): void {
@@ -842,7 +952,6 @@ async function chooseMany(
 ): Promise<void> {
   const { environmentId, runId } = store;
   if (environmentId === null || !isBulk(option)) return;
-  const write: Write = bulkWrite(option);
   const idle: Attempt[] = [];
   for (const path of paths) {
     const item = store.items.get(path);
@@ -852,13 +961,17 @@ async function chooseMany(
       update(store, path, (state) => ({ ...state, deferred: option }));
       continue;
     }
-    update(store, path, (state) => ({
-      ...state,
-      draft: { ...state.draft, picked: option.slot, cleared: false },
-      inFlight: write,
+    const state = stateOf(store, path);
+    const next = replaceDraft(state, bulkWrite(option));
+    const revision = basedOn(state, item);
+    update(store, path, (current) => ({
+      ...current,
+      draft: next.draft,
+      inFlight: next.write,
+      base: revision,
       failure: null,
     }));
-    idle.push(attemptOn(write, item));
+    idle.push(attemptOn(next.write, { path, revision }));
   }
   if (idle.length === 0) return;
   const result = await runAtomCommand(appAtomRegistry, decideManyCommand, {
@@ -872,7 +985,7 @@ async function chooseMany(
   stopWhenDrained(store);
 }
 
-function attemptOn(write: Write, { path, revision }: Item): Attempt {
+function attemptOn(write: Write, { path, revision }: Target): Attempt {
   return { write, path, revision, at: Date.now() };
 }
 
@@ -880,11 +993,11 @@ function reapply(draft: ItemDraft, write: Write): ItemDraft {
   const change = changeOf(write.decision);
   if (change !== undefined) {
     if (draft.changes[change.id] !== undefined) return draft;
-    const ticked = change.upstreamLines !== undefined;
     const edit: ChangeEdit = {
       upstreamLines: [...(change.upstreamLines ?? [])],
       oursLines: [...(change.oursLines ?? [])],
-      text: ticked ? null : (change.text ?? ""),
+      whole: change.choice === "custom" ? null : change.choice,
+      text: change.text ?? null,
     };
     return { ...draft, changes: { ...draft.changes, [change.id]: edit } };
   }
@@ -895,12 +1008,13 @@ function reapply(draft: ItemDraft, write: Write): ItemDraft {
 }
 
 function retry(store: Store, item: Item): void {
-  const { path } = note(store, item);
+  const { path, revision } = note(store, item);
   flushPath(store, path);
   const { failure } = stateOf(store, path);
   if (failure === null) return;
   update(store, path, (state) => ({
     ...state,
+    base: revision,
     draft: failure.writes.reduce(reapply, state.draft),
     queue: [...failure.writes, ...state.queue],
     failure: null,
@@ -961,15 +1075,20 @@ function flushStore(store: Store): void {
   for (const path of Object.keys(pathsOf(store))) flushPath(store, path);
 }
 
-/** A save refused for a lock can never be sent, so it is not worth a warning. */
-const hasUnsent = (store: Store) =>
-  Object.values(pathsOf(store)).some(
-    (state) => isUnsent(state) || (state.failure !== null && state.failure.code !== "locked"),
-  );
+/** Whether something here can still be saved, which a closing tab would lose. */
+function hasUnsent(store: Store): boolean {
+  const { run } = store;
+  return Object.entries(pathsOf(store)).some(([path, state]) => {
+    const item = store.items.get(path);
+    if (run !== null && item !== undefined && !isEditable(run, item)) return false;
+    return isUnsent(state) || (state.failure !== null && state.failure.writes.length > 0);
+  });
+}
 
 window.addEventListener("pagehide", () => stores.forEach(flushStore));
 window.addEventListener("beforeunload", (event) => {
-  if ([...stores.values()].some(hasUnsent)) event.preventDefault();
+  // Electron closes without a word when this is prevented, and the flush on pagehide still runs.
+  if (!isElectron && [...stores.values()].some(hasUnsent)) event.preventDefault();
 });
 
 function attach(store: Store): () => void {
@@ -1007,8 +1126,10 @@ export function useResolver(run: Run): ResolverHandle {
   useEffect(() => {
     observe(store, run);
     if (contentState === undefined || content === null) return;
-    if (!AsyncResult.isSuccess(content) || content.waiting) return;
-    takeContent(store, content.value, content.timestamp);
+    const value = AsyncResult.value(content);
+    if (Option.isNone(value)) return;
+    const fresh = AsyncResult.isSuccess(content) && !content.waiting;
+    takeContent(store, value.value, fresh ? content.timestamp : null);
   }, [store, run, content, contentState]);
 
   const whenAllowed = (action: () => void) => {

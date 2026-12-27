@@ -17,6 +17,7 @@ import {
   filterItems,
   kindLabel,
   kindOptions,
+  openPath,
   resolveItem,
   shownItems,
   visibleItems,
@@ -282,18 +283,17 @@ export function ConflictList(props: ConflictSelection & { readonly run: Run }) {
   const { run, selectedPath, onSelectPath } = props;
   const gt = useGT();
   const { review } = useMerge();
-  const { filter, setFilter } = useDecideView(run);
+  const { view, filter, setFilter } = useDecideView(run);
   const resolver = useResolver(run);
   const [more, setMore] = useState(false);
   const [peekPath, setPeekPath] = useState<string | null>(null);
   const items = visibleItems(run);
-  const rows = shownItems({
-    items,
-    filter,
-    drafts: resolver.drafts,
-    openPath: selectedPath,
-  });
   const deciding = run.step === "decide" && review === null;
+  // The stage opens an item by itself when none is selected.
+  const openedPath = deciding
+    ? openPath({ items, filter, drafts: resolver.drafts, view, selectedPath })
+    : selectedPath;
+  const rows = shownItems({ items, filter, drafts: resolver.drafts, openPath: openedPath });
   const bulkOptions =
     filter.kind === null
       ? []
@@ -362,7 +362,7 @@ export function ConflictList(props: ConflictSelection & { readonly run: Run }) {
                 <ConflictRow
                   item={item}
                   resolved={resolved}
-                  selected={deciding ? selectedPath === item.path : peek === true}
+                  selected={deciding ? openedPath === item.path : peek === true}
                   peek={peek}
                   onActivate={() => {
                     if (deciding) {

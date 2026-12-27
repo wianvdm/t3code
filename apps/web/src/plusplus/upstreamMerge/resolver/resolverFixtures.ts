@@ -423,35 +423,76 @@ function example(
   };
 }
 
+/** The saved choice of each change; no `choice` means the change is undecided. */
+type SavedChanges = ReadonlyArray<{
+  readonly id: string;
+  readonly choice?: ChangeDecision["choice"];
+}>;
+
 export const TAKE_BACK_CASES: ReadonlyArray<{
   readonly name: string;
-  readonly before: NonNullable<Item["decision"]>;
+  readonly before: NonNullable<Item["decision"]> & { readonly changes: SavedChanges };
   readonly sent: Decision;
-  readonly expected: { readonly decided: boolean; readonly draft: string | null };
+  readonly expected: {
+    readonly decided: boolean;
+    readonly draft: string | null;
+    readonly changes: SavedChanges;
+  };
 }> = [
   {
     name: "edit completed whole-file text",
-    before: { by: "you", choice: "custom", result: "sha-file-before", at: TIME },
+    before: { by: "you", choice: "custom", result: "sha-file-before", at: TIME, changes: [] },
     sent: { text: "export const merged = 'draft';", complete: false },
-    expected: { decided: false, draft: "export const merged = 'draft';" },
+    expected: { decided: false, draft: "export const merged = 'draft';", changes: [] },
   },
   {
     name: "empty a decided change",
-    before: { by: "you", choice: "ours", result: "sha-change-before", at: TIME },
+    before: {
+      by: "you",
+      choice: "ours",
+      result: "sha-change-before",
+      at: TIME,
+      changes: [{ id: "change-1", choice: "ours" }],
+    },
     sent: { changes: [{ id: "change-1", choice: "custom" }] },
-    expected: { decided: false, draft: null },
+    expected: { decided: false, draft: null, changes: [{ id: "change-1" }] },
+  },
+  {
+    name: "empty one of two decided changes",
+    before: {
+      by: "you",
+      choice: "custom",
+      result: "sha-two-before",
+      at: TIME,
+      changes: [
+        { id: "change-1", choice: "ours" },
+        { id: "change-2", choice: "upstream" },
+      ],
+    },
+    sent: { changes: [{ id: "change-1", choice: "custom" }] },
+    expected: {
+      decided: false,
+      draft: null,
+      changes: [{ id: "change-1" }, { id: "change-2", choice: "upstream" }],
+    },
   },
   {
     name: "confirm empty text after emptying a change",
-    before: { by: "you", choice: "ours", result: "sha-change-before", at: TIME },
+    before: {
+      by: "you",
+      choice: "ours",
+      result: "sha-change-before",
+      at: TIME,
+      changes: [{ id: "change-1", choice: "ours" }],
+    },
     sent: { changes: [{ id: "change-1", choice: "custom", text: "" }] },
-    expected: { decided: true, draft: null },
+    expected: { decided: true, draft: null, changes: [{ id: "change-1", choice: "custom" }] },
   },
   {
     name: "complete whole-file text again",
-    before: { by: "you", choice: "custom", result: "sha-file-before", at: TIME },
+    before: { by: "you", choice: "custom", result: "sha-file-before", at: TIME, changes: [] },
     sent: { text: "export const merged = 'complete';", complete: true },
-    expected: { decided: true, draft: null },
+    expected: { decided: true, draft: null, changes: [] },
   },
 ];
 
@@ -493,6 +534,30 @@ export const RESULT_CASES: ReadonlyArray<{
     name: "custom without text or ticked lines is undecided",
     ...example({ id: "change", choice: "custom" }),
     expected: null,
+  },
+  // One trailing newline of typed text is not a line of its own.
+  {
+    name: "typed text on an LF fork file",
+    ...example({ id: "change", choice: "custom", text: "P\nQ\n" }),
+    expected: "a\nP\nQ\nc\n",
+  },
+  {
+    name: "typed text on a CRLF fork file",
+    ...example({ id: "change", choice: "custom", text: "P\nQ\n" }, "a\r\nY\r\nc\r\n"),
+    expected: "a\r\nP\r\nQ\r\nc\r\n",
+  },
+  {
+    name: "ticks on both sides, upstream's lines first",
+    fork: "a\nY1\nY2\nc\n",
+    segments: [
+      { lines: ["a"] },
+      {
+        change: { base: ["b"], upstream: ["X1", "X2"], ours: ["Y1", "Y2"] },
+        decision: { id: "change", choice: "custom", upstreamLines: [2], oursLines: [1] },
+      },
+      { lines: ["c"] },
+    ],
+    expected: "a\nX2\nY1\nc\n",
   },
   {
     name: "two changes with an empty side",

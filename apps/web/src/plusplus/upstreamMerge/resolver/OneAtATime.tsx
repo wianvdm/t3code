@@ -33,6 +33,11 @@ function isTyping(target: EventTarget | null): boolean {
   );
 }
 
+/** Arrows scroll a focused code block. */
+function inCodeBlock(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("[role='group'][tabindex='0']") !== null;
+}
+
 function overlayOpen(): boolean {
   return (
     document.querySelector(
@@ -60,14 +65,15 @@ export function OneAtATime(props: OneAtATimeProps) {
   }));
   const bulkCount = bulk[0]?.paths.length ?? 0;
 
+  // Selecting even the current item pins it: an item that opened by itself would otherwise give way
+  // to another once it is decided.
   const advance = (option: ChoiceOption) => {
-    if (option.choice === "by-hand") return;
     const drafts = {
       ...resolver.drafts,
       [path]: { ...EMPTY_DRAFT, picked: option.slot },
     };
-    const nextPath = nextUndecided({ queue, drafts, path });
-    if (nextPath !== null) onSelectPath(nextPath);
+    const nextPath = option.choice === "by-hand" ? null : nextUndecided({ queue, drafts, path });
+    onSelectPath(nextPath ?? path);
   };
   const move = (target: Item | undefined) => {
     if (target !== undefined) onSelectPath(target.path);
@@ -85,16 +91,14 @@ export function OneAtATime(props: OneAtATimeProps) {
         overlayOpen()
       )
         return;
-      if (event.key === "ArrowLeft") {
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        if (inCodeBlock(event.target)) return;
         event.preventDefault();
-        move(previous);
+        move(event.key === "ArrowLeft" ? previous : next);
         return;
       }
-      if (event.key === "ArrowRight") {
-        event.preventDefault();
-        move(next);
-        return;
-      }
+      // A held key would decide the following items unseen.
+      if (event.repeat) return;
       const slot = { u: "upstream", o: "ours", b: "both", a: "ai" }[event.key.toLowerCase()] as
         | ChoiceOption["slot"]
         | undefined;
