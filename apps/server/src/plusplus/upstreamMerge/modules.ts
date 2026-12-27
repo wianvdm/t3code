@@ -34,7 +34,7 @@ import * as Struct from "effect/Struct";
 
 import type { ThreadLaunchService, ThreadManagementService } from "../facade.ts";
 
-export const notBuiltFailure = new MergeFailure({
+const notBuiltFailure = new MergeFailure({
   code: "operation_failed",
   message: "not built yet",
 });
@@ -110,6 +110,7 @@ export class RunStore extends Context.Service<
     readonly change: (runId: RunId, allowed: Allowed, f: (run: Run) => Run) => RunResult;
     /** Published at most twice a second and never saved. */
     readonly report: (runId: RunId, progress: Progress) => Effect.Effect<void>;
+    /** `putBlob`, `getBlob` and `trackChild` die on a disk error. The service answers it with `operation_failed`. */
     readonly putBlob: (runId: RunId, bytes: Uint8Array) => Effect.Effect<Sha>;
     readonly getBlob: (runId: RunId, sha: Sha) => Effect.Effect<Uint8Array>;
     readonly appendOutput: (runId: RunId, step: Step, text: string) => Effect.Effect<void>;
@@ -144,6 +145,31 @@ export class Script extends Context.Service<
     ) => Effect.Effect<ScriptDone, ScriptFailed | E, R>;
   }
 >()("t3/plusplus/upstreamMerge/modules/Script") {}
+
+/**
+ * Modules start scripts only through this, never with `Script.run`: the process stays recorded
+ * while it runs, so that it can be found and ended after a restart.
+ * @public
+ */
+export const runTrackedScript = Effect.fn("upstreamMerge.runTrackedScript")(function* <
+  E = never,
+  R = never,
+>(input: {
+  readonly runId: RunId;
+  readonly label: string;
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly onEvent: (event: ScriptEvent) => Effect.Effect<void, E, R>;
+}) {
+  const script = yield* Script;
+  const store = yield* RunStore;
+  return yield* Effect.scoped(
+    script.run<E, R | Scope.Scope>(input.command, input.args, {
+      onEvent: input.onEvent,
+      onSpawn: (child) => store.trackChild(input.runId, { ...child, label: input.label }),
+    }),
+  );
+});
 
 export class ReleaseModule extends Context.Service<
   ReleaseModule,
@@ -210,6 +236,9 @@ export class ChecksModule extends Context.Service<
   ChecksModule,
   {
     readonly install: (run: Run) => RunResult;
+    /**
+     * Checks that the install is complete and redoes it if not, because a restart can cut it off.
+     */
     readonly run: (run: Run, fixedBy?: "you" | "ai") => Effect.Effect<Outcome, MergeFailure>;
     readonly saveFix: (run: Run, files: ReadonlyArray<FixedFile>) => RunResult;
     /** Makes, adopts or amends the merge commit. */
@@ -229,7 +258,10 @@ export interface AgentRequest {
   readonly options: ReadonlyArray<string>;
 }
 
-/** Functions that need `ThreadServices` are called by the handlers, the others by the service. */
+/**
+ * Functions that need `ThreadServices` are called by the handlers, the others by the service. The
+ * run's lock is held during a thread call, so each one is bounded in time.
+ */
 export class AiModule extends Context.Service<
   AiModule,
   {

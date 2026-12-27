@@ -203,6 +203,11 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
   const record = <A, E = never>(call: string, result: Effect.Effect<A, E>) =>
     SubscriptionRef.update(calls, (before) => [...before, call]).pipe(Effect.andThen(result));
 
+  const requireDisk = Effect.flatMap(Ref.get(diskFull), (full) =>
+    full
+      ? Effect.fail(new MergeFailure({ code: "save_failed", message: "disk full" }))
+      : Effect.void,
+  );
   const get = (runId: string) =>
     Effect.flatMap(SubscriptionRef.get(runs), (all) => {
       const run = all.get(runId);
@@ -221,11 +226,9 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
     get,
     current: () => current,
     byWorktree: () => current,
-    create: (run) => record(`create ${run.tag}`, put(run)),
+    create: (run) => record(`create ${run.tag}`, requireDisk.pipe(Effect.andThen(put(run)))),
     change: Effect.fnUntraced(function* (runId, allowed, f) {
-      if (yield* Ref.get(diskFull)) {
-        return yield* new MergeFailure({ code: "save_failed", message: "disk full" });
-      }
+      yield* requireDisk;
       return yield* Effect.flatMap(get(runId), (run) => {
         const refused =
           allowed.step?.includes(run.step) === false ||
@@ -335,7 +338,12 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
           "ai.watch",
           Effect.flatMap(get(run.runId), (now) => put((behaviour.watch ?? ((it) => it))(now))),
         ),
-      agent: { item: notBuilt, resolved: same("ai.resolved"), ask: same("ai.ask") },
+      agent: {
+        item: notBuilt,
+        resolved: same("ai.resolved"),
+        ask: (run, { kind, path, text, options: choices }) =>
+          same(`ai.ask ${[kind, path, text, ...choices].join("|")}`)(run),
+      },
     }),
     Layer.succeed(FactsModule, {
       read: (run) => record("facts.read", behaviour.facts ?? Effect.succeed(run.facts)),
@@ -424,7 +432,8 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
     calls: allCalls,
     count: (call: string) =>
       Effect.map(allCalls, (all) => all.filter((entry) => entry === call).length),
-    called: (call: string) => until(calls, (all) => all.includes(call)),
+    called: (call: string, times = 1) =>
+      until(calls, (all) => all.filter((entry) => entry === call).length >= times),
     reached: (holds: (run: Run) => boolean) => until(runs, (all) => [...all.values()].some(holds)),
     /** A thread call that records itself, then does `act` to the saved run. */
     thread: (name: string, act?: (run: Run) => Effect.Effect<Run, MergeFailure>) => (run: Run) =>
@@ -475,6 +484,65 @@ it.effect("an agent cannot start over a finished run", () =>
     const world = yield* makeWorld({ run: DONE });
     expect((yield* Effect.flip(world.service.agent.start(START))).code).toBe("run_active");
     expect(yield* world.runs).toEqual([DONE]);
+  }),
+);
+
+it.effect("agents reach only their own six operations, and a question arrives whole", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({
+      run: runOf({ step: "ai", status: "waiting", ai: aiOf() }),
+    });
+    expect(Object.keys(world.service.agent).sort()).toEqual(
+      ["start", "current", "status", "item", "resolved", "ask"].sort(),
+    );
+    yield* world.service.agent.ask({
+      ...INPUT,
+      kind: "question",
+      path: "a.ts",
+      text: "Which one?",
+      options: ["first", "second"],
+    });
+    expect(yield* world.calls).toContain("ai.ask question|a.ts|Which one?|first|second");
+  }),
+);
+
+const unsaved = [
+  {
+    name: "start",
+    run: undefined,
+    invoke: (world: World) => world.service.start(START, removalThreads(world)),
+    expected: [`create ${TAG}`],
+  },
+  {
+    name: "commit",
+    run: runOf({ step: "checks", status: "waiting", checks: { state: "passed", results: [] } }),
+    invoke: (world: World) => world.service.commit(INPUT),
+    expected: ["validate"],
+  },
+  {
+    name: "continueToShip",
+    run: runOf({ step: "commit", status: "waiting", commit: COMMIT }),
+    invoke: (world: World) => world.service.continueToShip(INPUT),
+    expected: [],
+  },
+  {
+    name: "markSeen",
+    run: DONE,
+    invoke: (world: World) => world.service.markSeen(INPUT),
+    expected: [],
+  },
+] as const;
+
+it.effect.each(unsaved)("$name fails and starts nothing when its state cannot be saved", (entry) =>
+  Effect.gen(function* () {
+    const { run } = entry;
+    const world = yield* makeWorld(run === undefined ? {} : { run });
+    yield* Ref.set(world.diskFull, true);
+
+    expect((yield* Effect.flip(entry.invoke(world))).code).toBe("save_failed");
+    yield* TestClock.adjust("1 second");
+    expect((yield* world.calls).filter((call) => call !== "resumeDeletes")).toEqual(entry.expected);
+    expect(yield* world.runs).toEqual(run === undefined ? [] : [run]);
   }),
 );
 
@@ -554,7 +622,10 @@ it.effect.each(removals)("$name keeps its order", ({ name, run, invoke, expected
           : closedOrDiscarded(name === "discard" ? "discard" : "close"),
     );
     const world = yield* makeWorld({ run, behaviour: { remove } });
-    if (run.status === "removing") yield* world.called("remove close");
+    if (run.status === "removing") {
+      yield* world.called("remove close");
+      yield* world.reached((saved) => saved.removal?.error !== undefined);
+    }
     const before = (yield* world.calls).length;
     yield* invoke(world);
     yield* world.called(last);
@@ -981,7 +1052,69 @@ it.effect("boot finishes a removal, and a rebuild goes on through the rules", ()
   }),
 );
 
+it.effect.each(["discard", "close"] as const)(
+  "a %s that fails again at boot can be tried again",
+  (reason) =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<never, MergeFailure>();
+      const removing = removingFor(reason);
+      const run = { ...removing, removal: { ...removing.removal!, error: "old" } };
+      const world = yield* makeWorld({ run, behaviour: { remove: Deferred.await(gate) } });
+      yield* world.called(`remove ${reason}`);
+      expect((yield* world.run).removal).not.toHaveProperty("error");
+
+      yield* Deferred.fail(gate, failed("git is gone"));
+      yield* world.reached(({ removal }) => removal?.error === "git is gone");
+      // A close waits for its removal and reports the second failure, a discard does not.
+      yield* Effect.exit(world.service.continueRun(INPUT, removalThreads(world)));
+      yield* world.called(`remove ${reason}`, 2);
+      expect(world.logs).toEqual(["Upstream merge: cleanup failed"]);
+    }),
+);
+
+it.effect("with every stub a rebuild ends stopped, also one that boot retries", () =>
+  Effect.gen(function* () {
+    const expected = {
+      step: "rules",
+      status: "stopped",
+      stop: { action: "rebuild", lines: ["not built yet"] },
+    };
+    const stopped = yield* makeWorld({
+      run: runOf({ step: "checks", status: "stopped", stop: STOP }),
+      stubs: true,
+    });
+    yield* stopped.service.rebuild(INPUT, stopped.thread("ai.stop"));
+    yield* TestClock.adjust("1 second");
+    expect(yield* stopped.run).toMatchObject(expected);
+
+    const restarted = yield* makeWorld({ run: removingFor("rebuild"), stubs: true });
+    yield* TestClock.adjust("1 second");
+    expect(yield* restarted.run).toMatchObject(expected);
+  }),
+);
+
 // Timers
+
+it.effect("a subscribe refreshes once, and a tick waits for a running command", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>();
+    const world = yield* makeWorld({
+      run: runOf({ step: "decide", status: "waiting", items: [itemOf("a.ts")] }),
+    });
+    yield* world.service.subscribe({ projectId: PROJECT_ID }).pipe(Stream.runHead);
+    yield* world.called("ship.refresh");
+    expect([yield* world.count("facts.read"), yield* world.count("ship.refresh")]).toEqual([1, 1]);
+
+    const slowStart = world.thread("ai.start", (run) => Deferred.await(gate).pipe(Effect.as(run)));
+    const command = yield* Effect.forkChild(world.service.handToAi(INPUT, slowStart));
+    yield* world.called("ai.start");
+    yield* TestClock.adjust("60 seconds");
+    expect(yield* world.count("facts.read")).toBe(1);
+    yield* Deferred.succeed(gate, undefined);
+    yield* Fiber.join(command);
+    yield* world.called("facts.read", 2);
+  }),
+);
 
 it.effect("timers keep their intervals and stay quiet for a run that is done", () =>
   Effect.gen(function* () {

@@ -27,6 +27,7 @@ import {
   type Status,
   type Step,
   type Stop,
+  Tag,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as Schema from "effect/Schema";
 
@@ -116,7 +117,10 @@ const checkFixBlocker = (release: Release, kind: FixBlockerInput["kind"]) => {
 
 const SLOT_GIVEN_UP_BY_START: ReadonlyArray<Status> = ["done", "discarded", "closed"];
 
+const isReleaseTag = Schema.is(Tag);
+
 const checkStart = ({ release, run }: ProjectState, tag: string) => {
+  if (!isReleaseTag(tag)) return refuse("invalid_tag", "The tag must look like v1.2.3.");
   if (run !== null && !SLOT_GIVEN_UP_BY_START.includes(run.status)) {
     return refuse("run_active", "A merge is already running.");
   }
@@ -343,9 +347,16 @@ const startRemoval = (run: Run, reason: RemovalReason, now: string): Run => ({
   removal: { reason, stage: "stop-work", from: { step: run.step, status: run.status } },
 });
 
+/** The remote branch survives a rebuild, so the next push needs its lease and discard stays shut. */
+const pushedShip = (ship: Run["ship"]): Pick<Run, "ship"> => {
+  if (ship?.pushedSha === undefined) return {};
+  const { mergedAt: _mergedAt, ...pushed } = ship;
+  return { ship: { ...pushed, stage: "push-fix", requiredChecks: [] } };
+};
+
 const startRebuild = (run: Run, now: string): Run => {
-  const { commit: _commit, ship: _ship, ...rest } = startRemoval(run, "rebuild", now);
-  return { ...rest, checks: { state: "not-run", results: [] } };
+  const { commit: _commit, ship, ...rest } = startRemoval(run, "rebuild", now);
+  return { ...rest, ...pushedShip(ship), checks: { state: "not-run", results: [] } };
 };
 
 const withChecks = (run: Run, state: Checks["state"]): Run => ({
@@ -440,9 +451,13 @@ export const acceptCommand: (command: RunCommand, run: Run, now: string) => Run 
 };
 
 const applyStop = (run: Run, stop: Stop, now: string): Run => {
-  // A removal that failed keeps the slot and is retried as a removal.
   if (run.status === "removing" && run.removal !== undefined) {
-    return { ...run, removal: { ...run.removal, error: stop.lines.join("\n") } };
+    // A removal that failed keeps the slot and is retried as a removal.
+    if (run.removal.reason !== "rebuild") {
+      return { ...run, removal: { ...run.removal, error: stop.lines.join("\n") } };
+    }
+    const stopped = moveTo(run, { step: "rules", status: "stopped", now });
+    return { ...stopped, stop: { ...stop, step: "rules", action: "rebuild" } };
   }
   const stopped = moveTo(run, { step: stop.step, status: "stopped", now });
   return { ...withoutRunningChecks(stopped), stop };

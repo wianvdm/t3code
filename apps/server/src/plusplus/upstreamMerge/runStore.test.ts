@@ -81,6 +81,8 @@ const withStore = <A, E, R>(
     readonly pauseEnds: Ref.Ref<boolean>;
     readonly endStarted: Deferred.Deferred<void>;
     readonly endContinue: Deferred.Deferred<void>;
+    readonly childStartedAt: Ref.Ref<number | null>;
+    readonly keepAliveAfterEnd: Ref.Ref<boolean>;
     readonly alive: Ref.Ref<ReadonlySet<number>>;
     readonly restart: <B, E2, R2>(
       effect: Effect.Effect<B, E2, R2>,
@@ -89,6 +91,7 @@ const withStore = <A, E, R>(
   }) => Effect.Effect<A, E, R>,
   options: {
     readonly seeds?: ReadonlyArray<{ readonly runId: string; readonly text: string }>;
+    readonly releaseText?: string;
   } = {},
 ) =>
   Effect.scoped(
@@ -102,6 +105,11 @@ const withStore = <A, E, R>(
         yield* fs.makeDirectory(directory, { recursive: true });
         yield* fs.writeFileString(path.join(directory, "run.json"), seed.text);
       }
+      if (options.releaseText !== undefined) {
+        const directory = path.join(stateDir, "plusplus", "upstream-merge");
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(path.join(directory, "release.json"), options.releaseText);
+      }
 
       const writes = yield* Ref.make(0);
       const outputBytes = yield* Ref.make(0);
@@ -112,6 +120,8 @@ const withStore = <A, E, R>(
       const pauseEnds = yield* Ref.make(false);
       const endStarted = yield* Deferred.make<void>();
       const endContinue = yield* Deferred.make<void>();
+      const childStartedAt = yield* Ref.make<number | null>(123);
+      const keepAliveAfterEnd = yield* Ref.make(false);
       const trackedFs = FileSystem.FileSystem.of({
         ...fs,
         writeFileString: (filePath, contents) =>
@@ -152,18 +162,20 @@ const withStore = <A, E, R>(
         }),
         Layer.succeed(ChildProcesses, {
           isAlive: (pid) => Ref.get(alive).pipe(Effect.map((pids) => pids.has(pid))),
-          processStartedAt: () => Effect.succeed(123),
+          processStartedAt: () => Ref.get(childStartedAt),
           end: (pid) =>
             Effect.gen(function* () {
               if (yield* Ref.get(pauseEnds)) {
                 yield* Deferred.succeed(endStarted, undefined);
                 yield* Deferred.await(endContinue);
               }
-              yield* Ref.update(alive, (pids) => {
-                const next = new Set(pids);
-                next.delete(pid);
-                return next;
-              });
+              if (!(yield* Ref.get(keepAliveAfterEnd))) {
+                yield* Ref.update(alive, (pids) => {
+                  const next = new Set(pids);
+                  next.delete(pid);
+                  return next;
+                });
+              }
             }),
         }),
       );
@@ -189,6 +201,8 @@ const withStore = <A, E, R>(
             pauseEnds,
             endStarted,
             endContinue,
+            childStartedAt,
+            keepAliveAfterEnd,
             alive,
             restart,
             stateDir,
@@ -203,7 +217,16 @@ describe("durable runs", () => {
     withStore(
       Effect.fnUntraced(function* ({ store, writes }) {
         const created = yield* store.create(run("run-1"));
-        const items = Array.from({ length: 10_000 }, (_, index) => item(`file-${index}.ts`));
+        const items: Item[] = [];
+        for (let start = 0; start < 10_000; start += 500) {
+          const batch = Array.from({ length: 500 }, (_, index) => item(`file-${start + index}.ts`));
+          items.push(...batch);
+          yield* store.report(created.runId, {
+            label: "Settling files",
+            done: start + batch.length,
+            total: 10_000,
+          });
+        }
         yield* store.change(created.runId, {}, (current) => ({ ...current, items }));
         yield* store.change(created.runId, {}, (current) => ({
           ...current,
@@ -479,6 +502,264 @@ describe("durable runs", () => {
           text: "",
           truncated: false,
         });
+      }),
+    ),
+  );
+});
+
+describe("restart and recovery", () => {
+  it.effect(
+    "preserves unknown fields through reload and saved changes without sending them",
+    () => {
+      const seededItem = {
+        ...item("a.ts", { changes: [{ id: "change-1", label: "Change", line: 1 }] }),
+        futureItem: "kept",
+        inputs: { base: "a", ours: "b", theirs: "c", futureInput: "kept" },
+        changes: [{ id: "change-1", label: "Change", line: 1, futureChange: "kept" }],
+      };
+      const seededRun = {
+        ...run("run-1", "/fork", { items: [seededItem] }),
+        futureRoot: "kept",
+        pins: { baseSha: "a", upstreamSha: "b", mergeBaseSha: "c", futurePin: "kept" },
+      };
+      const release = {
+        state: "ready",
+        attention: "new",
+        skipped: [],
+        futureRelease: "kept",
+        trial: {
+          baseSha: "a",
+          upstreamSha: "b",
+          commits: 1,
+          filesChanged: 1,
+          filesBoth: 1,
+          estimate: 1,
+          durationMs: 1,
+          futureTrial: "kept",
+        },
+      };
+      return withStore(
+        Effect.fnUntraced(function* ({ store, state, stateDir }) {
+          yield* store.change("run-1", {}, (current) => ({ ...current, noted: 1 }));
+          yield* state.changeRelease((current) => ({ ...current, attention: "quiet" }));
+          const pull = yield* Stream.toPull(state.subscribe(PROJECT, "allowed"));
+          expect(JSON.stringify(yield* pull)).not.toContain("future");
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = path.join(stateDir, "plusplus", "upstream-merge");
+          expect(
+            JSON.parse(yield* fs.readFileString(path.join(root, "runs", "run-1", "run.json"))),
+          ).toMatchObject({
+            futureRoot: "kept",
+            pins: { futurePin: "kept" },
+            items: [
+              {
+                futureItem: "kept",
+                inputs: { futureInput: "kept" },
+                changes: [{ futureChange: "kept" }],
+              },
+            ],
+          });
+          expect(
+            JSON.parse(yield* fs.readFileString(path.join(root, "release.json"))),
+          ).toMatchObject({
+            futureRelease: "kept",
+            trial: { futureTrial: "kept" },
+          });
+        }),
+        {
+          seeds: [{ runId: "run-1", text: JSON.stringify(seededRun) }],
+          releaseText: JSON.stringify(release),
+        },
+      );
+    },
+  );
+
+  it.effect("reloads a repaired run as interrupted on subscribe", () =>
+    withStore(
+      Effect.fnUntraced(function* ({ store, state, stateDir }) {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const filePath = path.join(
+          stateDir,
+          "plusplus",
+          "upstream-merge",
+          "runs",
+          "bad-run",
+          "run.json",
+        );
+        yield* fs.writeFileString(filePath, JSON.stringify(run("bad-run", "/fork")));
+        const pull = yield* Stream.toPull(state.subscribe(PROJECT, "allowed"));
+        const events = yield* pull;
+        expect(events[0]).toMatchObject({
+          _tag: "snapshot",
+          run: { runId: "bad-run", status: "interrupted" },
+        });
+        expect(events[0]).not.toHaveProperty("unreadable");
+        expect((yield* store.get("bad-run")).status).toBe("interrupted");
+      }),
+      { seeds: [{ runId: "bad-run", text: "not json" }] },
+    ),
+  );
+
+  it.effect("drops a deleted unreadable run on subscribe and frees its slot", () =>
+    withStore(
+      Effect.fnUntraced(function* ({ store, state, stateDir }) {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.remove(
+          path.join(stateDir, "plusplus", "upstream-merge", "runs", "bad-run", "run.json"),
+        );
+        const pull = yield* Stream.toPull(state.subscribe(PROJECT, "allowed"));
+        const events = yield* pull;
+        expect(events[0]).toMatchObject({ _tag: "snapshot", run: null });
+        expect(events[0]).not.toHaveProperty("unreadable");
+        yield* store.create(run("new-run", "/fork"));
+      }),
+      { seeds: [{ runId: "bad-run", text: "not json" }] },
+    ),
+  );
+
+  it.effect("loads a decided run and its active slot in a new store instance", () =>
+    withStore(
+      Effect.fnUntraced(function* ({ store, restart }) {
+        yield* store.create(run("run-1", "/fork", { items: [item("a.ts")] }));
+        const saved = yield* store.change("run-1", {}, (current) => ({
+          ...current,
+          items: [
+            {
+              ...current.items[0]!,
+              decision: { by: "you", choice: "ours", result: "sha", at: AT },
+            },
+          ],
+        }));
+        yield* restart(
+          Effect.gen(function* () {
+            const reloaded = yield* RunStore;
+            expect(yield* reloaded.get("run-1")).toEqual(saved);
+            expect(yield* reloaded.current(PROJECT)).toEqual(saved);
+            const failure = yield* reloaded.create(run("other", "/fork")).pipe(Effect.flip);
+            expect(failure.code).toBe("run_active");
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("drops a recycled child without ending it", () =>
+    withStore(
+      Effect.fnUntraced(function* ({ store, state, stateDir, alive, childStartedAt }) {
+        yield* store.create(run("run-1"));
+        yield* Ref.set(alive, new Set([41]));
+        yield* Ref.set(childStartedAt, 999);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* store.trackChild("run-1", { pid: 41, startedAt: 123, label: "rules" });
+            yield* state.endChildren("run-1");
+            expect(yield* Ref.get(alive)).toEqual(new Set([41]));
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const text = yield* fs.readFileString(
+              path.join(stateDir, "plusplus", "upstream-merge", "runs", "run-1", "children.json"),
+            );
+            expect(text).not.toContain("41");
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("keeps a live child and fails when its start time is unknown", () =>
+    withStore(
+      Effect.fnUntraced(function* ({ store, state, stateDir, alive, childStartedAt }) {
+        yield* store.create(run("run-1"));
+        yield* Ref.set(alive, new Set([42]));
+        yield* Ref.set(childStartedAt, null);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* store.trackChild("run-1", { pid: 42, startedAt: 123, label: "rules" });
+            const failure = yield* state.endChildren("run-1").pipe(Effect.flip);
+            expect(failure.code).toBe("invalid_state");
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const text = yield* fs.readFileString(
+              path.join(stateDir, "plusplus", "upstream-merge", "runs", "run-1", "children.json"),
+            );
+            expect(text).toContain("42");
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("fails when an ended child is still alive", () =>
+    withStore(
+      Effect.fnUntraced(function* ({ store, state, alive, keepAliveAfterEnd }) {
+        yield* store.create(run("run-1"));
+        yield* Ref.set(alive, new Set([43]));
+        yield* Ref.set(keepAliveAfterEnd, true);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* store.trackChild("run-1", { pid: 43, startedAt: 123, label: "rules" });
+            const failure = yield* state.endChildren("run-1").pipe(Effect.flip);
+            expect(failure.code).toBe("invalid_state");
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("removes a tracked child when its own scope closes", () =>
+    withStore(
+      Effect.fnUntraced(function* ({ store, stateDir }) {
+        yield* store.create(run("run-1"));
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const childrenPath = path.join(
+          stateDir,
+          "plusplus",
+          "upstream-merge",
+          "runs",
+          "run-1",
+          "children.json",
+        );
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* store.trackChild("run-1", { pid: 44, startedAt: 123, label: "rules" });
+            expect(yield* fs.readFileString(childrenPath)).toContain("44");
+          }),
+        );
+        expect(yield* fs.readFileString(childrenPath)).not.toContain("44");
+      }),
+    ),
+  );
+
+  it.effect("puts unreadable files in the first subscription event", () =>
+    withStore(
+      Effect.fnUntraced(function* ({ state }) {
+        const pull = yield* Stream.toPull(state.subscribe(PROJECT, "allowed"));
+        const events = yield* pull;
+        expect(events[0]).toMatchObject({
+          _tag: "snapshot",
+          unreadable: [{ path: expect.stringContaining("run.json") }],
+        });
+      }),
+      { seeds: [{ runId: "bad-run", text: "not json" }] },
+    ),
+  );
+
+  it.effect("keeps a lone discarded run current", () =>
+    withStore(
+      Effect.fnUntraced(function* ({ store, state }) {
+        yield* store.create(run("run-1"));
+        const discarded = yield* store.change("run-1", {}, (current) => ({
+          ...current,
+          status: "discarded",
+        }));
+        expect(yield* store.current(PROJECT)).toEqual(discarded);
+        const pull = yield* Stream.toPull(state.subscribe(PROJECT, "allowed"));
+        const events = yield* pull;
+        expect(events[0]).toMatchObject({ run: { status: "discarded" } });
       }),
     ),
   );

@@ -320,17 +320,18 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const reportOnce = (module: string, error: MergeFailure) =>
+    Effect.suspend(() => {
+      if (reportedModules.has(module)) return Effect.void;
+      reportedModules.add(module);
+      return Effect.logWarning(`Upstream merge: ${module} failed`, error);
+    });
+
   /** A call nobody asked for. Its failure is logged once per module and changes nothing. */
   const selfMade = <A>(module: string, call: Effect.Effect<A, MergeFailure>) =>
     withoutDefects(call).pipe(
       Effect.asSome,
-      Effect.catch((error) =>
-        Effect.suspend(() => {
-          if (reportedModules.has(module)) return Effect.void;
-          reportedModules.add(module);
-          return Effect.logWarning(`Upstream merge: ${module} failed`, error);
-        }).pipe(Effect.as(Option.none<A>())),
-      ),
+      Effect.catch((error) => reportOnce(module, error).pipe(Effect.as(Option.none<A>()))),
     );
 
   /** Skipped while the same job still waits or runs, so slow calls never pile up. */
@@ -1017,18 +1018,25 @@ const make = Effect.gen(function* () {
   });
 
   const callRemovalAfterRestart = (run: Run) =>
-    state.endChildren(run.runId).pipe(
-      Effect.andThen(callRemoval(run)),
-      Effect.catchIf(
-        (error) => error.code !== "operation_failed",
-        (error) => Effect.succeed(stopAt(run, "folder", error.message)),
-      ),
+    withoutDefects(state.endChildren(run.runId).pipe(Effect.andThen(callRemoval(run)))).pipe(
+      Effect.tapError((error) => reportOnce("cleanup", error)),
     );
 
   const retryRemoval = Effect.fn("UpstreamMergeService.retryRemoval")(function* (run: Run) {
-    const outcome = yield* selfMade("cleanup", callRemovalAfterRestart(run));
-    return Option.isNone(outcome) ? run : yield* settleRemoval(run, outcome.value);
+    return yield* settleRemoval(run, yield* outcomeOf(run, callRemovalAfterRestart(run)));
   });
+
+  /** An old error would offer "Try again" while the retry runs. */
+  const withoutOldError = (run: Run) => {
+    if (run.removal?.error === undefined) return Effect.succeed(run);
+    return save({ name: "continueRun", input: { runId: run.runId } }, run).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Upstream merge could not clear an old removal error", error).pipe(
+          Effect.as(run),
+        ),
+      ),
+    );
+  };
 
   const recover = Effect.gen(function* () {
     const runs = yield* state.runs;
@@ -1036,7 +1044,7 @@ const make = Effect.gen(function* () {
     if (config.error !== null) return;
     yield* Effect.forEach(
       runs.filter((run) => run.status === "removing"),
-      (run) => launch(Effect.succeed(run), retryRemoval),
+      (run) => launch(withoutOldError(run), retryRemoval),
       { discard: true },
     );
   });

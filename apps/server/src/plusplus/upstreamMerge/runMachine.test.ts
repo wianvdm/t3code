@@ -492,6 +492,12 @@ describe("checkProjectCommand", () => {
     ["start during the trial", start, { state: "checking" }, "invalid_state"],
     ["start another tag", start, { tag: "v1.3.0" }, "invalid_tag"],
     [
+      "start an offered tag that is no release tag",
+      { name: "start", input: { projectId, tag: "v1.2.3/../x" } },
+      { tag: "v1.2.3/../x" },
+      "invalid_tag",
+    ],
+    [
       "offer the release",
       { name: "setOffer", input: { projectId, tag: "v1.2.3", to: "skip" } },
       {},
@@ -597,11 +603,56 @@ describe("state changes", () => {
     }
   });
 
-  it("keeps a failed removal in its slot", () => {
-    const run = at("decide", "removing", { removal });
+  it.each(["discard", "close"] as const)("keeps a failed %s in its slot", (reason) => {
+    const run = at("decide", "removing", { removal: { ...removal, reason } });
     const next = applyOutcome(run, { stopped: stop }, NOW);
     expect(next.status).toBe("removing");
     expect(next.removal?.error).toBe("fatal: x");
+  });
+
+  it.each<[string, Partial<Run>, string | undefined]>([
+    ["before the push", {}, undefined],
+    ["after the push", { ship: ship("push-fix", { pushedSha: "c1" }) }, "invalid_state"],
+  ])("a rebuild that failed %s can be repeated", (_title, extra, discard) => {
+    const rebuilding = at("checks", "removing", {
+      removal: { ...removal, reason: "rebuild" },
+      ...extra,
+    });
+    const next = applyOutcome(rebuilding, { stopped: { ...stop, step: "checks" } }, NOW);
+    expect(next).toMatchObject({
+      step: "rules",
+      status: "stopped",
+      stop: { step: "rules", action: "rebuild", lines: stop.lines },
+    });
+    expect(next).not.toHaveProperty("removal");
+    expect(checkRunCommand(command("rebuild"), next)).toBeNull();
+    expect(checkRunCommand(command("discard"), next)?.code).toBe(discard);
+  });
+
+  it.each<[string, NonNullable<Run["ship"]>, Run["ship"]]>([
+    ["an unpushed branch", ship("push"), undefined],
+    [
+      "a pushed branch",
+      ship("main-moved", {
+        pushedSha: "c1",
+        prNumber: 7,
+        prUrl: "url",
+        openedAt: BEFORE,
+        requiredChecks: [green],
+      }),
+      ship("push-fix", { pushedSha: "c1", prNumber: 7, prUrl: "url", openedAt: BEFORE }),
+    ],
+  ])("rebuilds %s without forgetting what is on the remote", (_title, before, after) => {
+    const run = at("ship", "stopped", { stop, commit, checks: passed, ship: before });
+    const rebuilding = acceptCommand(command("rebuild"), run, NOW);
+    expect(rebuilding.ship).toEqual(after);
+    expect(rebuilding).not.toHaveProperty("commit");
+    expect(rebuilding.checks.state).toBe("not-run");
+    if (after === undefined) return;
+
+    const committed = { ...rebuilding, step: "commit", status: "waiting", commit } as const;
+    expect(acceptCommand(command("continueToShip"), committed, NOW).ship).toEqual(after);
+    expect(checkRunCommand(command("discard"), committed)?.code).toBe("invalid_state");
   });
 
   it("applies outcomes, dropping what stopped the run", () => {

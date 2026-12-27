@@ -15,8 +15,11 @@ import {
 // fields and literals. A build ignores fields it does not know; a literal it does not know makes the
 // file unreadable for it, which the snapshot lists under `unreadable`.
 
+/** @public */
 export const ACTIVITY_LIMIT = 50;
+/** @public */
 export const LISTED_FILES_LIMIT = 50;
+/** @public */
 export const CONTEXT_LINES_LIMIT = 20;
 
 const TAG_PATTERN = /^v\d+\.\d+\.\d+$/;

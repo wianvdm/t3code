@@ -20,9 +20,14 @@ import {
 import { ScriptEvent } from "./upstreamMergeScript.ts";
 
 const KIB = 1024;
-const MAXIMAL_ITEM_CHANGES = 8;
-const MAXIMAL_ITEM_GROUP_PATHS = 3;
-const MAXIMAL_ITEM_SKIPPED_LABELS = 4;
+/** Assumptions about the largest real item. The schema does not limit these. */
+const ASSUMED_MAXIMA = {
+  changes: 8,
+  groupPaths: 3,
+  skippedLabels: 4,
+  labelLength: 40,
+  pathLength: 100,
+};
 
 const decodeRunFile = Schema.decodeUnknownSync(Schema.fromJsonString(Run));
 const encodeSnapshot = Schema.encodeSync(Schema.fromJsonString(Snapshot));
@@ -73,7 +78,7 @@ const makeRandom = (seed: number) => {
     return words.slice(0, length);
   };
   const sha = () => characters("0123456789abcdef", 40);
-  const path = () => `${text(97).replaceAll(" ", "/")}.ts`;
+  const path = () => `${text(ASSUMED_MAXIMA.pathLength - 3).replaceAll(" ", "/")}.ts`;
   return { below, text, sha, path };
 };
 
@@ -83,13 +88,13 @@ const maximalItem = (random: ReturnType<typeof makeRandom>): Item => ({
   area: random.text(60),
   title: random.text(120),
   summary: random.text(300),
-  groupPaths: Array.from({ length: MAXIMAL_ITEM_GROUP_PATHS }, random.path),
+  groupPaths: Array.from({ length: ASSUMED_MAXIMA.groupPaths }, random.path),
   canRebuild: true,
   upstreamDeleted: true,
   inputs: { base: random.sha(), ours: random.sha(), theirs: random.sha() },
-  changes: Array.from({ length: MAXIMAL_ITEM_CHANGES }, (_, index) => ({
+  changes: Array.from({ length: ASSUMED_MAXIMA.changes }, (_, index) => ({
     id: `change-${index + 1}`,
-    label: random.text(40),
+    label: random.text(ASSUMED_MAXIMA.labelLength),
     line: random.below(20_000),
     choice: "upstream",
     locked: true,
@@ -101,7 +106,9 @@ const maximalItem = (random: ReturnType<typeof makeRandom>): Item => ({
     at: `2026-12-27T06:${10 + random.below(50)}:${10 + random.below(50)}.${100 + random.below(900)}Z`,
     skipped: {
       whole: false,
-      labels: Array.from({ length: MAXIMAL_ITEM_SKIPPED_LABELS }, () => random.text(40)),
+      labels: Array.from({ length: ASSUMED_MAXIMA.skippedLabels }, () =>
+        random.text(ASSUMED_MAXIMA.labelLength),
+      ),
     },
   },
   assigned: "you",
@@ -230,6 +237,7 @@ describe("literals other builds and issues rely on", () => {
 });
 
 describe("sizes on the wire", () => {
+  // Live, because a test console swallows the printed sizes.
   it.live("keeps 500 and 125 maximal items and one changed item in bounds", () =>
     Effect.gen(function* () {
       const random = makeRandom(273);

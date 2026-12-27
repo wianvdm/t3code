@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, expectTypeOf, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
@@ -15,10 +15,14 @@ import * as SecretResolverCore from "@t3tools/secret-provider-core/server/Secret
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -71,6 +75,7 @@ import * as PullRequestReadCache from "../../pullRequest/PullRequestReadCache.ts
 import * as PullRequestService from "../../pullRequest/PullRequestService.ts";
 import * as HostResources from "../../resourceTelemetry/HostResources.ts";
 import * as NativeTelemetryClient from "../../resourceTelemetry/NativeTelemetryClient.ts";
+import { isProcessAlive } from "../../serverRuntimeState.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as SourceControlBuiltInDrivers from "../../sourceControl/builtInDrivers.ts";
 import * as ServerSourceControlHost from "../../sourceControl/ServerSourceControlHost.ts";
@@ -92,8 +97,22 @@ import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { provideVcsPlusPlus } from "../serverLayers.ts";
 import type * as UpstreamMergeLayers from "./layers.ts";
-import { AgentStatus, AiModule } from "./modules.ts";
+import * as LegacyRuns from "./legacyRuns.ts";
+import {
+  AgentStatus,
+  AiModule,
+  notBuilt,
+  runTrackedScript,
+  Script,
+  type ScriptDone,
+  ScriptFailed,
+} from "./modules.ts";
+import * as Store from "./runStore.ts";
 import { UpstreamMergeService } from "./UpstreamMergeService.ts";
+
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+type ScriptGate = Deferred.Deferred<ScriptDone, ScriptFailed>;
 
 type ThreadServices =
   | ThreadLaunchService.ThreadLaunchService
@@ -390,14 +409,81 @@ const createProject = Effect.fn("test.createProject")(function* (id: string) {
   return projectId;
 });
 
-it("keeps thread services out of what the upstream merge layer requires", () => {
-  const threadServicesRequired: [
-    ThreadServicesRequiredBy<typeof UpstreamMergeLayers.layer>,
-  ] extends [never]
-    ? "none"
-    : "cycle" = "none";
-  expect(threadServicesRequired).toBe("none");
+// A thread service among the layer's requirements is a cycle. This line then fails the type check.
+expectTypeOf<ThreadServicesRequiredBy<typeof UpstreamMergeLayers.layer>>().toBeNever();
+
+const endingOf = (exit: Exit.Exit<ScriptDone, ScriptFailed>) => {
+  if (Exit.isSuccess(exit)) return "success";
+  return Exit.hasInterrupts(exit) ? "interrupt" : "failure";
+};
+
+const scriptEndings = [
+  {
+    ending: "success",
+    end: (gate: ScriptGate) => Deferred.succeed(gate, {}),
+  },
+  {
+    ending: "failure",
+    end: (gate: ScriptGate) =>
+      Deferred.fail(gate, new ScriptFailed({ code: "git", lines: ["fatal: no"] })),
+  },
+  {
+    ending: "interrupt",
+    end: (_gate: ScriptGate, running: Fiber.Fiber<ScriptDone, ScriptFailed>) =>
+      Fiber.interrupt(running),
+  },
+];
+
+const layerRunStore = Store.layer.pipe(
+  Layer.provide(
+    Layer.succeed(Store.ChildProcesses, {
+      isAlive: (pid) => Effect.sync(() => isProcessAlive(pid)),
+      processStartedAt: () => Effect.succeed(null),
+      end: notBuilt,
+    }),
+  ),
+  Layer.provide(LegacyRuns.layer),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-tracked-script-" })),
+  Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+);
+
+const recordedChildren = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const runDirectory = path.join(stateDir, "plusplus", "upstream-merge", "runs", "run-1");
+  const text = yield* fileSystem.readFileString(path.join(runDirectory, "children.json"));
+  return yield* decodeJson(text);
 });
+
+it.effect.each(scriptEndings)(
+  "keeps a script's process recorded until its $ending",
+  Effect.fn(function* ({ ending, end }) {
+    const gate: ScriptGate = yield* Deferred.make<ScriptDone, ScriptFailed>();
+    const started = yield* Deferred.make<void>();
+    const layerScript = Layer.succeed(Script, {
+      run: (_command, _args, { onEvent, onSpawn }) =>
+        onSpawn({ pid: 42, startedAt: 1_000 }).pipe(
+          Effect.andThen(onEvent({ _tag: "noted", count: 1 })),
+          Effect.andThen(Deferred.await(gate)),
+        ),
+    });
+
+    const running = yield* runTrackedScript({
+      runId: "run-1",
+      label: "rules",
+      command: "apply",
+      args: [],
+      onEvent: () => Deferred.succeed(started, undefined),
+    }).pipe(Effect.provide(layerScript), Effect.forkChild);
+    yield* Effect.raceFirst(Deferred.await(started), Fiber.join(running));
+    expect(yield* recordedChildren).toEqual([{ pid: 42, startedAt: 1_000, label: "rules" }]);
+
+    yield* end(gate, running);
+    expect(endingOf(yield* Fiber.await(running))).toBe(ending);
+    expect(yield* recordedChildren).toEqual([]);
+  }, Effect.provide(layerRunStore)),
+);
 
 it.layer(Layer.mergeAll(layerWsHandlers, layerMcpHandlers).pipe(Layer.provideMerge(layerRuntime)))(
   "upstream merge wiring",

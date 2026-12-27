@@ -24,7 +24,7 @@ const readSetting = Effect.fn("MergeConfig.readSetting")(function* (setting: str
 const refNameError = (setting: string, value: string | null) =>
   value !== null && UNSAFE_REF_NAME.test(value) ? `${setting} is not a valid git ref name` : null;
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const tag = yield* readSetting(TAG_SETTING);
   const baseBranch = yield* readSetting(BASE_SETTING);
   const error = refNameError(TAG_SETTING, tag) ?? refNameError(BASE_SETTING, baseBranch);

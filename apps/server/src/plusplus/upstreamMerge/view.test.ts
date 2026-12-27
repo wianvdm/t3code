@@ -104,7 +104,7 @@ describe("run events", () => {
     const before = run();
     const after = saved(before, { updatedAt: at });
 
-    expect(runDelta(before, after)).toEqual({ updatedAt: at });
+    expect(runDelta(before, after)).toEqual({ progress: null, updatedAt: at });
     expect(applied(snapshot({ run: before }), savedRunEvent(before, after))).toEqual(after);
   });
 
@@ -147,7 +147,7 @@ describe("run events", () => {
     }
   });
 
-  it("clears reported progress on a step or status change, but not within a step", () => {
+  it("clears reported progress on every saved delta when the saved run has none", () => {
     const before = run();
     const progress = { label: "Running", done: 1 };
     const reported = applyChanged(
@@ -158,7 +158,26 @@ describe("run events", () => {
       expect(applyChanged(reported, savedRunEvent(before, after))?.run?.progress).toBeUndefined();
     }
     const noted = saved(before, { noted: 1 });
-    expect(applyChanged(reported, savedRunEvent(before, noted))?.run?.progress).toEqual(progress);
+    expect(applyChanged(reported, savedRunEvent(before, noted))?.run?.progress).toBeUndefined();
+  });
+
+  it("sends a full run for an insertion or reorder, but a delta for an append", () => {
+    const before = run();
+    const inserted = item("inserted.ts");
+    for (const items of [
+      [inserted, ...before.items],
+      [before.items[0]!, inserted, before.items[1]!],
+      [...before.items].reverse(),
+    ]) {
+      const after = saved(before, { items });
+      expect(savedRunEvent(before, after).run).toEqual(after);
+    }
+    const appended = saved(before, { items: [...before.items, inserted] });
+    expect(savedRunEvent(before, appended).run).toEqual({
+      progress: null,
+      items: [inserted],
+      updatedAt: later,
+    });
   });
 
   it("gaps when a saved change was missed", () => {

@@ -60,21 +60,21 @@ export const runDelta: (before: Run, after: Run) => RunDelta = (before, after) =
   const stageChanged = before.step !== after.step || before.status !== after.status;
   return {
     ...changedFields(before, after),
-    ...(stageChanged && { progress: after.progress ?? null }),
+    ...(after.progress === undefined
+      ? { progress: null }
+      : stageChanged && { progress: after.progress }),
     ...(items.length > 0 && { items }),
     updatedAt: after.updatedAt,
   };
 };
 
-const hasRemovedItem = (before: Run, after: Run) => {
-  const kept = new Set(after.items.map((item) => item.path));
-  return before.items.some((item) => !kept.has(item.path));
-};
+const hasOnlyAppendedItems = (before: Run, after: Run) =>
+  before.items.every((item, index) => after.items[index]?.path === item.path);
 
 const savedRunChange = (before: Run | null, after: Run) => {
   if (before === null || before.runId !== after.runId) return after;
   // Only a delta to `closed` leaves the client without a run.
-  if (after.status !== "closed" && hasRemovedItem(before, after)) return after;
+  if (after.status !== "closed" && !hasOnlyAppendedItems(before, after)) return after;
   return runDelta(before, after);
 };
 
