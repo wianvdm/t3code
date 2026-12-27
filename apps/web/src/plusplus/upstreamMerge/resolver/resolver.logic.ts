@@ -322,7 +322,7 @@ export function isPlacedByHand(item: Item): boolean {
   return item.kind === "needs-place" || (item.kind === "generated" && item.canRebuild !== true);
 }
 
-function textLines(text: string): string[] {
+export function textLines(text: string): string[] {
   if (text === "") return [];
   const lines = text.split(/\r\n|\r|\n/);
   if (/(?:\r\n|\r|\n)$/.test(text)) lines.pop();

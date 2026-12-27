@@ -96,6 +96,12 @@ const handDecision = {
 /** The content once the server saved this decision. */
 function savedContent(content: ItemContent, decision: Decision): ItemContent {
   if ("text" in decision) return { ...content, result: decision.text };
+  if ("choice" in decision) {
+    const changes = content.changes.map(
+      ({ text: _text, upstreamLines: _upstream, oursLines: _ours, ...change }) => change,
+    );
+    return { ...content, changes };
+  }
   if (!("changes" in decision)) return content;
   const sent = new Map(decision.changes.map((change) => [change.id, change]));
   const changes = content.changes.map((change) => {
@@ -135,7 +141,10 @@ function savedChanges(item: Item, decisions: ReadonlyArray<ChangeDecision>): Ite
 function savedItem(item: Item, decision: Decision): Item {
   const { decision: _decision, assigned: _assigned, ...rest } = item;
   if ("choice" in decision) {
-    return { ...rest, decision: { ...handDecision, choice: decision.choice } };
+    const { choice } = decision;
+    const whole = choice === "upstream" || choice === "ours" || choice === "both";
+    const changes = whole ? rest.changes.map((change) => ({ ...change, choice })) : rest.changes;
+    return { ...rest, changes, decision: { ...handDecision, choice } };
   }
   if ("changes" in decision) return savedChanges(item, decision.changes);
   if ("leaveForAi" in decision) return { ...rest, assigned: "ai" };
@@ -355,6 +364,14 @@ it("shows the decide page copy and counts an unfinished item", async () => {
   await expect.element(progress).toHaveAttribute("aria-valuemax", "2");
   await expect.element(button("Hand 2 undecided items to AI")).toBeVisible();
 
+  // Narrow, nothing may cover a view button.
+  await page.viewport(420, 900);
+  for (const view of ["One at a time", "In place", "Side by side"]) {
+    await button(view).click();
+    await expect.element(button(view)).toHaveAttribute("aria-pressed", "true");
+  }
+  await page.viewport(1200, 900);
+
   await openEditors();
   await expect
     .element(
@@ -448,7 +465,14 @@ it("sends typed text at once on blur, and not again", async () => {
   expect(app.server.writes).toHaveLength(1);
 });
 
-it("replaces the typed text with what the server saved", async () => {
+it.each([
+  { ending: "a final newline", typed: "const typed = true;", returned: "const typed = true;\n" },
+  {
+    ending: "lone carriage returns",
+    typed: "const a;\nconst b;",
+    returned: "const a;\rconst b;\r",
+  },
+])("takes the saved text as the typed one with $ending", async ({ typed, returned }) => {
   await using app = await setup([byHand]);
   app.server.decide = (input) =>
     Effect.sync(() => {
@@ -456,16 +480,17 @@ it("replaces the typed text with what the server saved", async () => {
       const content = app.server.content(input.path);
       app.server.contents.set(input.path, {
         ...content,
-        changes: content.changes.map((change) => ({ ...change, text: "const typed = true;\n" })),
+        changes: content.changes.map((change) => ({ ...change, text: returned })),
       });
       return answer;
     });
   await openEditors();
 
-  await editor().fill("const typed = true;");
+  await editor().fill(typed);
   editor().element().blur();
 
-  await expect.element(editor()).toHaveValue("const typed = true;\n");
+  // A text area shows every line ending as a line feed.
+  await expect.element(editor()).toHaveValue(`${typed}\n`);
   await expect.element(page.getByText(NOT_SAVED)).not.toBeInTheDocument();
 });
 
@@ -1126,6 +1151,95 @@ it("counts an emptied decided item only in the not finished note", async () => {
   const shown = note.element() as HTMLElement;
   expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth);
   expect(shown.offsetHeight).toBeLessThanOrEqual(32);
+});
+
+const partly: Item = {
+  ...twoSided,
+  changes: twoSided.changes.map((change, index) =>
+    index === 0 ? { ...change, choice: "upstream" } : change,
+  ),
+};
+const resultEditor = () => page.getByRole("textbox", { name: "Lines that will be saved" }).first();
+const check = (name: string) => page.getByRole("checkbox", { name, exact: true });
+
+/** Answers no content request until released. Call once the item is on screen. */
+function holdContent(app: Awaited<ReturnType<typeof setup>>) {
+  const gate = Deferred.makeUnsafe<void>();
+  app.answer(UPSTREAM_MERGE_WS_METHODS.itemContent, ({ path }: { readonly path: string }) =>
+    Deferred.await(gate).pipe(Effect.andThen(Effect.sync(() => app.server.content(path)))),
+  );
+  return () => void Deferred.doneUnsafe(gate, Effect.void);
+}
+
+it.each([
+  {
+    saves: "two ticks",
+    first: "Choose Upstream line 1 of Change the retry default",
+    second: "Choose Your fork line 1 of Change the retry default",
+  },
+  {
+    saves: "two whole sides",
+    first: "Choose this whole side Upstream Change the retry default",
+    second: "Choose this whole side Your fork Change the retry default",
+  },
+])("judges only the newer of $saves of one change", async ({ first, second }) => {
+  await using app = await setup([twoSided]);
+  await expect.element(check(first)).toBeVisible();
+  const release = holdContent(app);
+  await check(first).click();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
+  await check(second).click();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
+
+  release();
+  // A round trip through the page, so the content has been judged.
+  await button("In place").click();
+
+  await expect.element(button("In place")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByText(NOT_SAVED)).not.toBeInTheDocument();
+  expect(app.server.writes).toHaveLength(2);
+});
+
+it("does not report typed text that a whole choice replaced as unsaved", async () => {
+  await using app = await setup([partly]);
+  await expect.element(resultEditor()).toBeVisible();
+  const release = holdContent(app);
+  await resultEditor().fill("retries: 5");
+  resultEditor().element().blur();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
+  await button("Take upstream").click();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
+
+  release();
+  await button("In place").click();
+
+  await expect.element(button("Take upstream")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByText(NOT_SAVED)).not.toBeInTheDocument();
+  expect(app.server.writes).toHaveLength(2);
+});
+
+it("keeps unsaved text when the write that replaced it is refused", async () => {
+  await using app = await setup([partly]);
+  await expect.element(resultEditor()).toBeVisible();
+  const answer = Deferred.makeUnsafe<never, MergeFailure>();
+  app.server.decide = ({ path }) =>
+    Effect.sync(() => {
+      app.server.decide = () => Deferred.await(answer);
+      return app.server.change(path);
+    });
+  const release = holdContent(app);
+  await resultEditor().fill("retries: 5");
+  resultEditor().element().blur();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
+  await check("Choose this whole side Your fork Change the retry default").click();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
+
+  release();
+  await button("In place").click();
+  Deferred.doneUnsafe(answer, Effect.fail(diskFull));
+
+  await expect.element(page.getByText("The disk is full.", { exact: true })).toBeVisible();
+  await expect.element(resultEditor()).toHaveValue("retries: 5");
 });
 
 // Last: the registry is reset so the session is fetched again, and the read-only one stays cached.

@@ -32,6 +32,7 @@ import {
   isEditable,
   isPlacedByHand,
   resolveItem,
+  textLines,
   type ChangeEdit,
   type ChoiceOption,
   type ConflictFilter,
@@ -417,14 +418,19 @@ function confirm(store: Store, attempt: Attempt, answered: number): void {
     return;
   }
   const sent = { write, revision, answered, sentAt: at, answeredAt: Date.now() };
-  update(store, path, (state) => ({
-    ...state,
-    inFlight: null,
-    awaiting: { write, revision, answered },
-    settling: write.decision === null ? state.settling : [...state.settling, sent],
-    // A failure with nothing left to resend goes once a later save succeeds.
-    failure: state.failure?.writes.length === 0 ? null : state.failure,
-  }));
+  update(store, path, (state) => {
+    const settling = write.decision === null ? state.settling : [...state.settling, sent];
+    const saved = { ...state, settling, inFlight: null, queue: [] };
+    return {
+      ...state,
+      inFlight: null,
+      awaiting: { write, revision, answered },
+      // A replaced write is never judged: the server no longer holds it, and should not.
+      settling: settling.filter((older) => !isSuperseded(saved, older.write)),
+      // A failure with nothing left to resend goes once a later save succeeds.
+      failure: state.failure?.writes.length === 0 ? null : state.failure,
+    };
+  });
   advance(store, path);
 }
 
@@ -502,9 +508,11 @@ function refuse(store: Store, attempt: Attempt, failure: SaveFailure): void {
       failure: { ...failure, writes: [...restored, ...writes] },
     };
   });
+  // An older write this one would have replaced can now be judged.
+  advance(store, path);
 }
 
-function sameLines(left: ReadonlyArray<number>, right: ReadonlyArray<number>): boolean {
+function sameLines<Line>(left: ReadonlyArray<Line>, right: ReadonlyArray<Line>): boolean {
   return left.length === right.length && left.every((line, index) => line === right[index]);
 }
 
@@ -529,13 +537,13 @@ function withoutChange(draft: ItemDraft, write: Write): ItemDraft {
   return { ...draft, changes };
 }
 
-/** A newer value of the same part is on its way, even if it reads like the saved one. */
+/**
+ * Whether a newer write for the same part, or a whole-item choice, came after this one, or is still
+ * being typed. A refused one is gone from the queue, so it replaces nothing.
+ */
 function isSuperseded(state: PathState, write: Write): boolean {
   const target = targetOf(write);
-  const newer = [state.inFlight, ...state.queue].some(
-    (next) => next !== null && (isWhole(next) || targetOf(next) === target),
-  );
-  return newer || state.typing.includes(target);
+  return latestFor(state, target) !== write || state.typing.includes(target);
 }
 
 /** The draft once the server shows this write, keeping what the user changed since. */
@@ -552,13 +560,12 @@ function withoutSaved(state: PathState, draft: ItemDraft, write: Write): ItemDra
   return draft.picked === write.slot ? { ...draft, picked: null } : draft;
 }
 
-/** Lines without their endings; one final newline is not a line. */
-const textLines = (text: string) => text.replace(/\r\n/g, "\n").replace(/\n$/, "");
+const sameText = (left: string, right: string) => sameLines(textLines(left), textLines(right));
 
 /** Whether the item and its content hold what this change or text write sent. */
 function holds(item: Item, content: ItemContent, { decision }: Write): boolean {
   if (decision !== null && "text" in decision) {
-    return textLines(content.result ?? "") === textLines(decision.text);
+    return sameText(content.result ?? "", decision.text);
   }
   const sent = changeOf(decision);
   if (sent === undefined) return false;
@@ -566,7 +573,7 @@ function holds(item: Item, content: ItemContent, { decision }: Write): boolean {
   if (sent.choice !== "custom") return choice === sent.choice;
   const saved = content.changes.find(({ id }) => id === sent.id);
   if (sent.text !== undefined) {
-    return saved?.text !== undefined && textLines(saved.text) === textLines(sent.text);
+    return saved?.text !== undefined && sameText(saved.text, sent.text);
   }
   return (
     saved?.text === undefined &&
@@ -576,9 +583,29 @@ function holds(item: Item, content: ItemContent, { decision }: Write): boolean {
   );
 }
 
-/** Keeps the draft and offers the write again. */
-function notSaved(failure: PathState["failure"], write: Write): PathState["failure"] {
-  return { ...NOT_SAVED, writes: queueWith(failure?.writes ?? [], write) };
+/** Offers writes the server does not show again, ahead of anything refused after them. */
+function notSaved(failure: PathState["failure"], lost: ReadonlyArray<Write>): PathState["failure"] {
+  if (lost.length === 0) return failure;
+  const later = failure?.writes ?? [];
+  const older = lost.filter((write) =>
+    later.every((next) => JSON.stringify(next.decision) !== JSON.stringify(write.decision)),
+  );
+  return { ...(failure ?? NOT_SAVED), writes: [...older, ...later] };
+}
+
+/** Drops these writes from settling, keeps what they sent in the draft and offers them again. */
+function markLost(state: PathState, lost: ReadonlyArray<Sent>): PathState {
+  if (lost.length === 0) return state;
+  const writes = lost.map((sent) => sent.write);
+  return {
+    ...state,
+    settling: state.settling.filter((sent) => !lost.includes(sent)),
+    draft: writes.reduce(
+      (draft, write) => (isInDraft(draft, write) ? draft : reapply(draft, write)),
+      state.draft,
+    ),
+    failure: notSaved(state.failure, writes),
+  };
 }
 
 /** What the item itself records of a write, without its content. */
@@ -656,15 +683,34 @@ function release(store: Store, state: PathState, item: Item | undefined): PathSt
     const own = isOwnStep(item, write, revision);
     return { ...state, awaiting: null, base: own ? item.revision : revision };
   }
-  const released = {
+  // A whole choice the server skipped settles silently. Typed or ticked work is judged below.
+  if (!isWhole(write)) return { ...state, awaiting: null };
+  return {
     ...state,
     awaiting: null,
     settling: state.settling.filter((sent) => sent.write !== write),
+    draft: withoutGuess(state, write),
   };
-  // A whole choice the server skipped settles silently. Typed or ticked work is never dropped.
-  if (isWhole(write)) return { ...released, draft: withoutGuess(released, write) };
-  if (write.decision === null || reflects(item, write)) return released;
-  return { ...released, failure: notSaved(released.failure, write) };
+}
+
+/**
+ * Judges the typed and ticked writes that left the item as it was, so no content will follow. One
+ * that a later write replaces waits until that write is answered.
+ */
+function judgeUntouched(store: Store, state: PathState, item: Item | undefined): PathState {
+  if (item === undefined) return state;
+  const untouched = state.settling.filter(
+    (sent) =>
+      needsContent(sent) &&
+      sent.answered <= store.runRevision &&
+      item.revision <= sent.revision &&
+      !isSuperseded(state, sent.write),
+  );
+  if (untouched.length === 0) return state;
+  const held = untouched.filter((sent) => reflects(item, sent.write));
+  const lost = untouched.filter((sent) => !held.includes(sent));
+  const settling = state.settling.filter((sent) => !held.includes(sent));
+  return markLost({ ...state, settling }, lost);
 }
 
 const bulkWrite = (option: ChoiceOption & { readonly choice: DecideManyInput["choice"] }) => ({
@@ -719,7 +765,7 @@ function advance(store: Store, path: string): void {
   const revision = item?.revision ?? 0;
   update(store, path, (state) => {
     const settled = settle(state, (sent) => !needsContent(sent) && sent.revision < revision);
-    return release(store, settled, item);
+    return judgeUntouched(store, release(store, settled, item), item);
   });
   proceed(store, path);
 }
@@ -731,7 +777,9 @@ function rewind(store: Store): void {
   for (const path of Object.keys(pathsOf(store))) {
     update(store, path, (state) => {
       // Saved, says the answer, but never shown, and now the state it was saved in is gone.
-      const unshown = state.settling.filter(needsContent).map((sent) => sent.write);
+      const unshown = state.settling
+        .filter((sent) => needsContent(sent) && !isSuperseded(state, sent.write))
+        .map((sent) => sent.write);
       const keep = isUnsent(state) || unshown.length > 0;
       return {
         ...state,
@@ -739,7 +787,7 @@ function rewind(store: Store): void {
         base: null,
         settling: [],
         draft: keep ? state.draft : typedOnly(state.draft, undefined),
-        failure: unshown.reduce(notSaved, state.failure),
+        failure: notSaved(state.failure, unshown),
       };
     });
   }
@@ -858,18 +906,13 @@ function verify(store: Store, content: ItemContent, freshAt: number): void {
         sent.revision < item.revision &&
         sent.answered <= store.runRevision &&
         sent.sentAt <= freshAt &&
-        (holds(item, content, sent.write) || sent.answeredAt <= freshAt),
+        (holds(item, content, sent.write) ||
+          (sent.answeredAt <= freshAt && !isSuperseded(state, sent.write))),
     );
     if (judged.length === 0) return state;
-    const lost = judged.filter(
-      (sent) => !holds(item, content, sent.write) && !isSuperseded(state, sent.write),
-    );
+    const lost = judged.filter((sent) => !holds(item, content, sent.write));
     const settled = settle(state, (sent) => judged.includes(sent) && !lost.includes(sent));
-    return {
-      ...settled,
-      settling: settled.settling.filter((sent) => !lost.includes(sent)),
-      failure: lost.map((sent) => sent.write).reduce(notSaved, settled.failure),
-    };
+    return markLost(settled, lost);
   });
 }
 
@@ -1115,7 +1158,6 @@ function attemptOn(store: Store, write: Write, { path, revision }: Target): Atte
 function reapply(draft: ItemDraft, write: Write): ItemDraft {
   const change = changeOf(write.decision);
   if (change !== undefined) {
-    if (draft.changes[change.id] !== undefined) return draft;
     const edit: ChangeEdit = {
       upstreamLines: [...(change.upstreamLines ?? [])],
       oursLines: [...(change.oursLines ?? [])],
@@ -1125,7 +1167,7 @@ function reapply(draft: ItemDraft, write: Write): ItemDraft {
     return { ...draft, changes: { ...draft.changes, [change.id]: edit } };
   }
   const text = textOf(write.decision);
-  if (text !== undefined) return { ...draft, text: draft.text ?? text };
+  if (text !== undefined) return { ...draft, text };
   if (write.decision === null) return draft;
   return { picked: write.slot, cleared: isClear(write), changes: {}, text: null };
 }

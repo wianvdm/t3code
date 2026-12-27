@@ -112,13 +112,13 @@ function UnconfirmedNote({
   );
 }
 
-/** Keeps its height, so a note appearing beside the primary button moves nothing below it. */
 /** Items started by hand that go to AI. One whose saved decision was emptied holds the run. */
 export function goingToAi(items: ReadonlyArray<Item>, drafts: Drafts): Item[] {
   const held = new Set(unconfirmedItems(items, drafts).map((item) => item.path));
   return startedItems(items, drafts).filter((item) => !held.has(item.path));
 }
 
+/** Keeps its height, so a note appearing beside the primary button moves nothing below it. */
 export function StatusLine({
   saving,
   items,
@@ -129,7 +129,7 @@ export function StatusLine({
   readonly onOpen?: (path: string) => void;
 }) {
   return (
-    <div className="flex h-8 min-w-48 flex-1 items-center justify-end gap-2 overflow-hidden">
+    <div className="flex h-8 min-w-48 flex-1 items-center justify-end gap-2 overflow-hidden @max-[560px]/merge:basis-full">
       <UnconfirmedNote items={items} onOpen={onOpen} />
       {saving ? (
         <p role="status" className="shrink-0 text-xs text-muted-foreground">
@@ -227,7 +227,7 @@ function ContinueToChecks({
   );
   const error = command.error?.input.runId === run.runId ? command.error.message : null;
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col items-end gap-2 text-right">
       <p className="text-xs text-muted-foreground">
         <T>Your choices are locked once you continue.</T>
       </p>
@@ -325,7 +325,7 @@ export function DecideStage({
       </header>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <ViewSwitch mode={mode} onChange={setView} />
-        <div className="flex min-w-0 flex-1 flex-wrap items-end justify-end gap-3">
+        <div className="flex flex-1 flex-wrap items-end justify-end gap-3">
           <StatusLine
             saving={view.screen === "self-decide" && resolver.saving}
             items={unconfirmed}
