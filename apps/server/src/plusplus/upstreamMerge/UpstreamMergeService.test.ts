@@ -806,11 +806,30 @@ const hanging = [
     invoke: (world: World, hang: ReturnType<World["thread"]>) =>
       world.service.continueRun(INPUT, { ...removalThreads(world), resume: hang }),
   },
+  {
+    name: "stop in continueRun on a failed removal",
+    run: runOf({
+      step: "decide",
+      status: "removing",
+      removal: {
+        reason: "discard",
+        stage: "folder",
+        from: { step: "decide", status: "waiting" },
+        error: "locked",
+      },
+    }),
+    invoke: (world: World, hang: ReturnType<World["thread"]>) =>
+      world.service.continueRun(INPUT, { ...removalThreads(world), stop: hang }),
+  },
 ] as const;
 
 it.effect.each(hanging)("a hanging $name fails after 2 minutes and frees the run", (entry) =>
   Effect.gen(function* () {
-    const world = yield* makeWorld({ run: entry.run });
+    // Boot retries the failed removal first, and it has to fail again.
+    const remove = Effect.succeed<Outcome>({ stopped: STOP });
+    const world = yield* makeWorld({ run: entry.run, behaviour: { remove } });
+    yield* TestClock.adjust("1 second");
+    const before = (yield* world.calls).length;
     const command = yield* Effect.forkChild(
       Effect.flip(
         entry.invoke(
@@ -820,13 +839,16 @@ it.effect.each(hanging)("a hanging $name fails after 2 minutes and frees the run
       ),
     );
     yield* world.called("hang");
-    yield* TestClock.adjust("2 minutes");
+    yield* TestClock.adjust("119 seconds");
+    expect(command.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust("1 second");
 
     const exit = command.pollUnsafe();
     expect(exit).toMatchObject({ _tag: "Success", value: { code: "operation_failed" } });
     const { step, status } = entry.run;
     expect(yield* world.run).toMatchObject({ step, status });
-    expect((yield* world.calls).filter((call) => /^remove|^rules/.test(call))).toEqual([]);
+    const after = (yield* world.calls).slice(before);
+    expect(after.filter((call) => /^remove|^rules/.test(call))).toEqual([]);
   }),
 );
 

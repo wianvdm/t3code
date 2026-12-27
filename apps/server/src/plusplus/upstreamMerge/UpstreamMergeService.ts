@@ -178,7 +178,7 @@ const WATCH_INTERVAL = Duration.seconds(10);
 const CI_REFRESH_TICKS = 3;
 const REFRESH_TICKS = 6;
 const RELEASE_CHECK_INTERVAL = Duration.toMillis(Duration.hours(6));
-/** `CleanupModule` waits up to 60 seconds for a turn to end. */
+/** `AiModule.stop` waits up to 60 seconds for a turn to end. */
 const THREAD_CALL_TIMEOUT = Duration.minutes(2);
 /** An hour of attempts. */
 const SAVE_RETRY = { schedule: Schedule.spaced(Duration.seconds(10)), times: 360 };

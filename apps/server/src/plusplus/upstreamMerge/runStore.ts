@@ -714,6 +714,8 @@ const make = Effect.gen(function* () {
     yield* Ref.set(runsRef, runs);
     yield* Ref.set(releaseRef, release);
     for (const revived of revivedRuns) {
+      // A client would take an older run for its current one.
+      if (currentFrom(runs, revived.projectId)?.runId !== revived.runId) continue;
       yield* publish(revived.projectId, () => savedRunEvent(null, revived));
     }
     if (revivedRelease !== null) {

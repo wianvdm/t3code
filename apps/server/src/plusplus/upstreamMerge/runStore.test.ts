@@ -4,9 +4,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts";
 import {
+  applyChanged,
   type Item,
   type Run,
   type RunId,
+  type Snapshot,
   SubscriptionEvent,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -398,7 +400,7 @@ describe("durable runs", () => {
     ),
   );
 
-  it.effect("lets a subscriber save while handling an event and delivers both events", () =>
+  it.effect("re-enters a save from an event handler and delivers both events in order", () =>
     withStore(
       Effect.fnUntraced(function* ({ store, state }) {
         yield* store.create(run("run-1"));
@@ -691,6 +693,64 @@ describe("restart and recovery", () => {
         expect((yield* firstPull)[0]).toMatchObject({ revision: saved.revision });
       }),
       { seeds: [{ runId: "bad-run", text: "not json" }] },
+    ),
+  );
+
+  it.effect("keeps clients on the current run when older unreadable runs are repaired", () =>
+    withStore(
+      Effect.fnUntraced(function* ({ store, state, stateDir }) {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const pull = yield* Stream.toPull(state.subscribe(PROJECT, "allowed"));
+        const first = (yield* pull)[0] as Snapshot;
+        expect(first.run?.runId).toBe("current");
+
+        const fresh = Effect.gen(function* () {
+          const other = yield* Stream.toPull(state.subscribe(PROJECT, "allowed"));
+          return { ...((yield* other)[0] as Snapshot), unreadable: [] };
+        });
+        // The access event marks the end of what was published before it.
+        const heldAfter = Effect.fnUntraced(function* (before: Snapshot) {
+          yield* state.showAccess("allowed");
+          let held: Snapshot | null = before;
+          let last: SubscriptionEvent = before;
+          while (last._tag === "snapshot" || last.access === undefined) {
+            for (const event of yield* pull) {
+              last = event;
+              if (event._tag === "changed" && held !== null) held = applyChanged(held, event);
+            }
+          }
+          return held;
+        });
+
+        for (const status of ["discarded", "closed"] as const) {
+          const older = run(status, "/fork", { status, startedAt: "2025-01-01T00:00:00.000Z" });
+          yield* fs.writeFileString(
+            path.join(stateDir, "plusplus", "upstream-merge", "runs", status, "run.json"),
+            JSON.stringify(older),
+          );
+        }
+        const repaired = yield* fresh;
+        expect((yield* store.get("discarded")).status).toBe("discarded");
+        const held = yield* heldAfter({ ...first, unreadable: [] });
+        expect(held).toEqual(repaired);
+        expect(held?.run?.runId).toBe("current");
+
+        yield* store.change("current", {}, (current) => ({ ...current, step: "checks" }));
+        const saved = yield* heldAfter(held!);
+        expect(saved).toEqual(yield* fresh);
+        expect(saved?.run?.step).toBe("checks");
+      }),
+      {
+        seeds: [
+          {
+            runId: "current",
+            text: JSON.stringify(run("current", "/fork", { status: "waiting" })),
+          },
+          { runId: "discarded", text: "not json" },
+          { runId: "closed", text: "not json" },
+        ],
+      },
     ),
   );
 

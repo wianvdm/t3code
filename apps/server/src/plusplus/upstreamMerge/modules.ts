@@ -263,7 +263,8 @@ export interface AgentRequest {
 
 /**
  * Functions that need `ThreadServices` are called by the handlers, the others by the service. The
- * service ends a thread call after 2 minutes, so a call must be safe to repeat.
+ * service ends a thread call after 2 minutes, so a call must be safe to repeat, and interruptible
+ * while it waits.
  */
 export class AiModule extends Context.Service<
   AiModule,
@@ -278,9 +279,9 @@ export class AiModule extends Context.Service<
     readonly answer: (run: Run, request: Request) => RunResult<ThreadServices>;
     readonly takeBack: (run: Run) => RunResult<ThreadServices>;
     /**
-     * Ends the turn and detaches every session, idle ones too. Waits for the turn to end and saves
-     * an `ai.state` other than `working` before it returns: `CleanupModule.remove` reads that
-     * state. Idempotent.
+     * Ends the turn and detaches every session, idle ones too. Waits at most 60 seconds for the
+     * turn to end and saves an `ai.state` other than `working` before it returns:
+     * `CleanupModule.remove` reads that state. Idempotent.
      */
     readonly stop: (run: Run) => RunResult<ThreadServices>;
     readonly archive: (run: Run) => RunResult<ThreadServices>;
