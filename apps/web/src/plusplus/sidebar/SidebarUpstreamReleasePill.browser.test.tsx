@@ -1,7 +1,16 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- ++ test predates upstream's mock ban; migrate to fakes separately.
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import { ProjectId, type DesktopUpdateState } from "@t3tools/contracts";
+import {
+  UPSTREAM_MERGE_WS_METHODS,
+  type Snapshot,
+} from "@t3tools/contracts/plusplus/upstreamMerge";
+import type * as Context from "effect/Context";
+import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
 import type { UpstreamSyncRun } from "@t3tools/contracts/plusplus/upstreamSync";
 import type { UpstreamReleaseResult } from "../upstreamRelease.logic";
@@ -11,6 +20,7 @@ const state = vi.hoisted(() => ({
   release: null as UpstreamReleaseResult | null,
   eligible: true,
   openUpstreamSyncDialog: vi.fn(),
+  useUpstreamReleasePolling: vi.fn(),
   run: null as UpstreamSyncRun | null,
 }));
 
@@ -20,8 +30,8 @@ vi.mock(import("../../state/desktopUpdate"), () => ({
 vi.mock(import("../state/upstreamRelease"), () => ({
   useUpstreamRelease: () => state.release,
   useUpstreamMergeEligible: () => state.eligible,
-  // Polling would hit the live atom registry and the network; the pill only needs the result.
-  useUpstreamReleasePolling: () => {},
+  // Polling would hit the live atom registry and the network; the tests only see that it ran.
+  useUpstreamReleasePolling: state.useUpstreamReleasePolling,
 }));
 vi.mock(import("../upstreamSync/upstreamSyncState"), () => ({
   useForkUpstreamSync: () => ({ projectRef: null, run: state.run }),
@@ -33,7 +43,20 @@ vi.mock(import("../upstreamRelease.logic"), async (original) => ({
   ...(await original()),
   isUpstreamReleaseNotificationBuild: true,
 }));
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
 
+import { mergeFixtures } from "../upstreamMerge/mergeFixtures";
+import { useUpstreamMergePaletteActions } from "../upstreamMerge/openUpstreamMerge";
 import { SidebarUpstreamReleasePill } from "./SidebarUpstreamReleasePill";
 
 const TAG = "v2026.2.1";
@@ -69,7 +92,39 @@ function setup() {
   state.release = { kind: "unmerged", tag: TAG };
   state.eligible = true;
   state.openUpstreamSyncDialog.mockReset();
+  state.useUpstreamReleasePolling.mockReset();
   state.run = null;
+}
+
+const forkProject = {
+  id: ProjectId.make("project-1"),
+  title: "fork",
+  repositoryIdentity: {
+    canonicalKey: "github.com/wianvdm/t3code",
+    locator: { source: "git-remote", remoteName: "origin", remoteUrl: "https://example.invalid" },
+  },
+};
+
+function turnPreviewOn(snapshot: Snapshot) {
+  const stack = new DisposableStack();
+  localStorage.setItem("t3code:upstream-merge-preview", "1");
+  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
+  stack.use(installFakeEnvironment([], { extraProjects: [forkProject] }));
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () =>
+      Stream.concat(Stream.succeed(snapshot), Stream.never),
+    ),
+  );
+  return stack;
+}
+
+/** The command palette lists these entries as they are. */
+function PaletteEntries() {
+  return useUpstreamMergePaletteActions().map((entry) => (
+    <button key={entry.value} type="button" onClick={() => void entry.run()}>
+      {entry.title}
+    </button>
+  ));
 }
 
 function pillButton(container: HTMLElement): HTMLButtonElement {
@@ -123,4 +178,37 @@ it("shows the active run and opens it even after the release reads as merged or 
   expect(button.getAttribute("aria-disabled")).toBeNull();
   await act(async () => button.click());
   expect(state.openUpstreamSyncDialog).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the old pill, its polling and no palette entry with the preview off", async () => {
+  setup();
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <SidebarUpstreamReleasePill />
+      <PaletteEntries />
+    </AppAtomRegistryProvider>,
+  );
+  expect(pillButton(screen.container).textContent).toContain(`Upstream ${TAG} ready to merge`);
+  expect(state.useUpstreamReleasePolling).toHaveBeenCalled();
+  expect(screen.container.querySelectorAll("button")).toHaveLength(1);
+});
+
+it("swaps the pill for the merge button and lists the palette entry with the preview on", async () => {
+  setup();
+  using _preview = turnPreviewOn(mergeFixtures.decide.snapshot);
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <SidebarUpstreamReleasePill />
+      <PaletteEntries />
+    </AppAtomRegistryProvider>,
+  );
+  await expect
+    .element(page.getByRole("button", { name: /^Open upstream merge: Merge v9\.9\.0/ }))
+    .toBeVisible();
+  expect(screen.container.querySelector("[data-sidebar-pill='upstream-release']")).toBeNull();
+  expect(state.useUpstreamReleasePolling).not.toHaveBeenCalled();
+
+  await page.getByRole("button", { name: "Open upstream merge", exact: true }).click();
+
+  await expect.poll(() => screen.router?.state.location.pathname).toBe("/upstream-merge");
 });

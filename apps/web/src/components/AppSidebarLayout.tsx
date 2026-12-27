@@ -47,7 +47,7 @@ import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
-import { UpstreamSyncDialog } from "~/plusplus/upstreamSync/UpstreamSyncDialog";
+import { UpstreamMergeMount } from "~/plusplus/upstreamMerge/UpstreamMergeMount";
 import {
   clampThreadSidebarWidth,
   resolveInitialThreadSidebarWidth,
@@ -516,7 +516,7 @@ export function AppSidebarLayout({
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
-        <UpstreamSyncDialog />
+        <UpstreamMergeMount />
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>
   );

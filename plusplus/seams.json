@@ -6341,8 +6341,8 @@
           "mechanism": "hook",
           "op": {
             "kind": "insertImport",
-            "from": "~/plusplus/upstreamSync/UpstreamSyncDialog",
-            "names": ["UpstreamSyncDialog"]
+            "from": "~/plusplus/upstreamMerge/UpstreamMergeMount",
+            "names": ["UpstreamMergeMount"]
           },
           "anchor": {
             "import": {
@@ -6357,7 +6357,7 @@
           "mechanism": "mount",
           "op": {
             "kind": "addJsxChild",
-            "text": "<UpstreamSyncDialog />",
+            "text": "<UpstreamMergeMount />",
             "position": "after"
           },
           "anchor": {
@@ -6447,6 +6447,45 @@
             }
           },
           "fingerprint": "sha256:6ba47e9d39c108b9"
+        }
+      ]
+    },
+    "apps/web/src/components/CommandPalette.tsx": {
+      "delta": [3, 0],
+      "seams": [
+        {
+          "id": "upstream-sync.palette-actions-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "~/plusplus/upstreamMerge/openUpstreamMerge",
+            "names": ["useUpstreamMergePaletteActions"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../hooks/useSettings"
+            }
+          },
+          "fingerprint": "sha256:414790b0cee1bf7e"
+        },
+        {
+          "id": "upstream-sync.palette-actions-push",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "actionItems.push(...useUpstreamMergePaletteActions());\n",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "OpenCommandPaletteDialog",
+              "kind": "ExpressionStatement",
+              "text": "value: \"action:usage\""
+            }
+          },
+          "fingerprint": "sha256:bb9626cee03fc69a"
         }
       ]
     },
@@ -7591,6 +7630,31 @@
         }
       ]
     },
+    "apps/web/src/components/sidebar/mainAppLocation.ts": {
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "upstream-sync.utility-page-path",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "pathname.startsWith(\"/projects/\") ||\n    /^\\/(pull-requests|issues|workflows|upstream-merge)\\/?$/.test(pathname)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "isSidebarUtilityPage",
+              "kind": "BinaryExpression",
+              "text": "pathname.startsWith(\"/projects/\")"
+            }
+          },
+          "reason": "The upstream merge page is a sidebar utility page like Workflows.",
+          "issue": 277,
+          "permanent": true,
+          "fingerprint": "sha256:3502b6b07e8873bf"
+        }
+      ]
+    },
     "apps/web/src/components/sidebar/updateEverything.logic.ts": {
       "delta": [9, 0],
       "seams": [
@@ -8052,6 +8116,20 @@
           "issue": 176,
           "permanent": true,
           "fingerprint": "sha256:39040d4b26674a06"
+        }
+      ]
+    },
+    "apps/web/src/routeTree.gen.ts": {
+      "delta": [21, 0],
+      "seams": [
+        {
+          "id": "generated.web-route-tree",
+          "feature": "generated",
+          "mechanism": "generated",
+          "anchor": {
+            "file": true
+          },
+          "fingerprint": "sha256:68c69392e11ca26c"
         }
       ]
     },

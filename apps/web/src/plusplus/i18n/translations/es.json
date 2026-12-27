@@ -158,6 +158,377 @@
   "b0136af10704ba73": ["Upstream ", ["tag"], " está listo para fusionar"],
   "0e15ab79796d2289": "Actualiza primero el fork y luego fusiona upstream.",
   "f9ef06813e910c7c": "Fusionar upstream",
+  "a03e9995af0c2907": ["Abrir fusión de upstream: ", ["label"], ", ", ["detail"]],
+  "0475363ab0dea4b0": "Nuevo",
+  "5dc761fa370c125b": "Fusión de upstream",
+  "7ac65b9a40747f1d": ["Fusionar ", ["tag"]],
+  "77e7cde5dc60a337": "Abrir página de fusión",
+  "9bc91a58c65a716c": "Cargando la fusión…",
+  "12d0f1579b612103": "Repositorio upstream",
+  "018ec6d247e63086": "La fusión de upstream no está disponible para este checkout.",
+  "1613b8b43efac5f4": "No se pudo comprobar tu acceso a GitHub.",
+  "c423ecbff4e483a4": [
+    "Has omitido ",
+    ["tag"],
+    ". No volverá a aparecer hasta que salga una versión más reciente."
+  ],
+  "3027850b514979e3": "¿Descartar?",
+  "8add5702a29e5e5a": "¿Descartar esta fusión? No se elimina nada hasta que confirmes.",
+  "954b156a06125487": ["Detenido: ", ["step"]],
+  "fe9eeb222ebca418": "No se pudo eliminar la carpeta.",
+  "8d57e22ac3f8a3e6": "Reconstruyendo la fusión",
+  "10a836f8b4b65e53": "La fusión se está reconstruyendo. Tus elecciones se conservan.",
+  "6d787d9d93584b79": "Eliminando la carpeta",
+  "b30e2db3051c18a1": "La carpeta de la fusión se está eliminando.",
+  "38da0a9a31428de0": "La fusión se ha descartado. Main no ha cambiado en ningún momento.",
+  "51343ab00f101e71": "Detenida, lista para continuar",
+  "b42186145daec77f": "La app se reinició mientras la IA trabajaba. Todas las decisiones tomadas hasta ahora están guardadas.",
+  "7eef607700d432dd": ["La app se reinició en el paso ", ["step"], "."],
+  "7a07acc8ff4ed932": "Continúa donde se detuvo.",
+  "26816359581a73fa": "Las reglas se están ejecutando",
+  "d644e135d19539f5": "Finalizando la fusión en local",
+  "e381dae8c8329b19": "Fusionada en local",
+  "9cfd89f47a2a2fae": [["tag"], " está fusionado en este equipo. Main aún no ha cambiado."],
+  "a196ba7991d2b348": "Sube la fusión y abre un pull request.",
+  "4679f37b636e1eb5": [
+    ["you"],
+    " por ti · ",
+    ["ai"],
+    " por IA · ",
+    ["forAi"],
+    " para IA · ",
+    ["undecided"],
+    " sin decidir"
+  ],
+  "1be068252d14076c": [["you"], " por ti · ", ["ai"], " por IA · ", ["forAi"], " para IA"],
+  "504a9b0e08261d6f": [" · Esperando por ti: ", ["waiting"]],
+  "196456fc8c04123b": [" · Sin decidir: ", ["undecided"]],
+  "fdd84b7633150ae6": "Reglas",
+  "00bbfdf5e258e2a7": "Tus decisiones",
+  "e1a9aced12e88551": "IA",
+  "400332c710cab6ac": "Comprobaciones",
+  "dcf3017c7b2e7acd": "Push y PR",
+  "4b6f20b50be0e4d7": "Fusionar en main",
+  "f7513e9f9417793c": ["Comprobando si ", ["tag"], " se puede fusionar."],
+  "520f3f306cdb41c7": ["No se pudo comprobar ", ["tag"], "."],
+  "19ca3dc9a3ba45cb": [["tag"], " ya está disponible, pero aún no puede empezar."],
+  "b2e3dc5ed20d576c": [["tag"], " está aquí cuando lo necesites."],
+  "7b1e5d0d84aab480": [["tag"], " ya está disponible."],
+  "486c656388ba945a": ["La IA se detuvo. Quedan: ", ["items"], "."],
+  "e290961a06d058a6": ["Paso detenido: ", ["step"], "."],
+  "f023e4e734122b4b": "Fusionada en main",
+  "b0a96f157d182669": [["tag"], " se fusionó en main fuera de la app."],
+  "22a8252681b82d12": [["tag"], " está fusionado en main."],
+  "258779203fd4a3e9": "Las reglas están comprobando archivos.",
+  "a7b3858e5a301183": [
+    "Las reglas están comprobando ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " archivo."],
+        "other": [["count"], " archivos."]
+      }
+    ]
+  ],
+  "dcb66fb784d5f48e": "Listo para entregar",
+  "b903992a2fd6931e": ["Comprueba qué pasa a la IA: ", ["items"], "."],
+  "557031fe35b7e4d1": "Entrégalos o vuelve atrás y decide más por ti mismo.",
+  "54958dbffa270a06": "Listo para las comprobaciones",
+  "76e3558cdb7d1133": ["Has decidido todo (", ["items"], ")."],
+  "c5dce7237fbeef96": "Las comprobaciones vienen después. Tus elecciones quedan bloqueadas a partir de entonces.",
+  "4adbea47507d3032": ["Listo: ", ["count"], " sin decidir"],
+  "2698da2df591c42b": ["Listo: ", ["count"], " para IA"],
+  "f7a289dc791e4a0d": [
+    "Las reglas han terminado. ",
+    ["items"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "necesita",
+        "other": "necesitan"
+      }
+    ],
+    " una decisión."
+  ],
+  "d5aff2d442e7271e": "Decide los que te importen. La IA puede encargarse del resto.",
+  "0ebe66afdde4ef16": ["Has decidido ", ["you"], " de ", ["total"], " elementos."],
+  "db209a3bb5b7e3a1": [
+    ["items"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "está",
+        "other": "están"
+      }
+    ],
+    " sin decidir."
+  ],
+  "5ab3b377733a8b9f": ["Has dejado ", ["items"], " para la IA."],
+  "2fb1eabf6c7bf2e1": "Entrégalos a continuación.",
+  "a5d75faed4256a37": [
+    "Has decidido ",
+    ["you"],
+    " de ",
+    ["total"],
+    " elementos y has dejado ",
+    ["forAi"],
+    " para la IA."
+  ],
+  "304575dd541c1184": ["La IA está corrigiendo ", ["checks"]],
+  "7be0698f538bc669": "Comprobaciones en ejecución",
+  "f79d21d0e4104fa0": ["Con errores: ", ["checks"]],
+  "2b9bb9a723bf910c": ["Con errores: ", ["checks"], "."],
+  "e27c4baab63adf88": "Corrígelas aquí o deja que lo haga la IA.",
+  "28f960f10eccdde2": "Comprobaciones superadas",
+  "a85437ff6c2e58fc": "Todas las comprobaciones han pasado.",
+  "6c7884150669510b": "Termina la fusión en este equipo.",
+  "59a3609305e649fb": "Todos los elementos están decididos.",
+  "d80a0d5f7e2adb32": "Ejecuta las comprobaciones a continuación.",
+  "b648a9ea50e44805": "Esperando por ti: 1 pregunta",
+  "249e62b6d3e4c1fa": "La IA tiene una pregunta.",
+  "a8b773e508c6562d": "Esperando por ti: 1 elección",
+  "ee950b85d77c3126": "La IA pide reabrir una de tus elecciones.",
+  "b768a9f1b70f4b0c": [["reason"], " (", ["path"], ")"],
+  "e3610934b01c1d58": ["Esperando por ti: ", ["items"]],
+  "26e1cca34758525b": "La IA sigue trabajando. Tienes un elemento que decidir.",
+  "3e90354a08651544": "Tienes un elemento que decidir.",
+  "d61c12f502011948": ["Pulsa Hecho cuando ", ["path"], " esté bien."],
+  "7e3adae087af0a94": ["Decide qué hacer con ", ["path"], "."],
+  "e306cf9a24eba2c6": ["Para IA: ", ["count"]],
+  "7e480734218ea4ac": ["La IA está trabajando. Para IA: ", ["items"], "."],
+  "bc7e8bfb38e6583f": "Listo para un PR",
+  "63763fd9bc5fa44c": "La rama se ha subido.",
+  "e810fb96903b03be": "Abre el pull request.",
+  "ffdc1868bb39d5a3": "CI en ejecución",
+  "0be560a21cf6e7bf": ["El PR #", ["pr"], " está abierto y CI está en ejecución."],
+  "ec9b49c41c9bff62": [["checks"], " con errores en el pull request"],
+  "06003ceeae37ef89": "PR cerrado",
+  "d0a32d69a4ab2d68": ["El PR #", ["pr"], " se cerró."],
+  "cd5ecc149906cb2e": "Listo para fusionar",
+  "da89af6db10591a3": "CI está en verde.",
+  "bb95c058b29db124": ["Fusiona el PR #", ["pr"], " en main."],
+  "41e9564e384c9ca4": "Listo para subir",
+  "73dbb8b6e9bff143": "El merge commit está listo.",
+  "4fc68ee6d4ef293c": "Sube la rama de fusión a GitHub.",
+  "a7093f87e972efc7": "No hace falta, lo has decidido todo",
+  "399682fdf28c6027": "Comprobando archivos",
+  "1983d5dd55db6fea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " archivo comprobado"],
+        "other": [["count"], " archivos comprobados"]
+      }
+    ]
+  ],
+  "b5d7d99775d1b5d5": [["you"], " por ti"],
+  "745049b5907419b8": [["ai"], " por IA, ", ["forAi"], " para IA"],
+  "afbaa0c15c5884c9": "Todas pasan",
+  "5e3f6d35a8bc3638": "Listo para ejecutar",
+  "3c915eab756904dd": ["PR #", ["pr"], ", CI en ejecución"],
+  "abe440421b74b331": ["PR #", ["pr"], ", CI en verde"],
+  "a55ddc582e8fb994": ["PR n.º ", ["pr"]],
+  "dcb161bc17fcd7df": "Rama subida",
+  "b4a19585a4d29312": [["tag"], " está en main"],
+  "d2168a5a36c2513b": [["tag"], " disponible"],
+  "92f9f60957f285e0": [["tag"], " disponible"],
+  "7a45de0998be3671": "Aún no puede empezar",
+  "c4b6635d4d971f45": "Nueva versión",
+  "b6d1f21e8c31a5fc": "Main ha cambiado, por lo que el pull request no se puede fusionar.",
+  "4d78eea9d826c759": "El paso se detuvo.",
+  "cd139c8134b949ce": ["La IA corrigió ", ["checks"]],
+  "ccf31c2f20a8563e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "commit de Git",
+        "other": "commits de Git"
+      }
+    ]
+  ],
+  "c0271f22b974b008": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "archivo cambiado en ambos",
+        "other": "archivos cambiados en ambos"
+      }
+    ]
+  ],
+  "717ac4093de61fff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "elemento por decidir",
+        "other": "elementos por decidir"
+      }
+    ]
+  ],
+  "8712c0646b215f86": "No. Git no encuentra un historial compartido.",
+  "2772796011154f62": "Aún no. Una carpeta de fusión antigua estorba.",
+  "2d062f74d168bdc6": "Sí. Historial compartido comprobado; no hay ninguna carpeta de fusión antigua.",
+  "8224143e2bd78ae5": [["date"], " (SAST). Estás en ", ["previousTag"], "."],
+  "110172f98a9d9384": [
+    "Desde ",
+    ["previousTag"],
+    ": ",
+    [
+      "commitCount",
+      "plural",
+      {
+        "one": [["commitLabel"], " commit de Git"],
+        "other": [["commitLabel"], " commits de Git"]
+      }
+    ],
+    " y ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileLabel"], " archivo"],
+        "other": [["fileLabel"], " archivos"]
+      }
+    ],
+    " con cambios"
+  ],
+  "95296b2901f02c03": ["También se modificaron ", ["count"], " de esos archivos"],
+  "8c1f6092f70c187c": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileCount"], " archivo sigue en la carpeta antigua."],
+        "other": [["fileCount"], " archivos siguen en la carpeta antigua."]
+      }
+    ]
+  ],
+  "5d4b16777d8d0444": "Cancelando…",
+  "837c1b7c9f8e221f": [
+    "Estimación de una fusión de prueba: Git intentó la fusión en unos ",
+    ["duration"],
+    " y no escribió nada. La lista exacta aparece después de ejecutar las reglas. Puedes entregar cualquiera de ellos a la IA. Empezar no cambia nada en main."
+  ],
+  "cb4af4486e8cdd1d": [
+    "Estimación de una fusión de prueba: Git intentó la fusión en unos ",
+    ["duration"],
+    " y no escribió nada. La lista exacta aparece después de ejecutar las reglas. Puedes entregar cualquiera de ellos a la IA."
+  ],
+  "9e410ca1fdcc5124": ["Ver qué incluye ", ["tag"]],
+  "7bff528653417534": "Iniciar fusión",
+  "f62d447c61173b71": "Conservándolo aquí…",
+  "9145a516edab8a43": "Ahora no",
+  "2614ab7672770705": "Omitiendo…",
+  "723ad4d72ba60652": "Omitir esta versión",
+  "09cdd20ef79e5ff3": "Menos",
+  "642880ce60fbcc01": ["Paso ", ["number"], " de 7: ", ["name"]],
+  "59b59c2eedcad43c": [["tag"], " también está disponible. Puedes fusionarlo después de este."],
+  "12cf5f509ef4466c": "Falta aquí parte del historial que compartes con upstream, así que Git rechaza la fusión.",
+  "81fb7ef8c8176318": "La carpeta de una fusión descartada sigue aquí y debe eliminarse primero.",
+  "a8352ab558c40a3d": "Obteniendo el historial que falta",
+  "2bc5607477e9be51": "Eliminando la carpeta antigua",
+  "b95e54f164c8e223": "Obtener el historial que falta",
+  "3053ddc9e5de43e9": "Eliminar la carpeta antigua",
+  "b08d76138a9ffcfe": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " segundo"],
+        "other": [["count"], " segundos"]
+      }
+    ]
+  ],
+  "cf569fa5c17be3bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " minuto"],
+        "other": [["count"], " minutos"]
+      }
+    ]
+  ],
+  "86df38dc79ddadb3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hora"],
+        "other": [["count"], " horas"]
+      }
+    ]
+  ],
+  "43b6273a36bbbd78": "Reconectando…",
+  "163b7f60f07e16a1": "No se pudo comprobar tu acceso a GitHub.",
+  "ee83046f685f2a5c": "Publicada",
+  "a8be41b9de3db0b0": "Tamaño",
+  "95b8bc601547a108": "Tu fork",
+  "d99d6df7c6745803": "Al empezar",
+  "00a9c5a6da599f11": "Se crean una carpeta y una rama separadas, y las reglas comprueban los archivos. No hay ningún hilo hasta que entregas elementos a la IA.",
+  "06b0cb6f36dbf787": "¿Se puede fusionar?",
+  "069e0ccac0aff159": "¿Debo fusionar esto ahora?",
+  "9403b3467f339ca4": "Sí, nada lo impide",
+  "216cb13e51775c2c": "Aún no",
+  "fb04df6d7a221347": "Empezar no cambia nada en main.",
+  "193634bb91a8b327": "Los archivos han cambiado. Revisa la nueva lista antes de confirmar de nuevo.",
+  "91df64e9a35702c5": "Confirma de nuevo para eliminar la carpeta y estos archivos.",
+  "0bc38a22124851a3": "«Ahora no» lo mantiene aquí. «Omitir» no vuelve a avisar hasta que haya una versión más reciente.",
+  "af83fa66360fb673": "«Omitir» no vuelve a avisar hasta que haya una versión más reciente.",
+  "aeaff4a195d3748f": "Abrir página de fusión",
+  "733cd18990f7105e": "Descartar…",
+  "8a532ea41e93e764": "Cargando la fusión…",
+  "0c2929c8027270be": "Comprobar ahora",
+  "4b7bd049fac1bb01": "Versiones omitidas",
+  "4fe26fc011745b3d": "Mostrando…",
+  "0bc216d3d94631a2": "Volver a mostrarlo",
+  "39655c602bd2a68f": [["tag"], " está fusionado"],
+  "b6755c0d94f6f04b": ["No se pudo conectar con GitHub. ", ["reason"]],
+  "446d681828f8ad80": [["tag"], " está fusionado. Tu fork está al día."],
+  "e5b6cc4e3b95ea69": ["Tu fork está al día con ", ["tag"], "."],
+  "176fe5038ccf3bd1": "Abrir fusión de upstream",
+  "f1b3633c66af9ae1": "Pasos de la fusión",
+  "62063d2276e4602c": "Ocultar detalles del paso",
+  "ee5407ccd9498a3e": "Mostrar detalles del paso",
+  "25f0a986670a5f04": "actual",
+  "95cb323d0cbca788": "omitido",
+  "52bad44875e5f25d": [
+    "Paso ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "885d2821b08b731f": "Ocultar pasos",
+  "23553f5d808f82a7": "Todos los pasos",
+  "f760578595b9525d": "Ocultar detalles del paso",
+  "64853758efae5411": "Mostrar detalles del paso",
+  "5daaf3ff63fbd978": "Ruta de la fusión de upstream",
+  "323615eb78ec9301": "Abrir en el gestor de archivos",
+  "e1609479ef833e4e": "Conflictos",
+  "9a140350034e3b16": "Fusión de upstream",
+  "9128db4bc19102f9": "Volver a la fase",
+  "6d7ada707cae4c31": "Conflictos",
+  "76c1ac49c69ef7f9": "Abrir hilo de IA",
+  "2da45002bdd3dea9": "Inicia primero la fusión. Aún no hay nada que mostrar.",
   "fb07544e6bc4977f": "Fases",
   "98f35a7d90093a57": "No se pudo copiar el comando.",
   "3e4009e52983e6cb": ["Copiar ", ["command"]],
@@ -239,5 +610,28 @@
   "ff653167d755e11f": "No se informaron ventanas de límite de uso",
   "3919b19ce28ce6f9": "Usado",
   "8a2170ce31943198": "Restante",
-  "b2ed0922f23dae5a": "Límite"
+  "b2ed0922f23dae5a": "Límite",
+  "9a55179b52dd022d": "Descartando…",
+  "dfb480218048edef": "Conservar esta fusión",
+  "5e1fe35ea6a98807": "Descartar el trabajo de la fusión",
+  "f2f503305fd3e4ef": [["elapsed"], " min"],
+  "0e29aa17df4f6eea": [["done"], " de ", ["total"], " archivos comprobados"],
+  "341f4e7d42c9dc9b": ["de ", ["total"], " archivos comprobados"],
+  "17152d416321cf84": "Progreso de las reglas",
+  "64e8cc263803129d": "transcurrido",
+  "3189213cbd13e68b": "Reconstruyendo la fusión",
+  "c39d9a5e4d925770": "Reglas: comprobando archivos",
+  "c4e41392325947a0": "Nada espera tu intervención. Puedes salir de esta página y volver.",
+  "241c867be6ae7d6b": "Las reglas toman todo lo que tu fork nunca modificó y restauran tus cambios registrados.",
+  "17c811e2c1975f60": "Paso actual",
+  "aa2ad90853635134": "La etiqueta es local.",
+  "80ac6c53dfa75b1f": "Preparar la carpeta de fusión",
+  "45397d1d786b5fed": "Comprobar archivos con reglas",
+  "2b9843b0a636d593": "El progreso se guarda a medida que avanza.",
+  "46e954cf7e4ec256": "Salida completa",
+  "be9195b368e24871": "Reconstruyendo la fusión…",
+  "055fd8f6555afc7e": "Reconstruir la fusión",
+  "3f26df4c4183171b": "Reintentando…",
+  "9134a0c4957d9d5d": "No se pudo leer la salida completa.",
+  "987ba459c4ef0af3": "Mostrar salida completa"
 }
