@@ -19,7 +19,7 @@ const LARGE_STDOUT_LINES = (17 * 1024 * 1024) / (32 * 1024);
 const MAX_TAIL_LINES = 64;
 const MAX_TAIL_CHARACTERS = 64 * 1024;
 const KEPT_ERROR_LINES = 16;
-const EMITTED_ERROR_LINES = 40;
+const EMITTED_ERROR_LINES = 80;
 const MAX_LINE_CHARACTERS = 4 * 1024 * 1024;
 const ENDLESS_LINE_CHARACTERS = MAX_LINE_CHARACTERS + 1024 * 1024;
 
@@ -39,6 +39,19 @@ const runNode = <E = never>(source: string, options: TestOptions<E> = {}) =>
 const provideRunner = <A, E, R>(effect: Effect.Effect<A, E, R | Process.ProcessRunner>) =>
   effect.pipe(Effect.provide(Process.layer));
 
+const stopChild = (child: NodeChildProcess.ChildProcess) =>
+  Effect.promise(
+    () =>
+      new Promise<void>((resolve) => {
+        child.once("exit", () => resolve());
+        if (child.exitCode !== null || child.signalCode !== null) {
+          resolve();
+          return;
+        }
+        child.kill();
+      }),
+  );
+
 const spawnLiveChild = Effect.acquireRelease(
   Effect.promise(
     () =>
@@ -54,26 +67,15 @@ const spawnLiveChild = Effect.acquireRelease(
         });
       }),
   ),
-  ({ child }) =>
-    Effect.promise(
-      () =>
-        new Promise<void>((resolve) => {
-          child.once("exit", () => resolve());
-          if (child.exitCode !== null || child.signalCode !== null) {
-            resolve();
-            return;
-          }
-          child.kill();
-        }),
-    ),
+  ({ child }) => stopChild(child),
 );
 
 // The self-exit only covers a tree the runner failed to kill.
 const holdSocketSource = (port: number) =>
-  `require("node:net").connect(${port}, "127.0.0.1"); setTimeout(() => process.exit(), 60000);`;
+  `require("node:net").connect(${port}, "127.0.0.1"); setTimeout(() => process.exit(), 300000);`;
 
-const treeSource = (port: number) =>
-  `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(holdSocketSource(port))}], { stdio: ["ignore", "pipe", "pipe"] }); ${holdSocketSource(port)} console.log("ready");`;
+const treeSource = (port: number, grandchildOptions: NodeChildProcess.SpawnOptions = {}) =>
+  `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(holdSocketSource(port))}], ${JSON.stringify({ ...grandchildOptions, stdio: ["ignore", "pipe", "pipe"] })}); ${holdSocketSource(port)} console.log("ready");`;
 
 // A process's socket closes only when it dies, so the closes prove a kill without pid checks.
 const watchSockets = (count: number) =>
@@ -105,7 +107,7 @@ it.live("keeps fatal lines past the first line and returns a non-zero exit as a 
   provideRunner(
     Effect.gen(function* () {
       const result = yield* runNode(
-        'console.error("first"); console.error("fatal: refusing to merge unrelated histories"); console.error("error: second"); console.error("last"); process.exitCode = 2',
+        'console.error("first"); console.error("fatal: refusing to merge unrelated histories"); console.error("\\tfile-a"); console.error("error: second"); console.error("last"); process.exitCode = 2',
       );
 
       expect(result.exitCode).toBe(2);
@@ -113,10 +115,11 @@ it.live("keeps fatal lines past the first line and returns a non-zero exit as a 
         "fatal: refusing to merge unrelated histories",
         "error: second",
       ]);
-      expect(Process.failureLines(result)).toEqual([...result.errorLines, "last"]);
+      expect(Process.failureLines(result)).toEqual(result.stderrTail.slice(1));
       expect(result.stderrTail).toEqual([
         "first",
         "fatal: refusing to merge unrelated histories",
+        "\tfile-a",
         "error: second",
         "last",
       ]);
@@ -219,7 +222,7 @@ it.live("bounds stderr and an endless line without losing early fatal lines", ()
   ),
 );
 
-it.live("still drains output when the child exits before its start time can be read", () =>
+it.live("drains a child that exits at once, before Windows can read its start time", () =>
   provideRunner(
     Effect.gen(function* () {
       let spawns = 0;
@@ -359,7 +362,9 @@ it.live("interrupting a run kills the child and its grandchild", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const tree = yield* watchSockets(2);
-        const running = yield* runNode(treeSource(tree.port)).pipe(Effect.forkChild);
+        // Windows ends an attached grandchild with its parent; a detached one needs taskkill /T.
+        const source = treeSource(tree.port, { detached: IS_WINDOWS });
+        const running = yield* runNode(source).pipe(Effect.forkChild);
         yield* tree.connected;
 
         yield* Fiber.interrupt(running);
@@ -439,10 +444,10 @@ describe.skipIf(IS_WINDOWS)("POSIX group kill after the child has exited", () =>
   );
 });
 
-it.live("process start time is stable and distinguishes another identity for a live pid", () =>
+it.live("process start time is stable for a live pid and null once it is dead", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { pid } = yield* spawnLiveChild;
+      const { child, pid } = yield* spawnLiveChild;
       const startedAt = yield* Process.processStartedAt(pid);
       if (startedAt === null) return expect.fail("Expected a start time for the live child");
       expect(yield* Process.processStartedAt(pid)).toBe(startedAt);
@@ -450,6 +455,9 @@ it.live("process start time is stable and distinguishes another identity for a l
       const otherStartedAt = yield* Process.processStartedAt(process.pid);
       expect(otherStartedAt).not.toBeNull();
       expect(otherStartedAt).not.toBe(startedAt);
+
+      yield* stopChild(child);
+      expect(yield* Process.processStartedAt(pid)).toBeNull();
     }),
   ),
 );

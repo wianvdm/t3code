@@ -101,7 +101,12 @@ export const failureLines = (result: {
   readonly stderrTail: ReadonlyArray<string>;
   readonly errorLines: ReadonlyArray<string>;
 }): ReadonlyArray<string> => {
-  if (result.errorLines.length === 0) return result.stderrTail;
+  const [firstError] = result.errorLines;
+  if (firstError === undefined) return result.stderrTail;
+  const firstErrorInTail = result.stderrTail.findIndex(
+    (line) => line.slice(0, MAX_ERROR_LINE_CHARACTERS) === firstError,
+  );
+  if (firstErrorInTail >= 0) return result.stderrTail.slice(firstErrorInTail);
   const lastError = result.stderrTail.findLastIndex((line) => ERROR_LINE_PATTERN.test(line));
   return [...result.errorLines, ...result.stderrTail.slice(lastError + 1)];
 };

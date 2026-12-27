@@ -130,5 +130,9 @@ describe("upstream-merge-script source entry", () => {
     const result = runCli(["thread", "list", "--help"], ["--import", hookUrl]);
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(result.stderr).not.toContain(scriptLoadMarker);
+
+    const control = runCli(["upstream-merge-script", "--help"], ["--import", hookUrl]);
+    expect(control.status, `${control.stdout}\n${control.stderr}`).toBe(0);
+    expect(control.stderr).toContain(scriptLoadMarker);
   });
 });

@@ -294,6 +294,20 @@ it.live("returns a failed terminal event's own code and lines", () =>
   }),
 );
 
+it.live("keeps a failed event's code and lines when a stray line follows it", () =>
+  Effect.gen(function* () {
+    const error = yield* runFake(
+      'console.log(JSON.stringify({ _tag: "failed", code: "git", lines: ["fatal: from the event"] })); console.log("stray")',
+    ).pipe(Effect.flip);
+
+    expect(error.code).toBe("git");
+    expect(error.lines).toEqual([
+      "fatal: from the event",
+      "Script emitted output after its terminal event.",
+    ]);
+  }),
+);
+
 it.live.each([
   {
     name: "missing terminal event",

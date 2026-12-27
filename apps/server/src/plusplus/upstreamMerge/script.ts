@@ -173,14 +173,18 @@ const make = Effect.gen(function* () {
         }),
       );
 
+      if (terminalEvent?._tag === "failed") {
+        const appended = protocolFailure === undefined ? [] : [protocolFailure];
+        return yield* new ScriptFailed({
+          code: terminalEvent.code,
+          lines: [...terminalEvent.lines, ...appended],
+        });
+      }
       if (protocolFailure !== undefined) {
         return yield* new ScriptFailed({
           code: "tool",
           lines: diagnosticLines(result, protocolFailure),
         });
-      }
-      if (terminalEvent?._tag === "failed") {
-        return yield* new ScriptFailed({ code: terminalEvent.code, lines: terminalEvent.lines });
       }
       if (terminalEvent?._tag !== "done") {
         const diagnostic =

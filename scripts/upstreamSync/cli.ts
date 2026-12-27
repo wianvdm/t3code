@@ -31,10 +31,13 @@ import { trialCommand } from "./trial.ts";
 import { rebuildCommand } from "./rebuild.ts";
 
 // Errors that wrap a git failure keep only its message, so the message is what marks it.
-const GIT_FAILURE_HEADER = /^git [\s\S]*? exited with code \d+[.:]/;
+const GIT_FAILURE_HEADER = /^(?:[^\n]*?: )?(?<command>git [\s\S]*? exited with code \d+)[.:]/;
 const GIT_REPORT_LINE = /^(?:fatal|error):/;
 // Git lists the files of a `fatal:` or `error:` line indented below it.
 const INDENTED_LINE = /^\s/;
+// Far below the size at which the runner splits a protocol line, which would lose git's text.
+const KEPT_LINES_PER_END = 50;
+const KEPT_CHARACTERS_PER_END = 1000;
 const isGitCommandError = Schema.is(GitCommandError);
 
 const nonEmptyLines = (text: string): Array<string> =>
@@ -54,6 +57,24 @@ function gitLinesOf(output: { readonly stderr: string; readonly stdout: string }
   return reported.length > 0 ? reported : [...errorLines, ...nonEmptyLines(output.stdout)];
 }
 
+function boundedLine(line: string): string {
+  const omitted = line.length - 2 * KEPT_CHARACTERS_PER_END;
+  if (omitted <= 0) return line;
+  const head = line.slice(0, KEPT_CHARACTERS_PER_END);
+  const tail = line.slice(-KEPT_CHARACTERS_PER_END);
+  return `${head} [${omitted} characters omitted] ${tail}`;
+}
+
+function boundedLines(lines: ReadonlyArray<string>): Array<string> {
+  const omitted = lines.length - 2 * KEPT_LINES_PER_END;
+  if (omitted <= 0) return lines.map(boundedLine);
+  return [
+    ...lines.slice(0, KEPT_LINES_PER_END),
+    `[${omitted} lines omitted]`,
+    ...lines.slice(-KEPT_LINES_PER_END),
+  ].map(boundedLine);
+}
+
 function failureOf(cause: Cause.Cause<unknown>): {
   readonly code: StopCode;
   readonly lines: ReadonlyArray<string>;
@@ -61,12 +82,14 @@ function failureOf(cause: Cause.Cause<unknown>): {
   if (Cause.hasInterruptsOnly(cause)) return { code: "cancelled", lines: [] };
   const error = Cause.squash(cause);
   const message = error instanceof Error ? error.message : String(error);
-  const header = GIT_FAILURE_HEADER.exec(message)?.[0];
-  if (header === undefined) return { code: "tool", lines: nonEmptyLines(message) };
+  const header = GIT_FAILURE_HEADER.exec(message);
+  if (header === null) return { code: "tool", lines: nonEmptyLines(message) };
   const lines = gitLinesOf(
-    isGitCommandError(error) ? error : { stderr: message.slice(header.length).trim(), stdout: "" },
+    isGitCommandError(error)
+      ? error
+      : { stderr: message.slice(header[0].length).trim(), stdout: "" },
   );
-  return { code: "git", lines: lines.length > 0 ? lines : [header.slice(0, -1)] };
+  return { code: "git", lines: lines.length > 0 ? lines : [header.groups!.command!] };
 }
 
 // The `failed` line is the report: the runner would otherwise log the cause on stdout after it.
@@ -79,7 +102,8 @@ function markReported(cause: Cause.Cause<unknown>): void {
 const writeLastLine = (exit: Exit.Exit<unknown, unknown>) => {
   if (Exit.isSuccess(exit)) return scriptEvents.done({});
   markReported(exit.cause);
-  return scriptEvents.failed(failureOf(exit.cause));
+  const { code, lines } = failureOf(exit.cause);
+  return scriptEvents.failed({ code, lines: boundedLines(lines) });
 };
 
 // The methods the commands print stdout with.

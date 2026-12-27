@@ -316,6 +316,70 @@ describe("upstream-sync --events v2", () => {
     }),
   );
 
+  const failedByDefect = (message: string) =>
+    Effect.gen(function* () {
+      const { run, lines } = runWithSpawner(
+        ChildProcessSpawner.make(() => Effect.die(new Error(message))),
+      );
+
+      yield* Effect.exit(run);
+
+      const [failed, ...rest] = lines.map((line) => decodeScriptEvent(line));
+      assert.ok(failed?._tag === "failed");
+      assert.deepStrictEqual(rest, []);
+      return { code: failed.code, lines: failed.lines };
+    }).pipe(Effect.provide(NodeServices.layer));
+
+  it.effect("a git failure behind a prefix keeps code git and drops the prefix", () =>
+    Effect.gen(function* () {
+      const scan = yield* failedByDefect(
+        "identity-scan: git grep -I exited with code 128: fatal: bad revision",
+      );
+      const merge = yield* failedByDefect(
+        "The clean merge of v9.9.9 failed integrity verification: git diff exited with code 1.",
+      );
+
+      assert.deepStrictEqual(scan, { code: "git", lines: ["fatal: bad revision"] });
+      assert.deepStrictEqual(merge, { code: "git", lines: ["git diff exited with code 1"] });
+    }),
+  );
+
+  it.effect("a sentence that mentions a git exit code stays tool", () =>
+    Effect.gen(function* () {
+      const message = "Retry: the log says git status exited with code 1: see above";
+
+      const failed = yield* failedByDefect(message);
+
+      assert.deepStrictEqual(failed, { code: "tool", lines: [message] });
+    }),
+  );
+
+  it.effect("bounds the number of failed lines, keeping the first and the last", () =>
+    Effect.gen(function* () {
+      const reported = Array.from({ length: 500 }, (_, index) => `fatal: ${index}`);
+
+      const lines = yield* failedGitLines({ stderr: reported.join("\n") });
+
+      assert.deepStrictEqual(lines, [
+        ...reported.slice(0, 50),
+        "[400 lines omitted]",
+        ...reported.slice(-50),
+      ]);
+    }),
+  );
+
+  it.effect("bounds the length of a failed line, keeping its start and end", () =>
+    Effect.gen(function* () {
+      const middle = "x".repeat(5_000_000);
+
+      const lines = yield* failedGitLines({ stderr: `fatal: start ${middle} end` });
+
+      assert.strictEqual(lines.length, 1);
+      assert.isAtMost(lines[0]!.length, 2_100);
+      assert.match(lines[0]!, /^fatal: start x+ \[\d+ characters omitted\] x+ end$/);
+    }),
+  );
+
   it.effect("reports a gate as progress before running it", () =>
     Effect.gen(function* () {
       const written: Array<string> = [];
