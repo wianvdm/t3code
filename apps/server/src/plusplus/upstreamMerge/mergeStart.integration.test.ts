@@ -465,8 +465,8 @@ it.live("release repair reaches pinned items after the rules process is killed",
         const interruptedPid = world.preparePid()!;
         expect(isProcessAlive(interruptedPid)).toBe(true);
         yield* Fiber.interrupt(running);
+        // Only its death closes the socket. On Linux the pid still answers until Node reaps it.
         yield* Deferred.await(world.processSocket.closed);
-        expect(isProcessAlive(interruptedPid)).toBe(false);
         const interrupted = yield* world.store.get(RUN_ID);
         expect(interrupted.progress?.label).toBe("Applying the rules");
         expect(interrupted.items).toEqual([]);
