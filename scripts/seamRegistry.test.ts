@@ -23,6 +23,8 @@ import {
   opRequiredIssues,
   parseSeamRegistry,
   readFileAt,
+  readFilesAt,
+  readIndexFiles,
   refreshRegistry,
   serializeJson,
   serializeRegistry,
@@ -36,6 +38,8 @@ import {
   type SeamAnchor,
   type SeamRegistry,
 } from "./seamRegistry.ts";
+import { buildImpactReport } from "./upstreamSync/impact.ts";
+import { syncStatsEntryOf } from "./upstreamSync/stats.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "..");
 const PLACEHOLDER = "sha256:0000000000000000";
@@ -621,6 +625,183 @@ describe("refreshRegistry", () => {
           Effect.flip(readFileAt(project.root, "0".repeat(40), "docs/old.md")),
         );
         assert.include(failure.message, "git ls-tree");
+      }),
+    ),
+  );
+});
+
+const recorded = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const commands: Array<ChildProcess.StandardCommand> = [];
+    const result = yield* effect.pipe(
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          if (command._tag === "StandardCommand") commands.push(command);
+          return spawner.spawn(command);
+        }),
+      ),
+    );
+    return { result, commands };
+  });
+
+describe("batched file reads", () => {
+  const files: Record<string, string> = {
+    "empty.txt": "",
+    "crlf.txt": "one\r\ntwo\r\n",
+    "bom.txt": "\uFEFFmarked\n",
+    "docs/ünï 日本.md": "žluťoučký kůň 🐎\n",
+    "open.txt": "no final newline",
+  };
+  const absent = ["nope.md", "docs", "vendor/module"];
+  const paths = [...Object.keys(files), ...absent];
+  const expected = new Map([
+    ...Object.entries(files).map(
+      ([path, content]) => [path, Option.some(content.replace("\uFEFF", ""))] as const,
+    ),
+    ...absent.map((path) => [path, Option.none<string>()] as const),
+  ]);
+  const commitFiles = (project: ReturnType<typeof refreshFixture>) => {
+    for (const [path, content] of Object.entries(files)) project.write(path, content);
+    project.git("add", "-A");
+    project.git(
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `160000,${project.upstreamRef},vendor/module`,
+    );
+    project.git("-c", "commit.gpgsign=false", "commit", "-m", "files");
+  };
+
+  it.live("reads at a ref what readFileAt reads, with none for what is not a file", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* Effect.acquireDisposable(Effect.sync(refreshFixture));
+        commitFiles(project);
+        const { result, commands } = yield* isolated(
+          recorded(readFilesAt(project.root, "HEAD", paths)),
+        );
+        assert.deepStrictEqual(result, expected);
+        assert.strictEqual(commands.length, 2);
+        assert.isTrue(commands.every((command) => command.options.detached === false));
+        assert.isFalse(commands.some((command) => command.args.includes("open.txt")));
+        for (const path of Object.keys(files)) {
+          const single = yield* isolated(readFileAt(project.root, "HEAD", path));
+          assert.deepStrictEqual(result.get(path), single, path);
+        }
+        const failure = yield* isolated(
+          Effect.flip(readFilesAt(project.root, "0".repeat(40), paths)),
+        );
+        assert.include(failure.message, "git ls-tree");
+      }),
+    ),
+  );
+
+  it.live("reads the staged content from the index, not HEAD or the working tree", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* Effect.acquireDisposable(Effect.sync(refreshFixture));
+        commitFiles(project);
+        project.write("open.txt", "staged");
+        project.git("add", "open.txt");
+        project.write("open.txt", "unstaged");
+        const read = yield* isolated(readIndexFiles(project.root, paths));
+        assert.deepStrictEqual(read, new Map([...expected, ["open.txt", Option.some("staged")]]));
+      }),
+    ),
+  );
+});
+
+describe("git processes per registry", () => {
+  const stays = {
+    delta: [0, 0],
+    seams: [
+      {
+        id: "demo.stays",
+        feature: "demo",
+        mechanism: "hook",
+        op: { kind: "wrapCall", callee: "withBridge" },
+        anchor: { node: { symbol: "stays", kind: "ReturnStatement", text: "return" } },
+        fingerprint: PLACEHOLDER,
+      },
+    ],
+  } as const;
+  const small = (upstreamRef: string): SeamRegistry => ({
+    ...baseRegistry(),
+    upstreamRef,
+    files: { "a.ts": anchoredEntry("checkProvider") },
+  });
+  const large = (upstreamRef: string): SeamRegistry => ({
+    ...small(upstreamRef),
+    files: { "a.ts": anchoredEntry("checkProvider"), "b.ts": stays },
+    siblings: ["docs/old.md", "docs/gone.md"].map((upstream) => ({
+      feature: "demo",
+      upstream,
+      plusplus: "plusplus/seams.json",
+      fingerprint: PLACEHOLDER,
+    })),
+  });
+
+  it.live("does not grow with the files a check or an impact report reads", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* Effect.acquireDisposable(Effect.sync(refreshFixture));
+        const processesFor = Effect.fn(function* (registry: SeamRegistry) {
+          project.write(SEAM_REGISTRY_PATH, serializeRegistry(registry));
+          const check = yield* isolated(recorded(Effect.exit(checkRegistry(project.root))));
+          const impact = yield* isolated(
+            recorded(
+              buildImpactReport({
+                cwd: project.root,
+                registry,
+                forkSha: project.git("rev-parse", "HEAD"),
+                targetSha: project.upstreamRef,
+              }),
+            ),
+          );
+          return [check.commands.length, impact.commands.length];
+        });
+        assert.deepStrictEqual(
+          yield* processesFor(large(project.upstreamRef)),
+          yield* processesFor(small(project.upstreamRef)),
+        );
+      }),
+    ),
+  );
+});
+
+describe("syncStatsEntryOf", () => {
+  it.live("reuses the saved entry until it is unreadable or was made for another base", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = yield* Effect.acquireDisposable(Effect.sync(refreshFixture));
+        const registry = { ...baseRegistry(), upstreamRef: project.upstreamRef };
+        const next = ["commit-tree", `${project.upstreamRef}^{tree}`, "-p", project.upstreamRef];
+        const input = {
+          registry,
+          tag: "v1.0.0",
+          baseSha: project.git("rev-parse", "HEAD"),
+          upstreamSha: project.git(...next, "-m", "next"),
+        };
+        const entryFor = Effect.fn(function* (baseSha: string) {
+          const { result, commands } = yield* isolated(
+            recorded(syncStatsEntryOf(project.root, { ...input, baseSha })),
+          );
+          const computed = commands.some((command) => command.args.includes("merge-base"));
+          return { entry: result, computed };
+        });
+
+        const first = yield* entryFor(input.baseSha);
+        assert.isTrue(first.computed);
+        assert.deepStrictEqual(yield* entryFor(input.baseSha), {
+          entry: first.entry,
+          computed: false,
+        });
+
+        project.write(".git/upstream-sync.stats.json", '{"key":');
+        assert.deepStrictEqual(yield* entryFor(input.baseSha), first);
+        assert.isTrue((yield* entryFor(project.upstreamRef)).computed);
       }),
     ),
   );

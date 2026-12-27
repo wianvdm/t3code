@@ -1,4 +1,8 @@
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import {
   type SeamState,
@@ -7,10 +11,20 @@ import {
   type GateHalt,
   type SyncSignals,
   compareText,
-  type SyncStatsEntry,
+  SyncStatsEntry,
+  SEAM_REGISTRY_PATH,
+  fingerprintOf,
 } from "../seamRegistry.ts";
+import serverPackage from "../../apps/server/package.json" with { type: "json" };
 import { mergeStops } from "../upstreamResolver.ts";
-import { GATE_FAILED_STOP, git, COMMIT_RECORD_START, WORKFLOWS_DIRECTORY } from "./core.ts";
+import {
+  GATE_FAILED_STOP,
+  git,
+  COMMIT_RECORD_START,
+  WORKFLOWS_DIRECTORY,
+  asSyncError,
+  canonicalJson,
+} from "./core.ts";
 import {
   type DryRunConflictEntry,
   type UpstreamCommit,
@@ -20,7 +34,7 @@ import {
   parseNullSeparated,
   exportedNamesOf,
 } from "./parsers.ts";
-import { readResolverRecordIfPresent } from "./records.ts";
+import { type ResolverRecord, readResolverRecordIfPresent } from "./records.ts";
 import { treeBlobs } from "./lockfile.ts";
 import { readBlobTexts, classifyUpstreamPaths, resolverReportOf } from "./apply.ts";
 import { type WorkflowGateIssue, workflowGateIssues } from "./gates.ts";
@@ -44,6 +58,7 @@ const EXPORT_SOURCE_PATHSPECS = [
   "*.cjs",
 ];
 const EXPORT_SOURCE_PATH = /\.[cm]?[jt]sx?$/;
+const SAVED_STATS_NAME = "upstream-sync.stats.json";
 const CONVERGENCE_KIND_ORDER = ["add-add", "override-anchor", "export-name", "registry-commits"];
 
 export interface SyncStatsFacts {
@@ -395,17 +410,28 @@ export const syncStatsOf = Effect.fn("upstream-sync.syncStatsOf")(function* (
   });
 });
 
+interface SyncStatsEntryInput {
+  readonly registry: SeamRegistry;
+  readonly tag: string;
+  // Given, not read from HEAD: once the merge is committed, HEAD is the merge itself.
+  readonly baseSha: string;
+  readonly upstreamSha: string;
+}
+
 // The sidecar records the stops and conflicts prepare raised, read back from the resolver record;
 // a record without them (older prepare) falls back to the stops a fresh classification raises.
-export const syncStatsEntryOf = Effect.fn("upstream-sync.syncStatsEntryOf")(function* (
+const computeSyncStatsEntry = Effect.fn("upstream-sync.computeSyncStatsEntry")(function* (
   cwd: string,
-  input: { readonly registry: SeamRegistry; readonly tag: string; readonly upstreamSha: string },
+  input: SyncStatsEntryInput,
+  recorded: ResolverRecord | undefined,
 ) {
-  const { registry, tag, upstreamSha } = input;
-  const baseSha = (yield* git(cwd, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
+  const { registry, tag, baseSha, upstreamSha } = input;
   const mergeBaseSha = (yield* git(cwd, ["merge-base", baseSha, upstreamSha])).trim();
-  const decisions = yield* classifyUpstreamPaths(cwd, { registry, targetRef: upstreamSha });
-  const recorded = yield* readResolverRecordIfPresent(cwd, tag);
+  const decisions = yield* classifyUpstreamPaths(cwd, {
+    registry,
+    targetRef: upstreamSha,
+    forkRef: baseSha,
+  });
   const stops = recorded?.stops ?? mergeStops(decisions.flatMap((entry) => entry.stops));
   const workflowIssues = yield* workflowGateIssues(
     cwd,
@@ -451,5 +477,54 @@ export const syncStatsEntryOf = Effect.fn("upstream-sync.syncStatsEntryOf")(func
     gateHalts: stats.gateHalts,
     signals: stats.signals,
   };
+  return entry;
+});
+
+const SavedStats = Schema.fromJsonString(
+  Schema.Struct({ key: Schema.String, entry: SyncStatsEntry }),
+);
+const encodeSavedStats = Schema.encodeEffect(SavedStats);
+const decodeSavedStats = Schema.decodeEffect(SavedStats);
+
+// Everything a saved entry depends on; a change to any of it computes the entry again.
+const savedStatsKeyOf = Effect.fn("upstream-sync.savedStatsKeyOf")(function* (
+  cwd: string,
+  input: SyncStatsEntryInput,
+  recorded: ResolverRecord | undefined,
+) {
+  const { tag, baseSha, upstreamSha } = input;
+  return canonicalJson({
+    tag,
+    baseSha,
+    upstreamSha,
+    registry: yield* git(cwd, ["ls-tree", baseSha, "--", SEAM_REGISTRY_PATH]),
+    resolver: fingerprintOf(
+      canonicalJson({ stops: recorded?.stops, conflicts: recorded?.conflicts }),
+    ),
+    scriptVersion: serverPackage.version,
+  });
+});
+
+// Computing an entry costs a classification and an impact report, so a repeated verify reuses it.
+export const syncStatsEntryOf = Effect.fn("upstream-sync.syncStatsEntryOf")(function* (
+  cwd: string,
+  input: SyncStatsEntryInput,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const recorded = yield* readResolverRecordIfPresent(cwd, input.tag);
+  const key = yield* savedStatsKeyOf(cwd, input, recorded);
+  const gitDir = (yield* git(cwd, ["rev-parse", "--absolute-git-dir"])).trim();
+  const savedPath = path.join(gitDir, SAVED_STATS_NAME);
+  // An absent, unreadable or half-written file only means the entry is computed again.
+  const saved = yield* fs
+    .readFileString(savedPath)
+    .pipe(Effect.flatMap(decodeSavedStats), Effect.option);
+  if (Option.isSome(saved) && saved.value.key === key) return saved.value.entry;
+  const entry = yield* computeSyncStatsEntry(cwd, input, recorded);
+  const text = yield* encodeSavedStats({ key, entry }).pipe(Effect.mapError(asSyncError));
+  const temporaryPath = `${savedPath}.tmp`;
+  yield* fs.writeFileString(temporaryPath, `${text}\n`).pipe(Effect.mapError(asSyncError));
+  yield* fs.rename(temporaryPath, savedPath).pipe(Effect.mapError(asSyncError));
   return entry;
 });

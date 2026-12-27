@@ -30,7 +30,6 @@ import { ProjectService } from "../facade.ts";
 import { GitVcsDriver } from "../facade.server.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
 import * as Ai from "./ai.ts";
-import * as Checks from "./checks.ts";
 import * as Decisions from "./decisions.ts";
 import * as Facts from "./facts.ts";
 import { MergeConfig } from "./mergeConfig.ts";
@@ -378,7 +377,12 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
     Layer.succeed(FolderModule, { validate: notBuilt }),
     Layer.succeed(RulesModule, { run: notBuilt, rebuild: notBuilt }),
     Decisions.layer,
-    Checks.layer,
+    Layer.succeed(ChecksModule, {
+      install: notBuilt,
+      run: notBuilt,
+      saveFix: notBuilt,
+      commit: notBuilt,
+    }),
     Ai.layer,
     Facts.layer,
     Ship.layer,

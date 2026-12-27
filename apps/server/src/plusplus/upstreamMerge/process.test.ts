@@ -1,7 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Real processes and sockets show what is still alive.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeDiagnosticsChannel from "node:diagnostics_channel";
+import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -43,18 +46,18 @@ const runNode = <E = never>(source: string, options: TestOptions<E> = {}) =>
 const provideRunner = <A, E, R>(effect: Effect.Effect<A, E, R | Process.ProcessRunner>) =>
   effect.pipe(Effect.provide(Process.layer));
 
+// Also resumes for a child that exited before the listener.
+const childExit = (child: NodeChildProcess.ChildProcess) =>
+  Effect.callback<void>((resume) => {
+    child.once("exit", () => resume(Effect.void));
+    if (child.exitCode !== null || child.signalCode !== null) resume(Effect.void);
+  });
+
 const stopChild = (child: NodeChildProcess.ChildProcess) =>
-  Effect.promise(
-    () =>
-      new Promise<void>((resolve) => {
-        child.once("exit", () => resolve());
-        if (child.exitCode !== null || child.signalCode !== null) {
-          resolve();
-          return;
-        }
-        child.kill();
-      }),
-  );
+  Effect.suspend(() => {
+    child.kill();
+    return childExit(child);
+  });
 
 const spawnLiveChild = Effect.acquireRelease(
   Effect.promise(
@@ -477,7 +480,9 @@ it.effect.each(["idle", "total"] as const)("%s limit kills the child and its gra
   ),
 );
 
-const BUFFERED_PLUS_PIPE_LINES = 4 * 1024 + 96;
+// Lines of 1 KiB. More than the runner's 4 MiB buffer and its 64 KiB write side, so output is still
+// unread at the exit; the rest fits Node's read buffer and the OS pipe (72 KiB or more), so it exits.
+const BUFFERED_PLUS_PIPE_LINES = 4 * 1024 + 68;
 
 it.effect("delivers all output of a child that exits while a line callback is busy", () =>
   provideRunner(
@@ -486,7 +491,6 @@ it.effect("delivers all output of a child that exits while a line callback is bu
         const spawned = yield* recordSpawns;
         const firstLine = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
-        const exited = yield* Deferred.make<void>();
         let lines = 0;
         const source = `const line = "x".repeat(1023) + "\\n"; for (let index = 0; index < ${BUFFERED_PLUS_PIPE_LINES}; index++) process.stdout.write(line);`;
         const running = yield* runNode(source, {
@@ -498,8 +502,7 @@ it.effect("delivers all output of a child that exits while a line callback is bu
           },
         }).pipe(Effect.forkChild);
         yield* Deferred.await(firstLine);
-        spawned[0]!.once("exit", () => Deferred.doneUnsafe(exited, Exit.void));
-        yield* Deferred.await(exited);
+        yield* childExit(spawned[0]!);
 
         yield* TestClock.adjust("10 seconds");
         yield* Deferred.succeed(release, undefined);
@@ -668,3 +671,251 @@ it.live.skipIf(!IS_WINDOWS)("reads the start time of a live process of another u
     expect(yield* Process.processStartedAt(pid)).toEqual(expect.any(Number));
   }),
 );
+
+// The text pnpm and npm write into their .cmd wrappers.
+const pnpmWrapper = (run: ReadonlyArray<string>) =>
+  [
+    "@SETLOCAL",
+    "@IF NOT DEFINED NODE_PATH (",
+    '  @SET "NODE_PATH=C:\\only"',
+    ") ELSE (",
+    '  @SET "NODE_PATH=C:\\first;%NODE_PATH%"',
+    ")",
+    ...run,
+    "",
+  ].join("\r\n");
+
+const pnpmScriptWrapper = (target: string) =>
+  pnpmWrapper([
+    '@IF EXIST "%~dp0\\node.exe" (',
+    `  "%~dp0\\node.exe"  "%~dp0\\${target}" %*`,
+    ") ELSE (",
+    "  @SET PATHEXT=%PATHEXT:;.JS;=;%",
+    `  node  "%~dp0\\${target}" %*`,
+    ")",
+  ]);
+
+const pnpmExeWrapper = (target: string) => pnpmWrapper([`@"%~dp0\\${target}"   %*`]);
+
+const npmWrapper = (run: ReadonlyArray<string>) =>
+  [
+    "@ECHO off",
+    "GOTO start",
+    ":find_dp0",
+    "SET dp0=%~dp0",
+    "EXIT /b",
+    ":start",
+    "SETLOCAL",
+    "CALL :find_dp0",
+    ...run,
+    "",
+  ].join("\r\n");
+
+const npmScriptWrapper = (target: string) =>
+  npmWrapper([
+    "",
+    'IF EXIST "%dp0%\\node.exe" (',
+    '  SET "_prog=%dp0%\\node.exe"',
+    ") ELSE (",
+    '  SET "_prog=node"',
+    "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+    ")",
+    "",
+    `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${target}" %*`,
+  ]);
+
+const npmExeWrapper = (target: string) => npmWrapper([`"%dp0%\\${target}"   %*`]);
+
+const makeFolder = Effect.acquireRelease(
+  Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3 wrapper-"))),
+  (folder) =>
+    Effect.sync(() => NodeFS.rmSync(folder, { recursive: true, force: true, maxRetries: 10 })),
+);
+
+const writeFile = (path: string, text: string) => {
+  NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+  NodeFS.writeFileSync(path, text);
+};
+
+// Runs the bare name "tool" with the wrapper folder first on PATH.
+const runTool = (folder: string, args: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const runner = yield* Process.ProcessRunner;
+    return yield* runner.run<never, never>({
+      command: "tool",
+      args,
+      cwd: folder,
+      env: {
+        PATH: [folder, NodePath.dirname(NODE)].join(";"),
+        Path: undefined,
+        NODE_PATH: "C:\\kept",
+      },
+    });
+  });
+
+const ARGUMENTS = [
+  "two words",
+  'say "hi"',
+  "%PATH%",
+  "a&echo b",
+  "a^b",
+  "!x!",
+  "C:\\trailing\\",
+  "",
+];
+const ECHO_SCRIPT =
+  "console.log(JSON.stringify([process.argv.slice(2), process.env.NODE_PATH])); process.exitCode = 3;";
+
+// Reading a wrapper is text and path work, so these run on every platform.
+describe("parseWrapper", () => {
+  it.each([
+    {
+      shape: "pnpm script",
+      content: pnpmScriptWrapper("..\\tool\\tool.js"),
+      runner: "node",
+      target: "..\\tool\\tool.js",
+    },
+    {
+      shape: "npm script",
+      content: npmScriptWrapper("node_modules\\tool\\tool.js"),
+      runner: "node",
+      target: "node_modules\\tool\\tool.js",
+    },
+    {
+      shape: "pnpm exe",
+      content: pnpmExeWrapper("..\\tool\\tool.exe"),
+      runner: "exe",
+      target: "..\\tool\\tool.exe",
+    },
+    {
+      shape: "npm exe",
+      content: npmExeWrapper("node_modules\\tool\\tool.exe"),
+      runner: "exe",
+      target: "node_modules\\tool\\tool.exe",
+    },
+  ])("reads the $shape wrapper", ({ content, runner, target }) => {
+    expect(Process.parseWrapper(content)).toMatchObject({ runner, target });
+  });
+
+  it("refuses a wrapper that is only nearly one of them", () => {
+    const script = npmScriptWrapper("tool.js");
+    const refused = [
+      `${script}calc.exe\r\n`,
+      script.replace("SETLOCAL", "SETLOCAL ENABLEEXTENSIONS"),
+      pnpmExeWrapper("tool.cmd"),
+    ];
+    expect(refused.map(Process.parseWrapper)).toEqual([undefined, undefined, undefined]);
+  });
+});
+
+describe("isOwnTarget", () => {
+  it.each([
+    ["C:\\r\\node_modules\\.bin\\tool.cmd", "C:\\r\\node_modules\\tool\\tool.js", true],
+    ["C:\\r\\node_modules\\.bin\\tool.cmd", "C:\\r\\tool.js", false],
+    ["C:\\r\\bin\\tool.cmd", "C:\\r\\bin\\lib\\tool.js", true],
+    ["C:\\r\\bin\\tool.cmd", "C:\\r\\tool.js", false],
+    ["C:\\r\\bin\\tool.cmd", "D:\\r\\bin\\tool.js", false],
+  ])("lets %s start %s: %s", (wrapper, target, isOwn) => {
+    expect(Process.isOwnTarget(wrapper, target)).toBe(isOwn);
+  });
+});
+
+describe.skipIf(!IS_WINDOWS)("Windows .cmd wrappers", () => {
+  it.live.each([
+    {
+      shape: "pnpm script",
+      bin: "node_modules\\.bin",
+      wrapper: pnpmScriptWrapper("..\\tool\\tool.js"),
+      nodePath: "C:\\first;C:\\kept",
+    },
+    {
+      shape: "npm script",
+      bin: ".",
+      wrapper: npmScriptWrapper("node_modules\\tool\\tool.js"),
+      nodePath: "C:\\kept",
+    },
+    {
+      shape: "pnpm exe",
+      bin: "node_modules\\.bin",
+      wrapper: pnpmExeWrapper("..\\tool\\tool.exe"),
+      exe: "node_modules\\tool\\tool.exe",
+      nodePath: "C:\\first;C:\\kept",
+    },
+    {
+      shape: "npm exe",
+      bin: ".",
+      wrapper: npmExeWrapper("node_modules\\tool\\tool.exe"),
+      exe: "node_modules\\tool\\tool.exe",
+      nodePath: "C:\\kept",
+    },
+  ])("starts the $shape wrapper with every argument unchanged", (fixture) =>
+    provideRunner(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const folder = yield* makeFolder;
+          const bin = NodePath.join(folder, fixture.bin);
+          const script = NodePath.join(folder, "node_modules\\tool\\tool.js");
+          writeFile(NodePath.join(bin, "tool.cmd"), fixture.wrapper);
+          writeFile(script, ECHO_SCRIPT);
+          // Node stands in for a native tool, so it takes the script as its first argument.
+          if (fixture.exe !== undefined) {
+            NodeFS.copyFileSync(NODE, NodePath.join(folder, fixture.exe));
+          }
+
+          const result = yield* runTool(
+            bin,
+            fixture.exe === undefined ? ARGUMENTS : [script, ...ARGUMENTS],
+          );
+
+          expect(result.exitCode).toBe(3);
+          expect(JSON.parse(result.stdoutTail[0]!)).toEqual([ARGUMENTS, fixture.nodePath]);
+        }),
+      ),
+    ),
+  );
+
+  it.live("interrupting a wrapper run kills the child and its grandchild", () =>
+    provideRunner(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const tree = yield* watchSockets(2);
+          const folder = yield* makeFolder;
+          writeFile(NodePath.join(folder, "tool.cmd"), npmScriptWrapper("tool.js"));
+          writeFile(NodePath.join(folder, "tool.js"), treeSource(tree.port, { detached: true }));
+          const running = yield* runTool(folder, []).pipe(Effect.forkChild);
+          // A run that fails to start ends the wait at once.
+          yield* Effect.raceFirst(tree.connected, Fiber.join(running));
+
+          yield* Fiber.interrupt(running);
+
+          yield* tree.closed;
+        }),
+      ),
+    ),
+  );
+
+  it.live.each([
+    { problem: "points outside its folder", wrapper: npmScriptWrapper("..\\outside.js") },
+    { problem: "points at a missing file", wrapper: npmScriptWrapper("missing.js") },
+    { problem: "has an unknown shape", wrapper: '@echo off\r\nnode "%~dp0\\tool.js" %*\r\n' },
+  ])("refuses a wrapper that $problem and names the file", ({ problem, wrapper }) =>
+    provideRunner(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const folder = yield* makeFolder;
+          const bin = NodePath.join(folder, "bin");
+          writeFile(NodePath.join(bin, "tool.cmd"), wrapper);
+          writeFile(NodePath.join(bin, "tool.js"), ECHO_SCRIPT);
+          writeFile(NodePath.join(folder, "outside.js"), ECHO_SCRIPT);
+
+          const error = yield* runTool(bin, []).pipe(Effect.flip);
+
+          if (error._tag !== "ProcessSpawnError") return expect.fail(error.message);
+          const cause = String(error.cause).toLowerCase();
+          expect(cause).toContain(NodePath.join(bin, "tool.cmd").toLowerCase());
+          expect(cause).toContain(problem);
+        }),
+      ),
+    ),
+  );
+});

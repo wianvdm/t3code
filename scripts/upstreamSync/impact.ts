@@ -10,7 +10,7 @@ import {
   normalizeRegion,
   type SeamRegistry,
   type Seam,
-  readFileAt,
+  readFilesAt,
   compareText,
 } from "../seamRegistry.ts";
 import { asSyncError, runGit, GitCommandError, git } from "./core.ts";
@@ -105,21 +105,23 @@ export const buildImpactReport = Effect.fn("upstream-sync.buildImpactReport")(fu
   const { cwd, registry, forkSha, targetSha } = input;
   const conflicts = yield* mergeTreeConflicts(cwd, forkSha, targetSha);
 
-  const sources = new Map<string, readonly [Option.Option<string>, Option.Option<string>]>();
-  const sourcesOf = Effect.fn("upstream-sync.impactSources")(function* (path: string) {
-    const cached = sources.get(path);
-    if (cached !== undefined) return cached;
-    const atRef = yield* readFileAt(cwd, registry.upstreamRef, path);
-    const atTarget = yield* readFileAt(cwd, targetSha, path);
-    sources.set(path, [atRef, atTarget]);
-    return [atRef, atTarget] as const;
-  }, Effect.mapError(asSyncError));
+  const paths = [
+    ...Object.keys(registry.files),
+    ...registry.siblings.map((sibling) => sibling.upstream),
+  ];
+  const readAt = (ref: string) => readFilesAt(cwd, ref, paths).pipe(Effect.mapError(asSyncError));
+  const atRef = yield* readAt(registry.upstreamRef);
+  const atTarget = yield* readAt(targetSha);
   const impactOf = Effect.fn("upstream-sync.regionImpact")(function* (
     path: string,
     anchor: SeamAnchor,
   ) {
-    const [atRef, atTarget] = yield* sourcesOf(path);
-    const comparison = compareRegion(path, anchor, atRef, atTarget);
+    const comparison = compareRegion(
+      path,
+      anchor,
+      atRef.get(path) ?? Option.none(),
+      atTarget.get(path) ?? Option.none(),
+    );
     const diff =
       comparison.state === "changed"
         ? yield* diffRegions(comparison.before, comparison.after)

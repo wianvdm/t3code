@@ -36,6 +36,9 @@ const CONTEXT_LINES = 2;
 const JSON_PRINT_WIDTH = 100;
 const FINGERPRINT_HEX_LENGTH = 16;
 const BINARY_NUMSTAT = "-";
+const NEWLINE_BYTE = 0x0a;
+const SUBMODULE_MODE = "160000";
+const MERGED_STAGE = "0";
 
 const Sha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
 const Fingerprint = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{16}$/));
@@ -244,27 +247,27 @@ export const SyncSignals = Schema.Struct({
 export type SyncSignals = typeof SyncSignals.Type;
 
 // Per-tag conflict and stop statistics; a sidecar so sync-history.json keeps its shape.
-export const SyncStats = Schema.Struct({
-  version: Schema.Literal(1),
-  syncs: Schema.Array(
+export const SyncStatsEntry = Schema.Struct({
+  tag: Schema.String,
+  upstreamRef: Schema.optionalKey(Sha),
+  rates: SyncRates,
+  stops: Schema.Array(
     Schema.Struct({
-      tag: Schema.String,
-      upstreamRef: Schema.optionalKey(Sha),
-      rates: SyncRates,
-      stops: Schema.Array(
-        Schema.Struct({
-          stop: Schema.Int,
-          path: Schema.optionalKey(Schema.String),
-          reason: Schema.String,
-        }),
-      ),
-      gateHalts: Schema.Array(GateHalt),
-      signals: SyncSignals,
+      stop: Schema.Int,
+      path: Schema.optionalKey(Schema.String),
+      reason: Schema.String,
     }),
   ),
+  gateHalts: Schema.Array(GateHalt),
+  signals: SyncSignals,
+});
+export type SyncStatsEntry = typeof SyncStatsEntry.Type;
+
+export const SyncStats = Schema.Struct({
+  version: Schema.Literal(1),
+  syncs: Schema.Array(SyncStatsEntry),
 });
 export type SyncStats = typeof SyncStats.Type;
-export type SyncStatsEntry = SyncStats["syncs"][number];
 
 export class SeamRegistryError extends Schema.TaggedError<SeamRegistryError>()(
   "SeamRegistryError",
@@ -898,18 +901,43 @@ export const collectStreamAsString = <E>(
     ),
   );
 
+interface GitOptions {
+  readonly env?: Record<string, string>;
+  readonly input?: string;
+}
+
+const collectBytes = <E>(stream: Stream.Stream<Uint8Array, E>) =>
+  stream.pipe(
+    Stream.runFold(
+      () => [] as Array<Uint8Array>,
+      (chunks, chunk) => {
+        chunks.push(chunk);
+        return chunks;
+      },
+    ),
+    Effect.map((chunks) => Buffer.concat(chunks)),
+  );
+
+// Drops a leading BOM, as `Stream.decodeText` does.
+const decodeUtf8 = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
+
 const runGit = Effect.fn("seamRegistry.runGit")(function* (
   cwd: string,
   args: ReadonlyArray<string>,
-  env: Record<string, string> = {},
+  options: GitOptions,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner
     .spawn(
       ChildProcess.make("git", ["-c", "core.quotePath=false", ...args], {
+        // A detached child leads its own process group, which a kill of the script's group misses.
+        detached: false,
         cwd,
-        stdin: "ignore",
-        env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", ...env },
+        stdin:
+          options.input === undefined
+            ? "ignore"
+            : Stream.make(new TextEncoder().encode(options.input)),
+        env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", ...options.env },
         extendEnv: true,
       }),
     )
@@ -923,7 +951,7 @@ const runGit = Effect.fn("seamRegistry.runGit")(function* (
     );
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [
-      collectStreamAsString(child.stdout),
+      collectBytes(child.stdout),
       collectStreamAsString(child.stderr),
       child.exitCode.pipe(Effect.map(Number)),
     ],
@@ -939,12 +967,12 @@ const runGit = Effect.fn("seamRegistry.runGit")(function* (
   return { stdout, stderr, exitCode };
 }, Effect.scoped);
 
-const git = Effect.fn("seamRegistry.git")(function* (
+const gitBytes = Effect.fn("seamRegistry.gitBytes")(function* (
   cwd: string,
   args: ReadonlyArray<string>,
-  env: Record<string, string> = {},
+  options: GitOptions,
 ) {
-  const result = yield* runGit(cwd, args, env);
+  const result = yield* runGit(cwd, args, options);
   if (result.exitCode !== 0) {
     return yield* new SeamRegistryError({
       message: `git ${args.join(" ")} exited with code ${result.exitCode}: ${result.stderr.trim()}`,
@@ -952,6 +980,9 @@ const git = Effect.fn("seamRegistry.git")(function* (
   }
   return result.stdout;
 });
+
+const git = (cwd: string, args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
+  gitBytes(cwd, args, { env }).pipe(Effect.map(decodeUtf8));
 
 // None when the path is not in the commit; any other failure is an error.
 export const readFileAt = Effect.fn("seamRegistry.readFileAt")(function* (
@@ -966,6 +997,78 @@ export const readFileAt = Effect.fn("seamRegistry.readFileAt")(function* (
 
 const parseNullSeparated = (output: string): Array<string> =>
   output.split("\0").filter((value) => value.length > 0);
+
+// Path to blob sha for the files of a `-z` listing whose records are `<fields>\t<path>`.
+const blobShasOf = (
+  listing: string,
+  blobShaOf: (fields: ReadonlyArray<string>) => string | undefined,
+): Map<string, string> => {
+  const shas = new Map<string, string>();
+  for (const record of parseNullSeparated(listing)) {
+    const tab = record.indexOf("\t");
+    const sha = blobShaOf(record.slice(0, tab).split(" "));
+    if (sha !== undefined) shas.set(record.slice(tab + 1), sha);
+  }
+  return shas;
+};
+
+const readBlobs = Effect.fn("seamRegistry.readBlobs")(function* (
+  cwd: string,
+  shas: ReadonlyArray<string>,
+) {
+  const texts = new Map<string, string>();
+  if (shas.length === 0) return texts;
+  const input = `${shas.join("\n")}\n`;
+  const output = yield* gitBytes(cwd, ["cat-file", "--batch"], { input });
+  let offset = 0;
+  for (const sha of shas) {
+    const headerEnd = output.indexOf(NEWLINE_BYTE, offset);
+    const [, type, size] = decodeUtf8(output.subarray(offset, headerEnd)).split(" ");
+    if (type !== "blob" || size === undefined) {
+      return yield* new SeamRegistryError({ message: `git cat-file could not read blob ${sha}` });
+    }
+    const end = headerEnd + 1 + Number(size);
+    texts.set(sha, decodeUtf8(output.subarray(headerEnd + 1, end)));
+    offset = end + 1;
+  }
+  return texts;
+});
+
+// Every requested path is a key; one that is not a file in the listing reads as none.
+const readListedFiles = Effect.fn("seamRegistry.readListedFiles")(function* (
+  cwd: string,
+  paths: ReadonlyArray<string>,
+  shas: ReadonlyMap<string, string>,
+) {
+  const wanted = paths.flatMap((path) => shas.get(path) ?? []);
+  const texts = yield* readBlobs(cwd, [...new Set(wanted)]);
+  return new Map(
+    paths.map((path) => [path, Option.fromUndefinedOr(texts.get(shas.get(path) ?? ""))]),
+  );
+});
+
+// `readFileAt` for many files in two git processes, with no path on a command line.
+export const readFilesAt = Effect.fn("seamRegistry.readFilesAt")(function* (
+  cwd: string,
+  ref: string,
+  paths: ReadonlyArray<string>,
+) {
+  const listing = yield* git(cwd, ["ls-tree", "-r", "-z", "--full-tree", ref]);
+  const shas = blobShasOf(listing, ([, type, sha]) => (type === "blob" ? sha : undefined));
+  return yield* readListedFiles(cwd, paths, shas);
+});
+
+// The same for stage 0 of the index.
+export const readIndexFiles = Effect.fn("seamRegistry.readIndexFiles")(function* (
+  cwd: string,
+  paths: ReadonlyArray<string>,
+) {
+  const listing = yield* git(cwd, ["ls-files", "--stage", "-z"]);
+  const shas = blobShasOf(listing, ([mode, sha, stage]) =>
+    mode !== SUBMODULE_MODE && stage === MERGED_STAGE ? sha : undefined,
+  );
+  return yield* readListedFiles(cwd, paths, shas);
+});
 
 // Fork footprint against upstream: modified and deleted upstream paths only,
 // so ++-owned additions never appear. `--no-renames` reports a rename as its
@@ -1066,16 +1169,12 @@ function refreshSeams(path: string, source: string, seams: readonly [Seam, ...Ar
   };
 }
 
-const refreshSibling = Effect.fn("seamRegistry.refreshSibling")(function* (
-  input: RefreshInput,
-  sibling: Sibling,
-) {
-  const source = yield* readFileAt(input.cwd, input.upstreamRef, sibling.upstream);
+function refreshSibling(sibling: Sibling, source: Option.Option<string>) {
   if (Option.isNone(source)) {
     return { sibling, broken: `sibling ${sibling.upstream}: file is absent at the upstream ref` };
   }
   return { sibling: { ...sibling, fingerprint: fingerprintOf(source.value) }, broken: undefined };
-});
+}
 
 // Re-anchors the registry on `upstreamRef`: sets the ref, recomputes every
 // fingerprint and delta, drops entries whose path left the fork delta, and
@@ -1084,6 +1183,11 @@ export const refreshRegistry = Effect.fn("seamRegistry.refreshRegistry")(functio
   input: RefreshInput,
 ) {
   const deltas = yield* forkDeltas(input.cwd, input.upstreamRef, input.forkTree);
+  const sources = yield* readFilesAt(input.cwd, input.upstreamRef, [
+    ...Object.keys(input.registry.files),
+    ...input.registry.siblings.map((sibling) => sibling.upstream),
+  ]);
+  const sourceOf = (path: string) => sources.get(path) ?? Option.none<string>();
   const files: Record<string, RegistryFile> = {};
   const dropped: Array<string> = [];
   const broken: Array<string> = [];
@@ -1096,7 +1200,7 @@ export const refreshRegistry = Effect.fn("seamRegistry.refreshRegistry")(functio
     }
     // Checked before the delta: a file upstream deleted has no delta, and dropping its
     // seams silently would hide that they lost their anchor.
-    const source = yield* readFileAt(input.cwd, input.upstreamRef, path);
+    const source = sourceOf(path);
     if (Option.isNone(source)) {
       broken.push(
         ...entry.seams.map(
@@ -1115,7 +1219,7 @@ export const refreshRegistry = Effect.fn("seamRegistry.refreshRegistry")(functio
   }
   const siblings: Array<Sibling> = [];
   for (const sibling of input.registry.siblings) {
-    const refreshed = yield* refreshSibling(input, sibling);
+    const refreshed = refreshSibling(sibling, sourceOf(sibling.upstream));
     siblings.push(refreshed.sibling);
     if (refreshed.broken !== undefined) broken.push(refreshed.broken);
   }
@@ -1380,13 +1484,18 @@ const replayRegistryProblems = Effect.fn("seamRegistry.replayProblems")(function
 }) {
   const { replayIdentity } = yield* Effect.promise(() => import("./seamReplay.ts"));
   const problems: Array<string> = [];
-  for (const [path, entry] of Object.entries(input.registry.files)) {
-    if ("legacy" in entry || entry.seams.every((seam) => seam.mechanism === "generated")) {
-      continue;
-    }
-    const upstream = yield* readFileAt(input.cwd, input.registry.upstreamRef, path);
+  const replayedFiles = Object.entries(input.registry.files).flatMap(([path, entry]) =>
+    "legacy" in entry || entry.seams.every((seam) => seam.mechanism === "generated")
+      ? []
+      : [{ path, seams: entry.seams }],
+  );
+  const paths = replayedFiles.map((file) => file.path);
+  const upstreamFiles = yield* readFilesAt(input.cwd, input.registry.upstreamRef, paths);
+  const forkFiles = yield* readFilesAt(input.cwd, input.forkTree, paths);
+  for (const { path, seams } of replayedFiles) {
+    const upstream = upstreamFiles.get(path) ?? Option.none<string>();
     if (Option.isNone(upstream)) continue;
-    const fork = yield* readFileAt(input.cwd, input.forkTree, path);
+    const fork = forkFiles.get(path) ?? Option.none<string>();
     if (Option.isNone(fork)) {
       problems.push(`${path}: replay identity: file is absent from the working tree`);
       continue;
@@ -1395,7 +1504,7 @@ const replayRegistryProblems = Effect.fn("seamRegistry.replayProblems")(function
       path,
       upstream: upstream.value,
       fork: fork.value,
-      seams: entry.seams,
+      seams,
     });
     if (result._tag === "Halted") {
       problems.push(

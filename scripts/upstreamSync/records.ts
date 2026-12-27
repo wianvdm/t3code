@@ -3,73 +3,140 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { Check } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { UpstreamSyncStop } from "@t3tools/contracts/plusplus/upstreamSync";
+
+import serverPackage from "../../apps/server/package.json" with { type: "json" };
 
 import { git, UpstreamSyncError, asSyncError } from "./core.ts";
 import { DryRunConflictEntry } from "./parsers.ts";
 
 const VERIFIED_MERGE_RECORD_NAME = "upstream-sync.verified.json";
+const STATE_RECORD_NAME = "upstream-sync.state.json";
 
-// Finish re-checks this record and commits only the parents and tree verify approved.
+export const SCRIPT_VERSION = serverPackage.version;
+
+// Finish re-checks this record and commits only the parents and tree verify approved. The state
+// stage keeps one of the same shape, so the gates stage knows it judges what that stage saw.
 export const VerifiedMergeRecord = Schema.Struct({
   head: Schema.String,
   mergeHead: Schema.String,
   tree: Schema.String,
+  scriptVersion: Schema.optionalKey(Schema.String),
+  checks: Schema.optionalKey(Schema.Array(Check)),
 });
 export type VerifiedMergeRecord = typeof VerifiedMergeRecord.Type;
+
+/** The two parents of the merge and the tree that was checked. */
+export type CheckedMerge = Pick<VerifiedMergeRecord, "head" | "mergeHead" | "tree">;
+
+export const recordMatches = (
+  record: VerifiedMergeRecord | undefined,
+  merge: CheckedMerge,
+): boolean =>
+  record !== undefined &&
+  record.scriptVersion === SCRIPT_VERSION &&
+  record.head === merge.head &&
+  record.mergeHead === merge.mergeHead &&
+  record.tree === merge.tree;
 
 const VerifiedMergeRecordJson = Schema.fromJsonString(VerifiedMergeRecord);
 const encodeVerifiedMergeRecord = Schema.encodeEffect(VerifiedMergeRecordJson);
 const decodeVerifiedMergeRecord = Schema.decodeEffect(VerifiedMergeRecordJson);
 
-const resolveRecordPath = Effect.fn("upstream-sync.resolveRecordPath")(function* (cwd: string) {
+const gitDirPath = Effect.fn("upstream-sync.gitDirPath")(function* (cwd: string, name: string) {
   const path = yield* Path.Path;
   const gitDir = (yield* git(cwd, ["rev-parse", "--absolute-git-dir"])).trim();
-  return path.join(gitDir, VERIFIED_MERGE_RECORD_NAME);
+  return path.join(gitDir, name);
 });
+
+// A killed run leaves the old record or the new one, never half of one.
+const writeAtomically = Effect.fn("upstream-sync.writeAtomically")(function* (
+  target: string,
+  text: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.writeFileString(`${target}.tmp`, text);
+  yield* fs.rename(`${target}.tmp`, target);
+});
+
+const removeRecord = Effect.fn("upstream-sync.removeRecord")(function* (cwd: string, name: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const recordPath = yield* gitDirPath(cwd, name);
+  yield* fs.remove(recordPath, { force: true }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new UpstreamSyncError({
+          message: `Failed to clear the merge record at ${recordPath}: ${cause.message}`,
+        }),
+    ),
+  );
+});
+
+export const clearStateRecord = (cwd: string) => removeRecord(cwd, STATE_RECORD_NAME);
 
 export const clearVerifiedMergeRecord = Effect.fn("upstream-sync.clearVerifiedMergeRecord")(
   function* (cwd: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const recordPath = yield* resolveRecordPath(cwd);
-    yield* fs.remove(recordPath, { force: true }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new UpstreamSyncError({
-            message: `Failed to clear the verified merge record at ${recordPath}: ${cause.message}`,
-          }),
-      ),
-    );
+    yield* clearStateRecord(cwd);
+    yield* removeRecord(cwd, VERIFIED_MERGE_RECORD_NAME);
   },
 );
 
-export const writeVerifiedMergeRecord = Effect.fn("upstream-sync.writeVerifiedMergeRecord")(
-  function* (cwd: string, record: VerifiedMergeRecord) {
-    const fs = yield* FileSystem.FileSystem;
-    const recordPath = yield* resolveRecordPath(cwd);
-    const text = yield* encodeVerifiedMergeRecord(record).pipe(
-      Effect.mapError(
-        (cause) =>
-          new UpstreamSyncError({
-            message: `Failed to encode the verified merge record: ${cause.message}`,
-          }),
-      ),
-    );
-    yield* fs.writeFileString(recordPath, `${text}\n`).pipe(
-      Effect.mapError(
-        (cause) =>
-          new UpstreamSyncError({
-            message: `Failed to write the verified merge record at ${recordPath}: ${cause.message}`,
-          }),
-      ),
-    );
-  },
-);
+const writeMergeRecord = Effect.fn("upstream-sync.writeMergeRecord")(function* (
+  cwd: string,
+  name: string,
+  record: VerifiedMergeRecord,
+) {
+  const recordPath = yield* gitDirPath(cwd, name);
+  const text = yield* encodeVerifiedMergeRecord({
+    ...record,
+    scriptVersion: SCRIPT_VERSION,
+  }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new UpstreamSyncError({
+          message: `Failed to encode the merge record: ${cause.message}`,
+        }),
+    ),
+  );
+  yield* writeAtomically(recordPath, `${text}\n`).pipe(
+    Effect.mapError(
+      (cause) =>
+        new UpstreamSyncError({
+          message: `Failed to write the merge record at ${recordPath}: ${cause.message}`,
+        }),
+    ),
+  );
+});
+
+export const writeStateRecord = (cwd: string, record: VerifiedMergeRecord) =>
+  writeMergeRecord(cwd, STATE_RECORD_NAME, record);
+
+export const writeVerifiedMergeRecord = (cwd: string, record: VerifiedMergeRecord) =>
+  writeMergeRecord(cwd, VERIFIED_MERGE_RECORD_NAME, record);
+
+// Absent, unreadable and half-written all mean that nothing was checked.
+const readUsableRecord = Effect.fn("upstream-sync.readUsableRecord")(function* (
+  cwd: string,
+  name: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.readFileString(yield* gitDirPath(cwd, name)).pipe(
+    Effect.flatMap(decodeVerifiedMergeRecord),
+    Effect.tapError((cause) => Effect.logDebug("No usable merge record.", { cause })),
+    Effect.orElseSucceed(() => undefined),
+  );
+});
+
+export const readUsableStateRecord = (cwd: string) => readUsableRecord(cwd, STATE_RECORD_NAME);
+
+export const readUsableVerifiedRecord = (cwd: string) =>
+  readUsableRecord(cwd, VERIFIED_MERGE_RECORD_NAME);
 
 export const readVerifiedMergeRecord = Effect.fn("upstream-sync.readVerifiedMergeRecord")(
   function* (cwd: string, tag: string) {
     const fs = yield* FileSystem.FileSystem;
-    const recordPath = yield* resolveRecordPath(cwd);
+    const recordPath = yield* gitDirPath(cwd, VERIFIED_MERGE_RECORD_NAME);
     const rerunHint = `Run verify --tag ${tag} again before finish.`;
     const text = yield* fs.readFileString(recordPath).pipe(
       Effect.mapError(
@@ -116,11 +183,7 @@ const ResolverRecordJson = Schema.fromJsonString(ResolverRecord);
 const encodeResolverRecord = Schema.encodeEffect(ResolverRecordJson);
 const decodeResolverRecord = Schema.decodeEffect(ResolverRecordJson);
 
-const resolverRecordPath = Effect.fn("upstream-sync.resolverRecordPath")(function* (cwd: string) {
-  const path = yield* Path.Path;
-  const gitDir = (yield* git(cwd, ["rev-parse", "--absolute-git-dir"])).trim();
-  return path.join(gitDir, RESOLVER_RECORD_NAME);
-});
+const resolverRecordPath = (cwd: string) => gitDirPath(cwd, RESOLVER_RECORD_NAME);
 
 export const clearResolverRecord = Effect.fn("upstream-sync.clearResolverRecord")(function* (
   cwd: string,
@@ -135,11 +198,10 @@ export const writeResolverRecord = Effect.fn("upstream-sync.writeResolverRecord"
   cwd: string,
   record: ResolverRecord,
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const text = yield* encodeResolverRecord(record).pipe(Effect.mapError(asSyncError));
-  yield* fs
-    .writeFileString(yield* resolverRecordPath(cwd), `${text}\n`)
-    .pipe(Effect.mapError(asSyncError));
+  yield* writeAtomically(yield* resolverRecordPath(cwd), `${text}\n`).pipe(
+    Effect.mapError(asSyncError),
+  );
 });
 
 export const readResolverRecord = Effect.fn("upstream-sync.readResolverRecord")(function* (
