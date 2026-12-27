@@ -602,6 +602,15 @@ it.effect("start is stale when another release is offered by now", () =>
   }),
 );
 
+it.effect("start calls a malformed tag invalid, not stale", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld();
+    const start = world.service.start({ ...START, tag: "bad" }, removalThreads(world));
+
+    expect((yield* Effect.flip(start)).code).toBe("invalid_tag");
+  }),
+);
+
 it.effect("an agent cannot start over a finished run", () =>
   Effect.gen(function* () {
     const world = yield* makeWorld({ run: DONE });

@@ -30,7 +30,7 @@ import {
   runTrackedScript,
   type Script,
 } from "./modules.ts";
-import { createMergeFolder } from "./setup.ts";
+import { createMergeFolder, foreignNamesStop, readMergeNames } from "./setup.ts";
 
 const GIT_LIMIT = Duration.minutes(2);
 const FETCH_LIMIT = Duration.minutes(5);
@@ -74,9 +74,6 @@ const limited = <A, E, R>(
 
 const allowedNow = (run: Run): Allowed =>
   run.status === "removing" ? { status: ["removing"] } : { step: ["rules"], status: ["running"] };
-
-/** `createRun` sets revision 1, and a run that is continued or rebuilt was saved again before that. */
-const isFirstAttempt = ({ status, revision }: Run) => status === "running" && revision === 1;
 
 /** Only a shipped merge that waits can be rebuilt without a stop, and then because main moved. */
 const wasMovedMain = ({ removal }: Run) =>
@@ -191,31 +188,16 @@ const make = Effect.gen(function* () {
     GitCommandError: (error: { readonly message: string }) => Effect.fail(failure(error.message)),
   };
 
-  const hasBranch = Effect.fn("RulesModule.hasBranch")(function* (run: Run) {
-    const { exitCode } = yield* git.execute({
-      operation: "RulesModule.hasBranch",
-      cwd: run.forkCheckoutPath,
-      args: ["show-ref", "--verify", "--quiet", `refs/heads/${run.branch}`],
-      allowNonZeroExit: true,
-    });
-    return exitCode === 0;
-  }, Effect.catchTags(gitUnavailable));
+  /** The names are free or the run's own when this is null. */
+  const findForeignNames = Effect.fn("RulesModule.findForeignNames")(function* (run: Run) {
+    return foreignNamesStop(run, yield* readMergeNames(run));
+  });
 
   const readyFolder = Effect.fn("RulesModule.readyFolder")(function* (run: Run) {
     const exists = yield* fileSystem
       .exists(run.worktreePath)
       .pipe(Effect.mapError(() => failure("Could not look for the merge folder.")));
-    if (isFirstAttempt(run) && (exists || (yield* hasBranch(run)))) {
-      const found = exists ? `The folder ${run.worktreePath}` : `The branch ${run.branch}`;
-      return {
-        step: "rules",
-        code: "folder",
-        lines: [`${found} already exists and was not made by this merge.`],
-        action: "none",
-        hasOutput: false,
-      } satisfies Stop;
-    }
-    if (exists) return yield* folder.validate(run);
+    if (exists) return (yield* findForeignNames(run)) ?? (yield* folder.validate(run));
     return yield* limited(createMergeFolder(run), {
       duration: FOLDER_LIMIT,
       name: "Making the merge folder",
@@ -388,6 +370,8 @@ const make = Effect.gen(function* () {
       return { next: "land", status: "done", patch: { outside: true } } satisfies Outcome;
     }
 
+    const foreign = yield* findForeignNames(current);
+    if (foreign !== null) return { stopped: foreign };
     yield* saveProgress(current, { label: "Removing the old merge folder" });
     const removed = yield* cleanup.remove(current, "rebuild");
     if ("stopped" in removed) return removed;

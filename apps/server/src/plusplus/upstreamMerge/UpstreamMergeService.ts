@@ -23,6 +23,7 @@ import {
   type Stop,
   type StopOutput,
   type SubscriptionEvent,
+  Tag,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
@@ -42,6 +43,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -275,6 +277,8 @@ const mergeRelease = (base: Release, returned: Release, current: Release): Relea
   if (current.tag !== base.tag) return { ...release, attention: current.attention };
   return release;
 };
+
+const isReleaseTag = Schema.is(Tag);
 
 /** `fiber` is null when the command left no work to wait for. */
 interface Launched {
@@ -952,7 +956,8 @@ const make = Effect.gen(function* () {
     // One read: a check that ends now must not put another release behind the checked tag.
     const offered = yield* currentRelease;
     const refusal = checkProjectCommand(command, { release: offered, run: previous });
-    if (refusal?.code === "invalid_tag" && offered.tag !== input.tag) {
+    const isOtherRelease = isReleaseTag(input.tag) && offered.tag !== input.tag;
+    if (refusal?.code === "invalid_tag" && isOtherRelease) {
       return yield* failure("stale", "Another release is offered now. Look at it again.");
     }
     yield* refuse(refusal);

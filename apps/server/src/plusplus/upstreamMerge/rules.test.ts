@@ -43,6 +43,8 @@ import * as Store from "./runStore.ts";
 const TAG = "v1.2.3";
 const RUN_ID = "run-1";
 const AT = "2026-01-01T00:00:00.000Z";
+/** The saved format by which a run knows its own branch. */
+const BRANCH_MARK = `upstream-merge run ${RUN_ID}`;
 const FATAL_LINE = "fatal: refusing to merge unrelated histories";
 
 const item = (path: string, overrides: Partial<Item> = {}): Item => ({
@@ -97,6 +99,16 @@ const UNUSABLE: Stop = {
 
 const DECIDE_NEXT = { next: "decide", status: "waiting" };
 
+const foreignStop = (name: string) => ({
+  stopped: {
+    step: "rules",
+    code: "folder",
+    lines: [`The ${name} was not made by this merge. Move or rename it, then rebuild the merge.`],
+    action: "rebuild",
+    hasOutput: false,
+  },
+});
+
 type GitInput = GitVcsDriver.ExecuteGitInput;
 type GitRun = Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError>;
 
@@ -137,6 +149,10 @@ interface Fixture {
   readonly folder: string;
   readonly gitIn: (cwd: string, ...args: ReadonlyArray<string>) => Effect.Effect<string>;
   readonly create: (overrides?: Partial<Run>) => Effect.Effect<Run, MergeFailure>;
+  /** Makes the branch at the base, as the module does before it makes the folder. */
+  readonly markBranch: (branch: string) => Effect.Effect<string>;
+  /** Takes the name as something else would, and returns how the stop calls it. */
+  readonly makeForeign: (kind: "branch" | "folder") => Effect.Effect<string>;
 }
 
 const layerGit = GitVcsDriver.layer.pipe(
@@ -293,6 +309,14 @@ const withRules = <A, E, R>(
         fork,
         folder,
         gitIn,
+        makeForeign: (kind) =>
+          kind === "branch"
+            ? Effect.as(gitIn(fork, "branch", branch), `branch ${branch}`)
+            : fileSystem.makeDirectory(folder).pipe(Effect.orDie, Effect.as(`folder ${folder}`)),
+        markBranch: (name) => {
+          const mark = ["--create-reflog", "-m", BRANCH_MARK, `refs/heads/${name}`, pins.baseSha];
+          return gitIn(fork, "update-ref", ...mark);
+        },
         create: (overrides) =>
           store.create({
             version: 2,
@@ -400,27 +424,34 @@ describe("run", () => {
     ),
   );
 
-  it.live("never adopts a folder or branch that was there before the merge", () =>
+  it.live.each(["branch", "folder"] as const)(
+    "never adopts a foreign %s, also after a restart before the names were looked at",
+    (kind) =>
+      withRules(
+        Effect.fnUntraced(function* (test) {
+          // Saved again by the restart and the continue, with nothing made yet.
+          const continued = yield* test.create({ revision: 4 });
+          const name = yield* test.makeForeign(kind);
+
+          const outcome = yield* test.rules.run(continued);
+
+          expect(test.calls).toEqual([]);
+          expect(outcome).toEqual(foreignStop(name));
+        }),
+      ),
+  );
+
+  it.live("goes on after a cut-off between its branch and its folder", () =>
     withRules(
       Effect.fnUntraced(function* (test) {
-        const started = yield* test.create();
-        const stop = { step: "rules", code: "folder", action: "none", hasOutput: false };
-        yield* test.gitIn(test.fork, "branch", started.branch);
-        expect(yield* test.rules.run(started)).toEqual({
-          stopped: {
-            ...stop,
-            lines: [`The branch ${started.branch} already exists and was not made by this merge.`],
-          },
-        });
+        const { branch } = yield* test.create();
+        yield* test.markBranch(branch);
+        test.behave({ events: found(FOUND) });
 
-        yield* test.gitIn(test.fork, "worktree", "add", "--quiet", test.folder, started.branch);
-        expect(yield* test.rules.run(started)).toEqual({
-          stopped: {
-            ...stop,
-            lines: [`The folder ${test.folder} already exists and was not made by this merge.`],
-          },
-        });
-        expect(test.calls).toEqual([]);
+        const outcome = yield* test.rules.run(yield* test.store.get(RUN_ID));
+
+        expect(outcome).toMatchObject(DECIDE_NEXT);
+        expect(yield* test.gitIn(test.folder, "rev-parse", "HEAD")).toBe(test.pins.baseSha);
       }),
     ),
   );
@@ -573,9 +604,9 @@ describe("rebuild", () => {
       withRules(
         Effect.fnUntraced(function* (test) {
           const removing = yield* test.create(MAIN_MOVED);
-          const { baseSha, upstreamSha } = test.pins;
-          const { branch } = removing;
-          yield* test.gitIn(test.fork, "worktree", "add", "-q", "-b", branch, test.folder, baseSha);
+          const { upstreamSha } = test.pins;
+          yield* test.markBranch(removing.branch);
+          yield* test.gitIn(test.fork, "worktree", "add", "-q", test.folder, removing.branch);
           const identity = ["-c", "user.name=Test", "-c", "user.email=test@test.com"];
           yield* test.gitIn(test.folder, ...identity, "merge", "-q", "-m", "merge", upstreamSha);
           const finished = yield* test.gitIn(test.folder, "rev-parse", "HEAD");
@@ -615,6 +646,23 @@ describe("rebuild", () => {
           test.behave({ events: found(FOUND) });
           expect(yield* test.rules.rebuild(saved)).toEqual(DECIDE_NEXT);
           expect((yield* test.store.get(RUN_ID)).items).toEqual([KEPT, item("new.ts")]);
+        }),
+      ),
+  );
+
+  it.live.each(["branch", "folder"] as const)(
+    "never hands a foreign %s to the removal, and keeps the choices",
+    (kind) =>
+      withRules(
+        Effect.fnUntraced(function* (test) {
+          const removing = yield* test.create(REBUILDING);
+          const name = yield* test.makeForeign(kind);
+
+          const outcome = yield* test.rules.rebuild(removing);
+
+          expect(test.calls).toEqual([]);
+          expect(outcome).toEqual(foreignStop(name));
+          expect((yield* test.store.get(RUN_ID)).items).toEqual(removing.items);
         }),
       ),
   );
@@ -686,10 +734,19 @@ describe("rebuild", () => {
     ),
   );
 
-  it.live("ends as done and makes no folder when main already holds the release", () =>
+  it.live("ends as done and leaves the folder for close when main holds the release", () =>
     withRules(
       Effect.fnUntraced(function* (test) {
         const removing = yield* test.create(REBUILDING);
+        yield* test.gitIn(
+          test.fork,
+          "worktree",
+          "add",
+          "-b",
+          `sync/upstream-${TAG}`,
+          test.folder,
+          test.pins.baseSha,
+        );
         const merged = yield* test.gitIn(
           test.origin,
           "commit-tree",
@@ -710,7 +767,8 @@ describe("rebuild", () => {
         });
         expect(test.calls).toEqual([]);
         const fileSystem = yield* FileSystem.FileSystem;
-        expect(yield* fileSystem.exists(test.folder)).toBe(false);
+        expect(yield* fileSystem.exists(test.folder)).toBe(true);
+        expect(yield* test.gitIn(test.folder, "rev-parse", "HEAD")).toBe(test.pins.baseSha);
       }),
     ),
   );

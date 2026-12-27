@@ -18,7 +18,7 @@ import * as LegacyRuns from "./legacyRuns.ts";
 import { RunStore } from "./modules.ts";
 import * as Process from "./process.ts";
 import * as Store from "./runStore.ts";
-import { createMergeFolder } from "./setup.ts";
+import { createMergeFolder, readMergeNames } from "./setup.ts";
 
 const AT = "2026-01-01T00:00:00.000Z";
 const TAG = "v1.2.3";
@@ -191,31 +191,82 @@ it.layer(layerSetup, { excludeTestServices: true })("createMergeFolder", (it) =>
     }),
   );
 
-  it.effect("offers a rebuild for a leftover folder it cannot use, and leaves it alone", () =>
+  it.effect("never uses a folder or branch that another made, and leaves both alone", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { run, folder } = yield* makeDriftedFork;
+      const { run, fork, folder } = yield* makeDriftedFork;
+      const line = (name: string) =>
+        `${name} was not made by this merge. Move or rename it, then rebuild the merge.`;
+      const stop = { step: "rules", code: "folder", action: "rebuild", hasOutput: false };
+      yield* git(fork, "branch", BRANCH, "main");
+      const foreignSha = yield* git(fork, "rev-parse", BRANCH);
+
+      expect(yield* readMergeNames(run)).toEqual({ folder: "none", branch: "foreign" });
+      expect(yield* createMergeFolder(run)).toEqual({
+        ...stop,
+        lines: [line(`The branch ${BRANCH}`)],
+      });
+      expect(yield* fs.exists(folder)).toBe(false);
+
       const keptFile = path.join(folder, "kept.txt");
       yield* fs.makeDirectory(folder);
       yield* fs.writeFileString(keptFile, "kept");
-
-      expect(yield* createMergeFolder(run)).toMatchObject({ code: "folder", action: "rebuild" });
+      expect(yield* readMergeNames(run)).toEqual({ folder: "foreign", branch: "foreign" });
+      expect(yield* createMergeFolder(run)).toEqual({
+        ...stop,
+        lines: [line(`The folder ${folder}`), line(`The branch ${BRANCH}`)],
+      });
       expect(yield* fs.readFileString(keptFile)).toBe("kept");
+      expect(yield* git(fork, "rev-parse", BRANCH)).toBe(foreignSha);
     }),
   );
 
-  it.effect("keeps git's fatal line when the folder cannot be created", () =>
+  it.effect("marks its branch without reflog settings, for good, and goes on with only that", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
       const { run, fork, folder } = yield* makeDriftedFork;
-      yield* git(fork, "branch", BRANCH, "main");
+      const { baseSha, upstreamSha } = run.pins;
+      yield* git(fork, "config", "core.logAllRefUpdates", "false");
 
-      const stop = yield* createMergeFolder(run);
-      expect(stop).toMatchObject({ step: "rules", code: "folder", action: "rebuild" });
-      expect(stop?.lines[0]).toMatch(/^fatal: .*sync\/upstream-v1\.2\.3.*already exists/);
-      expect(yield* fs.exists(folder)).toBe(false);
-      expect(yield* git(fork, "rev-parse", BRANCH)).toBe(yield* git(fork, "rev-parse", "main"));
+      expect(yield* readMergeNames(run)).toEqual({ folder: "none", branch: "none" });
+      expect(yield* createMergeFolder(run)).toBeNull();
+      yield* git(folder, "merge", "-q", "--no-ff", "-m", "merge", upstreamSha);
+      yield* git(folder, "commit", "-q", "--amend", "-m", "amended");
+      expect(yield* readMergeNames(run)).toEqual({ folder: "own", branch: "own" });
+      const other = { ...run, runId: "another-run" };
+      expect(yield* readMergeNames(other)).toEqual({ folder: "foreign", branch: "foreign" });
+
+      // As left by a server that died between the branch and the folder. The mark is a saved format.
+      yield* git(fork, "worktree", "remove", "--force", folder);
+      yield* git(fork, "update-ref", "-d", `refs/heads/${BRANCH}`);
+      const mark = ["--create-reflog", "-m", `upstream-merge run ${run.runId}`];
+      yield* git(fork, "update-ref", ...mark, `refs/heads/${BRANCH}`, baseSha);
+      expect(yield* readMergeNames(run)).toEqual({ folder: "none", branch: "own" });
+      expect(yield* createMergeFolder(run)).toBeNull();
+      expect(yield* readMergeNames(run)).toEqual({ folder: "own", branch: "own" });
+      expect(yield* git(folder, "rev-parse", "HEAD")).toBe(baseSha);
+    }),
+  );
+
+  it.effect("takes a branch without a reflog, and a clone in the folder's place, for foreign", () =>
+    Effect.gen(function* () {
+      const { run, fork, folder } = yield* makeDriftedFork;
+      yield* createMergeFolder(run);
+      yield* git(fork, "worktree", "remove", "--force", folder);
+      yield* git(fork, "clone", "-q", "--no-checkout", "--branch", BRANCH, fork, folder);
+      expect(yield* readMergeNames(run)).toEqual({ folder: "foreign", branch: "own" });
+
+      yield* git(fork, "reflog", "delete", `${BRANCH}@{0}`);
+      expect(yield* readMergeNames(run)).toEqual({ folder: "foreign", branch: "foreign" });
+    }),
+  );
+
+  it.effect("fails when git cannot answer, instead of calling the names free", () =>
+    Effect.gen(function* () {
+      const { run, fork } = yield* makeDriftedFork;
+      const unreadable = { ...run, forkCheckoutPath: `${fork}-gone` };
+      const error = yield* Effect.flip(readMergeNames(unreadable));
+      expect(error).toMatchObject({ _tag: "MergeFailure", code: "operation_failed" });
     }),
   );
 
