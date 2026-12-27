@@ -25,6 +25,7 @@ import { MergeConfig } from "./mergeConfig.ts";
 import { CleanupModule, type Leftover, type Outcome, RunStore } from "./modules.ts";
 
 const TURN_LIMIT_MS = 60_000;
+const STATUS_OUTPUT_MAX_BYTES = 64 * 1024 * 1024;
 const RENAME_RETRY = Schedule.spaced("100 millis").pipe(Schedule.upTo({ duration: "5 seconds" }));
 const BARE_WORKER_ASIDE = /^\.removing-[a-zA-Z0-9]{6}$/u;
 const RUN_ASIDE = /^\.removing-[a-zA-Z0-9_-]+$/u;
@@ -317,16 +318,17 @@ const make = Effect.gen(function* () {
   const folderStage = Effect.fnUntraced(function* (
     run: Run,
     folder: Leftovers.MergeFolder,
+    reason: RemovalReason,
   ): Effect.fn.Return<void, StageFailure> {
     const registration = yield* currentRegistration(folder);
-    if (run.removal?.reason === "close") yield* requireClose(folder);
+    if (reason === "close") yield* requireClose(folder);
     let renameFailed = false;
     if (yield* pathExists(folder.path)) {
       const renamed = yield* Effect.uninterruptible(renameAside(folder, run.runId));
       renameFailed = Result.isFailure(renamed);
     }
     if (renameFailed) {
-      if (run.removal?.reason === "close") yield* requireClose(folder);
+      if (reason === "close") yield* requireClose(folder);
       if (yield* pathExists(folder.path)) yield* removeWithWorker(folder.path);
     }
     if (yield* pathExists(folder.path)) {
@@ -336,7 +338,7 @@ const make = Effect.gen(function* () {
         folder.path,
       );
     }
-    if (run.removal?.reason === "close") yield* requireCloseCommits(folder);
+    if (reason === "close") yield* requireCloseCommits(folder);
     yield* dropRegistration(folder, registration);
   });
 
@@ -355,9 +357,11 @@ const make = Effect.gen(function* () {
       Effect.flatMap((sectionRemoval) =>
         sectionRemoval.exitCode === 0
           ? Effect.void
-          : Effect.logWarning(
-              `Could not remove config section '${section}': ${outputLines(sectionRemoval).join("\n")}`,
-            ),
+          : sectionRemoval.stderr.toLowerCase().includes("no such section")
+            ? Effect.logDebug(`Config section '${section}' was already absent.`)
+            : Effect.logWarning(
+                `Could not remove config section '${section}': ${outputLines(sectionRemoval).join("\n")}`,
+              ),
       ),
       Effect.catch((failure: StageFailure) =>
         Effect.logWarning(`Could not remove config section '${section}'`, failure),
@@ -365,11 +369,31 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const branchCheckout = Effect.fnUntraced(function* (folder: Leftovers.MergeFolder) {
+    const result = yield* execute(folder, ["worktree", "list", "--porcelain", "-z"]);
+    if (result.exitCode !== 0) return yield* stageFailure("git", outputLines(result));
+    for (const record of result.stdout.split("\0\0")) {
+      const fields = record.split("\0");
+      if (!fields.includes(`branch refs/heads/${folder.branch}`)) continue;
+      const worktree = fields.find((field) => field.startsWith("worktree "));
+      if (worktree !== undefined) return worktree.slice(9);
+    }
+    return null;
+  });
+
   const deleteRefs = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
     expected?: { readonly tip: string | null },
   ): Effect.fn.Return<void, StageFailure> {
     const branchRef = `refs/heads/${folder.branch}`;
+    if (expected !== undefined && expected.tip !== null) {
+      const checkout = yield* branchCheckout(folder);
+      if (checkout !== null) {
+        return yield* stageFailure("git", [
+          `The branch is checked out at '${checkout}'; switch branch there and try again.`,
+        ]);
+      }
+    }
     const branch =
       expected === undefined
         ? yield* execute(folder, ["branch", "-D", "--", folder.branch], true)
@@ -463,6 +487,9 @@ const make = Effect.gen(function* () {
       "--contains",
       sha,
       "--format=%(refname)",
+      "refs/heads",
+      "refs/tags",
+      "refs/remotes",
     ]);
     if (result.exitCode !== 0) return yield* stageFailure("git", outputLines(result));
     const excluded = new Set([`refs/heads/${folder.branch}`, folder.tagRef]);
@@ -499,7 +526,11 @@ const make = Effect.gen(function* () {
   const uncommittedWork = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
   ): Effect.fn.Return<
-    { readonly paths: ReadonlyArray<string>; readonly count: number } | null,
+    {
+      readonly paths: ReadonlyArray<string>;
+      readonly count: number;
+      readonly truncated: boolean;
+    } | null,
     StageFailure
   > {
     const top = yield* git
@@ -515,10 +546,35 @@ const make = Effect.gen(function* () {
     if (top.exitCode !== 0 || top.stdout.trim() !== "") {
       return yield* unreadableWork(folder);
     }
+    const missingIgnores = yield* git
+      .execute({
+        operation: "CleanupModule.closeRestoreIgnores",
+        cwd: folder.path,
+        args: ["ls-files", "-d", "-z", "--", ":(glob)**/.gitignore"],
+        allowNonZeroExit: true,
+        maxOutputBytes: STATUS_OUTPUT_MAX_BYTES,
+      })
+      .pipe(
+        Effect.mapError((cause) => causedFailure(cause, stageFailure("git", errorLines(cause)))),
+      );
+    if (missingIgnores.exitCode === 0 && missingIgnores.stdout !== "") {
+      yield* git
+        .execute({
+          operation: "CleanupModule.closeRestoreIgnores",
+          cwd: folder.path,
+          args: ["checkout-index", "--force", "-z", "--stdin"],
+          stdin: missingIgnores.stdout,
+        })
+        .pipe(
+          Effect.mapError((cause) => causedFailure(cause, stageFailure("git", errorLines(cause)))),
+        );
+    }
     const status = yield* git
       .execute({
         operation: "CleanupModule.closeStatus",
         cwd: folder.path,
+        appendTruncationMarker: true,
+        maxOutputBytes: STATUS_OUTPUT_MAX_BYTES,
         args: ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
         allowNonZeroExit: true,
       })
@@ -527,6 +583,7 @@ const make = Effect.gen(function* () {
       );
     if (status.exitCode !== 0) return yield* unreadableWork(folder);
     const fields = status.stdout.split("\0");
+    if (status.stdoutTruncated) fields.pop();
     const paths: string[] = [];
     for (let index = 0; index < fields.length; index++) {
       const entry = fields[index]!;
@@ -537,7 +594,9 @@ const make = Effect.gen(function* () {
       if (state === " D" || state === "D " || state === "DD") continue;
       if (!(yield* belowLink(folder, name))) paths.push(name);
     }
-    return paths.length === 0 ? null : { paths: paths.slice(0, 10), count: paths.length };
+    return paths.length === 0 && !status.stdoutTruncated
+      ? null
+      : { paths: paths.slice(0, 10), count: paths.length, truncated: status.stdoutTruncated };
   });
 
   const requireClose = Effect.fnUntraced(function* (
@@ -547,8 +606,13 @@ const make = Effect.gen(function* () {
     if (!(yield* pathExists(folder.path))) return;
     const work = yield* uncommittedWork(folder);
     if (work === null) return;
+    const count = work.truncated ? `at least ${work.count}` : `${work.count}`;
+    const description =
+      work.paths.length === 0
+        ? "The merge folder has too many changes to list."
+        : `The merge folder has uncommitted work in ${count} path(s): ${work.paths.join(", ")}.`;
     return yield* stageFailure("folder", [
-      `The merge folder has uncommitted work in ${work.count} path(s): ${work.paths.join(", ")}. Commit it to another branch or move it out, then try again.`,
+      `${description} Commit it to another branch or move it out, or delete the folder '${folder.path}' yourself if you do not need it, then try again.`,
     ]);
   });
 
@@ -647,7 +711,7 @@ const make = Effect.gen(function* () {
     );
     if (stoppedWorking !== null) return stoppedWorking;
 
-    const folderResult = yield* runStage(current, "folder", folderStage(current, folder));
+    const folderResult = yield* runStage(current, "folder", folderStage(current, folder, reason));
     if (folderResult !== null) return folderResult;
     current = yield* store.get(current.runId);
     const branchResult = yield* runStage(
@@ -746,6 +810,9 @@ const make = Effect.gen(function* () {
     const registration = yield* currentRegistration(folder);
     if (yield* pathExists(folder.path)) yield* removeWithWorker(folder.path);
     yield* dropRegistration(folder, registration);
+    if (expected?.tip != null) {
+      yield* Effect.logInfo(`Deleting branch '${folder.branch}' at '${expected.tip}'.`);
+    }
     yield* deleteRefs(folder, expected);
     yield* verify(folder);
     yield* scanForDeletes(folder.checkout);
@@ -804,7 +871,9 @@ const make = Effect.gen(function* () {
           message: `${files}${commit}${detached}Confirm with ${count} to remove it.`,
         });
       }
-      yield* clearWork(fresh, confirmed ? undefined : { tip: checkedBranch });
+      yield* clearWork(fresh, {
+        tip: confirmed ? yield* branchTip(folder) : checkedBranch,
+      });
     },
     Effect.catchTags({
       StageFailure: (failure) =>
