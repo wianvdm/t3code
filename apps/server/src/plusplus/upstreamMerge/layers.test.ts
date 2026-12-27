@@ -17,7 +17,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -91,6 +90,7 @@ import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { provideVcsPlusPlus } from "../serverLayers.ts";
 import type * as UpstreamMergeLayers from "./layers.ts";
+import { AiModule } from "./modules.ts";
 import { UpstreamMergeService } from "./UpstreamMergeService.ts";
 
 type ThreadServices =
@@ -272,11 +272,12 @@ const layerVcs = Layer.empty.pipe(
 
 const layerRuntime = RuntimeLayer.layerProduction.pipe(Layer.provideMerge(layerVcs));
 
-const Wiring = Schema.Struct({ runsDirectory: Schema.String, threadTitle: Schema.String });
+const Wiring = Schema.Struct({ mergeAnswer: Schema.String, threadTitle: Schema.String });
 const WiringInput = Schema.Struct({ projectId: ProjectId, title: Schema.String });
 
 const startThread = Effect.fn("test.startThread")(function* (input: typeof WiringInput.Type) {
   const merges = yield* UpstreamMergeService;
+  yield* AiModule;
   const launches = yield* ThreadLaunchService.ThreadLaunchService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const launched = yield* launches
@@ -293,7 +294,8 @@ const startThread = Effect.fn("test.startThread")(function* (input: typeof Wirin
     })
     .pipe(Effect.orDie);
   const thread = yield* readThread(threads, launched.threadId);
-  return { runsDirectory: merges.runsDirectory, threadTitle: thread.title };
+  const refusal = yield* Effect.flip(merges.agent.current(input.projectId)).pipe(Effect.orDie);
+  return { mergeAnswer: refusal.message, threadTitle: thread.title };
 });
 
 const readThread = (
@@ -323,6 +325,7 @@ const WiringToolkit = Toolkit.make(
     dependencies: [
       McpInvocationContext.McpInvocationContext,
       UpstreamMergeService,
+      AiModule,
       ThreadLaunchService.ThreadLaunchService,
       ThreadManagementService.ThreadManagementService,
     ],
@@ -369,12 +372,6 @@ const createProject = Effect.fn("test.createProject")(function* (id: string) {
   return projectId;
 });
 
-const expectedRunsDirectory = Effect.gen(function* () {
-  const config = yield* ServerConfig.ServerConfig;
-  const path = yield* Path.Path;
-  return path.join(config.stateDir, "plusplus", "upstream-merge", "runs");
-});
-
 it("keeps thread services out of what the upstream merge layer requires", () => {
   const threadServicesRequired: [
     ThreadServicesRequiredBy<typeof UpstreamMergeLayers.layer>,
@@ -393,7 +390,7 @@ it.layer(Layer.mergeAll(layerWsHandlers, layerMcpHandlers).pipe(Layer.provideMer
         const client = yield* RpcTest.makeClient(WiringRpcs);
 
         expect(yield* client[WIRING_METHOD]({ projectId, title: "From ws" })).toEqual({
-          runsDirectory: yield* expectedRunsDirectory,
+          mergeAnswer: "not built yet",
           threadTitle: "From ws",
         });
       }).pipe(Effect.scoped),
@@ -411,7 +408,7 @@ it.layer(Layer.mergeAll(layerWsHandlers, layerMcpHandlers).pipe(Layer.provideMer
           );
 
         expect(result.structuredContent).toEqual({
-          runsDirectory: yield* expectedRunsDirectory,
+          mergeAnswer: "not built yet",
           threadTitle: "From MCP",
         });
       }).pipe(Effect.scoped),

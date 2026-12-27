@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { RpcClientError } from "effect/rpc";
+import type { UPSTREAM_MERGE_WS_METHODS } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type { UPSTREAM_SYNC_WS_METHODS } from "@t3tools/contracts/plusplus/upstreamSync";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -62,6 +63,7 @@ type RpcMethod<TTag extends EnvironmentRpcTag> = WsRpcProtocolClient[TTag];
 
 export type EnvironmentSubscriptionRpcTag =
   | typeof UPSTREAM_SYNC_WS_METHODS.subscribe
+  | typeof UPSTREAM_MERGE_WS_METHODS.subscribe
   | typeof WS_METHODS.providerAuthSubscribe
   | typeof WS_METHODS.providerInstallSubscribe
   | typeof ORCHESTRATION_V2_WS_METHODS.subscribeShell

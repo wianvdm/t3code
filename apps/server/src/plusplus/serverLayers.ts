@@ -25,7 +25,12 @@ export const provideVcsPlusPlus = <E, R, EPullRequest, RPullRequest>(
   >,
 ) => {
   const layerPlusPlus = Layer.empty.pipe(
-    Layer.provideMerge(UpstreamMergeLayers.layer.pipe(Layer.provide(layerPullRequestService))),
+    Layer.provideMerge(
+      UpstreamMergeLayers.layer.pipe(
+        Layer.provide(layerPullRequestService),
+        Layer.provide(layerProjectService),
+      ),
+    ),
     Layer.provideMerge(
       UpstreamSyncService.layer.pipe(
         Layer.provide(ProjectionStore.layer),

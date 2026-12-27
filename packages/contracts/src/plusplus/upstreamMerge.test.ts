@@ -1,0 +1,287 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
+import * as Schema from "effect/Schema";
+
+import { ProjectId, ThreadId } from "./facade.ts";
+import * as Contract from "./upstreamMerge.ts";
+import {
+  applyChanged,
+  Changed,
+  type Item,
+  Run,
+  type RunDelta,
+  Snapshot,
+  type Snapshot as SnapshotType,
+  UPSTREAM_MERGE_GUARDED_RPC_SCOPES,
+  UPSTREAM_MERGE_SERVER_RPC_SCOPES,
+  UPSTREAM_MERGE_WS_METHODS,
+} from "./upstreamMerge.ts";
+
+const KIB = 1024;
+const MAXIMAL_ITEM_CHANGES = 8;
+const MAXIMAL_ITEM_GROUP_PATHS = 3;
+const MAXIMAL_ITEM_SKIPPED_LABELS = 4;
+
+const decodeRunFile = Schema.decodeUnknownSync(Schema.fromJsonString(Run));
+const encodeSnapshot = Schema.encodeSync(Schema.fromJsonString(Snapshot));
+const encodeChanged = Schema.encodeSync(Schema.fromJsonString(Changed));
+
+const minimalRun = {
+  version: 2,
+  revision: 3,
+  runId: "run-1",
+  projectId: ProjectId.make("project-1"),
+  tag: "v0.1.18",
+  forkCheckoutPath: "/repo/fork",
+  worktreePath: "/repo/fork-upstream-sync-v0.1.18",
+  branch: "sync/upstream-v0.1.18",
+  pins: { baseSha: "a", upstreamSha: "b", mergeBaseSha: "c" },
+  step: "rules",
+  status: "running",
+  startedAt: "2026-12-27T06:00:00.000Z",
+  stepStartedAt: "2026-12-27T06:00:00.000Z",
+  updatedAt: "2026-12-27T06:00:00.000Z",
+  items: [],
+  checks: { state: "not-run", results: [] },
+  facts: {
+    "no-conflicts": { state: "unknown" },
+    "checks-pass": { state: "unknown" },
+    "merge-commit": { state: "unknown" },
+    "branch-pushed": { state: "unknown" },
+    "pr-open": { state: "unknown" },
+    "ci-green": { state: "unknown" },
+    "tag-in-main": { state: "unknown" },
+  },
+  activity: [],
+} satisfies Run;
+
+/** Seeded, so sizes repeat between runs while no text repeats between items. */
+const makeRandom = (seed: number) => {
+  let state = seed;
+  const below = (limit: number) => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return Math.floor((state / 2 ** 32) * limit);
+  };
+  const characters = (alphabet: string, length: number) =>
+    Array.from({ length }, () => alphabet[below(alphabet.length)]).join("");
+  const word = () => characters("abcdefghijklmnopqrstuvwxyz", 2 + below(9));
+  const text = (length: number) => {
+    let words = word();
+    while (words.length < length) words += ` ${word()}`;
+    return words.slice(0, length);
+  };
+  const sha = () => characters("0123456789abcdef", 40);
+  const path = () => `${text(97).replaceAll(" ", "/")}.ts`;
+  return { below, text, sha, path };
+};
+
+const maximalItem = (random: ReturnType<typeof makeRandom>): Item => ({
+  path: random.path(),
+  kind: "both-changed",
+  area: random.text(60),
+  title: random.text(120),
+  summary: random.text(300),
+  groupPaths: Array.from({ length: MAXIMAL_ITEM_GROUP_PATHS }, random.path),
+  canRebuild: true,
+  upstreamDeleted: true,
+  inputs: { base: random.sha(), ours: random.sha(), theirs: random.sha() },
+  changes: Array.from({ length: MAXIMAL_ITEM_CHANGES }, (_, index) => ({
+    id: `change-${index + 1}`,
+    label: random.text(40),
+    line: random.below(20_000),
+    choice: "upstream",
+  })),
+  decision: {
+    by: "you",
+    choice: "custom",
+    result: random.sha(),
+    at: `2026-12-27T06:${10 + random.below(50)}:${10 + random.below(50)}.${100 + random.below(900)}Z`,
+    skipped: {
+      whole: false,
+      labels: Array.from({ length: MAXIMAL_ITEM_SKIPPED_LABELS }, () => random.text(40)),
+    },
+  },
+  assigned: "you",
+  draft: random.sha(),
+  locked: true,
+  revision: random.below(1_000),
+});
+
+const snapshotWith = (run: Run | null): SnapshotType => ({
+  _tag: "snapshot",
+  access: "allowed",
+  release: { state: "none", attention: "new", skipped: [] },
+  run,
+});
+
+const changed = (revision: number, run?: Run | RunDelta): Changed => ({
+  _tag: "changed",
+  revision,
+  ...(run === undefined ? {} : { run }),
+});
+
+/** Raw deflate at the default level, as the server's WebSocket negotiates permessage-deflate. */
+const deflatedSize = async (text: string) => {
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+  return (await new Response(stream).arrayBuffer()).byteLength;
+};
+const plainSize = (text: string) => new TextEncoder().encode(text).byteLength;
+
+describe("run files of another build", () => {
+  it("decodes without the optional fields and ignores fields it does not know", () => {
+    const file = JSON.stringify({
+      ...minimalRun,
+      newer: { field: true },
+      pins: { ...minimalRun.pins, newer: 1 },
+      facts: { ...minimalRun.facts, "newer-fact": { state: "yes" } },
+    });
+    expect(decodeRunFile(file)).toEqual(minimalRun);
+  });
+
+  it("refuses a literal it does not know, so the file is listed as unreadable", () => {
+    const withStep = JSON.stringify({ ...minimalRun, step: "newer-step" });
+    expect(() => decodeRunFile(withStep)).toThrow(/step/);
+  });
+
+  it("refuses a run id that could leave the state folder", () => {
+    expect(() => decodeRunFile(JSON.stringify({ ...minimalRun, runId: "../other" }))).toThrow(
+      /runId/,
+    );
+  });
+});
+
+describe("literals other builds and issues rely on", () => {
+  it.each([
+    ["Step", Contract.Step, "rules decide ai checks commit ship land"],
+    [
+      "Status",
+      Contract.Status,
+      "running waiting stopped interrupted done removing discarded closed",
+    ],
+    ["Actor", Contract.Actor, "rule you ai app"],
+    [
+      "FactName",
+      Contract.FactName,
+      "no-conflicts checks-pass merge-commit branch-pushed pr-open ci-green tag-in-main",
+    ],
+    [
+      "ItemKind",
+      Contract.ItemKind,
+      "both-changed needs-place upstream-deleted fork-test generated",
+    ],
+    ["ChangeChoice", Contract.ChangeChoice, "upstream ours both custom"],
+    ["Choice", Contract.Choice, "upstream ours both custom reapply rebuild"],
+    ["decided by", Contract.ItemDecision.fields.by, "you ai rule"],
+    ["Checks.state", Contract.Checks.fields.state, "not-run running failed passed"],
+    ["Check.state", Contract.Check.fields.state, "queued running passed failed skipped"],
+    ["AiPurpose", Contract.AiPurpose, "items checks ci"],
+    ["AiWork.state", Contract.AiWork.fields.state, "working waiting stopped finished"],
+    ["Request.kind", Contract.Request.fields.kind, "question reopen"],
+    ["ReopenAnswer", Contract.ReopenAnswer, "ai keep me"],
+    [
+      "Ship.stage",
+      Contract.Ship.fields.stage,
+      "push open-pr ci ci-failed push-fix pr-closed main-moved ready",
+    ],
+    ["Fact.state", Contract.Fact.fields.state, "unknown no yes failed"],
+    ["StopCode", Contract.StopCode, "git folder install tool ai github timeout cancelled"],
+    ["Stop.action", Contract.Stop.fields.action, "retry rebuild none"],
+    ["RemovalReason", Contract.RemovalReason, "discard close rebuild"],
+    ["Removal.stage", Contract.Removal.fields.stage, "stop-work folder branch verify"],
+    ["Release.state", Contract.Release.fields.state, "none checking ready blocked failed"],
+    ["Release.attention", Contract.Release.fields.attention, "new quiet"],
+    ["BlockerKind", Contract.BlockerKind, "history folder tools app-outdated"],
+    ["Blocker.fix", Contract.Blocker.fields.fix, "idle running failed"],
+    ["Access", Contract.Access, "allowed denied unknown"],
+    ["OfferTarget", Contract.OfferTarget, "later skip show"],
+    [
+      "MergeFailure.code",
+      Contract.MergeFailure.fields.code,
+      "access_denied access_unknown invalid_tag project_not_found run_not_found run_active invalid_state stale locked blocked has_files save_failed operation_failed",
+    ],
+  ])("%s", (_name, schema, expected) => {
+    expect(schema.literals.join(" ")).toBe(expected);
+  });
+
+  it("gives every method exactly one scope", () => {
+    const scoped = [
+      ...Object.keys(UPSTREAM_MERGE_SERVER_RPC_SCOPES),
+      ...Object.keys(UPSTREAM_MERGE_GUARDED_RPC_SCOPES),
+    ];
+    expect(scoped.toSorted()).toEqual(Object.values(UPSTREAM_MERGE_WS_METHODS).toSorted());
+  });
+});
+
+describe("sizes on the wire", () => {
+  it.live("keeps 500 maximal items and one changed item in bounds", () =>
+    Effect.gen(function* () {
+      const random = makeRandom(273);
+      const items = Array.from({ length: 500 }, () => maximalItem(random));
+      const snapshot = encodeSnapshot(snapshotWith({ ...minimalRun, items }));
+      const change = encodeChanged(
+        changed(4, { updatedAt: minimalRun.updatedAt, items: items.slice(0, 1) }),
+      );
+      const snapshotPlain = plainSize(snapshot);
+      const snapshotDeflated = yield* Effect.promise(() => deflatedSize(snapshot));
+      const changePlain = plainSize(change);
+      yield* Effect.logInfo("upstream merge wire sizes in bytes", {
+        snapshotPlain,
+        snapshotDeflated,
+        changePlain,
+      });
+
+      expect(changePlain).toBeLessThan(64 * KIB);
+      expect.soft(snapshotDeflated).toBeLessThan(256 * KIB);
+      expect.soft(snapshotPlain).toBeLessThan(1024 * KIB);
+    }).pipe(Effect.provide(Logger.layer([Logger.consolePretty()]))),
+  );
+});
+
+describe("applyChanged", () => {
+  const random = makeRandom(1);
+  const [first, second] = [maximalItem(random), maximalItem(random)];
+  const held = snapshotWith({
+    ...minimalRun,
+    items: [first, second],
+    ai: {
+      threadId: ThreadId.make("thread-1"),
+      purpose: "items",
+      state: "working",
+      requests: [],
+    },
+  });
+
+  it("applies a saved change: replaced items, cleared fields and the next revision", () => {
+    const settled = { ...second, revision: second.revision + 1 };
+    const next = applyChanged(
+      held,
+      changed(4, { updatedAt: "2026-12-27T06:05:00.000Z", ai: null, items: [settled] }),
+    );
+    expect(next?.run).toEqual({
+      ...minimalRun,
+      revision: 4,
+      updatedAt: "2026-12-27T06:05:00.000Z",
+      items: [first, settled],
+    });
+  });
+
+  it("subscribes again when a saved change was missed, also when only progress shows it", () => {
+    const progress = { progress: { label: "Checking files", done: 1 } };
+    expect(applyChanged(held, changed(3, progress))?.run?.progress).toEqual(progress.progress);
+    expect(applyChanged(held, changed(4, progress))).toBeNull();
+    expect(applyChanged(held, changed(4))).toBeNull();
+    expect(applyChanged(held, changed(5, { updatedAt: minimalRun.updatedAt }))).toBeNull();
+  });
+
+  it("takes a new run at any revision and drops a closed one", () => {
+    const other = { ...minimalRun, runId: "run-2", revision: 1 };
+    expect(applyChanged(held, changed(1, other))?.run).toEqual(other);
+    const closed = applyChanged(
+      held,
+      changed(4, { updatedAt: minimalRun.updatedAt, status: "closed" }),
+    );
+    expect(closed?.run).toBeNull();
+    expect(closed && applyChanged(closed, changed(0))?.run).toBeNull();
+  });
+});

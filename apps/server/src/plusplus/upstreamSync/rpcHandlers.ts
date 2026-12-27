@@ -8,9 +8,11 @@ import {
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
+import * as UpstreamMergeRpcHandlers from "../upstreamMerge/rpcHandlers.ts";
 import { UpstreamSyncService } from "./UpstreamSyncService.ts";
 
 export const handlers = {
+  ...UpstreamMergeRpcHandlers.handlers,
   [UPSTREAM_SYNC_WS_METHODS.start]: (input: UpstreamSyncStartInput) =>
     UpstreamSyncService.use((service) => service.start(input)),
   [UPSTREAM_SYNC_WS_METHODS.current]: (input: UpstreamSyncProjectInput) =>
