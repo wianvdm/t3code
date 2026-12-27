@@ -460,6 +460,30 @@ describe("commitMerge", () => {
     ),
   );
 
+  it.live("is not fooled by a grafts line that gives a commit the merge's parents", () =>
+    withMerge(
+      Effect.fnUntraced(function* (test) {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { baseSha, upstreamSha } = test.pins;
+        const tree = yield* test.git("write-tree");
+        const ordinary = yield* test.git("commit-tree", tree, "-p", baseSha, "-m", "ordinary");
+        yield* test.git("merge", "--quit");
+        yield* test.git("update-ref", "HEAD", ordinary);
+        yield* fileSystem.writeFileString(
+          path.join(test.folder, ".git", "info", "grafts"),
+          `${ordinary} ${baseSha} ${upstreamSha}\n`,
+        );
+
+        expect(yield* commitMerge(makeRun(test))).toMatchObject({
+          stopped: { code: "git", action: "rebuild" },
+        });
+        expect(test.script.calls).toEqual([]);
+        expect(yield* test.git("rev-parse", "HEAD")).toBe(ordinary);
+      }),
+    ),
+  );
+
   it.live("offers a retry with the script's own lines when the script fails", () =>
     withMerge(
       Effect.fnUntraced(function* (test) {

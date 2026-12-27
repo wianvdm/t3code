@@ -4,9 +4,9 @@ import { Command, Flag } from "effect/cli";
 import {
   type UpstreamSyncOptions,
   UpstreamSyncError,
-  git,
   GitCommandError,
   runGit,
+  runProcess,
   runWithSharedOptions,
   upstreamReleaseRef,
 } from "./core.ts";
@@ -19,7 +19,7 @@ import {
   readVerifiedMergeRecord,
   recordMatches,
 } from "./records.ts";
-import { type GateOutcome, runCheck } from "./gates.ts";
+import { type GateOutcome, requireClear, runCheck } from "./gates.ts";
 import {
   type MergeShas,
   type MergeSubject,
@@ -45,6 +45,9 @@ interface FinishRun extends FinishRequest {
   readonly cwd: string;
   readonly tag: string;
 }
+
+// `commit --amend` takes its parents as a grafts line rewrites them, so it reads no grafts file.
+const NO_GRAFTS = { GIT_GRAFT_FILE: "/dev/null" };
 
 type CommitIdentity = Effect.Success<ReturnType<typeof readCommitIdentity>>;
 
@@ -145,12 +148,12 @@ const commitVerified = Effect.fn("upstream-sync.commitVerified")(function* (
   merge: CheckedMerge,
 ) {
   const { cwd, tag, options } = run;
-  yield* finishGate(options, "finish-state", Effect.void);
   const amend = subject.kind === "committed" ? ["--amend"] : [];
   // Hooks off through an empty hooksPath: the commit must be the verified merge, not what a clone's hooks make of it.
-  const commitArgs = ["-c", "core.hooksPath=", "commit", ...amend, "--no-edit"];
   // An amend takes its parents from HEAD, so a refs/replace entry must not stand in for it.
-  const output = yield* git(cwd, ["--no-replace-objects", ...commitArgs]);
+  const args = ["--no-replace-objects", "-c", "core.hooksPath=", "commit", ...amend, "--no-edit"];
+  const committed = yield* runProcess(cwd, { command: "git", args, env: NO_GRAFTS });
+  if (committed.exitCode !== 0) return yield* new GitCommandError({ args, ...committed });
 
   // On mismatch the record stays, so a later finish cannot hide the drift.
   const commit = yield* readCommitIdentity(cwd);
@@ -162,7 +165,11 @@ const commitVerified = Effect.fn("upstream-sync.commitVerified")(function* (
       ? Effect.void
       : Effect.fail(new UpstreamSyncError({ message: mismatch, detail: mismatch })),
   );
-  yield* reportCommit(options, commit, output.trimEnd() || `Created merge commit for ${tag}.`);
+  yield* reportCommit(
+    options,
+    commit,
+    committed.stdout.trimEnd() || `Created merge commit for ${tag}.`,
+  );
 });
 
 const headDiffersMessage = (tree: string) =>
@@ -183,29 +190,44 @@ function unverifiedOutcome(
   };
 }
 
-// A v2 run reports what differs as a failed check; the other modes fail with today's wording.
-const refuse = Effect.fn("upstream-sync.refuse")(function* (
+const refusalOf = Effect.fn("upstream-sync.refusalOf")(function* (
   run: FinishRun,
   subject: MergeSubject,
   leftovers: GateOutcome,
 ) {
+  // An unmerged index has no tree to compare.
+  if (leftovers.halt !== undefined) return leftovers;
+  const tree = yield* writeTree(run.cwd);
+  const merge = { head: subject.baseSha, mergeHead: subject.upstreamSha, tree };
+  return unverifiedOutcome(yield* readUsableVerifiedRecord(run.cwd), merge);
+});
+
+// The merge state is checked again before the record, which may restore what verify saw.
+const recheckThenCommit = Effect.fn("upstream-sync.recheckThenCommit")(function* (
+  run: FinishRun,
+  subject: MergeSubject,
+) {
   const { cwd, tag, options } = run;
-  if (yield* IsV2Run) {
-    if (leftovers.halt !== undefined) {
-      yield* runCheck("merge-state", Effect.succeed(leftovers));
-      return;
-    }
-    const tree = yield* writeTree(cwd);
-    const merge = { head: subject.baseSha, mergeHead: subject.upstreamSha, tree };
-    const record = yield* readUsableVerifiedRecord(cwd);
-    yield* runCheck("merge-state", Effect.succeed(unverifiedOutcome(record, merge)));
-    return;
-  }
   const state = yield* verifyMergeState(cwd, tag, subject);
   yield* requireSeamRefresh(tag, state.seamProblems);
   const record = yield* readVerifiedMergeRecord(cwd, tag);
   yield* finishGate(options, "finish-state", requireVerifiedState({ tag, record, state }));
-  return yield* new UpstreamSyncError({ message: headDiffersMessage(record.tree) });
+  yield* commitVerified(run, subject, state);
+});
+
+// A v2 run reports what differs as a failed check. The other modes check again what they may
+// commit, and print no event for a commit they were not asked to amend.
+const finishUnverified = Effect.fn("upstream-sync.finishUnverified")(function* (
+  run: FinishRun,
+  subject: MergeSubject,
+  leftovers: GateOutcome,
+) {
+  const isV2Run = yield* IsV2Run;
+  const mayRecheck = !isV2Run && (subject.kind === "pending" || run.amend === true);
+  if (mayRecheck) return yield* recheckThenCommit(run, subject);
+  const refusal = Effect.succeed(yield* refusalOf(run, subject, leftovers));
+  if (!isV2Run) return yield* requireClear({}, refusal);
+  yield* runCheck("merge-state", refusal);
 });
 
 const commitSubject = Effect.fn("upstream-sync.commitSubject")(function* (
@@ -216,12 +238,13 @@ const commitSubject = Effect.fn("upstream-sync.commitSubject")(function* (
   // An unmerged index has no tree, and HEAD is only rewritten when asked.
   const mayCommit =
     leftovers.halt === undefined && (subject.kind === "pending" || run.amend === true);
-  if (!mayCommit) return yield* refuse(run, subject, leftovers);
+  if (!mayCommit) return yield* finishUnverified(run, subject, leftovers);
   const tree = yield* writeTree(run.cwd);
   const merge = { head: subject.baseSha, mergeHead: subject.upstreamSha, tree };
   if (!recordMatches(yield* readUsableVerifiedRecord(run.cwd), merge)) {
-    return yield* refuse(run, subject, leftovers);
+    return yield* finishUnverified(run, subject, leftovers);
   }
+  yield* finishGate(run.options, "finish-state", Effect.void);
   yield* commitVerified(run, subject, merge);
 });
 

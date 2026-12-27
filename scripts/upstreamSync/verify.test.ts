@@ -295,6 +295,72 @@ describe("upstream-sync --events jsonl", () => {
   );
 });
 
+const REFRESHED_PATHS = [SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH, SYNC_STATS_PATH];
+// The one stop an older app gets for unstaged registry edits, whatever else is untracked.
+const UNSTAGED_REGISTRY_LINE = `{"_tag":"syncHalted","stops":[{"stop":4,"path":"${SEAM_REGISTRY_PATH}","reason":"Stage or revert this path, then Re-run: ${SEAM_REGISTRY_PATH}"}]}`;
+
+describe("upstream-sync --events jsonl beside a repaired state", () => {
+  it.live("refuses a seam refresh that was cut before `git add`", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge({});
+      yield* runJsonl(verifyUpstreamSync, cwd);
+      yield* git(cwd, ["reset", "--quiet", "HEAD", "--", ...REFRESHED_PATHS]);
+
+      const verified = yield* runJsonl(verifyUpstreamSync, cwd);
+
+      assert.deepStrictEqual(verified, [UNSTAGED_REGISTRY_LINE]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("stops at the unstaged registry before it lists an untracked history", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { cwd } = yield* makePendingMerge({});
+      const registry = yield* fs.readFileString(`${cwd}/${SEAM_REGISTRY_PATH}`);
+      yield* writeFiles(cwd, {
+        [SEAM_REGISTRY_PATH]: `${registry}\n`,
+        [SYNC_HISTORY_PATH]: '{"version":1,"syncs":[]}\n',
+      });
+
+      const verified = yield* runJsonl(verifyUpstreamSync, cwd);
+
+      assert.deepStrictEqual(verified, [UNSTAGED_REGISTRY_LINE]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("finishes after a refresh that was undone since verify", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge({});
+      yield* runJsonl(verifyUpstreamSync, cwd);
+      yield* git(cwd, ["checkout", "--quiet", "HEAD", "--", SEAM_REGISTRY_PATH]);
+      yield* git(cwd, ["rm", "--quiet", "--force", "--", SYNC_HISTORY_PATH, SYNC_STATS_PATH]);
+
+      const finished = yield* runJsonl(finishUpstreamSync, cwd);
+
+      assert.deepStrictEqual(finished, [
+        '{"_tag":"gateResult","gate":"finish-state","status":"passed"}',
+        '{"_tag":"gateResult","gate":"finish-commit","status":"passed"}',
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("says nothing about a commit it cannot adopt", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge({});
+      yield* runJsonl(verifyUpstreamSync, cwd);
+      yield* git(cwd, ["commit", "--no-edit"]);
+      yield* writeFiles(cwd, { "later.txt": "later\n" });
+      yield* git(cwd, ["add", "later.txt"]);
+      const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+      const finished = yield* runJsonl(finishUpstreamSync, cwd);
+
+      assert.deepStrictEqual(finished, []);
+      assert.strictEqual(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
 const RECORD_PATHS = {
   state: ".git/upstream-sync.state.json",
   verified: ".git/upstream-sync.verified.json",
@@ -337,16 +403,15 @@ describe("upstream-sync verify records", () => {
   );
 });
 
-// Holds the index lock over the first `write-tree` and lets go before the next one.
-const lockedOnce = Effect.fn("verify.test.lockedOnce")(function* (cwd: string) {
+// Holds the index lock over the first run of a git command and lets go before the next one.
+const lockedOnce = Effect.fn("verify.test.lockedOnce")(function* (cwd: string, name: string) {
   const native = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fs = yield* FileSystem.FileSystem;
   const lock = `${cwd}/.git/index.lock`;
   let attempts = 0;
   const spawner = ChildProcessSpawner.make((command) => {
-    const isWriteTree =
-      ChildProcess.isStandardCommand(command) && command.args.includes("write-tree");
-    if (!isWriteTree) return native.spawn(command);
+    const isLocked = ChildProcess.isStandardCommand(command) && command.args.includes(name);
+    if (!isLocked) return native.spawn(command);
     attempts += 1;
     const turn = attempts === 1 ? fs.writeFileString(lock, "") : fs.remove(lock, { force: true });
     return turn.pipe(Effect.orDie, Effect.andThen(native.spawn(command)));
@@ -389,18 +454,57 @@ describe("upstream-sync verify recovery", () => {
 
   it.live("waits out an index lock that another git process holds for a moment", () =>
     Effect.gen(function* () {
+      for (const name of ["write-tree", "add"]) {
+        const { cwd } = yield* makePendingMerge({});
+        const lock = yield* lockedOnce(cwd, name);
+
+        const run = yield* runVerify(cwd, ["--stage", "state"]).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, lock.spawner),
+        );
+
+        assert.deepStrictEqual(
+          run.checks.map((check) => check.state),
+          ["passed", "passed"],
+        );
+        assert.isAbove(lock.attempts(), 1);
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("names an index lock that stays and leaves it in place", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
       const { cwd } = yield* makePendingMerge({});
-      const lock = yield* lockedOnce(cwd);
+      yield* fs.writeFileString(`${cwd}/.git/index.lock`, "");
 
-      const run = yield* runVerify(cwd, ["--stage", "state"]).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, lock.spawner),
+      const run = yield* runVerify(cwd, ["--stage", "state"]);
+
+      const last = run.events.at(-1);
+      assert.ok(last?._tag === "failed");
+      assert.include(last.lines.join("\n"), "index.lock is held by another git process");
+      assert.isTrue(yield* fs.exists(`${cwd}/.git/index.lock`));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("finds a conflict marker when the user's git colours everything", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge({});
+      yield* git(cwd, ["config", "color.ui", "always"]);
+      yield* writeFiles(cwd, { "marked.txt": "<<<<<<< ours\n=======\n>>>>>>> theirs\n" });
+      yield* git(cwd, ["add", "marked.txt"]);
+
+      const run = yield* runVerify(cwd, ["--stage", "state"]);
+
+      const mergeState = checkOf(run.checks, "merge-state");
+      assert.strictEqual(mergeState.state, "failed");
+      // The whitespace check names marker lines too, so only this wording proves the marker check saw it.
+      const found = mergeState.findings.filter((finding) =>
+        finding.message.startsWith("Remove the conflict markers"),
       );
-
       assert.deepStrictEqual(
-        run.checks.map((check) => check.state),
-        ["passed", "passed"],
+        found.map((finding) => finding.path),
+        ["marked.txt"],
       );
-      assert.isAbove(lock.attempts(), 1);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

@@ -30,6 +30,7 @@ import {
   MAX_PARALLEL_CHECKS,
   queuedChecks,
   regenerateTranslations,
+  runGit,
   type Subject,
 } from "./checkList.ts";
 import { commitMerge, readSubject } from "./commit.ts";
@@ -146,13 +147,9 @@ interface Ended extends CheckEnd {
   readonly endedAt?: string | undefined;
 }
 
-const finishCheck = Effect.fn("ChecksModule.finishCheck")(function* (
-  run: Run,
-  id: CheckId,
-  end: Ended,
-) {
+const saveEnd = Effect.fn("ChecksModule.saveEnd")(function* (run: Run, id: CheckId, end: Ended) {
   const now = yield* currentTime;
-  const saved = yield* saveCheck(run, id, (check) => ({
+  return yield* saveCheck(run, id, (check) => ({
     id,
     label: check.label,
     state: end.state,
@@ -160,7 +157,31 @@ const finishCheck = Effect.fn("ChecksModule.finishCheck")(function* (
     endedAt: end.endedAt ?? now,
     findings: capFindings(end.findings),
   }));
+});
+
+const finishCheck = Effect.fn("ChecksModule.finishCheck")(function* (
+  run: Run,
+  id: CheckId,
+  end: Ended,
+) {
+  const saved = yield* saveEnd(run, id, end);
   yield* appendFindings(run, saved?.label ?? id, end.findings);
+});
+
+interface Reported {
+  readonly id: CheckId;
+  readonly end: Ended;
+}
+
+/** Fails a check that has ended. Its findings are in the full output, so only the reason is added. */
+const failEnded = Effect.fn("ChecksModule.failEnded")(function* (
+  run: Run,
+  { id, end }: Reported,
+  message: string,
+) {
+  const findings = [{ message }, ...end.findings];
+  const saved = yield* saveEnd(run, id, { ...end, state: "failed", findings });
+  yield* appendFindings(run, saved?.label ?? id, [{ message }]);
 });
 
 const skipCheck = (run: Run, id: CheckId, reason: string) =>
@@ -208,7 +229,7 @@ const stageCheck = (stage: Stage, id: string | undefined) =>
 const runStage = Effect.fn("ChecksModule.runStage")(function* (run: Run, stage: Stage) {
   const waiting = new Set(STAGE_CHECKS[stage]);
   let passed = true;
-  let last: { readonly id: CheckId; readonly end: Ended } | undefined;
+  let last: Reported | undefined;
   const report = (id: CheckId, end: Ended) => {
     waiting.delete(id);
     passed &&= end.state === "passed";
@@ -251,8 +272,8 @@ const runStage = Effect.fn("ChecksModule.runStage")(function* (run: Run, stage: 
   const message = Option.getOrElse(failure, () => []).join("\n") || NO_RESULT;
   // A script that breaks after its last result must not leave the stage green.
   if (Option.isSome(failure) && waiting.size === 0 && last !== undefined) {
-    const findings = [{ message }, ...last.end.findings];
-    yield* report(last.id, { ...last.end, state: "failed", findings });
+    passed = false;
+    yield* failEnded(run, last, message);
   }
   yield* Effect.forEach([...waiting], (id) => report(id, failedWith(message)), {
     discard: true,
@@ -539,17 +560,12 @@ const writeFix = Effect.fn("ChecksModule.writeFix")(function* (run: Run, fix: Fi
   );
 });
 
-const stage = Effect.fn("ChecksModule.stage")(function* (run: Run, paths: ReadonlyArray<string>) {
-  const driver = yield* GitVcsDriver.GitVcsDriver;
-  yield* driver
-    .execute({
-      operation: "ChecksModule.stage",
-      cwd: run.worktreePath,
-      // `--force` for a tracked file in an ignored folder; ignored files are refused before this.
-      args: ["--literal-pathspecs", "add", "--force", "--", ...paths],
-    })
-    .pipe(Effect.mapError(operationFailed));
-});
+const stage = (run: Run, paths: ReadonlyArray<string>) =>
+  runGit({
+    cwd: run.worktreePath,
+    // `--force` for a tracked file in an ignored folder; ignored files are refused before this.
+    args: ["--literal-pathspecs", "add", "--force", "--", ...paths],
+  });
 
 /** The next lock writes a locked item's result back, so the fix has to become that result. */
 const storeResults = Effect.fn("ChecksModule.storeResults")(function* (
@@ -579,6 +595,8 @@ const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
   // Saved before anything is written: after a cut, the next lock writes these results back.
   const saved = yield* store.change(run.runId, allowed, (current) => ({
     ...current,
+    // Passed checks judged the tree before this fix, which may stay if the writing is cut off.
+    checks: { ...current.checks, state: "not-run" },
     items: current.items.map((item) => {
       const result = results.get(item.path);
       if (result === undefined) return item;

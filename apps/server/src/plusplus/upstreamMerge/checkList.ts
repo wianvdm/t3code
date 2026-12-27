@@ -2,6 +2,7 @@ import {
   type Check,
   type Finding,
   MergeFailure,
+  type Pins,
   type Run,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as Duration from "effect/Duration";
@@ -150,15 +151,19 @@ const CLEAN_ENVIRONMENT: Readonly<Record<string, string | undefined>> = {
 const operationFailed = (cause: { readonly message: string }) =>
   new MergeFailure({ code: "operation_failed", message: cause.message });
 
-const tryGit = Effect.fn("upstreamMerge.checkList.git")(function* (
-  run: Run,
-  args: ReadonlyArray<string>,
-) {
+interface GitCall {
+  readonly cwd: string;
+  readonly args: ReadonlyArray<string>;
+  /** An exit code besides 0 that is an answer and not a failure. */
+  readonly answer?: number;
+}
+
+const tryGit = Effect.fn("upstreamMerge.git")(function* ({ cwd, args, answer }: GitCall) {
   const driver = yield* GitVcsDriver.GitVcsDriver;
   const { exitCode, stdout, stderr } = yield* driver
     .execute({
-      operation: "upstreamMerge.checkList",
-      cwd: run.worktreePath,
+      operation: "upstreamMerge.git",
+      cwd,
       args,
       // The driver's own error drops stderr, which alone says that the index is locked.
       allowNonZeroExit: true,
@@ -166,19 +171,50 @@ const tryGit = Effect.fn("upstreamMerge.checkList.git")(function* (
       maxOutputBytes: GIT_OUTPUT_BYTES,
     })
     .pipe(Effect.mapError(operationFailed));
-  if (exitCode === 0) return stdout;
-  return yield* operationFailed({ message: `git ${args[0]} failed: ${stderr.trim()}` });
+  if (exitCode === 0 || exitCode === answer) return { exitCode, stdout };
+  const command = args.find((arg) => !arg.startsWith("-"));
+  return yield* operationFailed({ message: `git ${command} failed: ${stderr.trim()}` });
 });
+
+const INDEX_LOCK = "index.lock";
 
 // Another git holds the index only for a moment. These waits add up to 1.5 seconds.
 const INDEX_LOCK_RETRY = {
   schedule: Schedule.exponential("100 millis"),
   times: 4,
-  while: (failure: MergeFailure) => failure.message.includes("index.lock"),
+  while: (failure: MergeFailure) => failure.message.includes(INDEX_LOCK),
 };
 
+// Git goes on to advise removing the file, which would break a git that still works.
+const lockHeld = (failure: MergeFailure) => {
+  const line = failure.message.split("\n").find((each) => each.includes(INDEX_LOCK));
+  if (line === undefined) return failure;
+  const message = `${line}\nAnother git process holds the lock or was cut off.`;
+  return operationFailed({ message });
+};
+
+/** Runs git, and waits a moment when another git holds the index. */
+export const runGit = (call: GitCall) =>
+  tryGit(call).pipe(Effect.retry(INDEX_LOCK_RETRY), Effect.mapError(lockHeld));
+
 const git = (run: Run, args: ReadonlyArray<string>) =>
-  tryGit(run, args).pipe(Effect.retry(INDEX_LOCK_RETRY));
+  runGit({ cwd: run.worktreePath, args }).pipe(Effect.map(({ stdout }) => stdout));
+
+/** From the commit's own lines: a replace ref or a grafts line can lend it other parents. */
+export const readRawCommit = Effect.fn("upstreamMerge.readRawCommit")(function* (
+  cwd: string,
+  revision: string,
+) {
+  const args = ["--no-replace-objects", "cat-file", "commit", revision];
+  const { stdout } = yield* runGit({ cwd, args });
+  const header = stdout.slice(0, stdout.indexOf("\n\n")).split("\n");
+  const valuesOf = (key: string) =>
+    header.filter((line) => line.startsWith(`${key} `)).map((line) => line.slice(key.length + 1));
+  return { tree: valuesOf("tree")[0] ?? "", parents: valuesOf("parent") };
+});
+
+export const isMergeOfPins = (pins: Pins, parents: ReadonlyArray<string>) =>
+  parents.join(" ") === `${pins.baseSha} ${pins.upstreamSha}`;
 
 const gitPaths = (run: Run, args: ReadonlyArray<string>) =>
   git(run, args).pipe(Effect.map((stdout) => stdout.split("\0").filter((path) => path !== "")));
@@ -488,14 +524,6 @@ const boundariesCommand = (args: ReadonlyArray<string>, env: Record<string, stri
   ...BOUNDARIES_LIMITS,
 });
 
-const isMergeOfPins = Effect.fn("upstreamMerge.checkList.isMergeOfPins")(function* (run: Run) {
-  // A replace ref can give any commit the parents of the merge.
-  const args = ["--no-replace-objects", "rev-list", "--parents", "-n", "1", "HEAD"];
-  const line = yield* git(run, args);
-  const [, ...parents] = line.trim().split(" ");
-  return parents.join(" ") === `${run.pins.baseSha} ${run.pins.upstreamSha}`;
-});
-
 /**
  * The script accepts a committed sync only as CI runs it, and `--head` reads a commit while a fix
  * may only be staged. So it judges a throwaway commit of the index, which moves no ref.
@@ -508,7 +536,8 @@ const committedBoundaries = Effect.fn("upstreamMerge.checkList.committedBoundari
   const parents = ["-p", baseSha, "-p", upstreamSha];
   const head = (yield* git(run, ["commit-tree", tree, ...parents, "-m", "Check merge"])).trim();
   const args = [baseSha, "--head", head];
-  if (yield* isMergeOfPins(run)) {
+  const committed = yield* readRawCommit(run.worktreePath, "HEAD");
+  if (isMergeOfPins(run.pins, committed.parents)) {
     const sync = {
       UPSTREAM_SYNC: "true",
       SYNC_DESIGNATION_ERROR: "false",
@@ -744,16 +773,42 @@ const stageCatalogs = Effect.fn("upstreamMerge.checkList.stageCatalogs")(functio
   return (yield* readStaged) !== before;
 });
 
+// Porcelain's second column: a change that is not staged, or a file git does not track.
+const UNSTAGED_EDIT = /^.[M?]/;
+
+const unstagedCatalogs = Effect.fn("upstreamMerge.checkList.unstagedCatalogs")(function* (
+  run: Run,
+) {
+  const status = ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"];
+  const entries = yield* gitPaths(run, [...status, "--", ...OVERLAY_CATALOGS]);
+  return entries.filter((entry) => UNSTAGED_EDIT.test(entry)).map((entry) => entry.slice(3));
+});
+
+/** Stages the catalogs, and names those that held a change the user had not staged. */
+const stageWithMerge = Effect.fn("upstreamMerge.checkList.stageWithMerge")(function* (
+  run: Run,
+  unstaged: ReadonlyArray<string>,
+) {
+  const changed = yield* stageCatalogs(run);
+  const findings = unstaged.map((path) => ({
+    path,
+    message: "Its unstaged change was staged with the merge.",
+    userOnly: true,
+  }));
+  return { state: "passed" as const, findings: capFindings(findings), changed };
+});
+
 export const regenerateTranslations: (
   run: Run,
 ) => Effect.Effect<CheckEnd & { readonly changed: boolean }, MergeFailure, CheckServices> =
   Effect.fn("upstreamMerge.regenerateTranslations")(function* (run: Run) {
     if (Option.isNone(yield* readText(run, I18N_SCRIPT))) return { ...skipped, changed: false };
+    const unstaged = yield* unstagedCatalogs(run);
     const current = yield* runCommand(run, i18nCommand("check", I18N_CHECK_LIMITS));
     // Catalogs an earlier pass generated may not be staged yet: it can be cut off in between.
-    if (current.exitCode === 0) return { ...passed, changed: yield* stageCatalogs(run) };
+    if (current.exitCode === 0) return yield* stageWithMerge(run, unstaged);
     const generate = i18nCommand("generate", I18N_GENERATE_LIMITS);
     const end = yield* judge(run, generate);
     if (end.state === "failed") return { ...end, changed: false };
-    return { ...end, changed: yield* stageCatalogs(run) };
+    return yield* stageWithMerge(run, unstaged);
   });

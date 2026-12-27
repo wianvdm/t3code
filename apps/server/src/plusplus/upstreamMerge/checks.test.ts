@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { afterAll, describe, expect, it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts";
 import { type Check, type Item, type Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as Digest from "effect/crypto/Digest";
@@ -110,18 +110,33 @@ const layerStore = (root: string) =>
     ),
   );
 
+const gitAndWrite = Effect.fnUntraced(function* (folder: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const driver = yield* GitVcsDriver.GitVcsDriver;
+  const git: Fixture["git"] = (...args) =>
+    driver.execute({ operation: "checks.test", cwd: folder, args }).pipe(
+      Effect.map(({ stdout }) => stdout.trim()),
+      Effect.orDie,
+    );
+  const write: Fixture["write"] = (file, text) => {
+    const target = path.join(folder, file);
+    return fileSystem
+      .makeDirectory(path.dirname(target), { recursive: true })
+      .pipe(Effect.andThen(fileSystem.writeFileString(target, text)), Effect.orDie);
+  };
+  return { git, write };
+});
+
 /** A merge of `release` into `main` that is staged and not committed. */
-const makeMerge = Effect.fnUntraced(function* (
-  folder: string,
-  git: Fixture["git"],
-  write: Fixture["write"],
-) {
+const makeMerge = Effect.fnUntraced(function* (folder: string) {
+  const { git, write } = yield* gitAndWrite(folder);
   const commit = (file: string) =>
     write(file, `${file}\n`).pipe(
       Effect.andThen(git("add", file)),
       Effect.andThen(git("commit", "--quiet", "-m", file)),
     );
-  yield* git("init", "--quiet", "--initial-branch=main");
+  yield* git("init", "--quiet", "--template=", "--initial-branch=main");
   for (const [key, value] of [
     ["user.email", "test@test.com"],
     ["user.name", "Test"],
@@ -142,26 +157,34 @@ const makeMerge = Effect.fnUntraced(function* (
   return { baseSha, upstreamSha, mergeBaseSha };
 });
 
+const makeTemplate = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const folder = yield* fileSystem.makeTempDirectory({ prefix: "t3-merge-checks-template-" });
+  return { folder, pins: yield* makeMerge(folder) };
+});
+
+let template: Effect.Success<typeof makeTemplate> | undefined;
+
+/** Every test copies this one merge: making it takes many git processes. */
+const sharedTemplate = Effect.suspend(() =>
+  template === undefined
+    ? makeTemplate.pipe(Effect.tap((made) => Effect.sync(() => void (template = made))))
+    : Effect.succeed(template),
+);
+
+afterAll(() => {
+  if (template !== undefined) NodeFS.rmSync(template.folder, { recursive: true, force: true });
+});
+
 const withChecks = <A, E, R>(body: (fixture: Fixture) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const driver = yield* GitVcsDriver.GitVcsDriver;
     const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-merge-checks-" });
     const folder = path.join(root, "folder");
-    yield* fileSystem.makeDirectory(folder);
-    const git: Fixture["git"] = (...args) =>
-      driver.execute({ operation: "checks.test", cwd: folder, args }).pipe(
-        Effect.map(({ stdout }) => stdout.trim()),
-        Effect.orDie,
-      );
-    const write: Fixture["write"] = (file, text) => {
-      const target = path.join(folder, file);
-      return fileSystem
-        .makeDirectory(path.dirname(target), { recursive: true })
-        .pipe(Effect.andThen(fileSystem.writeFileString(target, text)), Effect.orDie);
-    };
-    const pins = yield* makeMerge(folder, git, write);
+    const { folder: prepared, pins } = yield* sharedTemplate;
+    yield* fileSystem.copy(prepared, folder);
+    const { git, write } = yield* gitAndWrite(folder);
 
     let behaviour: Behaviour = {};
     const calls: string[] = [];
@@ -560,10 +583,11 @@ describe("run", () => {
     { stage: "state", last: "seam-refresh", skippedGates: true },
     { stage: "gates", last: "lockfile-scope", skippedGates: false },
   ])("does not pass a $stage stage that breaks after its last result", (broken) =>
-    withChecks(({ checks, create, behave, calls }) =>
+    withChecks(({ checks, create, behave, calls, output }) =>
       Effect.gen(function* () {
         const failure = new ScriptFailed({ code: "tool", lines: ["fatal: no record"] });
         behave({
+          failingGates: [broken.last],
           afterStage: (stage) => (stage === broken.stage ? Effect.fail(failure) : Effect.void),
         });
 
@@ -572,7 +596,13 @@ describe("run", () => {
         expect(state).toBe("failed");
         expect(idsIn(results, "failed")).toEqual([broken.last]);
         const last = results.find((check) => check.id === broken.last)!;
-        expect(last.findings).toEqual([{ message: "fatal: no record" }]);
+        expect(last.findings.map(({ message }) => message)).toEqual([
+          "fatal: no record",
+          `${broken.last} broke 1`,
+        ]);
+        const printed = output.join("").split("\n");
+        expect(printed.filter((line) => line.includes(`${broken.last} broke 1`))).toHaveLength(1);
+        expect(printed.filter((line) => line.includes("fatal: no record"))).toHaveLength(1);
         expect(calls.includes("verify gates")).toBe(!broken.skippedGates);
       }),
     ),
@@ -706,7 +736,7 @@ const failedOn = (paths: ReadonlyArray<string>): Partial<Run> => ({
 });
 
 describe("saveFix", () => {
-  it.live("saves the decision before it writes, so a fix cut off can be repeated", () =>
+  it.live("saves a cut fix as decided and not checked, so it can be repeated", () =>
     withChecks(({ checks, create, store, folder, git, read }) =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -715,9 +745,17 @@ describe("saveFix", () => {
         const fix = [{ path: "upstream.txt", text: "fixed upstream\n" }];
         yield* fileSystem.writeFileString(lock, "");
 
-        yield* checks.saveFix(yield* create(failedOn([])), fix).pipe(Effect.flip);
+        // As when CI failed on a pushed merge: the checks had passed on the tree before the fix.
+        const before = failedOn([]);
+        const passedBefore = { ...before, checks: { ...before.checks!, state: "passed" as const } };
 
+        const failure = yield* checks.saveFix(yield* create(passedBefore), fix).pipe(Effect.flip);
+
+        expect(failure.message).toContain("index.lock");
+        expect(failure.message).toContain("Another git process holds the lock or was cut off.");
+        expect(yield* fileSystem.exists(lock)).toBe(true);
         const cut = yield* store.get(RUN_ID);
+        expect(cut.checks).toEqual({ ...before.checks, state: "not-run" });
         expect(cut.items[0]!.decision).toMatchObject({ by: "you", choice: "custom" });
         const result = yield* store.getBlob(RUN_ID, cut.items[0]!.decision!.result!);
         expect(new TextDecoder().decode(result)).toBe("fixed upstream\n");

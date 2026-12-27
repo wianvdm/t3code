@@ -41,6 +41,7 @@ import {
   storedOriginUrl,
   FULL_OBJECT_SHA_PATTERN,
 } from "./core.ts";
+import { IsV2Run } from "./events.ts";
 import { CLEAR, combinedOutcome, type GateOutcome, requireClear } from "./gates.ts";
 import {
   parseGitHubRepository,
@@ -59,17 +60,28 @@ import { featuresOf } from "./impact.ts";
 const LOCK_RETRY = Schedule.spaced("250 millis");
 const LOCK_RETRIES = 8;
 
-/** The index as a tree. Waits out another git process that holds the index lock for a moment. */
-export const writeTree = Effect.fn("upstream-sync.writeTree")(
-  function* (cwd: string) {
-    return (yield* git(cwd, ["write-tree"])).trim();
-  },
-  Effect.retry({
-    schedule: LOCK_RETRY,
-    times: LOCK_RETRIES,
-    while: (error) => error._tag === "GitCommandError" && error.stderr.includes("index.lock"),
-  }),
-);
+const isIndexLocked = (error: GitCommandError | UpstreamSyncError): error is GitCommandError =>
+  error._tag === "GitCommandError" && error.stderr.includes("index.lock");
+
+const failIndexLocked = Effect.fn("upstream-sync.failIndexLocked")(function* (cwd: string) {
+  const path = yield* Path.Path;
+  const lock = (yield* git(cwd, ["rev-parse", "--git-path", "index.lock"])).trim();
+  return yield* new UpstreamSyncError({
+    message: `${path.resolve(cwd, lock)} is held by another git process, or one was cut off while it held it. Nothing was deleted: check that no git runs in this folder, then try again.`,
+  });
+});
+
+// Waits out another git process that holds the index lock for a moment. A lock that stays is named
+// and left alone, because only its owner knows whether it is still writing.
+const gitWritingIndex = (cwd: string, args: ReadonlyArray<string>) =>
+  git(cwd, args).pipe(
+    Effect.retry({ schedule: LOCK_RETRY, times: LOCK_RETRIES, while: isIndexLocked }),
+    Effect.catchIf(isIndexLocked, () => failIndexLocked(cwd)),
+  );
+
+/** The index as a tree. */
+export const writeTree = (cwd: string) =>
+  gitWritingIndex(cwd, ["write-tree"]).pipe(Effect.map((text) => text.trim()));
 
 export const requireExpectedRemotes = Effect.fn("upstream-sync.requireExpectedRemotes")(function* (
   cwd: string,
@@ -191,12 +203,14 @@ export const readCommitIdentity = Effect.fn("upstream-sync.readCommitIdentity")(
   cwd: string,
   ref = "HEAD",
 ) {
-  // A refs/replace entry must not stand in for the commit's own parents and tree.
+  // The commit's own header lines: neither a refs/replace entry nor a grafts line may stand in.
   const real = (args: ReadonlyArray<string>) => git(cwd, ["--no-replace-objects", ...args]);
-  const parentsLine = (yield* real(["rev-list", "--parents", "-n", "1", ref])).trim();
-  const [commit, ...parents] = parentsLine.split(/\s+/);
-  const tree = (yield* real(["rev-parse", "--verify", `${ref}^{tree}`])).trim();
-  return { commit: commit ?? "", parents, tree };
+  const commit = (yield* real(["rev-parse", "--verify", `${ref}^{commit}`])).trim();
+  const [header = ""] = (yield* real(["cat-file", "-p", commit])).split("\n\n", 1);
+  const lines = header.split("\n");
+  const valuesOf = (key: string) =>
+    lines.flatMap((line) => (line.startsWith(`${key} `) ? [line.slice(key.length + 1)] : []));
+  return { commit, parents: valuesOf("parent"), tree: valuesOf("tree")[0] ?? "" };
 });
 
 const headSha = (cwd: string) =>
@@ -356,7 +370,8 @@ const stagedMarkerFiles = Effect.fn("upstream-sync.stagedMarkerFiles")(function*
   cwd: string,
   shas: MergeShas,
 ) {
-  const args = ["grep", "--cached", "-l", "-z", "-E", "-e", MARKER_LINE_PATTERN];
+  // --no-color: with color.ui=always the listed paths would carry escape codes and match nothing.
+  const args = ["grep", "--no-color", "--cached", "-l", "-z", "-E", "-e", MARKER_LINE_PATTERN];
   const found = yield* runGit(cwd, args);
   // git grep exits 1 when nothing matches.
   if (found.exitCode === 1) return [];
@@ -663,14 +678,22 @@ const planSeamRefresh = Effect.fn("upstream-sync.planSeamRefresh")(function* (
 
 const REFRESHED_PATHS = [SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH, SYNC_STATS_PATH];
 
-// Unstaged or untracked copies of the files the refresh writes.
+// Unstaged, then untracked, copies of the files the refresh writes.
+const REFRESHED_LISTINGS = [
+  ["diff", "--name-only"],
+  ["ls-files", "--others", "--exclude-standard"],
+].map((listing) => [...listing, "-z", "--", ...REFRESHED_PATHS]);
+
+const REFRESH_OVERWRITES = {
+  message: "The seam registry refresh would overwrite unstaged edits. Stage or revert these paths",
+  instruction: "Stage or revert this path",
+};
+
 const leftoverRefreshFiles = Effect.fn("upstream-sync.leftoverRefreshFiles")(function* (
   cwd: string,
 ) {
-  const list = (listing: ReadonlyArray<string>) =>
-    git(cwd, [...listing, "-z", "--", ...REFRESHED_PATHS]).pipe(Effect.map(parseNullSeparated));
-  const unstaged = yield* list(["diff", "--name-only"]);
-  return [...unstaged, ...(yield* list(["ls-files", "--others", "--exclude-standard"]))];
+  const listings = yield* Effect.forEach(REFRESHED_LISTINGS, (args) => git(cwd, args));
+  return listings.flatMap(parseNullSeparated);
 });
 
 // A file that holds exactly what the refresh writes is one a killed run never staged.
@@ -698,6 +721,8 @@ const cutRefreshFiles = Effect.fn("upstream-sync.cutRefreshFiles")(function* (
   tag: string,
   shas: MergeShas,
 ) {
+  // Only a v2 run repairs a cut refresh; the other modes refuse it.
+  if (!(yield* IsV2Run)) return new Set<string>();
   const files = yield* leftoverRefreshFiles(cwd);
   if (files.length === 0) return new Set<string>();
   // A refresh that cannot be planned owns nothing; the seam refresh check then says why.
@@ -705,6 +730,23 @@ const cutRefreshFiles = Effect.fn("upstream-sync.cutRefreshFiles")(function* (
     Effect.flatMap(({ writes }) => ownRefreshFiles(cwd, writes, files)),
     Effect.catchTags({ UpstreamSyncError: () => Effect.succeed(new Set<string>()) }),
   );
+});
+
+// The refresh overwrites these files, so any other edit of them would be lost.
+const requireRefreshFilesFree = Effect.fn("upstream-sync.requireRefreshFilesFree")(function* (
+  cwd: string,
+  writes: ReadonlyMap<string, string>,
+) {
+  if (yield* IsV2Run) {
+    const files = yield* leftoverRefreshFiles(cwd);
+    const skipped = yield* ownRefreshFiles(cwd, writes, files);
+    const overwritten = leftoverOutcome(files, { ...REFRESH_OVERWRITES, skipped });
+    return yield* requireClear({}, Effect.succeed(overwritten));
+  }
+  // Older apps read these stops, so the unstaged files halt before the untracked ones are listed.
+  for (const args of REFRESHED_LISTINGS) {
+    yield* requireClear({}, leftoverGate(cwd, args, REFRESH_OVERWRITES));
+  }
 });
 
 // Stages the registry and history refresh into the merge; idempotent.
@@ -720,19 +762,10 @@ const stageSeamRefresh = Effect.fn("upstream-sync.stageSeamRefresh")(function* (
   const { problems, writes } = yield* planSeamRefresh(cwd, tag, shas);
   if (problems.length > 0) return problems;
 
-  // The refresh overwrites these files, so any other edit of them would be lost.
-  const files = yield* leftoverRefreshFiles(cwd);
-  const overwritten = leftoverOutcome(files, {
-    message:
-      "The seam registry refresh would overwrite unstaged edits. Stage or revert these paths",
-    instruction: "Stage or revert this path",
-    skipped: yield* ownRefreshFiles(cwd, writes, files),
-  });
-  yield* requireClear({}, Effect.succeed(overwritten));
-
+  yield* requireRefreshFilesFree(cwd, writes);
   for (const [target, contents] of writes) {
     yield* fs.writeFileString(path.join(cwd, target), contents).pipe(Effect.mapError(asSyncError));
   }
-  yield* git(cwd, ["add", "--", ...REFRESHED_PATHS]);
+  yield* gitWritingIndex(cwd, ["add", "--", ...REFRESHED_PATHS]);
   return [];
 });

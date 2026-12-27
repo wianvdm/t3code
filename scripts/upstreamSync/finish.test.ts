@@ -150,6 +150,16 @@ const stageFile = Effect.fn("finish.test.stageFile")(function* (cwd: string, nam
   yield* git(cwd, ["add", name]);
 });
 
+// Each grafts line is a commit and the parents git then pretends it has.
+const writeGraft = Effect.fn("finish.test.writeGraft")(function* (
+  cwd: string,
+  line: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.makeDirectory(`${cwd}/.git/info`, { recursive: true });
+  yield* fs.writeFileString(`${cwd}/.git/info/grafts`, `${line.join(" ")}\n`);
+});
+
 const parentsOf = (cwd: string) =>
   git(cwd, ["rev-list", "--parents", "-n", "1", "HEAD"]).pipe(
     Effect.map((text) => text.trim().split(" ").slice(1)),
@@ -274,6 +284,42 @@ describe("upstream-sync finish on a committed merge", () => {
 
       assert.deepStrictEqual(statesOf(finished.checks), [["merge-state", "failed"]]);
       assert.deepStrictEqual(finished.commits, []);
+    }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("reads the parents of the commit itself, not those of a grafts line", () =>
+    Effect.gen(function* () {
+      const merge = yield* makePendingMerge();
+      const { cwd, baseSha, upstreamSha } = merge;
+      yield* runScript(merge, ["verify"]);
+      const tree = (yield* git(cwd, ["write-tree"])).trim();
+      const single = (yield* git(cwd, ["commit-tree", tree, "-p", baseSha, "-m", "merge"])).trim();
+      yield* git(cwd, ["update-ref", "HEAD", single]);
+      yield* (yield* FileSystem.FileSystem).remove(`${cwd}/.git/MERGE_HEAD`);
+      yield* writeGraft(cwd, [single, baseSha, upstreamSha]);
+
+      const finished = yield* runScript(merge, ["finish"]);
+
+      assert.deepStrictEqual(statesOf(finished.checks), [["merge-state", "failed"]]);
+      assert.deepStrictEqual(finished.commits, []);
+    }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("amends with the commit's own parents under a grafts line", () =>
+    Effect.gen(function* () {
+      const merge = yield* makePendingMerge();
+      const { cwd, baseSha, upstreamSha } = merge;
+      yield* runScript(merge, ["verify"]);
+      yield* git(cwd, ["commit", "--no-edit"]);
+      yield* writeGraft(cwd, [yield* headOf(cwd), baseSha]);
+      yield* stageFile(cwd, "fix.txt");
+      yield* runScript(merge, ["verify"]);
+
+      const amended = yield* runScript(merge, ["finish", "--amend"]);
+
+      assert.deepStrictEqual(amended.commits, [yield* headOf(cwd)]);
+      const raw = yield* git(cwd, ["cat-file", "commit", "HEAD"]);
+      assert.include(raw, `parent ${baseSha}\nparent ${upstreamSha}\n`);
     }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

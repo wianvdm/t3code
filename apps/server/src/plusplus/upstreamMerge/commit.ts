@@ -13,10 +13,9 @@ import * as Path from "effect/Path";
 import * as Struct from "effect/Struct";
 
 import { GitVcsDriver } from "../facade.server.ts";
-import type { Subject } from "./checkList.ts";
+import { isMergeOfPins, readRawCommit, runGit, type Subject } from "./checkList.ts";
 import { type Outcome, RunStore, runTrackedScript, type Script, ScriptFailed } from "./modules.ts";
 
-const GIT_TIMEOUT_MS = Duration.toMillis(Duration.minutes(2));
 const FINISH_LIMIT = Duration.minutes(10);
 // A replace ref can give any commit the parents, or the tree, of the merge.
 const REAL_OBJECTS = "--no-replace-objects";
@@ -29,25 +28,12 @@ type CommitServices = GitServices | RunStore | Script;
 const operationFailed = (cause: { readonly message: string }) =>
   new MergeFailure({ code: "operation_failed", message: cause.message });
 
-const git = Effect.fn("upstreamMerge.commit.git")(function* (
-  cwd: string,
-  args: ReadonlyArray<string>,
-) {
-  const driver = yield* GitVcsDriver.GitVcsDriver;
-  const result = yield* driver
-    .execute({
-      operation: "upstreamMerge.commit",
-      cwd,
-      args: [REAL_OBJECTS, ...args],
-      timeoutMs: GIT_TIMEOUT_MS,
-    })
-    .pipe(Effect.mapError(operationFailed));
-  return result.stdout.trim();
-});
+const git = (cwd: string, args: ReadonlyArray<string>) =>
+  runGit({ cwd, args: [REAL_OBJECTS, ...args] }).pipe(Effect.map(({ stdout }) => stdout.trim()));
 
 const readHead = Effect.fn("upstreamMerge.commit.readHead")(function* (cwd: string) {
-  const line = yield* git(cwd, ["rev-list", "--parents", "-n", "1", "HEAD"]);
-  const [sha = "", ...parents] = line.split(" ");
+  const sha = yield* git(cwd, ["rev-parse", "--verify", "HEAD"]);
+  const { parents } = yield* readRawCommit(cwd, sha);
   return { sha, parents };
 });
 
@@ -65,9 +51,6 @@ const readMergeHeads = Effect.fn("upstreamMerge.commit.readMergeHeads")(function
     ),
   );
 });
-
-const isMergeOfPins = ({ pins }: Run, parents: ReadonlyArray<string>) =>
-  parents.join(" ") === `${pins.baseSha} ${pins.upstreamSha}`;
 
 /** Whether MERGE_HEAD names this release and nothing else. */
 const isOfRelease = ({ pins }: Run, mergeHeads: ReadonlyArray<string>) =>
@@ -87,7 +70,7 @@ export const readSubject: (
   const mergeHeads = yield* readMergeHeads(run.worktreePath);
   // A commit killed after it moved HEAD leaves MERGE_HEAD behind.
   const isLeftover = mergeHeads.length === 0 || isOfRelease(run, mergeHeads);
-  if (isLeftover && isMergeOfPins(run, head.parents)) return "committed";
+  if (isLeftover && isMergeOfPins(run.pins, head.parents)) return "committed";
   if (head.sha === run.pins.baseSha && isOfRelease(run, mergeHeads)) return "pending";
   return rebuildStop(run, "The merge folder holds neither this merge nor its merge commit.");
 });
@@ -95,19 +78,9 @@ export const readSubject: (
 const hasStagedChanges = Effect.fn("upstreamMerge.commit.hasStagedChanges")(function* (
   cwd: string,
 ) {
-  const driver = yield* GitVcsDriver.GitVcsDriver;
-  const { exitCode, stderr } = yield* driver
-    .execute({
-      operation: "upstreamMerge.commit.hasStagedChanges",
-      cwd,
-      args: [REAL_OBJECTS, "diff-index", "--cached", "--quiet", "HEAD"],
-      allowNonZeroExit: true,
-      timeoutMs: GIT_TIMEOUT_MS,
-    })
-    .pipe(Effect.mapError(operationFailed));
-  if (exitCode === 0) return false;
-  if (exitCode === 1) return true;
-  return yield* operationFailed({ message: stderr.trim() });
+  const args = [REAL_OBJECTS, "diff-index", "--cached", "--quiet", "HEAD"];
+  const { exitCode } = yield* runGit({ cwd, args, answer: 1 });
+  return exitCode === 1;
 });
 
 interface Finished {
@@ -169,7 +142,7 @@ const commitPatch = (run: Run, commit: MergeCommit): Partial<Run> => ({
 });
 
 const committedOutcome = (run: Run, commit: MergeCommit): Outcome => {
-  if (!isMergeOfPins(run, commit.parents)) {
+  if (!isMergeOfPins(run.pins, commit.parents)) {
     return rebuildStop(run, `The commit ${commit.sha} does not merge this release into its base.`);
   }
   return { next: "commit", status: "waiting", patch: commitPatch(run, commit) };
@@ -179,7 +152,7 @@ const readMergeCommit = Effect.fn("upstreamMerge.commit.readMergeCommit")(functi
   run: Run,
   sha: string,
 ) {
-  const tree = yield* git(run.worktreePath, ["rev-parse", "--verify", `${sha}^{tree}`]);
+  const { tree } = yield* readRawCommit(run.worktreePath, sha);
   const parents = [run.pins.baseSha, run.pins.upstreamSha] as const;
   return { sha, parents, tree } satisfies MergeCommit;
 });
@@ -197,7 +170,7 @@ const backToChecks = Effect.fn("upstreamMerge.commit.backToChecks")(function* (
   const { fixed } = run.checks;
   const counts = fixed === undefined ? {} : { fixed };
   const checks: Run["checks"] = { state: "not-run", results: [], ...counts };
-  if (!isMergeOfPins(run, parents)) {
+  if (!isMergeOfPins(run.pins, parents)) {
     return { next: "checks", status: "waiting", patch: { checks } } satisfies Outcome;
   }
   const commit = yield* readMergeCommit(run, sha);
@@ -269,7 +242,8 @@ const settleCommit = Effect.fn("upstreamMerge.commit.settleCommit")(function* (
   commit: MergeCommit,
 ) {
   const isUnfinished =
-    isMergeOfPins(run, commit.parents) && isOfRelease(run, yield* readMergeHeads(run.worktreePath));
+    isMergeOfPins(run.pins, commit.parents) &&
+    isOfRelease(run, yield* readMergeHeads(run.worktreePath));
   return isUnfinished ? yield* clearMergeState(run, commit) : committedOutcome(run, commit);
 });
 
