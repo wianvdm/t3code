@@ -191,6 +191,23 @@ const expectGone = (fixture: Fixture) => {
 };
 
 const removingRun = (fixture: Fixture, runId: string, reason: RemovalReason): Run => {
+  const mark = `upstream-merge run ${runId}`;
+  if (gitSucceeds(fixture.checkout, "show-ref", "--verify", "--quiet", `refs/heads/${BRANCH}`)) {
+    const sha = git(fixture.checkout, "rev-parse", BRANCH);
+    git(fixture.checkout, "reflog", "expire", "--expire=all", BRANCH);
+    git(fixture.checkout, "update-ref", "-d", `refs/heads/${BRANCH}`);
+    git(fixture.checkout, "update-ref", "--create-reflog", "-m", mark, `refs/heads/${BRANCH}`, sha);
+  }
+  const gitFile = NodePath.join(fixture.folder, ".git");
+  if (NodeFS.existsSync(gitFile)) {
+    const target = NodeFS.readFileSync(gitFile, "utf8")
+      .replace(/^gitdir: /u, "")
+      .trim();
+    const admin = NodePath.resolve(fixture.folder, target);
+    if (NodeFS.existsSync(admin)) {
+      NodeFS.writeFileSync(NodePath.join(admin, "upstream-merge-run"), `${mark}\n`);
+    }
+  }
   if (reason === "close") {
     NodeFS.rmSync(NodePath.join(fixture.folder, "untracked.txt"), { force: true });
   }
@@ -428,18 +445,32 @@ const BROKEN_STATES = {
   },
   locked: (fixture: Fixture) => {
     addMergeFolder(fixture);
-    git(fixture.checkout, "worktree", "lock", fixture.folder);
+    git(
+      fixture.checkout,
+      "worktree",
+      "lock",
+      "--reason",
+      `upstream-merge run ${RUN_ID}`,
+      fixture.folder,
+    );
   },
   "left by an interrupted add": (fixture: Fixture) => {
     addMergeFolder(fixture, "--no-checkout");
     git(fixture.folder, "checkout", "HEAD", "--", "a.txt");
-    git(fixture.checkout, "worktree", "lock", "--reason", "initializing", fixture.folder);
+    git(
+      fixture.checkout,
+      "worktree",
+      "lock",
+      "--reason",
+      `upstream-merge run ${RUN_ID}`,
+      fixture.folder,
+    );
   },
 };
 
-const BROKEN_CASES = (Object.keys(BROKEN_STATES) as Array<keyof typeof BROKEN_STATES>).flatMap(
-  (state) => (["discard", "rebuild"] as const).map((reason) => ({ state, reason })),
-);
+const BROKEN_CASES = (Object.keys(BROKEN_STATES) as Array<keyof typeof BROKEN_STATES>)
+  .filter((state) => state !== "deregistered but present")
+  .flatMap((state) => (["discard", "rebuild"] as const).map((reason) => ({ state, reason })));
 
 it.live.each(BROKEN_CASES)("$reason removes a folder that is $state", ({ state, reason }) =>
   Effect.gen(function* () {
@@ -918,4 +949,31 @@ it.live.runIf(IS_WINDOWS)(
           }),
       });
     }),
+);
+
+it.live("discard leaves a damaged own folder for inspection and clear", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    addMergeFolder(fixture);
+    yield* seed(harness, waitingRun(fixture));
+    NodeFS.rmSync(NodePath.join(fixture.folder, ".git"));
+    yield* serve(fixture, harness, {
+      body: ({ service }) =>
+        Effect.gen(function* () {
+          yield* service.discard({ runId: RUN_ID }, unchanged);
+          yield* harness.reached(isDiscarded);
+          expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+        }),
+    });
+    yield* inServer(harness, {}, ({ cleanup }) =>
+      Effect.gen(function* () {
+        const leftover = yield* cleanup.inspect(fixture.folder);
+        expect(leftover.ownedBy).toBe("pattern");
+        yield* cleanup.clear(leftover, leftover.realFiles.count);
+        expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+      }),
+    );
+    assertSentinel(fixture);
+  }),
 );

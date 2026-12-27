@@ -22,10 +22,12 @@ import { ProjectService } from "../facade.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import * as Leftovers from "./leftovers.ts";
 import { MergeConfig } from "./mergeConfig.ts";
+import { foreignNamesStop, readMergeNames } from "./setup.ts";
 import { CleanupModule, type Leftover, type Outcome, RunStore } from "./modules.ts";
 
 const TURN_LIMIT_MS = 60_000;
 const STATUS_OUTPUT_MAX_BYTES = 64 * 1024 * 1024;
+const FOREGROUND_WORKER_TIMEOUT = Duration.minutes(15);
 const RENAME_RETRY = Schedule.spaced("100 millis").pipe(Schedule.upTo({ duration: "5 seconds" }));
 const BARE_WORKER_ASIDE = /^\.removing-[a-zA-Z0-9]{6}$/u;
 const RUN_ASIDE = /^\.removing-[a-zA-Z0-9_-]+$/u;
@@ -179,6 +181,7 @@ const make = Effect.gen(function* () {
 
   const removeWithWorker = Effect.fn("CleanupModule.removeWithWorker")(function* (
     target: string,
+    timeout: Duration.Duration = Duration.infinity,
   ): Effect.fn.Return<void, StageFailure> {
     const result = yield* runner
       .run({
@@ -186,7 +189,7 @@ const make = Effect.gen(function* () {
         args: [...(isExecutable ? [] : [entry]), "__remove-worktree-contents", target],
         cwd: path.dirname(target),
         env: { ...environment, ELECTRON_RUN_AS_NODE: "1" },
-        timeout: Duration.infinity,
+        timeout,
         maxOutputBytes: 64 * 1024,
         outputMode: "truncate",
       })
@@ -194,7 +197,13 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) =>
           causedFailure(
             cause,
-            stageFailure("folder", errorLines(cause), quotedPath(errorText(cause)) ?? target),
+            stageFailure(
+              cause._tag === "ProcessTimeoutError" ? "timeout" : "folder",
+              cause._tag === "ProcessTimeoutError"
+                ? [`Removing '${target}' timed out after 15 minutes. Retry to finish it.`]
+                : errorLines(cause),
+              quotedPath(errorText(cause)) ?? target,
+            ),
           ),
         ),
       );
@@ -329,7 +338,9 @@ const make = Effect.gen(function* () {
     }
     if (renameFailed) {
       if (reason === "close") yield* requireClose(folder);
-      if (yield* pathExists(folder.path)) yield* removeWithWorker(folder.path);
+      if (yield* pathExists(folder.path)) {
+        yield* removeWithWorker(folder.path, FOREGROUND_WORKER_TIMEOUT);
+      }
     }
     if (yield* pathExists(folder.path)) {
       return yield* stageFailure(
@@ -619,7 +630,7 @@ const make = Effect.gen(function* () {
   const guard = Effect.fnUntraced(function* (
     run: Run,
     reason: RemovalReason,
-  ): Effect.fn.Return<Leftovers.MergeFolder, StageFailure> {
+  ): Effect.fn.Return<Leftovers.MergeFolder | { outcome: Outcome }, StageFailure> {
     const folder = yield* leftovers
       .mergeFolder(run.worktreePath)
       .pipe(
@@ -646,17 +657,27 @@ const make = Effect.gen(function* () {
         "The branch is already pushed. Close its pull request before discarding the merge.",
       ]);
     }
-    const owned = yield* leftovers
-      .ownsGitMetadata(folder)
-      .pipe(
-        Effect.mapError((cause) =>
-          causedFailure(cause, stageFailure("folder", errorLines(cause), folder.path)),
-        ),
-      );
-    if (!owned) {
-      return yield* stageFailure("folder", [
-        `The metadata in '${folder.path}' belongs to another repository; move that folder away and try again.`,
-      ]);
+    const names = yield* readMergeNames(run).pipe(
+      Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError((cause) => causedFailure(cause, stageFailure("folder", [cause.message]))),
+    );
+    if (names.folder === "foreign" || names.branch === "foreign") {
+      if (reason === "rebuild") {
+        return { outcome: { stopped: foreignNamesStop(run, names)! } };
+      }
+      const left = [
+        ...(names.folder === "foreign" ? [`folder '${run.worktreePath}'`] : []),
+        ...(names.branch === "foreign" ? [`branch '${run.branch}'`] : []),
+      ];
+      yield* Effect.logWarning(`Left foreign merge ${left.join(" and ")} unchanged.`);
+      return {
+        outcome: {
+          next: run.step,
+          status: reason === "close" ? "closed" : "discarded",
+        },
+      };
     }
     if (reason !== "close") return folder;
     const sha = run.outside === true ? run.pins.upstreamSha : run.commit?.sha;
@@ -702,6 +723,7 @@ const make = Effect.gen(function* () {
     const fresh = yield* store.get(input.runId);
     const guarded = yield* Effect.result(guard(fresh, reason));
     if (Result.isFailure(guarded)) return stopAt(fresh, guarded.failure);
+    if ("outcome" in guarded.success) return guarded.success.outcome;
     const folder = guarded.success;
 
     let current = yield* saveStage(fresh, "stop-work");
@@ -808,7 +830,9 @@ const make = Effect.gen(function* () {
       return yield* operationFailed(`'${fresh.path}' is not an owned upstream merge folder.`);
     }
     const registration = yield* currentRegistration(folder);
-    if (yield* pathExists(folder.path)) yield* removeWithWorker(folder.path);
+    if (yield* pathExists(folder.path)) {
+      yield* removeWithWorker(folder.path, FOREGROUND_WORKER_TIMEOUT);
+    }
     yield* dropRegistration(folder, registration);
     if (expected?.tip != null) {
       yield* Effect.logInfo(`Deleting branch '${folder.branch}' at '${expected.tip}'.`);

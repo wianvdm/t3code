@@ -182,6 +182,18 @@ const discardMergeFolder = Effect.fn("test.discardMergeFolder")(function* (root:
   const repo = yield* createRepository(root);
   const folder = `${repo}-upstream-sync-${TAG}`;
   yield* git(repo, ["worktree", "add", "-b", BRANCH, folder]);
+  const mark = `upstream-merge run ${RUN_ID}`;
+  yield* git(repo, ["reflog", "expire", "--expire=all", BRANCH]);
+  yield* git(repo, ["update-ref", "-d", `refs/heads/${BRANCH}`]);
+  yield* git(repo, ["update-ref", "--create-reflog", "-m", mark, `refs/heads/${BRANCH}`, "HEAD"]);
+  const gitFile = NodePath.join(folder, ".git");
+  const admin = NodePath.resolve(
+    folder,
+    NodeFS.readFileSync(gitFile, "utf8")
+      .replace(/^gitdir: /u, "")
+      .trim(),
+  );
+  NodeFS.writeFileSync(NodePath.join(admin, "upstream-merge-run"), `${mark}\n`);
   const sentinel = yield* linkExternal(root, folder);
   const moved = yield* createMovedWorktree(repo);
 
