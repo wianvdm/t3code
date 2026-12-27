@@ -18,6 +18,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useGT } from "gt-react";
 import { useEffect } from "react";
 
 import { appAtomRegistry, connectionAtomRuntime } from "../../facade";
@@ -45,6 +46,8 @@ import {
 const DEBOUNCE_MS = 600;
 const LABEL = "environment-data:plusplus:upstream-merge:resolver";
 const FILE_TARGET = "text";
+/** The server answered as if it saved, but its state does not show the write. */
+const NOT_SAVED: SaveFailure = { code: "not_saved", message: "" };
 
 type SaveFailure = { readonly code: string; readonly message: string };
 
@@ -99,7 +102,14 @@ type Awaiting = {
 };
 
 /** A saved write whose draft part stays until the server's state shows it. */
-type Sent = { readonly write: Write; readonly revision: number; readonly at: number };
+type Sent = {
+  readonly write: Write;
+  readonly revision: number;
+  readonly answered: number;
+  /** When the write was sent and when the server answered it, to judge how old content is. */
+  readonly sentAt: number;
+  readonly answeredAt: number;
+};
 
 type LinePick = {
   readonly id: string;
@@ -143,6 +153,8 @@ type Store = {
     { readonly path: string; readonly target: string; readonly handle: number }
   >;
   runRevision: number;
+  /** One higher after the run was replaced by an older one. */
+  epoch: number;
   run: Run | null;
   consumers: number;
   stopWatching: (() => void) | null;
@@ -212,6 +224,7 @@ function storeFor(environmentId: EnvironmentId | null, run: Run): Store {
     items: new Map(),
     timers: new Map(),
     runRevision: 0,
+    epoch: 0,
     run: null,
     consumers: 0,
     stopWatching: null,
@@ -371,6 +384,7 @@ type Attempt = {
   readonly path: string;
   readonly revision: number;
   readonly at: number;
+  readonly epoch: number;
 };
 
 type Target = Pick<Item, "path" | "revision">;
@@ -379,7 +393,7 @@ async function send(store: Store, write: Write, target: Target): Promise<void> {
   const { environmentId, runId } = store;
   if (environmentId === null) return;
   const { path, revision } = target;
-  const attempt = attemptOn(write, target);
+  const attempt = attemptOn(store, write, target);
   const result =
     write.decision === null
       ? await runAtomCommand(appAtomRegistry, finishItemCommand, {
@@ -396,13 +410,20 @@ async function send(store: Store, write: Write, target: Target): Promise<void> {
 }
 
 function confirm(store: Store, attempt: Attempt, answered: number): void {
-  const { write, path, revision, at } = attempt;
+  const { write, path, revision, at, epoch } = attempt;
+  // The run was replaced since this was sent, so the state that answered it is gone.
+  if (epoch !== store.epoch) {
+    refuse(store, attempt, NOT_SAVED);
+    return;
+  }
+  const sent = { write, revision, answered, sentAt: at, answeredAt: Date.now() };
   update(store, path, (state) => ({
     ...state,
     inFlight: null,
     awaiting: { write, revision, answered },
-    settling:
-      write.decision === null ? state.settling : [...state.settling, { write, revision, at }],
+    settling: write.decision === null ? state.settling : [...state.settling, sent],
+    // A failure with nothing left to resend goes once a later save succeeds.
+    failure: state.failure?.writes.length === 0 ? null : state.failure,
   }));
   advance(store, path);
 }
@@ -475,8 +496,9 @@ function refuse(store: Store, attempt: Attempt, failure: SaveFailure): void {
       queue: [],
       inFlight: null,
       deferred: null,
-      // A debounce still running was typed before this refusal, so it keeps the old revision.
-      base: state.typing.length > 0 ? state.base : null,
+      // A running debounce or a waiting line pick was made before this refusal, so it keeps the old
+      // revision.
+      base: state.typing.length > 0 || state.picks.length > 0 ? state.base : null,
       failure: { ...failure, writes: [...restored, ...writes] },
     };
   });
@@ -530,6 +552,67 @@ function withoutSaved(state: PathState, draft: ItemDraft, write: Write): ItemDra
   return draft.picked === write.slot ? { ...draft, picked: null } : draft;
 }
 
+/** Lines without their endings; one final newline is not a line. */
+const textLines = (text: string) => text.replace(/\r\n/g, "\n").replace(/\n$/, "");
+
+/** Whether the item and its content hold what this change or text write sent. */
+function holds(item: Item, content: ItemContent, { decision }: Write): boolean {
+  if (decision !== null && "text" in decision) {
+    return textLines(content.result ?? "") === textLines(decision.text);
+  }
+  const sent = changeOf(decision);
+  if (sent === undefined) return false;
+  const choice = item.changes.find(({ id }) => id === sent.id)?.choice;
+  if (sent.choice !== "custom") return choice === sent.choice;
+  const saved = content.changes.find(({ id }) => id === sent.id);
+  if (sent.text !== undefined) {
+    return saved?.text !== undefined && textLines(saved.text) === textLines(sent.text);
+  }
+  return (
+    saved?.text === undefined &&
+    sameLines(saved?.upstreamLines ?? [], sent.upstreamLines ?? []) &&
+    sameLines(saved?.oursLines ?? [], sent.oursLines ?? []) &&
+    (sent.upstreamLines !== undefined || choice === undefined || choice === "custom")
+  );
+}
+
+/** Keeps the draft and offers the write again. */
+function notSaved(failure: PathState["failure"], write: Write): PathState["failure"] {
+  return { ...NOT_SAVED, writes: queueWith(failure?.writes ?? [], write) };
+}
+
+/** What the item itself records of a write, without its content. */
+function reflects(item: Item, { decision }: Write): boolean {
+  if (decision === null) return item.locked === true;
+  if ("choice" in decision) return item.decision?.choice === decision.choice;
+  if ("text" in decision) return item.draft !== undefined || item.decision !== undefined;
+  if ("leaveForAi" in decision) return item.assigned === "ai";
+  if ("clear" in decision) {
+    return (
+      item.decision === undefined &&
+      item.assigned !== "ai" &&
+      item.changes.every((change) => change.choice === undefined)
+    );
+  }
+  return decision.changes.every((sent) => {
+    const choice = item.changes.find(({ id }) => id === sent.id)?.choice;
+    const undecided =
+      sent.choice === "custom" && sent.text === undefined && sent.upstreamLines === undefined;
+    return choice === (undecided ? undefined : sent.choice);
+  });
+}
+
+/**
+ * Whether the item's new revision is this write alone. A whole choice in the AI step and a finished
+ * item are saved and then locked, which is two revisions.
+ */
+function isOwnStep(item: Item, write: Write, from: number): boolean {
+  const locks = write.decision === null || "choice" in write.decision;
+  const steps = item.revision - from;
+  const locked = steps === 2 && locks && item.locked === true;
+  return (steps === 1 || locked) && reflects(item, write);
+}
+
 function settle(state: PathState, isShown: (sent: Sent) => boolean): PathState {
   const shown = state.settling.filter(isShown);
   if (shown.length === 0) return state;
@@ -559,22 +642,29 @@ function withoutGuess(state: PathState, write: Write): ItemDraft {
   return typed === undefined ? withoutSaved(state, state.draft, write) : state.draft;
 }
 
-/** Stops waiting once the item moved on, or once the run shows the write left the item alone. */
+/**
+ * Stops waiting once the run shows everything the answer covered: either the item moved on, or the
+ * write left it alone.
+ */
 function release(store: Store, state: PathState, item: Item | undefined): PathState {
   const { awaiting } = state;
-  if (awaiting === null || item === undefined) return state;
-  if (item.revision > awaiting.revision) {
-    // One higher is this client's save alone. More means someone else changed the item too.
-    const own = item.revision === awaiting.revision + 1;
-    return { ...state, awaiting: null, base: own ? item.revision : awaiting.revision };
+  if (awaiting === null || item === undefined || store.runRevision < awaiting.answered)
+    return state;
+  const { write, revision } = awaiting;
+  if (item.revision > revision) {
+    // Anything but this client's save means someone else changed the item, so the base stays.
+    const own = isOwnStep(item, write, revision);
+    return { ...state, awaiting: null, base: own ? item.revision : revision };
   }
-  if (store.runRevision < awaiting.answered) return state;
   const released = {
     ...state,
     awaiting: null,
-    settling: state.settling.filter((sent) => sent.write !== awaiting.write),
+    settling: state.settling.filter((sent) => sent.write !== write),
   };
-  return { ...released, draft: withoutGuess(released, awaiting.write) };
+  // A whole choice the server skipped settles silently. Typed or ticked work is never dropped.
+  if (isWhole(write)) return { ...released, draft: withoutGuess(released, write) };
+  if (write.decision === null || reflects(item, write)) return released;
+  return { ...released, failure: notSaved(released.failure, write) };
 }
 
 const bulkWrite = (option: ChoiceOption & { readonly choice: DecideManyInput["choice"] }) => ({
@@ -637,14 +727,21 @@ function advance(store: Store, path: string): void {
 /** A run older than what the store knows replaced it, so nothing awaited will arrive. */
 function rewind(store: Store): void {
   store.runRevision = 0;
+  store.epoch += 1;
   for (const path of Object.keys(pathsOf(store))) {
-    update(store, path, (state) => ({
-      ...state,
-      awaiting: null,
-      base: null,
-      settling: [],
-      draft: isUnsent(state) ? state.draft : typedOnly(state.draft, undefined),
-    }));
+    update(store, path, (state) => {
+      // Saved, says the answer, but never shown, and now the state it was saved in is gone.
+      const unshown = state.settling.filter(needsContent).map((sent) => sent.write);
+      const keep = isUnsent(state) || unshown.length > 0;
+      return {
+        ...state,
+        awaiting: null,
+        base: null,
+        settling: [],
+        draft: keep ? state.draft : typedOnly(state.draft, undefined),
+        failure: unshown.reduce(notSaved, state.failure),
+      };
+    });
   }
 }
 
@@ -741,13 +838,39 @@ function takeContent(store: Store, content: ItemContent, freshAt: number | null)
     // The sides never change within a run, so the last good content serves.
     for (const pick of picks) applyPick(store, content, pick);
   }
-  const revision = store.items.get(path)?.revision ?? 0;
-  if (freshAt !== null) {
-    update(store, path, (state) =>
-      settle(state, (sent) => needsContent(sent) && sent.revision < revision && sent.at <= freshAt),
-    );
-  }
+  const item = store.items.get(path);
+  if (freshAt !== null && item !== undefined) verify(store, content, freshAt);
   proceed(store, path);
+}
+
+/**
+ * Settles the writes this content holds. Content fetched after the answer that does not hold a write
+ * keeps the draft and offers the write again; older content decides nothing.
+ */
+function verify(store: Store, content: ItemContent, freshAt: number): void {
+  const { path } = content;
+  const item = store.items.get(path);
+  if (item === undefined) return;
+  update(store, path, (state) => {
+    const judged = state.settling.filter(
+      (sent) =>
+        needsContent(sent) &&
+        sent.revision < item.revision &&
+        sent.answered <= store.runRevision &&
+        sent.sentAt <= freshAt &&
+        (holds(item, content, sent.write) || sent.answeredAt <= freshAt),
+    );
+    if (judged.length === 0) return state;
+    const lost = judged.filter(
+      (sent) => !holds(item, content, sent.write) && !isSuperseded(state, sent.write),
+    );
+    const settled = settle(state, (sent) => judged.includes(sent) && !lost.includes(sent));
+    return {
+      ...settled,
+      settling: settled.settling.filter((sent) => !lost.includes(sent)),
+      failure: lost.map((sent) => sent.write).reduce(notSaved, settled.failure),
+    };
+  });
 }
 
 /** The one item whose content the queue needs: to count lines, or to show a saved edit. */
@@ -955,7 +1078,8 @@ async function chooseMany(
   const idle: Attempt[] = [];
   for (const path of paths) {
     const item = store.items.get(path);
-    if (item === undefined) continue;
+    // A refused save keeps its text and its "Try again": bulk leaves such an item alone.
+    if (item === undefined || stateOf(store, path).failure !== null) continue;
     flushPath(store, path);
     if (!isDrained(stateOf(store, path))) {
       update(store, path, (state) => ({ ...state, deferred: option }));
@@ -969,9 +1093,8 @@ async function chooseMany(
       draft: next.draft,
       inFlight: next.write,
       base: revision,
-      failure: null,
     }));
-    idle.push(attemptOn(next.write, { path, revision }));
+    idle.push(attemptOn(store, next.write, { path, revision }));
   }
   if (idle.length === 0) return;
   const result = await runAtomCommand(appAtomRegistry, decideManyCommand, {
@@ -985,8 +1108,8 @@ async function chooseMany(
   stopWhenDrained(store);
 }
 
-function attemptOn(write: Write, { path, revision }: Target): Attempt {
-  return { write, path, revision, at: Date.now() };
+function attemptOn(store: Store, write: Write, { path, revision }: Target): Attempt {
+  return { write, path, revision, at: Date.now(), epoch: store.epoch };
 }
 
 function reapply(draft: ItemDraft, write: Write): ItemDraft {
@@ -1111,6 +1234,7 @@ function isEmptyDraft({ picked, cleared, changes, text }: ItemDraft): boolean {
 }
 
 export function useResolver(run: Run): ResolverHandle {
+  const gt = useGT();
   const environmentId = useMerge().projectRef?.environmentId ?? null;
   const store = storeFor(environmentId, run);
   const paths = useAtomValue(store.paths);
@@ -1139,7 +1263,11 @@ export function useResolver(run: Run): ResolverHandle {
     allowed,
     drafts: draftsOf(paths),
     saving: Object.values(paths).some(isUnsent),
-    failureOf: (path) => paths[path]?.failure ?? null,
+    failureOf: (path) => {
+      const failure = paths[path]?.failure ?? null;
+      if (failure?.code !== NOT_SAVED.code) return failure;
+      return { code: failure.code, message: gt`This was not saved. Try again.` };
+    },
     choose: (item, option) => whenAllowed(() => choose(store, item, option)),
     pickSide: (item, { id, side, on }) =>
       whenAllowed(() => addPick(store, item, { id, side, on, line: null })),

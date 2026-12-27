@@ -17,6 +17,7 @@ import {
   startedItems,
   unconfirmedItems,
   visibleItems,
+  type Drafts,
   type ViewMode,
 } from "../resolver/resolver.logic";
 import { useDecideView, useResolver, type ResolverHandle } from "../resolver/useResolver";
@@ -82,16 +83,21 @@ function UnconfirmedNote({
   const number = new Intl.NumberFormat(useLocale());
   const [first] = items;
   if (first === undefined) return null;
+  const shortened = "inline-block max-w-40 truncate align-bottom";
   const title =
     onOpen === undefined ? (
-      first.title
+      <span className={shortened}>{first.title}</span>
     ) : (
-      <Button variant="link" size="xs" onClick={() => onOpen(first.path)}>
+      <button
+        type="button"
+        className={`${shortened} underline underline-offset-2`}
+        onClick={() => onOpen(first.path)}
+      >
         {first.title}
-      </Button>
+      </button>
     );
   return (
-    <p role="status" className="truncate text-xs text-warning-foreground">
+    <p role="status" className="min-w-0 text-xs text-warning-foreground">
       {items.length === 1 ? (
         <T>
           <Var>{title}</Var> is not finished. Use its lines or choose again.
@@ -107,6 +113,12 @@ function UnconfirmedNote({
 }
 
 /** Keeps its height, so a note appearing beside the primary button moves nothing below it. */
+/** Items started by hand that go to AI. One whose saved decision was emptied holds the run. */
+export function goingToAi(items: ReadonlyArray<Item>, drafts: Drafts): Item[] {
+  const held = new Set(unconfirmedItems(items, drafts).map((item) => item.path));
+  return startedItems(items, drafts).filter((item) => !held.has(item.path));
+}
+
 export function StatusLine({
   saving,
   items,
@@ -151,7 +163,7 @@ function ViewSwitch({
         <Button
           key={view.mode}
           size="xs"
-          variant={view.mode === mode ? "secondary" : "ghost"}
+          variant={view.mode === mode ? "outline" : "ghost"}
           aria-pressed={view.mode === mode}
           onClick={() => onChange(view.mode)}
         >
@@ -331,7 +343,7 @@ export function DecideStage({
         </div>
       </div>
       <DecidedProgress counts={counts} />
-      <UnfinishedNote count={startedItems(items, resolver.drafts).length} />
+      <UnfinishedNote count={goingToAi(items, resolver.drafts).length} />
       {path === null ? (
         <p className="text-sm text-muted-foreground">
           <T>Nothing matches these filters.</T>

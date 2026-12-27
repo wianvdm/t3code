@@ -44,12 +44,11 @@ import {
   kindLabel,
   skippedBreakdown,
   skippedTotals,
-  startedItems,
   unconfirmedItems,
   visibleItems,
 } from "../resolver/resolver.logic";
 import { useResolver } from "../resolver/useResolver";
-import { keepDeciding, StatusLine } from "./DecideStage";
+import { goingToAi, keepDeciding, StatusLine } from "./DecideStage";
 
 // Asked for when the review opens: the config stream reports no failure to show or retry.
 const modelCatalog = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
@@ -357,7 +356,7 @@ function HandoffReview({
       <Stats run={run} />
       <KindTable items={items} />
       <SkippedNote items={items} />
-      <Unfinished items={startedItems(items, resolver.drafts)} />
+      <Unfinished items={goingToAi(items, resolver.drafts)} />
       {loadFailed ? <LoadFailure model={model} /> : null}
       {model.ready ? (
         <ModelOption run={run} environmentId={environmentId} model={model} />

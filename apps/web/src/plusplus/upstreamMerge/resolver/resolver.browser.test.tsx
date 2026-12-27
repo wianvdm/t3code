@@ -160,10 +160,11 @@ function saved(item: Item, decision: Decision): Item {
   });
   if ("choice" in decision) return { ...item, revision, decision: decisionOf(decision.choice) };
   if (!("changes" in decision)) return { ...item, revision };
-  const sent = new Set(decision.changes.map((change) => change.id));
-  const changes = item.changes.map((change) =>
-    sent.has(change.id) ? { ...change, choice: "custom" as const } : change,
-  );
+  const sent = new Map(decision.changes.map((change) => [change.id, change.choice]));
+  const changes = item.changes.map((change) => {
+    const choice = sent.get(change.id);
+    return choice === undefined ? change : { ...change, choice };
+  });
   const complete = changes.every((change) => change.choice !== undefined);
   return { ...item, revision, changes, ...(complete ? { decision: decisionOf("custom") } : {}) };
 }
@@ -503,7 +504,7 @@ async function setupApplying(
     changes: changes.map(({ id, label, line }) => ({ id, label, line })),
   };
   let saved = new Map<string, ChangeDecision>();
-  const runId = `run-applied-${view}-${kind.kind}-${changes.length}`;
+  const runId = `run-applied-${view}-${kind.kind}-${kind.canRebuild ?? "any"}-${changes.length}`;
   let run = makeDecideRun({ runId, projectId: project.id, items: [item] });
   const queues = new Set<Queue.Queue<ReturnType<typeof decideSnapshot>>>();
   const decisions: Decision[] = [];
@@ -785,6 +786,24 @@ it.each([
   expect(app.decisions[0]?.decision).toEqual({
     changes: [{ id: "change-1", choice: "upstream" }],
   });
+});
+
+it("warns that keeping your fork's lines skips upstream's deletion", async () => {
+  const kept: Item = {
+    ...twoSided,
+    path: "src/removed.ts",
+    changes: fixtureItem("src/removed.ts").changes.map((change) => ({ ...change, choice: "ours" })),
+  };
+  await using _app = await setup([kept], "run-kept-over-deletion");
+
+  await expect
+    .element(
+      page.getByText(
+        "Git still records the whole release as merged and will not offer this skipped upstream change again.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
 });
 
 it.each(views)("keeps keyboard focus after a choice in %s", async (view) => {

@@ -54,7 +54,7 @@ function FilterButton({
   return (
     <Button
       size="xs-pill"
-      variant={active ? "secondary" : "outline"}
+      variant={active ? "outline" : "ghost"}
       aria-pressed={active}
       onClick={onClick}
     >

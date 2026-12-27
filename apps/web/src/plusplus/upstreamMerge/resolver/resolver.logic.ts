@@ -479,7 +479,8 @@ function pickedLines(
 
 /** A side without lines has nothing to tick, so only a whole choice can pick it. */
 function holdsEveryLine(picked: ReadonlyArray<number>, count: number): boolean {
-  return count > 0 && lineNumbers(count).every((line) => picked.includes(line));
+  const ticked = new Set(picked);
+  return count > 0 && lineNumbers(count).every((line) => ticked.has(line));
 }
 
 function leavesOutUpstream(

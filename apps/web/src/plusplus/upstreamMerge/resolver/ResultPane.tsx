@@ -193,6 +193,21 @@ function BaseLines({
   );
 }
 
+/** Keeping the fork's lines where upstream only deleted skips that deletion, with no line missing. */
+function keepsDeletedLines(
+  { item }: ResolvedItem,
+  { upstream, base, picked, decided }: ResolvedChange,
+) {
+  const deletedOnly = upstream.length === 0 && base.length > 0;
+  return (
+    item.kind === "both-changed" &&
+    deletedOnly &&
+    decided &&
+    picked.sides.ours &&
+    !picked.sides.upstream
+  );
+}
+
 /** A line selection or an edit can drop upstream lines without any button that says so. */
 function SkippedWarning({
   resolved,
@@ -204,7 +219,8 @@ function SkippedWarning({
   const gt = useGT();
   // A whole choice carries its warning under its button already. Hand placing has no such choice.
   const wholeChoice = !resolved.byHand && resolved.picked !== "custom";
-  if (wholeChoice || !change.leavesOutUpstream) return null;
+  if (wholeChoice || !(change.leavesOutUpstream || keepsDeletedLines(resolved, change)))
+    return null;
   return <p className={WARNING_CLASS}>{skipWarning(gt)}</p>;
 }
 

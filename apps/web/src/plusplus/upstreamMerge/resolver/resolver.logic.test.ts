@@ -46,6 +46,7 @@ import {
   manyItems,
   RESULT_CASES,
   TAKE_BACK_CASES,
+  DECISION_CASES,
 } from "./resolverFixtures";
 
 const PLACEHOLDER = Symbol.for("gt-i18n.placeholder");
@@ -959,6 +960,21 @@ describe("take-back wire fixtures", () => {
       expected.changes.map(({ id, choice }) => ({ id, decided: choice !== undefined })),
     );
     expect(expected.draft).toBeNull();
+  });
+});
+
+describe("decision wire fixtures", () => {
+  it.each(DECISION_CASES)("$name", ({ expected }) => {
+    const source = itemAt("src/feature.ts");
+    const item: Item = {
+      ...source,
+      changes: source.changes.map((change, index) => ({ ...change, ...expected.changes[index] })),
+      decision: { by: "you", choice: expected.choice, result: "sha-decided", at: "2026-12-27" },
+    };
+    const resolved = resolve({ item, content: contentFor(item.path), draft: EMPTY_DRAFT });
+    expect(resolved.status).toBe("you");
+    expect(resolved.picked).toBe(expected.choice);
+    expect(resolved.changes.every((change) => change.decided)).toBe(true);
   });
 });
 

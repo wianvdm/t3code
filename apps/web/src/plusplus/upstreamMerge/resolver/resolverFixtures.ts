@@ -496,6 +496,71 @@ export const TAKE_BACK_CASES: ReadonlyArray<{
   },
 ];
 
+/** What the server makes of the changes it is sent: the item's choice, and no mark for AI. */
+export const DECISION_CASES: ReadonlyArray<{
+  readonly name: string;
+  readonly before: { readonly assigned: "ai" | null; readonly changes: SavedChanges };
+  readonly sent: Decision;
+  readonly expected: {
+    readonly choice: NonNullable<Item["decision"]>["choice"];
+    readonly assigned: "ai" | null;
+    readonly changes: SavedChanges;
+  };
+}> = [
+  everyChange("ours"),
+  everyChange("upstream"),
+  everyChange("both"),
+  {
+    name: "mixed choices are custom",
+    before: { assigned: null, changes: [{ id: "change-1" }, { id: "change-2" }] },
+    sent: {
+      changes: [
+        { id: "change-1", choice: "ours" },
+        { id: "change-2", choice: "upstream" },
+      ],
+    },
+    expected: {
+      choice: "custom",
+      assigned: null,
+      changes: [
+        { id: "change-1", choice: "ours" },
+        { id: "change-2", choice: "upstream" },
+      ],
+    },
+  },
+  {
+    name: "a decision removes the mark for AI",
+    before: { assigned: "ai", changes: [{ id: "change-1" }, { id: "change-2" }] },
+    sent: {
+      changes: [
+        { id: "change-1", choice: "ours" },
+        { id: "change-2", choice: "ours" },
+      ],
+    },
+    expected: {
+      choice: "ours",
+      assigned: null,
+      changes: [
+        { id: "change-1", choice: "ours" },
+        { id: "change-2", choice: "ours" },
+      ],
+    },
+  },
+];
+
+function everyChange(choice: "upstream" | "ours" | "both") {
+  const changes = [
+    { id: "change-1", choice },
+    { id: "change-2", choice },
+  ];
+  return {
+    name: `every change sent as ${choice}`,
+    before: { assigned: null, changes: [{ id: "change-1" }, { id: "change-2" }] },
+    sent: { changes },
+    expected: { choice, assigned: null, changes },
+  };
+}
+
 export const RESULT_CASES: ReadonlyArray<{
   readonly name: string;
   readonly fork: string;

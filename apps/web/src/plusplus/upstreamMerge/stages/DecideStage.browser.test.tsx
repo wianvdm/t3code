@@ -3,7 +3,10 @@ import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import {
   MergeFailure,
   UPSTREAM_MERGE_WS_METHODS,
+  type ChangeDecision,
   type DecideInput,
+  type DecideManyInput,
+  type Decision,
   type Item,
   type ItemContent,
   type Run,
@@ -29,6 +32,7 @@ import {
 } from "../../../../test/fakeEnvironment";
 import { fakeTimers, render } from "../../../../test/render";
 import { closeReview, openReview, useMerge } from "../mergeState";
+import { useResolver } from "../resolver/useResolver";
 import { Resolver } from "../resolver/Resolver";
 import { ALL_ITEMS } from "../resolver/resolver.logic";
 import {
@@ -82,18 +86,78 @@ function contentOf(items: ReadonlyArray<Item>, path: string): ItemContent {
   return { ...content, changes };
 }
 
+const handDecision = {
+  by: "you",
+  choice: "custom",
+  result: "sha",
+  at: "2026-12-27T08:00:00.000Z",
+} as const;
+
+/** The content once the server saved this decision. */
+function savedContent(content: ItemContent, decision: Decision): ItemContent {
+  if ("text" in decision) return { ...content, result: decision.text };
+  if (!("changes" in decision)) return content;
+  const sent = new Map(decision.changes.map((change) => [change.id, change]));
+  const changes = content.changes.map((change) => {
+    const saved = sent.get(change.id);
+    if (saved === undefined) return change;
+    const { text: _text, upstreamLines: _upstream, oursLines: _ours, ...shown } = change;
+    const { id: _id, choice: _choice, ...typed } = saved;
+    return { ...shown, ...typed };
+  });
+  return { ...content, changes };
+}
+
+/** A change sent without a choice of its own, text or lines is undecided. */
+function savedChange(
+  change: Item["changes"][number],
+  sent: ChangeDecision | undefined,
+): Item["changes"][number] {
+  if (sent === undefined) return change;
+  const { choice: _choice, ...open } = change;
+  const empty = sent.choice === "custom" && sent.text === undefined;
+  return empty && sent.upstreamLines === undefined ? open : { ...open, choice: sent.choice };
+}
+
+function savedChanges(item: Item, decisions: ReadonlyArray<ChangeDecision>): Item {
+  const changes = item.changes.map((change) =>
+    savedChange(
+      change,
+      decisions.find((sent) => sent.id === change.id),
+    ),
+  );
+  const { decision: _decision, assigned: _assigned, ...rest } = item;
+  const complete = changes.every((change) => change.choice !== undefined);
+  return { ...rest, changes, ...(complete ? { decision: handDecision } : {}) };
+}
+
+/** The item once the server saved this decision. */
+function savedItem(item: Item, decision: Decision): Item {
+  const { decision: _decision, assigned: _assigned, ...rest } = item;
+  if ("choice" in decision) {
+    return { ...rest, decision: { ...handDecision, choice: decision.choice } };
+  }
+  if ("changes" in decision) return savedChanges(item, decision.changes);
+  if ("leaveForAi" in decision) return { ...rest, assigned: "ai" };
+  if ("clear" in decision) {
+    return { ...rest, changes: rest.changes.map(({ choice: _choice, ...change }) => change) };
+  }
+  if (decision.complete) return { ...rest, decision: handDecision };
+  return { ...rest, draft: "sha-draft" };
+}
+
 /** The server's side: it holds the run, answers commands and pushes what it saved. */
 function mergeServer(first: Run) {
   let current = first;
   const queues = new Set<Queue.Queue<Snapshot>>();
   const writes: DecideInput[] = [];
   const contents = new Map<string, ItemContent>();
-  const change = (path: string, edit: (item: Item) => Item = (item) => item) => {
+  const change = (path: string, edit: (item: Item) => Item = (item) => item, steps = 1) => {
     current = {
       ...current,
-      revision: current.revision + 1,
+      revision: current.revision + steps,
       items: current.items.map((item) =>
-        item.path === path ? { ...edit(item), revision: item.revision + 1 } : item,
+        item.path === path ? { ...edit(item), revision: item.revision + steps } : item,
       ),
     };
     for (const queue of queues) Queue.offerUnsafe(queue, decideSnapshot(current));
@@ -109,11 +173,17 @@ function mergeServer(first: Run) {
         return Stream.fromQueue(queue);
       }),
     );
+  const content = (path: string) => contents.get(path) ?? contentOf(first.items, path);
+  const save = ({ path, decision }: DecideInput) => {
+    contents.set(path, savedContent(content(path), decision));
+    return change(path, (item) => savedItem(item, decision));
+  };
   const server = {
     runId: first.runId,
     writes,
     contents,
-    content: (path: string) => contents.get(path) ?? contentOf(first.items, path),
+    content,
+    save,
     change,
     subscribe,
     /** Replaces the run with an older one, as a restored state folder would. */
@@ -122,7 +192,7 @@ function mergeServer(first: Run) {
       for (const queue of queues) Queue.offerUnsafe(queue, decideSnapshot(current));
     },
     decide: (input: DecideInput): Effect.Effect<unknown, MergeFailure> =>
-      Effect.sync(() => change(input.path)),
+      Effect.sync(() => save(input)),
   };
   return server;
 }
@@ -237,6 +307,8 @@ function typeAtOnce(field: Element, text: string) {
   value?.set?.call(field, text);
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
+
+const NOT_SAVED = "This was not saved. Try again.";
 
 const textWrite = (text: string) => ({ changes: [{ id: "change-1", choice: "custom", text }] });
 
@@ -380,22 +452,21 @@ it("replaces the typed text with what the server saved", async () => {
   await using app = await setup([byHand]);
   app.server.decide = (input) =>
     Effect.sync(() => {
-      const content = contentFor(input.path);
+      const answer = app.server.save(input);
+      const content = app.server.content(input.path);
       app.server.contents.set(input.path, {
         ...content,
-        changes: content.changes.map((change) => ({ ...change, text: "const saved = true;" })),
+        changes: content.changes.map((change) => ({ ...change, text: "const typed = true;\n" })),
       });
-      return app.server.change(input.path, (item) => ({
-        ...item,
-        changes: item.changes.map((change) => ({ ...change, choice: "custom" })),
-      }));
+      return answer;
     });
   await openEditors();
 
   await editor().fill("const typed = true;");
   editor().element().blur();
 
-  await expect.element(editor()).toHaveValue("const saved = true;");
+  await expect.element(editor()).toHaveValue("const typed = true;\n");
+  await expect.element(page.getByText(NOT_SAVED)).not.toBeInTheDocument();
 });
 
 it("keeps the text when the item was stale and sends it again on the new revision", async () => {
@@ -496,35 +567,6 @@ it("still sends the newest text after the page was left", async () => {
   });
 });
 
-const handDecision = {
-  by: "you",
-  choice: "custom",
-  result: "sha",
-  at: "2026-12-27T08:00:00.000Z",
-} as const;
-
-/** Saves typed change text as the server does: the item records the choice, the content the text. */
-function saveChangeText(server: ReturnType<typeof mergeServer>) {
-  return ({ path, decision }: DecideInput) =>
-    Effect.sync(() => {
-      const [saved] = "changes" in decision ? decision.changes : [];
-      const content = server.content(path);
-      server.contents.set(path, {
-        ...content,
-        changes: content.changes.map((change) =>
-          change.id === saved?.id ? { ...change, text: saved.text ?? "" } : change,
-        ),
-      });
-      return server.change(path, (item) => {
-        const changes = item.changes.map((change) =>
-          change.id === saved?.id ? { ...change, choice: "custom" as const } : change,
-        );
-        const placed = changes.every((change) => change.choice === "custom");
-        return { ...item, changes, ...(placed ? { decision: handDecision } : {}) };
-      });
-    });
-}
-
 const unfinishedNote = () =>
   page.getByText("1 item you started by hand is not finished. It goes to AI.", { exact: true });
 
@@ -534,7 +576,6 @@ it("finishes a hand placing once the server has every change of it", async () =>
     changes: [...byHand.changes, { id: "change-2", label: "Place the log line", line: 20 }],
   };
   await using app = await setup([twoPlaces]);
-  app.server.decide = saveChangeText(app.server);
   const second = () => page.getByRole("textbox", { name: "Your change: Place the log line" });
   await openEditors();
 
@@ -667,7 +708,13 @@ it("goes on after a save that the server counted but did not apply to this item"
 it("leaves an item alone when it was decided while a bulk choice waited for it", async () => {
   await using app = await setup([twoSided]);
   app.server.decide = ({ path }) =>
-    Effect.sync(() => app.server.change(path, (item) => ({ ...item, decision: handDecision })));
+    Effect.sync(() =>
+      app.server.change(path, (item) => ({
+        ...item,
+        changes: item.changes.map((change) => ({ ...change, choice: "upstream" })),
+        decision: { ...handDecision, choice: "upstream" },
+      })),
+    );
   const release = holdNextWrite(app.server);
   await page
     .getByRole("checkbox", {
@@ -712,10 +759,10 @@ it("sends the text a refused choice had dropped, ahead of that choice, on retry"
   );
 });
 
-it("keeps a refused choice to retry when a running debounce saves afterwards", async () => {
+it("drops a refused choice that was typed over once the typed text is saved", async () => {
   await using app = await setup([twoSided]);
   const answer = Deferred.makeUnsafe<never, MergeFailure>();
-  const saveAtOnce = saveChangeText(app.server);
+  const saveAtOnce = app.server.decide;
   app.server.decide = () => {
     app.server.decide = saveAtOnce;
     return Deferred.await(answer);
@@ -730,9 +777,6 @@ it("keeps a refused choice to retry when a running debounce saves afterwards", a
 
   await vi.advanceTimersByTimeAsync(600);
   await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
-  await expect.element(page.getByText("The disk is full.", { exact: true })).toBeVisible();
-
-  await button("Try again").click();
 
   await expect.element(page.getByText("The disk is full.")).not.toBeInTheDocument();
   await expect.element(result).toHaveValue("retries: 9");
@@ -782,7 +826,7 @@ it("saves the typed text before finishing an item, and finishes nothing after a 
   };
   app.answer(UPSTREAM_MERGE_WS_METHODS.finishItem, ({ path }: { readonly path: string }) => {
     sent.push("finishItem");
-    return Effect.sync(() => app.server.change(path));
+    return Effect.sync(() => app.server.change(path, (item) => ({ ...item, locked: true })));
   });
   const result = () => page.getByRole("textbox", { name: "Lines that will be saved" }).first();
 
@@ -790,6 +834,8 @@ it("saves the typed text before finishing an item, and finishes nothing after a 
   await button("Done with this item").click();
   await vi.waitFor(() => expect(sent).toEqual(["decide", "finishItem"]));
 
+  // AI reopens it, so it can be edited again.
+  app.server.change(twoSided.path, ({ locked: _locked, ...item }) => item);
   sent.length = 0;
   app.server.decide = () => {
     sent.push("decide");
@@ -880,6 +926,206 @@ it("returns focus to the decide heading on Keep deciding", async () => {
   await button("Keep deciding").click();
 
   await expect.element(page.getByRole("heading", { name: "Your decisions" })).toHaveFocus();
+});
+
+it("leaves an item with a refused save out of a bulk choice", async () => {
+  const partly: Item = {
+    ...twoSided,
+    changes: twoSided.changes.map((change, index) =>
+      index === 0 ? { ...change, choice: "upstream" } : change,
+    ),
+  };
+  await using app = await setup([partly, byHand]);
+  const bulk: DecideManyInput[] = [];
+  app.answer(UPSTREAM_MERGE_WS_METHODS.decideMany, (input: DecideManyInput) => {
+    bulk.push(input);
+    return Effect.succeed({ runId: app.server.runId, revision: 1 });
+  });
+  app.server.decide = () => Effect.fail(diskFull);
+  const result = page.getByRole("textbox", { name: "Lines that will be saved" }).first();
+  await result.fill("retries: 5");
+  result.element().blur();
+  await expect.element(page.getByText("The disk is full.", { exact: true })).toBeVisible();
+
+  await button("Leave all for AI").click();
+
+  await vi.waitFor(() => expect(bulk.map(({ paths }) => paths)).toEqual([[byHand.path]]));
+  await expect.element(result).toHaveValue("retries: 5");
+  await expect.element(button("Try again")).toBeVisible();
+});
+
+it("sends the next write on the old revision when the item's step was someone else's", async () => {
+  await using app = await setup([twoSided]);
+  const saveAtOnce = app.server.decide;
+  app.server.decide = ({ path }) =>
+    Effect.sync(() => {
+      app.server.decide = saveAtOnce;
+      return app.server.change(path, (item) => ({ ...item, title: "Changed elsewhere" }));
+    });
+  const release = holdNextWrite(app.server);
+  await button("Take upstream").click();
+  await button("Keep ours").click();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
+
+  release();
+
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
+  expect(app.server.writes[1]?.revision).toBe(1);
+});
+
+it("keeps typed text and offers it again when the server answered but did not save it", async () => {
+  await using app = await setup([byHand]);
+  const saveAtOnce = app.server.decide;
+  app.server.decide = ({ path }) => Effect.sync(() => app.server.change(path));
+  await openEditors();
+
+  await editor().fill("const lost = 1;");
+  editor().element().blur();
+
+  await expect.element(page.getByText(NOT_SAVED, { exact: true })).toBeVisible();
+  await expect.element(editor()).toHaveValue("const lost = 1;");
+  expect(app.server.writes).toHaveLength(1);
+  app.server.decide = saveAtOnce;
+  await button("Try again").click();
+  await expect.element(page.getByText(NOT_SAVED)).not.toBeInTheDocument();
+  expect(app.server.writes).toHaveLength(2);
+});
+
+it("does not wait on an answer to a write made before the run was replaced", async () => {
+  await using app = await setup([byHand]);
+  await openEditors();
+  await editor().fill("const first = 1;");
+  editor().element().blur();
+  await expect.element(unfinishedNote()).not.toBeInTheDocument();
+  const release = holdNextWrite(app.server);
+  await editor().fill("const second = 2;");
+  editor().element().blur();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
+
+  app.server.restore((item) => ({ ...item, title: "Restored item" }));
+  await expect.element(page.getByRole("heading", { name: "Restored item" })).toBeVisible();
+  release();
+
+  await expect.element(page.getByText(NOT_SAVED, { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("textbox").first()).toHaveValue("const second = 2;");
+  await button("Try again").click();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(3));
+});
+
+/** Stands in for a view whose content has not loaded when a line is ticked. */
+function TickBeforeContent() {
+  const merge = useMerge();
+  const run = merge.source.state === "ready" ? merge.source.snapshot.run : null;
+  return run === null ? null : <TickButtons run={run} />;
+}
+
+function TickButtons({ run }: { readonly run: Run }) {
+  const resolver = useResolver(run);
+  const item = run.items[0]!;
+  const upstream = {
+    slot: "upstream",
+    choice: "upstream",
+    label: "Take upstream",
+    help: "",
+    warning: null,
+  } as const;
+  return (
+    <>
+      <button
+        type="button"
+        disabled={!resolver.allowed}
+        onClick={() => resolver.choose(item, upstream)}
+      >
+        Choose
+      </button>
+      <button
+        type="button"
+        onClick={() => resolver.pickSide(item, { id: "change-1", side: "ours", on: true })}
+      >
+        Tick
+      </button>
+      <p>{item.title}</p>
+      <p>{resolver.failureOf(item.path)?.message}</p>
+    </>
+  );
+}
+
+it("sends a tick still waiting for content on the revision it was made on", async () => {
+  await using app = await setup([twoSided], {}, { content: <TickBeforeContent /> });
+  const content = Deferred.makeUnsafe<ItemContent>();
+  app.answer(UPSTREAM_MERGE_WS_METHODS.itemContent, () => Deferred.await(content));
+  const answer = Deferred.makeUnsafe<never, MergeFailure>();
+  const saveAtOnce = app.server.decide;
+  app.server.decide = () => {
+    app.server.decide = saveAtOnce;
+    return Deferred.await(answer);
+  };
+  await button("Choose").click();
+  await button("Tick").click();
+  app.server.change(twoSided.path, (item) => ({ ...item, title: "Changed elsewhere" }));
+  await expect.element(page.getByText("Changed elsewhere")).toBeVisible();
+
+  Deferred.doneUnsafe(
+    answer,
+    Effect.fail(new MergeFailure({ code: "stale", message: "The item moved on." })),
+  );
+  // The refusal has to land first, or the tick is queued behind the refused choice and held.
+  await expect.element(page.getByText("The item moved on.", { exact: true })).toBeVisible();
+  Deferred.doneUnsafe(content, Effect.succeed(contentFor(twoSided.path)));
+
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
+  expect(app.server.writes[1]?.revision).toBe(1);
+});
+
+it.each([
+  { events: "two events", lock: 1 },
+  { events: "one event", lock: 2 },
+])("goes on after a choice the AI step saves and locks, seen as $events", async ({ lock }) => {
+  await using app = await setup(
+    [{ ...twoSided, revision: 2 }],
+    { step: "ai" },
+    { content: <ItemInAiStep /> },
+  );
+  const saveAtOnce = app.server.decide;
+  app.server.decide = (input) =>
+    Effect.sync(() => {
+      app.server.decide = saveAtOnce;
+      const locked = (item: Item): Item => ({
+        ...item,
+        locked: true,
+        decision: { ...handDecision, choice: "upstream" },
+      });
+      if (lock === 2) return app.server.change(input.path, locked, 2);
+      app.server.save(input);
+      return app.server.change(input.path, locked);
+    });
+  const release = holdNextWrite(app.server);
+  await button("Take upstream").click();
+  await button("Take upstream").click();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
+
+  release();
+
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(2));
+  expect(app.server.writes.map(({ revision }) => revision)).toEqual([2, 4]);
+  await expect.element(page.getByText(NOT_SAVED)).not.toBeInTheDocument();
+});
+
+it("counts an emptied decided item only in the not finished note", async () => {
+  const long =
+    "Place the fork's retry guard around the rewritten request loader and every one of its options";
+  await using app = await setup([{ ...placedByHand, title: long }]);
+  holdNextWrite(app.server);
+
+  await editor().fill("");
+
+  const note = page.getByText(/is not finished\. Use its lines or choose again\./);
+  await expect.element(note).toBeVisible();
+  await expect.element(unfinishedNote()).not.toBeInTheDocument();
+  // The message wraps within its fixed height; only the title is cut off.
+  const shown = note.element() as HTMLElement;
+  expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth);
+  expect(shown.offsetHeight).toBeLessThanOrEqual(32);
 });
 
 // Last: the registry is reset so the session is fetched again, and the read-only one stays cached.
