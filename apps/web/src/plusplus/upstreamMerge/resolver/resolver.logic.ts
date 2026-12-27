@@ -38,11 +38,11 @@ export type ResolvedChange = {
   readonly id: string;
   readonly label: string;
   readonly line: number;
-  readonly before: string[];
-  readonly base: string[];
-  readonly upstream: string[];
-  readonly ours: string[];
-  readonly after: string[];
+  readonly before: ReadonlyArray<string>;
+  readonly base: ReadonlyArray<string>;
+  readonly upstream: ReadonlyArray<string>;
+  readonly ours: ReadonlyArray<string>;
+  readonly after: ReadonlyArray<string>;
   readonly picked: {
     readonly upstream: number[];
     readonly ours: number[];
@@ -488,11 +488,13 @@ function leavesOutUpstream(
   result: ReadonlyArray<string> | null,
 ): boolean {
   if (result === null) return false;
-  const remaining = [...result];
+  // Counted, not searched: both sides can have thousands of lines.
+  const unused = new Map<string, number>();
+  for (const line of result) unused.set(line, (unused.get(line) ?? 0) + 1);
   for (const line of upstream) {
-    const index = remaining.indexOf(line);
-    if (index === -1) return true;
-    remaining.splice(index, 1);
+    const count = unused.get(line) ?? 0;
+    if (count === 0) return true;
+    unused.set(line, count - 1);
   }
   return false;
 }
@@ -526,6 +528,25 @@ function decisionForChange(input: {
   return whole === null ? null : { id: change.id, choice: whole };
 }
 
+// React's development build walks every array prop whose identity changed, and with thousands of
+// lines that walk was most of a tick. So an array that comes out the same is handed on as the same.
+const lastResults = new WeakMap<ChangeContent, string[]>();
+const lastUpstreamPicks = new WeakMap<ChangeContent, number[]>();
+const lastOursPicks = new WeakMap<ChangeContent, number[]>();
+
+function kept<Value>(
+  cache: WeakMap<ChangeContent, Value[]>,
+  change: ChangeContent,
+  next: Value[],
+): Value[] {
+  const last = cache.get(change);
+  if (last?.length === next.length && last.every((value, index) => value === next[index])) {
+    return last;
+  }
+  cache.set(change, next);
+  return next;
+}
+
 function resolveChange(input: {
   readonly item: Item;
   readonly change: ChangeContent;
@@ -542,22 +563,27 @@ function resolveChange(input: {
   const replaced = decision !== null && decision.choice !== "custom";
   const dropped = saved?.locked !== true && (replaced || ignoresSaved(draft));
   const ownText = edit?.text ?? (dropped ? undefined : change.text);
+  const picked = pickedLines(change, decision);
   // A hand editor shows what would be saved, and the fork's lines only while nothing would be.
   const text = ownText ?? (byHand ? (result ?? change.ours).join("\n") : null);
   return {
     id: change.id,
     label: change.label,
     line: change.line,
-    before: [...change.before],
-    base: [...change.base],
-    upstream: [...change.upstream],
-    ours: [...change.ours],
-    after: [...change.after],
-    picked: pickedLines(change, decision),
+    before: change.before,
+    base: change.base,
+    upstream: change.upstream,
+    ours: change.ours,
+    after: change.after,
+    picked: {
+      upstream: kept(lastUpstreamPicks, change, picked.upstream),
+      ours: kept(lastOursPicks, change, picked.ours),
+      sides: picked.sides,
+    },
     text,
     decided: result !== null,
     locked: item.locked === true || saved?.locked === true,
-    result,
+    result: result === null ? null : kept(lastResults, change, result),
     leavesOutUpstream: leavesOutUpstream(change.upstream, result),
   };
 }
