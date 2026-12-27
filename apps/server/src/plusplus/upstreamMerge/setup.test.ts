@@ -304,10 +304,46 @@ it.layer(layerSetup, { excludeTestServices: true })("createMergeFolder", (it) =>
     }),
   );
 
+  it.effect("takes a branch that was made again under its own folder for foreign", () =>
+    Effect.gen(function* () {
+      const { run, fork, folder } = yield* makeDriftedFork;
+      const { baseSha } = run.pins;
+      yield* createMergeFolder(run);
+      const remakes = {
+        "another run": markBranch({ ...run, runId: "another-run" }, baseSha),
+        "update-ref without a message": git(fork, "update-ref", BRANCH_REF, baseSha),
+        "update-ref with a message": git(fork, "update-ref", "-m", "mine", BRANCH_REF, baseSha),
+        "a first commit": git(folder, "commit", "-q", "--allow-empty", "-m", "first"),
+      };
+      for (const [maker, remake] of Object.entries(remakes)) {
+        yield* git(fork, "update-ref", "-d", BRANCH_REF);
+        yield* remake;
+        const names = yield* readMergeNames(run);
+        expect({ maker, ...names }).toEqual({ maker, folder: "own", branch: "foreign" });
+      }
+
+      // Git refuses "branch -f" while the folder has the branch checked out.
+      yield* git(folder, "checkout", "-q", "--detach", baseSha);
+      yield* git(fork, "update-ref", "-d", BRANCH_REF);
+      yield* git(fork, "branch", "-f", BRANCH, baseSha);
+      yield* git(folder, "symbolic-ref", "HEAD", BRANCH_REF);
+      expect(yield* readMergeNames(run)).toEqual({ folder: "own", branch: "foreign" });
+      expect(yield* createMergeFolder(run)).toMatchObject({ code: "folder", action: "rebuild" });
+    }),
+  );
+
   it.effect("goes on with its own folder after git dropped the reflog of the branch", () =>
     Effect.gen(function* () {
-      const { run, fork } = yield* makeDriftedFork;
+      const { run, fork, folder } = yield* makeDriftedFork;
       yield* createMergeFolder(run);
+
+      yield* git(folder, "commit", "-q", "--allow-empty", "-m", "work");
+      yield* git(fork, "reflog", "delete", `${BRANCH_REF}@{1}`);
+      const left = yield* git(fork, "reflog", "show", "--format=%gs", BRANCH_REF, "--");
+      expect(left).toBe("commit: work");
+      expect(yield* readMergeNames(run)).toEqual({ folder: "own", branch: "own" });
+      yield* git(folder, "reset", "-q", "--hard", run.pins.baseSha);
+
       yield* git(fork, "reflog", "expire", "--expire=all", "--expire-unreachable=all", BRANCH_REF);
       expect(yield* git(fork, "reflog", "show", BRANCH_REF, "--")).toBe("");
 

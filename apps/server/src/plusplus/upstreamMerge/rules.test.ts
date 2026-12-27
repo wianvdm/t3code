@@ -136,7 +136,12 @@ interface Behaviour {
   readonly reapply?: (run: Run) => Effect.Effect<Run, MergeFailure>;
 }
 
-const FOREIGN_NAMES = ["branch", "folder", "worktree on its branch"] as const;
+const FOREIGN_NAMES = [
+  "branch",
+  "folder",
+  "worktree on its branch",
+  "branch under its own folder",
+] as const;
 type ForeignName = (typeof FOREIGN_NAMES)[number];
 
 interface Fixture {
@@ -320,6 +325,16 @@ const withRules = <A, E, R>(
         makeForeign: Effect.fnUntraced(function* (kind) {
           if (kind === "branch") {
             yield* gitIn(fork, "branch", branch);
+            return `branch ${branch}`;
+          }
+          if (kind === "branch under its own folder") {
+            const ref = `refs/heads/${branch}`;
+            const lock = ["--lock", "--reason", MERGE_MARK];
+            yield* markBranch(branch);
+            yield* gitIn(fork, "worktree", "add", "--quiet", ...lock, folder, branch);
+            yield* gitIn(fork, "update-ref", "-d", ref);
+            const mark = ["--create-reflog", "-m", "upstream-merge run another-run"];
+            yield* gitIn(fork, "update-ref", ...mark, ref, pins.baseSha);
             return `branch ${branch}`;
           }
           if (kind === "folder") yield* fileSystem.makeDirectory(folder).pipe(Effect.orDie);
