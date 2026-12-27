@@ -391,7 +391,6 @@ export function useStopOutputRetry(run: Run | null): () => void {
   };
 }
 
-/** @public */
 export function useItemContent(
   run: Run,
   path: string | null,
@@ -403,4 +402,15 @@ export function useItemContent(
       ? notAskedAtom
       : mergeAtoms.itemContent({ environmentId, input: { runId, projectId, path } }),
   );
+}
+
+/** A failed load is cached, so reading it again does not ask the server again. */
+export function useItemContentRetry(run: Run, path: string): () => void {
+  const registry = useContext(RegistryContext);
+  const environmentId = useMergeProject()?.environmentId;
+  const { runId, projectId } = run;
+  return () => {
+    if (environmentId === undefined) return;
+    registry.refresh(mergeAtoms.itemContent({ environmentId, input: { runId, projectId, path } }));
+  };
 }

@@ -214,7 +214,8 @@ it("renders rules progress without counts, conflicts or a primary action", async
   });
 
   await expect.element(page.getByText("Rules: checking files")).toBeVisible();
-  await expect.element(page.getByText("5", { exact: true })).toBeVisible();
+  const stage = page.getByRole("region", { name: "Rules: checking files" });
+  await expect.element(stage.getByText("5", { exact: true })).toBeVisible();
   await expect.element(page.getByText("of 12 files checked", { exact: true })).toBeVisible();
   const progress = page.getByRole("progressbar", { name: "Rules progress" });
   await expect.element(progress).toHaveAttribute("aria-valuenow", "5");

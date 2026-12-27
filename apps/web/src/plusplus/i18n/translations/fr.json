@@ -162,6 +162,60 @@
   "b0136af10704ba73": ["Upstream ", ["tag"], " est prêt à être fusionné"],
   "0e15ab79796d2289": "Mettez d’abord à jour le fork, puis fusionnez l’upstream.",
   "f9ef06813e910c7c": "Fusionner l’upstream",
+  "cc61c0e08d01bcfe": "Tous",
+  "4c86204b50608099": "Sans décision",
+  "e1a9aced12e88551": "IA",
+  "a4cd9d9132538977": "Tous types",
+  "e9d1b90a9c66d781": "Toutes zones",
+  "408171f93cda5fb6": "L’IA a décidé cet élément.",
+  "3fbc4b928e63ad16": "Aucun choix pour l’instant.",
+  "0ebfd6b7bd046260": ["Choix : ", ["label"]],
+  "a80584b6f3bc986f": " Verrouillé.",
+  "74f3d74f4f27ffb0": [["shown"], " éléments sur ", ["total"]],
+  "668a029f101b3c7b": "Les deux côtés ont changé",
+  "3504551575163a28": "Votre modification doit être déplacée",
+  "f1458edb28069089": "L’upstream a supprimé ce fichier",
+  "81d91c92ceef3b20": "Votre propre modification de test",
+  "ca8cb1097ea3baa3": "Fichier généré",
+  "45b05f021d050598": "Sélection de lignes personnalisée",
+  "5e605435d482d393": "Prendre l’upstream",
+  "9ac01f43add5439a": "Utiliser la version upstream pour cette modification.",
+  "446e626a59bbf7ff": "Garder le nôtre",
+  "6e4f4f6b35e59219": "Votre fork garde sa version. Git enregistre tout de même la version entière comme fusionnée et ne proposera plus cette modification upstream ignorée.",
+  "54a6cd24a0d5ab76": "Garder les deux",
+  "0b455f40d1a359b7": "Placez les deux modifications dans le résultat, puis relisez les lignes.",
+  "b600e5e0833d739d": "Placer ma modification à la main",
+  "7f720866f3a43a2a": "Modifiez les lignes de votre fork et placez-les dans le code réécrit de l’upstream.",
+  "41ff1e55f7370413": "Abandonner ma modification, prendre le code upstream",
+  "5a19b3bf3f9aa73e": "Utiliser le code réécrit de l’upstream et abandonner la modification de votre fork.",
+  "143265aa6d6e12af": "Laisser l’IA placer ma modification",
+  "77d67c7b1b711bc5": "L’IA placera la modification de votre fork et pourra vous demander de rouvrir une décision.",
+  "bc567e010e458924": "Réappliquer ma modification",
+  "b833a745a47c027d": "Réappliquer votre modification volontaire du test sur le fichier upstream.",
+  "6b191bc1d25a56a3": "Prendre le fichier upstream, abandonner ma modification",
+  "7ebdb32486e9625a": "Utiliser le fichier upstream et abandonner votre modification volontaire du test.",
+  "e2b4f3ff766fd7e3": "Le régénérer",
+  "529d49c807c2f19c": "Régénérer ce fichier à partir des sources réglées.",
+  "b79104d85bcd9b4a": "Garder mon fichier tel quel",
+  "3f7869de8f921f9f": "Garder le fichier généré actuel et ignorer les modifications générées de l’upstream. Git enregistre tout de même la version entière comme fusionnée et ne proposera plus cette modification upstream ignorée.",
+  "018d1d3f1a7e8a42": "Le fusionner à la main",
+  "c832ffd1da75524a": "Il n’y a pas d’étape de régénération pour ce fichier. Saisissez vous-même les lignes fusionnées.",
+  "55da23259f97f501": "Laisser l’IA fusionner",
+  "61d3d8342708df04": "L’IA fusionnera les deux versions et pourra vous demander de rouvrir une décision.",
+  "bcc126fed1055970": "Garder mon fichier",
+  "26def1874433b30d": "Garder le fichier et vos modifications en ignorant la suppression de l’upstream. Git enregistre tout de même la version entière comme fusionnée et ne proposera plus cette modification upstream ignorée.",
+  "c7d7c7a751d67f3f": "Le supprimer aussi, abandonner mes modifications",
+  "740a2310003a6e33": "Accepter la suppression de l’upstream et abandonner les modifications de votre fork.",
+  "f39b21532e6a5cbb": "Laisser l’IA déplacer mes modifications vers le nouveau code",
+  "52024a2f53f3a986": "L’IA déplacera vos modifications et pourra vous demander de rouvrir une décision.",
+  "3e5edb3c70869b10": "Git enregistre tout de même la version entière comme fusionnée et ne proposera plus cette modification upstream ignorée.",
+  "a1afb4ef157c0ebf": "Laisser à l’IA",
+  "f21004b0d1851bbe": "L’IA traitera cet élément et pourra vous demander de rouvrir une décision.",
+  "f8e18a72aedf4f94": "Tout laisser à l’IA",
+  "fad47558656bd005": "Tous les éléments ouverts affichés :",
+  "e26f0c9b1a738c51": "Moins de filtres",
+  "2587d509ab533f80": "Plus de filtres",
+  "538a7439b6b10f41": "Rien ne correspond à ces filtres.",
   "a03e9995af0c2907": ["Ouvrir la fusion de l’upstream : ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "Nouveau",
   "5dc761fa370c125b": "Fusion de l’upstream",
@@ -209,7 +263,6 @@
   "196456fc8c04123b": [" · Sans décision : ", ["undecided"]],
   "fdd84b7633150ae6": "Règles",
   "00bbfdf5e258e2a7": "Vos décisions",
-  "e1a9aced12e88551": "IA",
   "400332c710cab6ac": "Vérifications",
   "dcf3017c7b2e7acd": "Push et PR",
   "4b6f20b50be0e4d7": "Fusionner dans main",
@@ -503,6 +556,36 @@
   "446d681828f8ad80": [["tag"], " est fusionné. Votre fork est à jour."],
   "e5b6cc4e3b95ea69": ["Votre fork est à jour avec ", ["tag"], "."],
   "176fe5038ccf3bd1": "Ouvrir la fusion de l’upstream",
+  "c6a6b8fd16c8dd31": "Modifications upstream ignorées",
+  "42680e9ecc63ed94": "Votre résultat laisse de côté la modification de l’upstream.",
+  "056d3c23e2fc29cf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fichier entier"],
+        "other": [["count"], " fichiers entiers"]
+      }
+    ]
+  ],
+  "e575e0b758ab07d4": [["count"], " en partie"],
+  "40d6ad7075b599f3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fichier en partie"],
+        "other": [["count"], " fichiers en partie"]
+      }
+    ]
+  ],
+  "3884aed6452d553c": "Aucun fichier",
+  "13dda59490feccf0": "Votre fichier a été gardé, la suppression de l’upstream ignorée.",
+  "95a41524f5d55ea2": "Votre fichier généré a été gardé, les modifications générées de l’upstream ignorées.",
+  "c1ec4d6f72f24e89": "La version de votre fork a été gardée, la modification de l’upstream ignorée.",
+  "113abcf76a1f9068": "Modifications upstream ignorées",
+  "c54d62801d344495": "Aucune modification upstream n’a été ignorée.",
+  "f47b1b81ea6bb712": "« Garder le nôtre » conserve la version de votre fork. Git enregistre la version entière comme fusionnée et ne proposera plus cette modification upstream.",
   "f1b3633c66af9ae1": "Étapes de fusion",
   "62063d2276e4602c": "Masquer les détails de l’étape",
   "ee5407ccd9498a3e": "Afficher les détails de l’étape",
@@ -619,9 +702,209 @@
   "3919b19ce28ce6f9": "Utilisé",
   "8a2170ce31943198": "Restant",
   "b2ed0922f23dae5a": "Limite",
+  "8d22f1b929cc6858": "Votre fork",
+  "6d0ec7e21cac4427": ["Choisir cette modification : ", ["side"]],
+  "ce70357c2c0c78c4": "Lignes inchangées ci-dessous",
+  "a99951b96343d9be": ["ligne ", ["line"]],
+  "7f48893c2beabb5b": "Effacer la décision",
+  "a069b8e067b76254": "En attente de vous",
+  "e76ad116e75878e1": "Commencé, pas terminé",
+  "270edf98298794d7": "Pour l’IA",
+  "cbe0a0efc24be642": [["decided"], " sur ", ["total"], " décidés"],
+  "c9aae24fd4741240": "Vous",
+  "142a3bea18012c84": "Règle",
+  "2d73953823ca7484": [["position"], " sur ", ["total"]],
+  "abbc4bf3d8c5aec6": [["decided"], " modifications décidées sur ", ["total"]],
+  "fad31d8861abe682": "Ce fichier n’a pas d’étape de régénération. Fusionnez-le à la main ou laissez l’IA le faire.",
+  "49c6777ac4ece335": "Il n’y a pas deux côtés à départager. Choisissez ce que doit devenir ce fichier.",
+  "dabe3b528411192f": "Sélection de lignes personnalisée. Modifiez le résultat ou les lignes sélectionnées.",
+  "0d4814684b05d3ac": [
+    "Ces boutons décident les ",
+    ["count"],
+    " modifications de ce fichier. Décidez-les une par une ci-dessous."
+  ],
+  "dd01809faf3684da": "Vos choix précédents sont verrouillés. Décidez seulement les modifications restantes.",
+  "a4ecd7a4bf76f3c5": "Terminé pour cet élément",
+  "d3de3558225993bc": "L’IA a déjà résolu cet élément.",
+  "33d5b0c95279abf8": "Votre choix est verrouillé. Il ne peut changer que si l’IA demande à le rouvrir.",
+  "f96d0e7b9f502dcc": "Les éléments peuvent être décidés une fois les règles terminées et jusqu’au début des vérifications.",
+  "fffb9b22c2bbaa1c": ["Touches : ", ["keys"], ", les flèches changent d’élément."],
+  "1ae8371ff4f470f0": "Régler les éléments similaires sans décision",
+  "f78e1ec845540724": [
+    ["kind"],
+    " : ",
+    ["count"],
+    " éléments sans décision peuvent changer. Les éléments décidés ne changent pas."
+  ],
+  "52a4b50b9d2bb178": "Un conflit par écran, au clavier. Passe au suivant après chaque choix.",
+  "a7feef2620b0dac2": "Élément précédent",
+  "4b0fd90100b02f9e": "Élément suivant",
+  "1299dac3a7f27025": "Régler les éléments similaires sans décision",
+  "7e28998e7537abaa": "Impossible de charger cet élément.",
+  "d4a1644b4efcb973": "Chargement de cet élément…",
+  "3b656203a5e3edf0": "choisi par l’IA",
+  "bd215e9d48f419f6": "choisi par une règle",
+  "bee132851aba5400": "choisi par vous",
+  "054dc91c891fe677": "Sera enregistré",
+  "894e0bd9c35c0043": "Laissé à l’IA",
+  "bf891c2315928988": "L’IA décidera de cet élément. Rien n’est encore enregistré ici.",
+  "45bea3a76d07c6be": "Rien de choisi pour l’instant",
+  "4a913de98a95b904": "C’est à vous de décider. Rien n’est enregistré ici avant cela.",
+  "accc332a550048df": "Sans décision de votre part, rien n’est enregistré ici et l’IA reçoit cet élément.",
+  "7614a97175bb46ec": "Les lignes ci-dessous sont la version de départ des deux côtés.",
+  "a723d7e341d3dab1": "La version de départ des deux côtés",
+  "6981983c7f63aa6a": "Il n’y avait rien ici auparavant",
+  "b56968f59f773b84": "Lignes qui seront enregistrées",
+  "848472c8a4ac15f4": "Utiliser ces lignes",
+  "aa460fd6e752fdd6": ["Votre modification : ", ["label"]],
+  "22c1c94c51e1e34c": "Les lignes de votre fork dans le code réécrit",
+  "5e93698843f60428": "Les lignes fusionnées",
+  "e068e6f3977b39b0": "L’upstream a réécrit le code autour de votre modification. Placez les lignes de votre fork dans le code réécrit.",
+  "9ce6fe29d6812aca": "Saisissez le contenu fusionné du fichier.",
+  "026b1e918602b4a2": "Placez à la main la modification de votre fork dans le code réécrit de l’upstream. Modifier ces lignes conserve le reste de la modification upstream.",
+  "5d6a45f8250823f4": "Cela compte dès que vous utilisez ces lignes ou saisissez les vôtres.",
+  "5447a3136c11d619": ["Choisir la ligne ", ["line"], " (", ["side"], ") de ", ["change"]],
+  "52c6689700735f97": "Choisir tout ce côté",
+  "7070235ea2a5f4a6": "Cela n’a pas été enregistré. Réessayez.",
+  "ed9d5c34eecbb7ff": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileLabel"], " fichier vérifié"],
+        "other": [["fileLabel"], " fichiers vérifiés"]
+      }
+    ]
+  ],
+  "48e1e281805689be": [
+    [
+      "notedCount",
+      "plural",
+      {
+        "one": [["notedLabel"], " autre modification est signalée pour information"],
+        "other": [["notedLabel"], " autres modifications sont signalées pour information"]
+      }
+    ]
+  ],
+  "2c227a774ed8b361": [
+    "L’estimation de ",
+    ["estimate"],
+    " ne comptait que les fichiers que git ne peut pas fusionner. Les règles listent aussi des modifications du fork à vérifier."
+  ],
+  "272c31b916ebbf98": "Côte à côte",
+  "f3c1e1569d194fdb": "Dans le fichier",
+  "1632a8363b6f3ebb": "Un par un",
+  "b05df641ed6ace5d": "Mode de décision",
+  "cf3d25aab107d28a": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Confier ", ["leftLabel"], " élément sans décision à l’IA"],
+        "other": ["Confier ", ["leftLabel"], " éléments sans décision à l’IA"]
+      }
+    ]
+  ],
+  "d6af2b0dce622edf": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Confier ", ["leftLabel"], " élément à l’IA"],
+        "other": ["Confier ", ["leftLabel"], " éléments à l’IA"]
+      }
+    ]
+  ],
+  "e9f09235ba442478": [["path"], " n’est pas enregistré. Ouvrez-le et réessayez."],
+  "30cbedc5bed263e2": "Éléments décidés",
+  "06e926e81a6a45f0": [["decided"], " sur ", ["total"]],
+  "fb6530b558d60744": [
+    [
+      "startedCount",
+      "plural",
+      {
+        "one": [
+          ["startedLabel"],
+          " élément commencé à la main n’est pas terminé. Il revient à l’IA."
+        ],
+        "other": [
+          ["startedLabel"],
+          " éléments commencés à la main ne sont pas terminés. Ils reviennent à l’IA."
+        ]
+      }
+    ]
+  ],
+  "851f2416f53d2710": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n’est pas terminé. Utilisez ses lignes ou choisissez à nouveau."
+  ],
+  "8eb33c154fcfe619": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " et ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " de plus ne sont pas terminés. Utilisez leurs lignes ou choisissez à nouveau."
+  ],
+  "a729b9e85ec407a7": "Enregistrement de vos choix…",
+  "1bdc79c93ee90d95": "Vos choix sont verrouillés dès que vous continuez.",
+  "86b4fc790e61f9a8": "Passer aux vérifications",
+  "26939cf98bac6cd2": "Vos décisions",
   "9a55179b52dd022d": "Abandon en cours…",
   "dfb480218048edef": "Conserver cette fusion",
   "5e1fe35ea6a98807": "Abandonner le travail de fusion",
+  "63ae373017c8c382": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " élément commencé à la main n’est pas terminé. Il revient à l’IA."],
+        "other": [
+          ["count"],
+          " éléments commencés à la main ne sont pas terminés. Ils reviennent à l’IA."
+        ]
+      }
+    ]
+  ],
+  "a75ebd85a8ff72c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Confier ", ["count"], " élément à l’IA"],
+        "other": ["Confier ", ["count"], " éléments à l’IA"]
+      }
+    ]
+  ],
+  "9bbb774bdc3a6b8b": "Impossible de charger la liste des projets.",
+  "da9f19db2153bff5": "Impossible de charger les modèles.",
+  "191733cdbbea0571": "Plus",
+  "4fec8660b25d17c5": "vos choix",
+  "126faaeb5fdca7d2": "éléments confiés à l’IA",
+  "8a40a8d8f266044f": "fichiers avec des modifications upstream ignorées",
+  "35dfd187a3f73c68": "Type",
+  "e2f5a3551c85ac34": "Vous",
+  "ecf6f61258387f0d": [
+    "Modifications upstream ignorées : ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "35b3daaa89928aa8": "« Garder le nôtre » signifie que votre fork garde sa version. Cela reste une vraie fusion git : git enregistre la version entière comme fusionnée et ne proposera plus la modification upstream ignorée.",
+  "debb65196ba7a496": "Vos décisions : confier le reste à l’IA",
+  "6ca29d95c9b7d0a4": "Vos choix sont verrouillés au démarrage de l’IA. Si l’un ne peut pas fonctionner, elle demande à rouvrir cet élément. Elle ne passe jamais outre.",
+  "6335536b19b2e555": "Chargement des modèles…",
+  "bb169627f95180dd": "Tous les choix ne sont pas enregistrés. Continuez à décider pour les renvoyer.",
+  "db06b642b96e3965": "Continuer à décider",
   "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": [["done"], " sur ", ["total"], " fichiers vérifiés"],
   "341f4e7d42c9dc9b": ["sur ", ["total"], " fichiers vérifiés"],

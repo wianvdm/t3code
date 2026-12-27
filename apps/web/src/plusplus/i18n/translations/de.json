@@ -150,6 +150,60 @@
   "b0136af10704ba73": ["Upstream ", ["tag"], " kann gemergt werden"],
   "0e15ab79796d2289": "Aktualisiere zuerst den Fork und merge dann Upstream.",
   "f9ef06813e910c7c": "Upstream mergen",
+  "cc61c0e08d01bcfe": "Alle",
+  "4c86204b50608099": "Unentschieden",
+  "e1a9aced12e88551": "KI",
+  "a4cd9d9132538977": "Jede Art",
+  "e9d1b90a9c66d781": "Jeder Bereich",
+  "408171f93cda5fb6": "Die KI hat dieses Element entschieden.",
+  "3fbc4b928e63ad16": "Noch keine Auswahl.",
+  "0ebfd6b7bd046260": ["Auswahl: ", ["label"]],
+  "a80584b6f3bc986f": " Gesperrt.",
+  "74f3d74f4f27ffb0": [["shown"], " von ", ["total"], " Elementen"],
+  "668a029f101b3c7b": "Beide Seiten geändert",
+  "3504551575163a28": "Deine Änderung braucht einen neuen Platz",
+  "f1458edb28069089": "Upstream hat diese Datei gelöscht",
+  "81d91c92ceef3b20": "Deine eigene Teständerung",
+  "ca8cb1097ea3baa3": "Generierte Datei",
+  "45b05f021d050598": "Eigene Zeilenauswahl",
+  "5e605435d482d393": "Upstream übernehmen",
+  "9ac01f43add5439a": "Die Upstream-Version für diese Änderung verwenden.",
+  "446e626a59bbf7ff": "Unsere behalten",
+  "6e4f4f6b35e59219": "Dein Fork behält seine Version. Git verzeichnet trotzdem das ganze Release als gemergt und bietet diese übersprungene Upstream-Änderung nicht erneut an.",
+  "54a6cd24a0d5ab76": "Beide behalten",
+  "0b455f40d1a359b7": "Beide Änderungen ins Ergebnis übernehmen und dann die Zeilen prüfen.",
+  "b600e5e0833d739d": "Meine Änderung selbst einfügen",
+  "7f720866f3a43a2a": "Die Zeilen deines Forks bearbeiten und in den neu geschriebenen Upstream-Code einfügen.",
+  "41ff1e55f7370413": "Meine Änderung verwerfen, Upstream-Code nutzen",
+  "5a19b3bf3f9aa73e": "Den neu geschriebenen Upstream-Code verwenden und die Änderung deines Forks verwerfen.",
+  "143265aa6d6e12af": "KI meine Änderung einfügen lassen",
+  "77d67c7b1b711bc5": "Die KI fügt die Änderung deines Forks ein und kann dich bitten, eine Entscheidung erneut zu öffnen.",
+  "bc567e010e458924": "Meine Änderung erneut anwenden",
+  "b833a745a47c027d": "Deine bewusste Teständerung auf die Upstream-Datei erneut anwenden.",
+  "6b191bc1d25a56a3": "Upstream-Datei nutzen, meine Änderung verwerfen",
+  "7ebdb32486e9625a": "Die Upstream-Datei verwenden und deine bewusste Teständerung verwerfen.",
+  "e2b4f3ff766fd7e3": "Neu erzeugen",
+  "529d49c807c2f19c": "Diese generierte Datei aus den geklärten Quellen neu erzeugen.",
+  "b79104d85bcd9b4a": "Meine Datei unverändert lassen",
+  "3f7869de8f921f9f": "Die aktuelle generierte Datei behalten und die generierten Upstream-Änderungen überspringen. Git verzeichnet trotzdem das ganze Release als gemergt und bietet diese übersprungene Upstream-Änderung nicht erneut an.",
+  "018d1d3f1a7e8a42": "Selbst zusammenführen",
+  "c832ffd1da75524a": "Für diese Datei gibt es keinen Neuerzeugungsschritt. Gib die zusammengeführten Zeilen selbst ein.",
+  "55da23259f97f501": "KI zusammenführen lassen",
+  "61d3d8342708df04": "Die KI führt beide Versionen zusammen und kann dich bitten, eine Entscheidung erneut zu öffnen.",
+  "bcc126fed1055970": "Meine Datei behalten",
+  "26def1874433b30d": "Die Datei und deine Änderungen behalten und die Löschung durch Upstream überspringen. Git verzeichnet trotzdem das ganze Release als gemergt und bietet diese übersprungene Upstream-Änderung nicht erneut an.",
+  "c7d7c7a751d67f3f": "Auch löschen, meine Änderungen verwerfen",
+  "740a2310003a6e33": "Die Löschung durch Upstream annehmen und die Änderungen deines Forks verwerfen.",
+  "f39b21532e6a5cbb": "KI meine Änderungen in den neuen Code übertragen lassen",
+  "52024a2f53f3a986": "Die KI überträgt deine Änderungen und kann dich bitten, eine Entscheidung erneut zu öffnen.",
+  "3e5edb3c70869b10": "Git verzeichnet trotzdem das ganze Release als gemergt und bietet diese übersprungene Upstream-Änderung nicht erneut an.",
+  "a1afb4ef157c0ebf": "Der KI überlassen",
+  "f21004b0d1851bbe": "Die KI bearbeitet dieses Element und kann dich bitten, eine Entscheidung erneut zu öffnen.",
+  "f8e18a72aedf4f94": "Alle der KI überlassen",
+  "fad47558656bd005": "Alle angezeigten offenen Elemente:",
+  "e26f0c9b1a738c51": "Weniger Filter",
+  "2587d509ab533f80": "Mehr Filter",
+  "538a7439b6b10f41": "Nichts passt zu diesen Filtern.",
   "a03e9995af0c2907": ["Upstream-Merge öffnen: ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "Neu",
   "5dc761fa370c125b": "Upstream-Merge",
@@ -200,7 +254,6 @@
   "196456fc8c04123b": [" · Unentschieden: ", ["undecided"]],
   "fdd84b7633150ae6": "Regeln",
   "00bbfdf5e258e2a7": "Deine Entscheidungen",
-  "e1a9aced12e88551": "KI",
   "400332c710cab6ac": "Prüfungen",
   "dcf3017c7b2e7acd": "Pushen und PR",
   "4b6f20b50be0e4d7": "In main mergen",
@@ -490,6 +543,36 @@
   "446d681828f8ad80": [["tag"], " ist gemergt. Dein Fork ist auf dem neuesten Stand."],
   "e5b6cc4e3b95ea69": ["Dein Fork ist auf dem Stand von ", ["tag"], "."],
   "176fe5038ccf3bd1": "Upstream-Merge öffnen",
+  "c6a6b8fd16c8dd31": "Übersprungene Upstream-Änderungen",
+  "42680e9ecc63ed94": "Dein Ergebnis lässt die Upstream-Änderung weg.",
+  "056d3c23e2fc29cf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ganze Datei"],
+        "other": [["count"], " ganze Dateien"]
+      }
+    ]
+  ],
+  "e575e0b758ab07d4": [["count"], " teilweise"],
+  "40d6ad7075b599f3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Datei teilweise"],
+        "other": [["count"], " Dateien teilweise"]
+      }
+    ]
+  ],
+  "3884aed6452d553c": "Keine Dateien",
+  "13dda59490feccf0": "Deine Datei behalten, Löschung durch Upstream übersprungen.",
+  "95a41524f5d55ea2": "Deine generierte Datei behalten, generierte Upstream-Änderungen übersprungen.",
+  "c1ec4d6f72f24e89": "Version deines Forks behalten, Upstream-Änderung übersprungen.",
+  "113abcf76a1f9068": "Übersprungene Upstream-Änderungen",
+  "c54d62801d344495": "Es wurden keine Upstream-Änderungen übersprungen.",
+  "f47b1b81ea6bb712": "„Unsere behalten“ behält die Version deines Forks. Git verzeichnet das ganze Release als gemergt und bietet diese Upstream-Änderung nicht erneut an.",
   "f1b3633c66af9ae1": "Merge-Schritte",
   "62063d2276e4602c": "Schrittdetails ausblenden",
   "ee5407ccd9498a3e": "Schrittdetails einblenden",
@@ -610,9 +693,206 @@
   "3919b19ce28ce6f9": "Verbraucht",
   "8a2170ce31943198": "Übrig",
   "b2ed0922f23dae5a": "Limit",
+  "8d22f1b929cc6858": "Dein Fork",
+  "6d0ec7e21cac4427": ["Diese Änderung wählen: ", ["side"]],
+  "ce70357c2c0c78c4": "Unveränderte Zeilen darunter",
+  "a99951b96343d9be": ["Zeile ", ["line"]],
+  "7f48893c2beabb5b": "Entscheidung löschen",
+  "a069b8e067b76254": "Wartet auf dich",
+  "e76ad116e75878e1": "Begonnen, nicht fertig",
+  "270edf98298794d7": "Für die KI",
+  "cbe0a0efc24be642": [["decided"], " von ", ["total"], " entschieden"],
+  "c9aae24fd4741240": "Du",
+  "142a3bea18012c84": "Regel",
+  "2d73953823ca7484": [["position"], " von ", ["total"]],
+  "abbc4bf3d8c5aec6": [["decided"], " von ", ["total"], " Änderungen entschieden"],
+  "fad31d8861abe682": "Diese Datei hat keinen Neuerzeugungsschritt. Führe sie selbst zusammen oder lass die KI das tun.",
+  "49c6777ac4ece335": "Es gibt keine zwei Seiten zur Auswahl. Wähle, was mit dieser Datei geschehen soll.",
+  "dabe3b528411192f": "Eigene Zeilenauswahl. Bearbeite das Ergebnis oder ändere die ausgewählten Zeilen.",
+  "0d4814684b05d3ac": [
+    "Diese Schaltflächen entscheiden alle ",
+    ["count"],
+    " Änderungen in dieser Datei. Unten kannst du Änderung für Änderung entscheiden."
+  ],
+  "dd01809faf3684da": "Deine früheren Änderungen sind gesperrt. Entscheide nur die noch offenen.",
+  "a4ecd7a4bf76f3c5": "Mit diesem Element fertig",
+  "d3de3558225993bc": "Die KI hat dieses Element bereits gelöst.",
+  "33d5b0c95279abf8": "Deine Auswahl ist gesperrt. Sie kann sich nur ändern, wenn die KI bittet, sie erneut zu öffnen.",
+  "f96d0e7b9f502dcc": "Elemente können entschieden werden, sobald die Regeln fertig sind und bis die Prüfungen beginnen.",
+  "fffb9b22c2bbaa1c": ["Tasten: ", ["keys"], ", Pfeile wechseln zwischen Elementen."],
+  "1ae8371ff4f470f0": "Ähnliche unentschiedene Elemente klären",
+  "f78e1ec845540724": [
+    ["kind"],
+    ": ",
+    ["count"],
+    " unentschiedene Elemente können geändert werden. Entschiedene bleiben unberührt."
+  ],
+  "52a4b50b9d2bb178": "Ein Konflikt pro Ansicht, mit Tasten. Nach jeder Auswahl geht es weiter.",
+  "a7feef2620b0dac2": "Vorheriges Element",
+  "4b0fd90100b02f9e": "Nächstes Element",
+  "1299dac3a7f27025": "Ähnliche unentschiedene Elemente klären",
+  "7e28998e7537abaa": "Dieses Element konnte nicht geladen werden.",
+  "d4a1644b4efcb973": "Element wird geladen…",
+  "3b656203a5e3edf0": "von der KI gewählt",
+  "bd215e9d48f419f6": "durch eine Regel gewählt",
+  "bee132851aba5400": "von dir gewählt",
+  "054dc91c891fe677": "Wird gespeichert",
+  "894e0bd9c35c0043": "Der KI überlassen",
+  "bf891c2315928988": "Die KI entscheidet dieses Element. Hier ist noch nichts gespeichert.",
+  "45bea3a76d07c6be": "Noch nichts gewählt",
+  "4a913de98a95b904": "Diese Entscheidung liegt bei dir. Bis dahin wird hier nichts gespeichert.",
+  "accc332a550048df": "Wenn du das offen lässt, wird hier nichts gespeichert und die KI bekommt dieses Element.",
+  "7614a97175bb46ec": "Die Zeilen unten sind die Version, von der beide Seiten ausgegangen sind.",
+  "a723d7e341d3dab1": "Die Version, von der beide Seiten ausgegangen sind",
+  "6981983c7f63aa6a": "Hier stand vorher nichts",
+  "b56968f59f773b84": "Zeilen, die gespeichert werden",
+  "848472c8a4ac15f4": "Diese Zeilen verwenden",
+  "aa460fd6e752fdd6": ["Deine Änderung: ", ["label"]],
+  "22c1c94c51e1e34c": "Die Zeilen deines Forks im neu geschriebenen Code",
+  "5e93698843f60428": "Die zusammengeführten Zeilen",
+  "e068e6f3977b39b0": "Upstream hat den Code um deine Änderung neu geschrieben. Füge die Zeilen deines Forks in den neuen Code ein.",
+  "9ce6fe29d6812aca": "Gib den zusammengeführten Dateiinhalt ein.",
+  "026b1e918602b4a2": "Füge die Änderung deines Forks selbst in den neu geschriebenen Upstream-Code ein. Beim Bearbeiten dieser Zeilen bleibt der Rest der Upstream-Änderung erhalten.",
+  "5d6a45f8250823f4": "Es zählt erst, wenn du diese Zeilen verwendest oder eigene eingibst.",
+  "5447a3136c11d619": [["side"], ", Zeile ", ["line"], " von ", ["change"], " wählen"],
+  "52c6689700735f97": "Diese ganze Seite wählen",
+  "7070235ea2a5f4a6": "Das wurde nicht gespeichert. Versuche es erneut.",
+  "ed9d5c34eecbb7ff": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileLabel"], " Datei geprüft"],
+        "other": [["fileLabel"], " Dateien geprüft"]
+      }
+    ]
+  ],
+  "48e1e281805689be": [
+    [
+      "notedCount",
+      "plural",
+      {
+        "one": [["notedLabel"], " weitere Änderung ist zur Information vermerkt"],
+        "other": [["notedLabel"], " weitere Änderungen sind zur Information vermerkt"]
+      }
+    ]
+  ],
+  "2c227a774ed8b361": [
+    "Die Schätzung von ",
+    ["estimate"],
+    " zählte nur Dateien, die Git nicht zusammenführen kann. Die Regeln listen auch zu prüfende Fork-Änderungen auf."
+  ],
+  "272c31b916ebbf98": "Nebeneinander",
+  "f3c1e1569d194fdb": "Direkt im Code",
+  "1632a8363b6f3ebb": "Einzeln",
+  "b05df641ed6ace5d": "Art der Entscheidung",
+  "cf3d25aab107d28a": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": [["leftLabel"], " unentschiedenes Element an die KI geben"],
+        "other": [["leftLabel"], " unentschiedene Elemente an die KI geben"]
+      }
+    ]
+  ],
+  "d6af2b0dce622edf": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": [["leftLabel"], " Element an die KI geben"],
+        "other": [["leftLabel"], " Elemente an die KI geben"]
+      }
+    ]
+  ],
+  "e9f09235ba442478": [["path"], " ist nicht gespeichert. Öffne es und versuche es erneut."],
+  "30cbedc5bed263e2": "Entschiedene Elemente",
+  "06e926e81a6a45f0": [["decided"], " von ", ["total"]],
+  "fb6530b558d60744": [
+    [
+      "startedCount",
+      "plural",
+      {
+        "one": [
+          ["startedLabel"],
+          " von dir begonnenes Element ist nicht fertig. Es geht an die KI."
+        ],
+        "other": [
+          ["startedLabel"],
+          " von dir begonnene Elemente sind nicht fertig. Sie gehen an die KI."
+        ]
+      }
+    ]
+  ],
+  "851f2416f53d2710": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist nicht fertig. Verwende die Zeilen oder wähle erneut."
+  ],
+  "8eb33c154fcfe619": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " und ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " weitere sind nicht fertig. Verwende ihre Zeilen oder wähle erneut."
+  ],
+  "a729b9e85ec407a7": "Deine Auswahl wird gespeichert…",
+  "1bdc79c93ee90d95": "Deine Auswahl wird beim Fortfahren gesperrt.",
+  "86b4fc790e61f9a8": "Weiter zu den Prüfungen",
+  "26939cf98bac6cd2": "Deine Entscheidungen",
   "9a55179b52dd022d": "Wird verworfen…",
   "dfb480218048edef": "Diesen Merge behalten",
   "5e1fe35ea6a98807": "Merge-Arbeit verwerfen",
+  "63ae373017c8c382": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " von dir begonnenes Element ist nicht fertig. Es geht an die KI."],
+        "other": [["count"], " von dir begonnene Elemente sind nicht fertig. Sie gehen an die KI."]
+      }
+    ]
+  ],
+  "a75ebd85a8ff72c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Element an die KI geben"],
+        "other": [["count"], " Elemente an die KI geben"]
+      }
+    ]
+  ],
+  "9bbb774bdc3a6b8b": "Die Projektliste konnte nicht geladen werden.",
+  "da9f19db2153bff5": "Die Modelle konnten nicht geladen werden.",
+  "191733cdbbea0571": "Mehr",
+  "4fec8660b25d17c5": "deine Auswahl",
+  "126faaeb5fdca7d2": "Elemente für die KI",
+  "8a40a8d8f266044f": "Dateien mit übersprungenen Upstream-Änderungen",
+  "35dfd187a3f73c68": "Art",
+  "e2f5a3551c85ac34": "Du",
+  "ecf6f61258387f0d": [
+    "Übersprungene Upstream-Änderungen: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "35b3daaa89928aa8": "„Unsere behalten“ heißt, dein Fork behält seine Version. Es ist trotzdem ein echter Git-Merge, also verzeichnet Git das ganze Release als gemergt und bietet die übersprungene Upstream-Änderung nicht erneut an.",
+  "debb65196ba7a496": "Deine Entscheidungen: den Rest an die KI geben",
+  "6ca29d95c9b7d0a4": "Deine Auswahl wird gesperrt, wenn die KI startet. Funktioniert eine nicht, bittet sie, dieses eine Element erneut zu öffnen. Sie überstimmt dich nie.",
+  "6335536b19b2e555": "Modelle werden geladen…",
+  "bb169627f95180dd": "Nicht jede Auswahl ist gespeichert. Entscheide weiter, um sie erneut zu senden.",
+  "db06b642b96e3965": "Weiter entscheiden",
   "f2f503305fd3e4ef": [["elapsed"], " Min."],
   "0e29aa17df4f6eea": [["done"], " von ", ["total"], " Dateien geprüft"],
   "341f4e7d42c9dc9b": ["von ", ["total"], " Dateien geprüft"],
