@@ -47,22 +47,30 @@ export function MergeButtonView({
   const narrow = useNarrowPanel();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const sentSeenRun = useRef<string | null>(null);
+  const pendingSeenRun = useRef<string | null>(null);
   const pathname = useLocation({ select: (location) => location.pathname });
   const button = merge.view.button;
+  const buttonHidden = button === null;
 
   const markDoneSeen = useEffectEvent(async (runId: string) => {
-    if (sentSeenRun.current === runId) return;
+    if (!markSeen.allowed || sentSeenRun.current === runId) return;
     sentSeenRun.current = runId;
     const succeeded = await markSeen.run({ runId });
     if (!succeeded && sentSeenRun.current === runId) sentSeenRun.current = null;
   });
 
-  const closeOnNavigation = useEffectEvent(() => setOpen(false));
+  const closePanel = useEffectEvent(() => setOpen(false));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigation is an external event that dismisses the popup
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- navigation closes local popup state
-    if (pathname.length > 0) closeOnNavigation();
+    if (pathname.length > 0) closePanel();
   }, [pathname]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden trigger cannot leave its panel open for the next offer
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- losing the trigger resets local popup state
+    if (buttonHidden) closePanel();
+  }, [buttonHidden]);
 
   const doneRunId =
     open && merge.source.state === "ready" && merge.source.snapshot.run?.status === "done"
@@ -73,7 +81,15 @@ export function MergeButtonView({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving a done panel sends the server-owned seen marker
   useEffect(() => {
     if (doneRunId === null) return;
-    return () => void markDoneSeen(doneRunId);
+    if (pendingSeenRun.current === doneRunId) pendingSeenRun.current = null;
+    return () => {
+      pendingSeenRun.current = doneRunId;
+      queueMicrotask(() => {
+        if (pendingSeenRun.current !== doneRunId) return;
+        pendingSeenRun.current = null;
+        void markDoneSeen(doneRunId);
+      });
+    };
   }, [doneRunId]);
 
   if (button === null) return null;

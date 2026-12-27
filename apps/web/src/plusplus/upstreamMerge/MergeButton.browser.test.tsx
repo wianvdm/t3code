@@ -1,19 +1,54 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- the socket driver is the one fake installFakeEnvironment needs, and it has no other way in.
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import type { Snapshot } from "@t3tools/contracts/plusplus/upstreamMerge";
+import {
+  UPSTREAM_MERGE_WS_METHODS,
+  type Snapshot,
+} from "@t3tools/contracts/plusplus/upstreamMerge";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { useGT } from "gt-react";
+import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
-import { MergeButtonView } from "./MergeButton";
+import { MergeButton, MergeButtonView } from "./MergeButton";
 import { mergeFixtures } from "./mergeFixtures";
 import type { MergeCommand, MergeHandle } from "./mergeState";
 import { mergeRunView, mergeView, type MergeSource, type Review } from "./mergeView.logic";
 
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
+
 const projectRef = {
   environmentId: EnvironmentId.make("environment-test"),
   projectId: ProjectId.make("project-1"),
+};
+
+const fakeForkProject = {
+  id: projectRef.projectId,
+  title: "fork",
+  repositoryIdentity: {
+    canonicalKey: "github.com/wianvdm/t3code",
+    locator: {
+      source: "git-remote",
+      remoteName: "origin",
+      remoteUrl: "https://example.invalid",
+    },
+  },
 };
 
 const successfulMarkSeen: MergeCommand<"markSeen"> = {
@@ -22,6 +57,39 @@ const successfulMarkSeen: MergeCommand<"markSeen"> = {
   error: null,
   run: () => Promise.resolve(true),
 };
+
+async function realButtonSetup() {
+  const stack = new AsyncDisposableStack();
+  localStorage.setItem("t3code:upstream-merge-preview", "1");
+  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
+  stack.use(
+    installFakeEnvironment([], {
+      extraProjects: [fakeForkProject],
+    }),
+  );
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () =>
+      Stream.concat(Stream.succeed(mergeFixtures.merged.snapshot), Stream.never),
+    ),
+  );
+  const seen: unknown[] = [];
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.markSeen, (input: unknown) => {
+      seen.push(input);
+      return Effect.succeed({ runId: "run-1", revision: 2 });
+    }),
+  );
+  const screen = stack.use(
+    await render(
+      <StrictMode>
+        <AppAtomRegistryProvider>
+          <MergeButton />
+        </AppAtomRegistryProvider>
+      </StrictMode>,
+    ),
+  );
+  return { screen, seen, [Symbol.asyncDispose]: () => stack.disposeAsync() };
+}
 
 function Subject({
   source,
@@ -163,6 +231,23 @@ it("closes when navigation changes", async () => {
     .not.toBeInTheDocument();
 });
 
+it("stays closed after its button disappears and a newer release arrives", async () => {
+  await using screen = await render(<FixtureSubject name="found" />);
+  await openPanel();
+
+  await screen.rerender(<FixtureSubject name="idle" />);
+  await expect.element(trigger()).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("dialog", { name: "Upstream merge" }))
+    .not.toBeInTheDocument();
+
+  await screen.rerender(<FixtureSubject name="newer" />);
+  await expect.element(trigger()).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .element(page.getByRole("dialog", { name: "Upstream merge" }))
+    .not.toBeInTheDocument();
+});
+
 it("shows loading, failure and reconnect without inventing Start", async () => {
   await using screen = await render(<Subject source={{ state: "loading" }} />);
   await expect.element(trigger()).not.toBeInTheDocument();
@@ -263,7 +348,38 @@ it("retries a failed seen report on the next leave, then stops after success", a
   expect(run).toHaveBeenNthCalledWith(2, { runId: "run-1" });
 });
 
-it("fills the main area and keeps offer actions on one line at phone width", async () => {
+it("uses the real command once on a real StrictMode panel leave", async () => {
+  await using app = await realButtonSetup();
+  await openPanel();
+  expect(app.seen).toEqual([]);
+
+  await userEvent.click(app.screen.getByRole("button", { name: "Hide" }));
+
+  await vi.waitFor(() => expect(app.seen).toEqual([{ runId: "run-1" }]));
+});
+
+it("does not report seen without command permission", async () => {
+  const run = vi.fn().mockResolvedValue(true);
+  const markSeen: MergeCommand<"markSeen"> = {
+    allowed: false,
+    pending: false,
+    error: null,
+    run,
+  };
+  await using screen = await render(
+    <StrictMode>
+      <FixtureSubject name="merged" markSeen={markSeen} />
+    </StrictMode>,
+  );
+
+  await openPanel();
+  await userEvent.click(screen.getByRole("button", { name: "Hide" }));
+
+  await expect.element(trigger()).toHaveFocus();
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("fills the main area and keeps offer actions inside the panel at phone width", async () => {
   await page.viewport(320, 700);
   await using screen = await render(<FixtureSubject name="found" />);
   await openPanel();
@@ -274,22 +390,31 @@ it("fills the main area and keeps offer actions on one line at phone width", asy
     expect(bounds.height).toBe(700);
     expect(bounds.left).toBe(0);
   });
-  const startTop = screen
-    .getByRole("button", { name: "Start merge" })
-    .element()
-    .getBoundingClientRect().top;
-  const laterTop = screen
-    .getByRole("button", { name: "Not now" })
-    .element()
-    .getBoundingClientRect().top;
-  const skipTop = screen
-    .getByRole("button", { name: "Skip this release" })
-    .element()
-    .getBoundingClientRect().top;
-  expect(laterTop).toBe(startTop);
-  expect(skipTop).toBe(startTop);
+  const start = screen.getByRole("button", { name: "Start merge" }).element();
+  const later = screen.getByRole("button", { name: "Not now" }).element();
+  const skip = screen.getByRole("button", { name: "Skip this release" }).element();
+  const startBounds = start.getBoundingClientRect();
+  const laterBounds = later.getBoundingClientRect();
+  const skipBounds = skip.getBoundingClientRect();
+  expect(laterBounds.top).toBe(startBounds.top);
   const panel = dialog.querySelector("header")?.parentElement;
   expect(panel).not.toBeNull();
+  const panelBounds = panel!.getBoundingClientRect();
+  const actionBounds = [startBounds, laterBounds, skipBounds];
+  for (const bounds of actionBounds) {
+    expect(bounds.left).toBeGreaterThanOrEqual(panelBounds.left);
+    expect(bounds.right).toBeLessThanOrEqual(panelBounds.right);
+    expect(bounds.top).toBeGreaterThanOrEqual(panelBounds.top);
+    expect(bounds.bottom).toBeLessThanOrEqual(panelBounds.bottom);
+  }
+  const overlaps = (first: DOMRect, second: DOMRect) =>
+    first.left < second.right &&
+    first.right > second.left &&
+    first.top < second.bottom &&
+    first.bottom > second.top;
+  expect(overlaps(startBounds, laterBounds)).toBe(false);
+  expect(overlaps(startBounds, skipBounds)).toBe(false);
+  expect(overlaps(laterBounds, skipBounds)).toBe(false);
   expect(getComputedStyle(panel!).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
 
   await page.viewport(375, 812);

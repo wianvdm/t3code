@@ -101,7 +101,9 @@ function OfferDetails({
       ? gt`No. Git finds no shared history.`
       : blocker?.kind === "folder"
         ? gt`Not yet. An old merge folder is in the way.`
-        : gt`Yes. Shared history checked, no old merge folder.`;
+        : blocker !== undefined
+          ? blocker.message
+          : gt`Yes. Shared history checked, no old merge folder.`;
   return (
     <dl className="space-y-3 border-t border-border pt-3 text-xs">
       {release.publishedAt !== undefined && release.previousTag !== undefined ? (
@@ -242,7 +244,16 @@ export function ReleaseOffer({
   const [startRequested, setStartRequested] = useState(false);
   const startRequestedRef = useRef(false);
   const [offerAction, setOfferAction] = useState<"later" | "skip" | null>(null);
-  const [folderFixRequestedTag, setFolderFixRequestedTag] = useState<string | null>(null);
+  const [fixTarget, setFixTarget] = useState<{
+    readonly projectId: string;
+    readonly tag: string;
+    readonly kind: Blocker["kind"];
+  } | null>(null);
+  const [confirmedFiles, setConfirmedFiles] = useState<{
+    readonly projectId: string;
+    readonly tag: string;
+    readonly count: number;
+  } | null>(null);
 
   if (merge.source.state !== "ready" || merge.projectRef === null) return null;
   const { release } = merge.source.snapshot;
@@ -251,12 +262,31 @@ export function ReleaseOffer({
   const tag = release.tag;
   const blocker = release.blocker;
   const trial = release.trial;
+  const fixing = blocker !== undefined && (blocker.fix === "running" || fix.pending);
+  // Lives in the shared command state, so it outlasts a closed panel.
+  const filesRefused =
+    fix.error?.code === "has_files" &&
+    fix.error.input.kind === "folder" &&
+    fix.error.input.projectId === projectId;
   const folderConfirmation =
+    filesRefused &&
+    !fixing &&
     blocker?.kind === "folder" &&
-    folderFixRequestedTag === tag &&
     blocker.fileCount !== undefined &&
     blocker.files !== undefined;
-  const fixing = blocker !== undefined && (blocker.fix === "running" || fix.pending);
+  const folderFilesChanged =
+    folderConfirmation &&
+    confirmedFiles?.projectId === projectId &&
+    confirmedFiles.tag === tag &&
+    confirmedFiles.count !== blocker.fileCount;
+  const fixError =
+    fix.error !== null &&
+    fixTarget?.projectId === projectId &&
+    fixTarget.tag === tag &&
+    fixTarget.kind === blocker?.kind &&
+    fix.error.input.kind === blocker?.kind
+      ? fix.error
+      : null;
   const showVerdict = release.state === "ready" || release.state === "blocked";
 
   const changeOffer = async (to: "later" | "skip") => {
@@ -280,13 +310,14 @@ export function ReleaseOffer({
   };
 
   const runFix = async () => {
-    if (blocker === undefined) return;
+    if (blocker === undefined || tag === undefined) return;
     if (blocker.kind === "tools" || blocker.kind === "app-outdated") {
       await checkRelease.run({ projectId });
       return;
     }
-    if (blocker.kind === "folder") setFolderFixRequestedTag(tag ?? null);
+    setFixTarget({ projectId, tag, kind: blocker.kind });
     const confirmFiles = folderConfirmation ? blocker.fileCount : undefined;
+    if (confirmFiles !== undefined) setConfirmedFiles({ projectId, tag, count: confirmFiles });
     await fix.run({
       projectId,
       kind: blocker.kind,
@@ -395,6 +426,11 @@ export function ReleaseOffer({
               <li key={path}>{path}</li>
             ))}
           </ul>
+          {folderFilesChanged ? (
+            <p role="alert">
+              <T>The files changed. Check the new list before confirming again.</T>
+            </p>
+          ) : null}
           <p>
             <T>Confirm again to remove the folder and these files.</T>
           </p>
@@ -406,17 +442,26 @@ export function ReleaseOffer({
           {blocker.error}
         </p>
       ) : null}
-      {fix.error !== null && !(folderConfirmation && fix.error.code === "has_files") ? (
+      {fixError !== null && fixError.code !== "has_files" ? (
         <p role="alert" className="text-xs text-destructive">
-          {fix.error.message}
+          {fixError.message}
         </p>
       ) : null}
-      {start.error !== null ? (
+      {fixing && cancelFix.error !== null ? (
+        <p role="alert" className="text-xs text-destructive">
+          {cancelFix.error.message}
+        </p>
+      ) : null}
+      {start.error !== null &&
+      start.error.input.projectId === projectId &&
+      start.error.input.tag === tag ? (
         <p role="alert" className="text-xs text-destructive">
           {start.error.message}
         </p>
       ) : null}
-      {setOffer.error !== null ? (
+      {setOffer.error !== null &&
+      setOffer.error.input.projectId === projectId &&
+      setOffer.error.input.tag === tag ? (
         <p role="alert" className="text-xs text-destructive">
           {setOffer.error.message}
         </p>
@@ -521,7 +566,7 @@ function RunPanel({
     openPage();
   };
   const discard = () => {
-    openReview("discard");
+    openReview("discard", run.runId);
     openMergePage();
   };
   return (
@@ -551,14 +596,14 @@ function RunPanel({
           <UnreadableList entries={view.unreadable} />
         </div>
       </div>
-      {!onMergePage || (view.screen === "rules" && view.canDiscard) ? (
+      {!onMergePage || (run.step === "rules" && view.canDiscard) ? (
         <footer className="flex items-center gap-2 border-t border-border p-3">
           {!onMergePage ? (
             <Button size="sm" variant="outline" onClick={openMergePage}>
               <T>Open merge page</T>
             </Button>
           ) : null}
-          {view.screen === "rules" && view.canDiscard ? (
+          {run.step === "rules" && view.canDiscard ? (
             <div className="ml-auto">
               <Button size="sm" variant="ghost" onClick={discard}>
                 <T>Discard…</T>

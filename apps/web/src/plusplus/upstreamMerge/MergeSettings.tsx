@@ -89,15 +89,17 @@ function SkippedReleases({ release, view, projectRef }: ReleaseRowProps) {
                 {gt`See what is in ${{ tag }}`}
               </a>
             ) : null}
-            <Button
-              className="ml-auto"
-              size="sm"
-              variant="outline"
-              disabled={!offer.allowed || offer.pending || view.accessUnknown}
-              onClick={() => void offer.run({ projectId: projectRef.projectId, tag, to: "show" })}
-            >
-              {offer.pending ? gt`Showing…` : gt`Show it again`}
-            </Button>
+            {tag === release.tag ? (
+              <Button
+                className="ml-auto"
+                size="sm"
+                variant="outline"
+                disabled={!offer.allowed || offer.pending || view.accessUnknown}
+                onClick={() => void offer.run({ projectId: projectRef.projectId, tag, to: "show" })}
+              >
+                {offer.pending ? gt`Showing…` : gt`Show it again`}
+              </Button>
+            ) : null}
           </li>
         ))}
       </ul>

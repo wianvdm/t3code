@@ -467,6 +467,12 @@ describe("source and visibility precedence", () => {
       button: { label: "Upstream", detail: "Try again", badge: false },
       offer: null,
     });
+    const unexpected = { state: "unexpected" } as unknown as MergeSource;
+    expect(mergeView(unexpected, null, gt)).toMatchObject({
+      screen: "unavailable",
+      button: null,
+      offer: null,
+    });
   });
 
   it("hides access-denied runs and everything else", () => {
@@ -572,6 +578,41 @@ describe("source and visibility precedence", () => {
       button: null,
       offer: null,
       newerTag: "v9.10.0",
+    });
+  });
+
+  it("keeps a seen run when access is unknown or a current-run file is unreadable", () => {
+    const fixture = mergeFixtures.merged;
+    const run = fixture.snapshot.run;
+    if (run === null) throw new Error("Merged fixture needs a run");
+    const base = {
+      ...fixture,
+      snapshot: {
+        ...fixture.snapshot,
+        run: { ...run, seenAt: run.updatedAt },
+        release: { ...fixture.snapshot.release, tag: "v9.10.0", previousTag: run.tag },
+      },
+    };
+    const unknown = { ...base, snapshot: { ...base.snapshot, access: "unknown" as const } };
+    expect(mergeView(source(unknown), null, gt)).toMatchObject({
+      screen: "merged",
+      accessUnknown: true,
+      offer: null,
+      button: null,
+    });
+
+    const unreadable = {
+      ...base,
+      snapshot: {
+        ...base.snapshot,
+        unreadable: [{ path: "/work/upstream-merge/runs/run-1/run.json", error: "Unreadable." }],
+      },
+    };
+    expect(mergeView(source(unreadable), null, gt)).toMatchObject({
+      screen: "merged",
+      offer: null,
+      button: null,
+      unreadable: [{ path: "/work/upstream-merge/runs/run-1/run.json", error: "Unreadable." }],
     });
   });
 
@@ -696,9 +737,7 @@ describe("counts and steps", () => {
   it("uses pre-handoff, post-handoff and waiting counts at the right steps", () => {
     expect(view("decide").countsLine).toBe("1 by you · 1 by AI · 1 for AI · 2 undecided");
     expect(view("ai-working").countsLine).toBe("2 by you · 1 by AI · 2 left for AI");
-    expect(view("yours-to-decide").countsLine).toBe(
-      "2 by you · 1 by AI · 1 left for AI · 1 waiting for you",
-    );
+    expect(view("yours-to-decide").countsLine).toBe("3 by you · 1 by AI · 1 left for AI");
     expect(view("rules").countsLine).toBeNull();
     expect(view("discard-gone").countsLine).toBeNull();
   });
@@ -748,26 +787,31 @@ describe("counts and steps", () => {
   });
 
   it("describes AI fixes and shipping progress", () => {
-    expect(view("ai-fixing-checks").steps[2]?.detail).toBe("AI fixed 2 checks");
     expect(view("ship-pr").steps[5]?.detail).toBe("Branch pushed");
     expect(view("ship-ci").steps[5]?.detail).toBe("PR #42, CI is running");
     expect(view("ship-merge").steps[5]?.detail).toBe("PR #42, CI is green");
     expect(view("merged").steps[6]?.detail).toBe("v9.9.0 is in main");
   });
 
-  it("keeps a running local commit in the checks-pass screen until a commit exists", () => {
-    const fixture = updatedRunFixture(mergeFixtures["checks-pass"], (run) => ({
+  it("keeps every running local commit in the working checks-pass screen", () => {
+    const withoutCommit = updatedRunFixture(mergeFixtures["checks-pass"], (run) => ({
       ...run,
       step: "commit",
       status: "running",
     }));
-    expect(mergeView(source(fixture), null, gt)).toMatchObject({
-      screen: "checks-pass",
-      tone: "working",
-      headline: "Finishing the merge locally",
-      button: { label: "Merge v9.9.0", detail: "Finishing the merge locally", badge: false },
-      need: null,
-    });
+    const withCommit = updatedRunFixture(mergeFixtures.complete, (run) => ({
+      ...run,
+      status: "running",
+    }));
+    for (const fixture of [withoutCommit, withCommit]) {
+      expect(mergeView(source(fixture), null, gt)).toMatchObject({
+        screen: "checks-pass",
+        tone: "working",
+        headline: "Finishing the merge locally",
+        button: { label: "Merge v9.9.0", detail: "Finishing the merge locally", badge: false },
+        need: null,
+      });
+    }
   });
 
   it("uses the main-moved explanation when stop lines are absent or empty", () => {
@@ -825,6 +869,171 @@ describe("counts and steps", () => {
     expect(view("pr-closed").canDiscard).toBe(true);
     expect(view("merged").canDiscard).toBe(false);
     expect(view("discard-removing").canDiscard).toBe(false);
+    const pushedFact = updatedRunFixture(mergeFixtures["ship-push"], (run) => ({
+      ...run,
+      facts: { ...run.facts, "branch-pushed": { state: "yes" } },
+    }));
+    expect(mergeView(source(pushedFact), null, gt).canDiscard).toBe(false);
+  });
+
+  it("treats an unlocked user decision as waiting for Done", () => {
+    expect(view("yours-to-decide")).toMatchObject({
+      screen: "yours-to-decide",
+      need: "Decide src/file-4.ts.",
+    });
+    const onlyFinishing = updatedRunFixture(mergeFixtures["yours-to-decide"], (run) => {
+      const finishing = run.items.find((item) => item.path === "src/file-4.ts");
+      if (finishing === undefined) throw new Error("Fixture needs a finishing item");
+      return { ...run, items: [finishing] };
+    });
+    expect(mergeView(source(onlyFinishing), null, gt)).toMatchObject({
+      screen: "yours-to-decide",
+      need: "Press Done when src/file-4.ts is right.",
+    });
+  });
+
+  it("counts an item waiting for Done only in the waiting-for-you sentence", () => {
+    const mixed = updatedRunFixture(mergeFixtures["yours-to-decide"], (run) => {
+      const [, , forAi, finishing] = run.items;
+      const waiting = mergeFixtures.decide.snapshot.run?.items[0];
+      if (forAi === undefined || finishing === undefined || waiting === undefined) {
+        throw new Error("Fixtures need items");
+      }
+      return {
+        ...run,
+        items: [
+          finishing,
+          { ...waiting, path: "src/waiting.ts", assigned: "you" },
+          forAi,
+          { ...forAi, path: "src/other.ts" },
+        ],
+      };
+    });
+    const run = mixed.snapshot.run;
+    if (run === null) throw new Error("Mixed fixture needs a run");
+    const counts = mergeCounts(run);
+    expect(counts).toMatchObject({ total: 4, you: 1, left: 3, undecided: 1, waiting: 1 });
+    expect(counts.you + counts.ai + counts.forAi + counts.undecided).toBe(counts.total);
+    const result = mergeView(source(mixed), null, gt);
+    expect(result.button?.detail).toBe("Waiting for you: 2 items");
+    expect(result.countsLine).toBe("1 by you · 0 by AI · 2 left for AI · 1 waiting for you");
+    expect(result.steps[2]?.detail).toBe("0 by AI, 2 left for AI");
+  });
+
+  it("derives merge into main and its refusal from the shipping stage", () => {
+    expect(view("ship-merge")).toMatchObject({
+      screen: "ship-merge",
+      currentStep: { number: 7, name: "Merge into main" },
+    });
+    expect(
+      view("ship-merge")
+        .steps.slice(5)
+        .map((step) => step.state),
+    ).toEqual(["done", "current"]);
+    expect(view("merge-refused")).toMatchObject({
+      screen: "merge-refused",
+      currentStep: { number: 7, name: "Merge into main" },
+    });
+    const stop = mergeFixtures["push-refused"].snapshot.run?.stop;
+    if (stop === undefined) throw new Error("Stopped fixture needs a stop");
+    const closedPr = updatedRunFixture(mergeFixtures["pr-closed"], (run) => ({
+      ...run,
+      status: "stopped",
+      stop,
+    }));
+    expect(mergeView(source(closedPr), null, gt).screen).toBe("pr-refused");
+  });
+
+  it("maps a rebuilding removal to rules without offering discard", () => {
+    const rebuilding = updatedRunFixture(mergeFixtures.rules, (run) => ({
+      ...run,
+      status: "removing",
+      removal: {
+        reason: "rebuild",
+        stage: "folder",
+        from: { step: "rules", status: "running" },
+      },
+    }));
+    expect(mergeView(source(rebuilding), null, gt)).toMatchObject({
+      screen: "rules",
+      tone: "working",
+      headline: "The merge is being rebuilt. Your choices are kept.",
+      button: { label: "Merge v9.9.0", detail: "Rebuilding the merge", badge: false },
+      canDiscard: false,
+    });
+    const failed = updatedRunFixture(rebuilding, (run) => {
+      if (run.removal === undefined) throw new Error("Rebuild fixture needs removal state");
+      return { ...run, removal: { ...run.removal, error: "The folder is locked." } };
+    });
+    expect(mergeView(source(failed), null, gt).screen).toBe("removal-failed");
+  });
+
+  it("counts failed checks during AI check and CI fixes", () => {
+    const wrongFixedCount = updatedRunFixture(mergeFixtures["ai-fixing-checks"], (run) => ({
+      ...run,
+      checks: { ...run.checks, fixed: { you: 0, ai: 9 } },
+    }));
+    expect(mergeView(source(wrongFixedCount), null, gt)).toMatchObject({
+      screen: "ai-fixing-checks",
+      headline: "AI is fixing 2 checks",
+    });
+
+    const ai = mergeFixtures["ai-fixing-checks"].snapshot.run?.ai;
+    const items = mergeFixtures["self-checks"].snapshot.run?.items;
+    if (ai === undefined || items === undefined) throw new Error("AI fixture needs AI state");
+    const ci = updatedRunFixture(mergeFixtures["ci-failed"], (run) => ({
+      ...run,
+      status: "running",
+      items,
+      ai: { ...ai, purpose: "ci" },
+    }));
+    expect(mergeView(source(ci), null, gt)).toMatchObject({
+      screen: "ai-fixing-checks",
+      headline: "AI is fixing 2 checks",
+    });
+  });
+
+  it("reports the checks AI fixed after the checks pass", () => {
+    const ai = mergeFixtures["ai-fixing-checks"].snapshot.run?.ai;
+    const items = mergeFixtures["self-checks"].snapshot.run?.items;
+    if (ai === undefined || items === undefined) throw new Error("AI fixture needs AI state");
+    for (const purpose of ["checks", "ci"] as const) {
+      const passed = updatedRunFixture(mergeFixtures["checks-pass"], (run) => ({
+        ...run,
+        items,
+        checks: { ...run.checks, fixed: { you: 0, ai: 2 } },
+        ai: { ...ai, purpose, state: "finished" },
+      }));
+      expect(mergeView(source(passed), null, gt).steps[2]?.detail).toBe("AI fixed 2 checks");
+    }
+    const nothingCounted = updatedRunFixture(mergeFixtures["ci-failed"], (run) => ({
+      ...run,
+      items,
+      ai: { ...ai, purpose: "ci" },
+    }));
+    expect(mergeView(source(nothingCounted), null, gt).steps[2]?.detail).toBe(
+      "0 by AI, 0 left for AI",
+    );
+  });
+
+  it("keeps merge into main done while a close removal runs", () => {
+    const closing = updatedRunFixture(mergeFixtures.merged, (run) => ({
+      ...run,
+      status: "removing",
+      removal: {
+        reason: "close",
+        stage: "folder",
+        from: { step: "land", status: "done" },
+      },
+    }));
+    expect(mergeView(source(closing), null, gt).steps[6]?.state).toBe("done");
+  });
+
+  it("does not claim an outside run was entirely decided without user decisions", () => {
+    const outside = updatedRunFixture(mergeFixtures.outside, (run) => ({ ...run, items: [] }));
+    const steps = mergeView(source(outside), null, gt).steps;
+    expect(steps[2]?.state).not.toBe("skipped");
+    expect(steps[2]?.detail).not.toBe("Not needed, you decided everything");
   });
 
   it("maps need cards and release errors without losing server copy", () => {

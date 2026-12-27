@@ -102,11 +102,17 @@ export function MergeNotifications() {
   const gt = useGT();
   const router = useRouter();
   const openMergePage = useOpenUpstreamMerge();
-  const { source } = useMerge();
-  const seen = useRef<{ readonly key: string | null } | null>(null);
+  const { source, projectRef } = useMerge();
+  const seen = useRef<{
+    readonly projectKey: string | null;
+    readonly key: string | null;
+  } | null>(null);
+  const projectKey =
+    projectRef === null ? null : `${projectRef.environmentId}:${projectRef.projectId}`;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Raises toasts and OS notifications, outside React, as the server's merge state moves.
   useEffect(() => {
+    if (seen.current !== null && seen.current.projectKey !== projectKey) seen.current = null;
     // The last key outlives a disconnect, so the replay only speaks for what changed meanwhile.
     if (source.state !== "ready" || source.reconnecting) return;
     if (source.snapshot.access === "denied") {
@@ -117,7 +123,7 @@ export function MergeNotifications() {
     const view = mergeView(source, null, gt);
     const key = attentionKey(run, view.screen);
     const previous = seen.current;
-    seen.current = { key };
+    seen.current = { projectKey, key };
     if (previous === null || previous.key === key || key === null || run === null) return;
 
     const notice: Notice = {
@@ -129,12 +135,11 @@ export function MergeNotifications() {
       actionLabel: gt`Open merge page`,
       open: openMergePage,
     };
-    if (document.visibilityState !== "visible" || !document.hasFocus()) {
-      showSystemNotification(notice);
-    } else if (router.state.location.pathname !== MERGE_PAGE_PATH) {
-      showToast(notice);
-    }
-  }, [source, gt, router, openMergePage]);
+    const focused = document.visibilityState === "visible" && document.hasFocus();
+    if (!focused) showSystemNotification(notice);
+    if (focused && router.state.location.pathname === MERGE_PAGE_PATH) return;
+    showToast(notice);
+  }, [source, projectKey, gt, router, openMergePage]);
 
   return null;
 }

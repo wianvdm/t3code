@@ -35,6 +35,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect } from "vite-plus/test";
 
 import { createUpstreamMergeAtoms } from "./mergeState";
+import { mergeFixtures } from "./mergeFixtures";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-merge");
 const PROJECT_REF = { environmentId: ENVIRONMENT_ID, projectId: ProjectId.make("project-1") };
@@ -275,7 +276,7 @@ it.effect("clears review after start, discard and handoff succeed", () =>
   Effect.gen(function* () {
     const server = yield* makeServer();
 
-    server.registry.set(server.atoms.review, "discard");
+    server.registry.set(server.atoms.review, { review: "discard", runId: "run-1" });
     const started = server.atoms.run(
       server.registry,
       { name: "start", environmentId: ENVIRONMENT_ID },
@@ -284,7 +285,7 @@ it.effect("clears review after start, discard and handoff succeed", () =>
     expect(yield* Effect.promise(() => started)).toBe(true);
     expect(server.registry.get(server.atoms.review)).toBeNull();
 
-    server.registry.set(server.atoms.review, "discard");
+    server.registry.set(server.atoms.review, { review: "discard", runId: "run-1" });
     const discarded = server.atoms.run(
       server.registry,
       { name: "discard", environmentId: ENVIRONMENT_ID },
@@ -293,7 +294,7 @@ it.effect("clears review after start, discard and handoff succeed", () =>
     expect(yield* Effect.promise(() => discarded)).toBe(true);
     expect(server.registry.get(server.atoms.review)).toBeNull();
 
-    server.registry.set(server.atoms.review, "handoff");
+    server.registry.set(server.atoms.review, { review: "handoff", runId: "run-1" });
     const handedOff = server.atoms.run(
       server.registry,
       { name: "handToAi", environmentId: ENVIRONMENT_ID },
@@ -344,7 +345,11 @@ it.effect("gives the caller the server's error code", () =>
     expect(yield* Effect.promise(() => sent)).toBe(false);
     expect(
       server.registry.get(server.atoms.commandState("fixBlocker", ENVIRONMENT_ID)).error,
-    ).toEqual({ code: "has_files", message: "The folder has 3 files." });
+    ).toEqual({
+      code: "has_files",
+      message: "The folder has 3 files.",
+      input: { ...PROJECT_INPUT, kind: "folder" },
+    });
   }),
 );
 
@@ -362,5 +367,77 @@ it.effect("does not allow a command the session has no scope for", () =>
     expect(yield* Effect.promise(() => sent)).toBe(false);
     expect(server.registry.get(allowed)).toBe(false);
     expect(server.calls).toEqual([]);
+  }),
+);
+
+it.effect("deduplicates item commands by run and path while any call stays pending", () =>
+  Effect.gen(function* () {
+    const firstAnswer = yield* Deferred.make<unknown>();
+    const secondAnswer = yield* Deferred.make<unknown>();
+    let answerCount = 0;
+    const server = yield* makeServer({
+      answers: {
+        [UPSTREAM_MERGE_WS_METHODS.finishItem]: Effect.suspend(() => {
+          answerCount += 1;
+          return Deferred.await(answerCount === 1 ? firstAnswer : secondAnswer);
+        }),
+      },
+    });
+    const command = { name: "finishItem", environmentId: ENVIRONMENT_ID } as const;
+    const state = server.atoms.commandState("finishItem", ENVIRONMENT_ID);
+
+    const first = server.atoms.run(server.registry, command, { runId: "run-1", path: "a.ts" });
+    const second = server.atoms.run(server.registry, command, { runId: "run-1", path: "b.ts" });
+    const duplicate = server.atoms.run(server.registry, command, {
+      runId: "run-1",
+      path: "b.ts",
+    });
+    expect(yield* Effect.promise(() => duplicate)).toBe(false);
+
+    yield* Deferred.succeed(firstAnswer, {});
+    expect(yield* Effect.promise(() => first)).toBe(true);
+    expect(server.registry.get(state).pending).toBe(true);
+    yield* Deferred.succeed(secondAnswer, {});
+    expect(yield* Effect.promise(() => second)).toBe(true);
+    expect(server.registry.get(state)).toEqual({ pending: false, error: null });
+    expect(
+      server.calls.filter((method) => method === UPSTREAM_MERGE_WS_METHODS.finishItem),
+    ).toHaveLength(2);
+  }),
+);
+
+it.effect("scopes a review to the run that opened it", () =>
+  Effect.gen(function* () {
+    const server = yield* makeServer();
+    const source = server.atoms.source(PROJECT_REF);
+    const review = server.atoms.reviewFor(PROJECT_REF);
+    server.registry.mount(source);
+    yield* Queue.offer(yield* Queue.take(server.subscriptions), mergeFixtures.decide.snapshot);
+    yield* until(server.registry, source, (value) => value.state === "ready");
+
+    server.registry.set(server.atoms.review, { review: "discard", runId: "run-2" });
+    expect(server.registry.get(review)).toBeNull();
+    server.registry.set(server.atoms.review, { review: "discard", runId: "run-1" });
+    expect(server.registry.get(review)).toBe("discard");
+  }),
+);
+
+it.effect("re-keys the source when the project changes", () =>
+  Effect.gen(function* () {
+    const server = yield* makeServer();
+    const otherRef = { ...PROJECT_REF, projectId: ProjectId.make("project-2") };
+    const first = server.atoms.source(PROJECT_REF);
+    const second = server.atoms.source(otherRef);
+    expect(second).not.toBe(first);
+    server.registry.mount(first);
+    server.registry.mount(second);
+
+    const firstEvents = yield* Queue.take(server.subscriptions);
+    const secondEvents = yield* Queue.take(server.subscriptions);
+    yield* Queue.offer(firstEvents, snapshot("v9.8.0"));
+    yield* until(server.registry, first, mergedTag("v9.8.0"));
+    expect(server.registry.get(second)).toMatchObject({ state: "loading" });
+    yield* Queue.offer(secondEvents, snapshot("v9.9.0"));
+    yield* until(server.registry, second, mergedTag("v9.9.0"));
   }),
 );

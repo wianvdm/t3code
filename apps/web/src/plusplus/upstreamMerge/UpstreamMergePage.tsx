@@ -4,7 +4,7 @@ import type { Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { CopyIcon, FolderOpenIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ComponentType } from "react";
 
 import { buildThreadRouteParams, Button, serverEnvironment, useAtomCommand } from "../facade";
 import {
@@ -231,7 +231,11 @@ function RunPage({
               </Button>
             )}
             {view.canDiscard ? (
-              <Button variant="destructive-outline" size="sm" onClick={() => openReview("discard")}>
+              <Button
+                variant="destructive-outline"
+                size="sm"
+                onClick={() => openReview("discard", run.runId)}
+              >
                 <T>Discard</T>
               </Button>
             ) : null}
@@ -299,20 +303,28 @@ export function UpstreamMergePage() {
   const retry = useMergeRetry();
   const markSeen = useMergeCommand("markSeen");
   const markedRun = useRef<string | null>(null);
+  const pendingSeenRun = useRef<string | null>(null);
   const run = source.state === "ready" ? source.snapshot.run : null;
   const doneRunId = run?.status === "done" && run.seenAt === undefined ? run.runId : null;
+  const reportDoneSeen = useEffectEvent(async (runId: string) => {
+    if (!markSeen.allowed || markedRun.current === runId) return;
+    markedRun.current = runId;
+    const succeeded = await markSeen.run({ runId });
+    if (!succeeded && markedRun.current === runId) markedRun.current = null;
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports a visible done run once when its page is left
   useEffect(() => {
     if (doneRunId === null) return;
+    if (pendingSeenRun.current === doneRunId) pendingSeenRun.current = null;
     return () => {
-      if (markedRun.current === doneRunId) return;
-      markedRun.current = doneRunId;
-      void markSeen.run({ runId: doneRunId }).then((succeeded) => {
-        if (!succeeded && markedRun.current === doneRunId) markedRun.current = null;
+      pendingSeenRun.current = doneRunId;
+      queueMicrotask(() => {
+        if (pendingSeenRun.current !== doneRunId) return;
+        pendingSeenRun.current = null;
+        void reportDoneSeen(doneRunId);
       });
     };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- only a different unseen done run may rearm the leave report
   }, [doneRunId]);
 
   return (

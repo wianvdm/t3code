@@ -29,7 +29,14 @@ const ITEM_KINDS = [
   "generated",
 ] as const;
 
-type ItemState = "you" | "ai" | "rule" | "for-ai" | "you-waiting" | "undecided";
+type ItemState = "you" | "you-finishing" | "ai" | "rule" | "for-ai" | "you-waiting" | "undecided";
+
+const DECIDED_BY: Partial<Record<ItemState, "you" | "ai" | "rule">> = {
+  you: "you",
+  "you-finishing": "you",
+  ai: "ai",
+  rule: "rule",
+};
 
 export interface MergeFixture {
   readonly snapshot: Snapshot;
@@ -45,7 +52,7 @@ function makeItems(
   states: ReadonlyArray<ItemState> = ["undecided", "undecided", "for-ai", "you", "ai"],
 ): Item[] {
   return states.map((state, index) => {
-    const decided = state === "you" || state === "ai" || state === "rule";
+    const decidedBy = DECIDED_BY[state];
     const assigned = state === "for-ai" ? "ai" : state === "you-waiting" ? "you" : null;
     return {
       path: `src/file-${index + 1}.ts`,
@@ -56,16 +63,17 @@ function makeItems(
       inputs: { base: "sha-base", ours: "sha-ours", theirs: "sha-theirs" },
       changes: [{ id: "change-1", label: "Example change", line: 1 }],
       revision: 1,
-      ...(decided
-        ? {
+      ...(decidedBy === undefined
+        ? {}
+        : {
             decision: {
-              by: state,
-              choice: state === "you" ? "ours" : "upstream",
+              by: decidedBy,
+              choice: decidedBy === "you" ? "ours" : "upstream",
               result: "sha-result",
               at: TIME,
             },
-          }
-        : {}),
+          }),
+      ...(decidedBy !== undefined && state !== "you-finishing" ? { locked: true as const } : {}),
       ...(assigned === null ? {} : { assigned }),
     };
   });
@@ -274,7 +282,7 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
   }),
   "yours-to-decide": runFixture({
     step: "ai",
-    items: makeItems(["you", "ai", "for-ai", "you-waiting", "you"]),
+    items: makeItems(["you", "ai", "for-ai", "you-finishing", "you"]),
     ai: makeAi(),
   }),
   "ai-stopped": runFixture({
@@ -308,7 +316,7 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     step: "checks",
     status: "running",
     items: allByYou(),
-    checks: { ...makeChecks("running"), fixed: { you: 0, ai: 2 } },
+    checks: { ...makeChecks("failed"), state: "running", fixed: { you: 0, ai: 0 } },
     ai: makeAi("checks"),
   }),
   "checks-pass": runFixture({ step: "checks", items: mergedItems, checks: makeChecks("passed") }),
@@ -392,19 +400,19 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     ship: makeShip("ci-failed"),
   }),
   "ship-merge": runFixture({
-    step: "land",
+    step: "ship",
     items: mergedItems,
     commit: mergeCommit,
     ship: makeShip("ready"),
   }),
   "merge-refused": runFixture({
-    step: "land",
+    step: "ship",
     status: "stopped",
     items: mergedItems,
     commit: mergeCommit,
     ship: makeShip("ready"),
     stop: {
-      step: "land",
+      step: "ship",
       code: "github",
       lines: ["error: merge refused"],
       action: "retry",
@@ -412,13 +420,13 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     },
   }),
   "main-moved": runFixture({
-    step: "land",
+    step: "ship",
     status: "stopped",
     items: mergedItems,
     commit: mergeCommit,
     ship: makeShip("main-moved"),
     stop: {
-      step: "land",
+      step: "ship",
       code: "github",
       lines: ["error: main moved"],
       action: "rebuild",

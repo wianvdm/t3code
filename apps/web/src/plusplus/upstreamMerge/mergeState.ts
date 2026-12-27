@@ -56,7 +56,11 @@ type PayloadOf<Name extends MergeCommandName> = EnvironmentRpcInput<
 export interface MergeCommand<Name extends MergeCommandName> {
   readonly allowed: boolean;
   readonly pending: boolean;
-  readonly error: { readonly code: string; readonly message: string } | null;
+  readonly error: {
+    readonly code: string;
+    readonly message: string;
+    readonly input: PayloadOf<Name>;
+  } | null;
   /** True on success. A call while the command is pending is dropped. */
   readonly run: (input: PayloadOf<Name>) => Promise<boolean>;
 }
@@ -69,7 +73,19 @@ export interface MergeHandle {
   readonly runView: MergeView | null;
 }
 
-type CommandState = Pick<MergeCommand<MergeCommandName>, "pending" | "error">;
+interface CommandState {
+  readonly pending: boolean;
+  readonly error: {
+    readonly code: string;
+    readonly message: string;
+    readonly input: unknown;
+  } | null;
+}
+
+interface ReviewRequest {
+  readonly review: Exclude<Review, null>;
+  readonly runId: Run["runId"];
+}
 
 interface CommandTarget<Name extends MergeCommandName> {
   readonly name: Name;
@@ -85,12 +101,16 @@ function errorMessage(result: Parameters<typeof squashAtomCommandFailure>[0]): s
   return error instanceof Error ? error.message : String(error);
 }
 
-function commandError(result: AtomCommandResult<unknown, unknown>): CommandState["error"] {
+function commandError(
+  result: AtomCommandResult<unknown, unknown>,
+  input: unknown,
+): CommandState["error"] {
   if (!AsyncResult.isFailure(result)) return null;
   const error = squashAtomCommandFailure(result);
   return {
     code: isMergeFailure(error) ? error.code : "operation_failed",
     message: errorMessage(result),
+    input,
   };
 }
 
@@ -136,14 +156,18 @@ export function createUpstreamMergeAtoms<R, E>(
       const reconnecting = connection !== null && connection[0].phase !== "connected";
       return { state: "ready", snapshot, reconnecting };
     });
-  const sources = Atom.family((environmentId: EnvironmentId) =>
-    Atom.family((projectId: ScopedProjectRef["projectId"]) =>
-      projectSource({ environmentId, projectId }),
-    ),
-  );
+  const sourceKey = (ref: ScopedProjectRef) =>
+    `${encodeURIComponent(ref.environmentId)}:${encodeURIComponent(ref.projectId)}`;
+  const sources = Atom.family((key: string) => {
+    const [environmentId, projectId] = key.split(":");
+    return projectSource({
+      environmentId: decodeURIComponent(environmentId ?? "") as EnvironmentId,
+      projectId: decodeURIComponent(projectId ?? "") as ScopedProjectRef["projectId"],
+    });
+  });
   const unavailable = Atom.make((): MergeSource => ({ state: "unavailable" }));
   const source = (ref: ScopedProjectRef | null) =>
-    ref === null ? unavailable : sources(ref.environmentId)(ref.projectId);
+    ref === null ? unavailable : sources(sourceKey(ref));
 
   const command = <Name extends MergeCommandName>(name: Name) =>
     createEnvironmentRpcCommand(runtime, {
@@ -180,25 +204,46 @@ export function createUpstreamMergeAtoms<R, E>(
   };
   const cachedCommand = <Name extends MergeCommandName>(name: Name) =>
     commands[name] as ReturnType<typeof command<Name>>;
-  const review = Atom.make<Review>(null).pipe(Atom.keepAlive, Atom.withLabel(`${LABEL}:review`));
+  const review = Atom.make<ReviewRequest | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`${LABEL}:review`),
+  );
+  const reviewSelections = Atom.family((key: string) =>
+    Atom.make((get): Review => {
+      const requested = get(review);
+      if (requested === null || key === "") return null;
+      const current = get(sources(key));
+      return current.state === "ready" && current.snapshot.run?.runId === requested.runId
+        ? requested.review
+        : null;
+    }),
+  );
 
   // Shared by every mounted component, so the panel and the page agree on what is pending.
-  const commandStates = Atom.family((_environmentId: EnvironmentId | null) =>
-    Atom.family((_name: MergeCommandName) => Atom.make(IDLE_COMMAND).pipe(Atom.keepAlive)),
-  );
+  const commandStates = Atom.family((_key: string) => Atom.make(IDLE_COMMAND).pipe(Atom.keepAlive));
   const commandState = (name: MergeCommandName, environmentId: EnvironmentId | null) =>
-    commandStates(environmentId)(name);
+    commandStates(`${environmentId ?? ""}:${name}`);
+  const pendingTargets = new Set<string>();
+  const pendingCounts = new Map<string, number>();
 
   const run = async <Name extends MergeCommandName>(
     registry: AtomRegistry.AtomRegistry,
     { name, environmentId }: CommandTarget<Name>,
     input: PayloadOf<Name>,
   ): Promise<boolean> => {
+    const stateKey = `${environmentId}:${name}`;
+    const targetKey = "path" in input ? `${stateKey}:${input.runId}:${input.path}` : stateKey;
+    if (pendingTargets.has(targetKey)) return false;
+    pendingTargets.add(targetKey);
+    pendingCounts.set(stateKey, (pendingCounts.get(stateKey) ?? 0) + 1);
     const state = commandState(name, environmentId);
-    if (registry.get(state).pending) return false;
     registry.set(state, { pending: true, error: null });
     const result = await runAtomCommand(registry, cachedCommand(name), { environmentId, input });
-    registry.set(state, { pending: false, error: commandError(result) });
+    pendingTargets.delete(targetKey);
+    const pendingCount = (pendingCounts.get(stateKey) ?? 1) - 1;
+    if (pendingCount === 0) pendingCounts.delete(stateKey);
+    else pendingCounts.set(stateKey, pendingCount);
+    registry.set(state, { pending: pendingCount > 0, error: commandError(result, input) });
     const succeeded = AsyncResult.isSuccess(result);
     if (succeeded && (name === "start" || name === "discard" || name === "handToAi")) {
       registry.set(review, null);
@@ -228,6 +273,8 @@ export function createUpstreamMergeAtoms<R, E>(
 
   return {
     source,
+    reviewFor: (ref: ScopedProjectRef | null) =>
+      reviewSelections(ref === null ? "" : sourceKey(ref)),
     retry: (registry: AtomRegistry.AtomRegistry, ref: ScopedProjectRef) =>
       registry.refresh(subscriptionFor(ref)),
     allowed: (name: MergeCommandName, environmentId: EnvironmentId | null) =>
@@ -267,7 +314,7 @@ export function useMerge(): MergeHandle {
   const gt = useGT();
   const projectRef = useMergeProject();
   const source = useAtomValue(mergeAtoms.source(projectRef));
-  const review = useAtomValue(mergeAtoms.review);
+  const review = useAtomValue(mergeAtoms.reviewFor(projectRef));
   return {
     projectRef,
     source,
@@ -285,8 +332,8 @@ export function useMergeRetry(): () => void {
   };
 }
 
-export function openReview(review: "handoff" | "discard"): void {
-  appAtomRegistry.set(mergeAtoms.review, review);
+export function openReview(review: "handoff" | "discard", runId: Run["runId"]): void {
+  appAtomRegistry.set(mergeAtoms.review, { review, runId });
 }
 
 export function closeReview(): void {
@@ -302,7 +349,13 @@ export function useMergeCommand<Name extends MergeCommandName>(name: Name): Merg
     environmentId === null
       ? Promise.resolve(false)
       : mergeAtoms.run(registry, { name, environmentId }, input);
-  return { allowed, ...state, run };
+  return {
+    allowed,
+    pending: state.pending,
+    error:
+      state.error === null ? null : { ...state.error, input: state.error.input as PayloadOf<Name> },
+    run,
+  };
 }
 
 export function useStopOutput(
@@ -326,6 +379,7 @@ export function useStopOutputRetry(run: Run | null): () => void {
   };
 }
 
+/** @public */
 export function useItemContent(
   run: Run,
   path: string | null,

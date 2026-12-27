@@ -129,6 +129,19 @@ it.each([
   );
 });
 
+it("lists older skipped tags without offering to show them again", async () => {
+  const original = mergeFixtures.skipped.snapshot;
+  const snapshot: Snapshot = {
+    ...original,
+    release: { ...original.release, skipped: ["v9.8.0", "v9.9.0"] },
+  };
+  await using _app = await setup(snapshot);
+
+  await expect.element(page.getByText("v9.8.0", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("v9.9.0", { exact: true })).toBeVisible();
+  expect(button("Show it again").elements()).toHaveLength(1);
+});
+
 it("lists an unreadable run file and never offers a fresh check", async () => {
   const [file] = mergeFixtures.unreadable.snapshot.unreadable ?? [];
   await using _app = await setup(mergeFixtures.unreadable.snapshot);

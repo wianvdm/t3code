@@ -200,8 +200,15 @@ it("shows plain blocker reasons and the matching fixes", async () => {
 
   await screen.rerender(offer("blocked-tools", commands));
   await expect.element(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "More" }));
+  expect(screen.getByText("Can it merge?").element().nextElementSibling?.textContent).toBe(
+    "Install the missing merge tools.",
+  );
   await screen.rerender(offer("blocked-app-outdated", commands));
   await expect.element(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+  expect(screen.getByText("Can it merge?").element().nextElementSibling?.textContent).toBe(
+    "Update the app before starting this merge.",
+  );
 });
 
 it("asks a second time before confirming real folder files", async () => {
@@ -231,7 +238,14 @@ it("asks a second time before confirming real folder files", async () => {
   };
   const confirmedCommands = {
     ...commands,
-    fix: { ...commands.fix, error: { code: "has_files", message: "The folder has files." } },
+    fix: {
+      ...commands.fix,
+      error: {
+        code: "has_files",
+        message: "The folder has files.",
+        input: { projectId: projectRef.projectId, kind: "folder" as const },
+      },
+    },
   };
   await screen.rerender(offerSnapshot("blocked-folder", confirmedCommands, snapshot));
 
@@ -245,6 +259,104 @@ it("asks a second time before confirming real folder files", async () => {
     kind: "folder",
     confirmFiles: 2,
   });
+
+  const runningSnapshot: Snapshot = {
+    ...snapshot,
+    release: {
+      ...snapshot.release,
+      blocker: {
+        ...blocker,
+        fix: "running",
+        progress: { label: "Removing files", done: 1, total: 2 },
+      },
+    },
+  };
+  const runningCommands = { ...commands, fix: { ...commands.fix, pending: true } };
+  await screen.rerender(offerSnapshot("blocked-folder", runningCommands, runningSnapshot));
+  await expect
+    .element(screen.getByText(/2 files are still in the old folder/))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("progressbar", { name: "Removing files" })).toBeVisible();
+
+  const changedSnapshot: Snapshot = {
+    ...snapshot,
+    release: {
+      ...snapshot.release,
+      blocker: {
+        ...blocker,
+        files: ["package.json", "src/local.ts", "notes.txt"],
+        fileCount: 3,
+      },
+    },
+  };
+  const changedCommands = {
+    ...commands,
+    fix: {
+      ...commands.fix,
+      error: {
+        code: "has_files",
+        message: "The folder now has 3 files.",
+        input: { projectId: projectRef.projectId, kind: "folder" as const, confirmFiles: 2 },
+      },
+    },
+  };
+  await screen.rerender(offerSnapshot("blocked-folder", changedCommands, changedSnapshot));
+  await expect
+    .element(screen.getByText("The files changed. Check the new list before confirming again."))
+    .toBeVisible();
+  await expect.element(screen.getByText(/3 files are still in the old folder/)).toBeVisible();
+  await expect.element(screen.getByText("notes.txt", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("The folder now has 3 files.")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Remove the old folder" }));
+  expect(commands.fix.run).toHaveBeenNthCalledWith(3, {
+    projectId: "project-1",
+    kind: "folder",
+    confirmFiles: 3,
+  });
+
+  await screen.rerender(
+    <div>{offerSnapshot("blocked-folder", changedCommands, changedSnapshot)}</div>,
+  );
+  await expect.element(screen.getByText(/3 files are still in the old folder/)).toBeVisible();
+  await expect.element(screen.getByText("The folder now has 3 files.")).not.toBeInTheDocument();
+});
+
+it("never confirms listed files before the server refused them, and remembers the refusal", async () => {
+  const commands = fakeCommands();
+  const original = mergeFixtures["blocked-folder"].snapshot;
+  const blocker = original.release.blocker;
+  if (blocker === undefined) throw new Error("folder fixture needs a blocker");
+  const snapshot: Snapshot = {
+    ...original,
+    release: {
+      ...original.release,
+      blocker: { ...blocker, files: ["notes.txt"], fileCount: 1 },
+    },
+  };
+  await using screen = await render(offerSnapshot("blocked-folder", commands, snapshot));
+  await expect.element(screen.getByText("notes.txt", { exact: true })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Remove the old folder" }));
+  expect(commands.fix.run).toHaveBeenLastCalledWith({ projectId: "project-1", kind: "folder" });
+
+  const refused = {
+    ...commands,
+    fix: {
+      ...commands.fix,
+      error: {
+        code: "has_files",
+        message: "The folder has files.",
+        input: { projectId: projectRef.projectId, kind: "folder" as const },
+      },
+    },
+  };
+  await screen.rerender(<div>{offerSnapshot("blocked-folder", refused, snapshot)}</div>);
+  await expect.element(screen.getByText("notes.txt", { exact: true })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Remove the old folder" }));
+  expect(commands.fix.run).toHaveBeenLastCalledWith({
+    projectId: "project-1",
+    kind: "folder",
+    confirmFiles: 1,
+  });
 });
 
 it("keeps a failed fix offered and cancels a running fix", async () => {
@@ -253,16 +365,32 @@ it("keeps a failed fix offered and cancels a running fix", async () => {
     ...baseCommands,
     fix: {
       ...baseCommands.fix,
-      error: { code: "operation_failed", message: "History repair failed." },
+      error: {
+        code: "operation_failed",
+        message: "History repair failed.",
+        input: { projectId: projectRef.projectId, kind: "history" as const },
+      },
     },
   };
-  await using screen = await render(offer("blocked-history", commands));
+  await using screen = await render(offer("blocked-history", baseCommands));
+  await userEvent.click(screen.getByRole("button", { name: "Get the missing history" }));
+  await screen.rerender(offer("blocked-history", commands));
   await expect.element(screen.getByText("History repair failed.")).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "Get the missing history" }))
     .toBeEnabled();
 
+  await screen.rerender(offer("blocked-folder", commands));
+  await expect.element(screen.getByText("History repair failed.")).not.toBeInTheDocument();
+
   const original = mergeFixtures["blocked-history"].snapshot;
+  const newerSnapshot: Snapshot = {
+    ...original,
+    release: { ...original.release, tag: "v9.10.0" },
+  };
+  await screen.rerender(offerSnapshot("blocked-history", commands, newerSnapshot));
+  await expect.element(screen.getByText("History repair failed.")).not.toBeInTheDocument();
+
   const blocker = original.release.blocker;
   if (blocker === undefined) throw new Error("history fixture needs a blocker");
   const snapshot: Snapshot = {
@@ -285,6 +413,65 @@ it("keeps a failed fix offered and cancels a running fix", async () => {
     .toHaveAttribute("aria-valuenow", "2");
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(commands.cancelFix.run).toHaveBeenCalledWith({ projectId: "project-1" });
+  const failedCancel = {
+    ...commands,
+    cancelFix: {
+      ...commands.cancelFix,
+      error: {
+        code: "operation_failed",
+        message: "The fix could not be cancelled.",
+        input: { projectId: projectRef.projectId },
+      },
+    },
+  };
+  await screen.rerender(offerSnapshot("blocked-history", failedCancel, snapshot));
+  await expect.element(screen.getByText("The fix could not be cancelled.")).toBeVisible();
+  await screen.rerender(offer("blocked-history", failedCancel));
+  await expect.element(screen.getByText("The fix could not be cancelled.")).not.toBeInTheDocument();
+});
+
+it("shows start and offer errors only for the release that failed", async () => {
+  const base = fakeCommands();
+  const stale = {
+    ...base,
+    start: {
+      ...base.start,
+      error: {
+        code: "invalid_state",
+        message: "The old start failed.",
+        input: { projectId: projectRef.projectId, tag: "v9.8.0" },
+      },
+    },
+    setOffer: {
+      ...base.setOffer,
+      error: {
+        code: "invalid_tag",
+        message: "The old offer failed.",
+        input: { projectId: projectRef.projectId, tag: "v9.8.0", to: "skip" as const },
+      },
+    },
+  };
+  await using screen = await render(offer("found", stale));
+  await expect.element(screen.getByText("The old start failed.")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("The old offer failed.")).not.toBeInTheDocument();
+
+  const current = {
+    ...stale,
+    start: {
+      ...stale.start,
+      error: { ...stale.start.error, input: { projectId: projectRef.projectId, tag: "v9.9.0" } },
+    },
+    setOffer: {
+      ...stale.setOffer,
+      error: {
+        ...stale.setOffer.error,
+        input: { projectId: projectRef.projectId, tag: "v9.9.0", to: "skip" as const },
+      },
+    },
+  };
+  await screen.rerender(offer("found", current));
+  await expect.element(screen.getByText("The old start failed.")).toBeVisible();
+  await expect.element(screen.getByText("The old offer failed.")).toBeVisible();
 });
 
 it("shows loading without an offer action", async () => {
@@ -364,11 +551,22 @@ it("uses only the page action for a run after rules", async () => {
   await expect
     .element(screen.getByRole("button", { name: "Skip this release" }))
     .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Discard…" })).not.toBeInTheDocument();
 
   await screen.rerender(<PanelSubject name="stopped" />);
   await expect.element(screen.getByText(/stopped\./)).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Open merge page" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Start merge" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Discard…" })).toBeVisible();
+});
+
+it("keeps discard available when rules were interrupted", async () => {
+  const original = mergeFixtures.rules.snapshot;
+  if (original.run === null) throw new Error("Rules fixture needs a run");
+  const snapshot: Snapshot = { ...original, run: { ...original.run, status: "interrupted" } };
+  await using screen = await render(<PanelSubject name="rules" snapshot={snapshot} />);
+  await expect.element(screen.getByRole("button", { name: "Open merge page" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Discard…" })).toBeVisible();
 });
 
 it("renders reconnect, access and every unreadable path without Start", async () => {

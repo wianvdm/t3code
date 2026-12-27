@@ -31,7 +31,7 @@ function CompletedRule({ children }: { readonly children: ReactNode }) {
   );
 }
 
-export function RulesStage({ run }: StageProps) {
+export function RulesStage({ run, view }: StageProps) {
   const gt = useGT();
   const elapsed = useElapsedMinutes(run.stepStartedAt);
   const numberFormat = new Intl.NumberFormat(useLocale());
@@ -48,10 +48,18 @@ export function RulesStage({ run }: StageProps) {
     <section aria-labelledby="rules-stage-title" className="space-y-6">
       <div className="space-y-2">
         <h2 id="rules-stage-title" className="text-xl font-semibold">
-          <T>Rules: checking files</T>
+          {run.removal?.reason === "rebuild" ? (
+            <T>Rebuilding the merge</T>
+          ) : (
+            <T>Rules: checking files</T>
+          )}
         </h2>
         <p className="text-sm text-muted-foreground">
-          <T>Nothing is waiting for you. You can leave this page and come back.</T>
+          {run.removal?.reason === "rebuild" ? (
+            view.headline
+          ) : (
+            <T>Nothing is waiting for you. You can leave this page and come back.</T>
+          )}
         </p>
         <p className="text-sm">
           <T>Rules take everything your fork never touched and put back your recorded edits.</T>

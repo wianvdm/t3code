@@ -66,6 +66,8 @@ const forkProject = {
   },
 };
 
+const otherForkProject = { ...forkProject, id: ProjectId.make("project-2"), title: "other fork" };
+
 type FixtureName = keyof typeof mergeFixtures;
 
 function snapshotAt(name: FixtureName, revision: number): Snapshot {
@@ -129,9 +131,13 @@ interface Setup {
   readonly focused: boolean;
   readonly preview: boolean;
   readonly onMergePage?: boolean;
+  readonly inAppNotifications?: boolean;
 }
 
-async function setup(first: Snapshot, { focused, preview, onMergePage = false }: Setup) {
+async function setup(
+  first: Snapshot,
+  { focused, preview, onMergePage = false, inAppNotifications = true }: Setup,
+) {
   const stack = new AsyncDisposableStack();
   await page.viewport(375, 812);
   if (preview) localStorage.setItem("t3code:upstream-merge-preview", "1");
@@ -140,10 +146,11 @@ async function setup(first: Snapshot, { focused, preview, onMergePage = false }:
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     notificationMode: "notifications",
-    inAppNotificationsEnabled: true,
+    inAppNotificationsEnabled: inAppNotifications,
   });
   stack.use(installFakeEnvironment([], { extraProjects: [forkProject] }));
   const server = stack.use(mergeServer(first));
+  TestNotification.permission = "granted";
   TestNotification.sent = [];
   stack.use(stubGlobal("Notification", TestNotification));
   stack.use(vi.spyOn(window, "focus").mockImplementation(() => undefined));
@@ -170,6 +177,9 @@ async function setup(first: Snapshot, { focused, preview, onMergePage = false }:
     screen,
     toasts,
     holds,
+    changeProject: (project: typeof forkProject) => {
+      stack.use(installFakeEnvironment([], { extraProjects: [project] }));
+    },
     /** Drops the connection and waits for the replay of what the server then holds. */
     reconnectTo: async (name: FixtureName, revision: number) => {
       server.changeUnheard(snapshotAt(name, revision));
@@ -312,19 +322,58 @@ it("clears the last attention key when access is denied", async () => {
   expect(TestNotification.sent).toHaveLength(0);
 });
 
-it("sends a system notification instead when the window is not focused", async () => {
+it("sends a toast and a system notification when the window is not focused", async () => {
   await using app = await setup(snapshotAt("rules", 1), { focused: false, preview: true });
   await app.holds(1);
   await app.moveTo("decide", 2);
   await app.moveTo("decide", 3);
 
-  expect(app.toasts).not.toHaveBeenCalled();
+  expect(app.toasts).toHaveBeenCalledTimes(1);
   expect(TestNotification.sent).toHaveLength(1);
   expect(TestNotification.sent[0]?.title).toBe("Merge v9.9.0");
   TestNotification.sent[0]?.dispatchEvent(new Event("click"));
   await vi.waitFor(() =>
     expect(app.screen.router?.state.location.pathname).toBe("/upstream-merge"),
   );
+});
+
+it("still toasts when system notification permission is default or denied", async () => {
+  for (const permission of ["default", "denied"]) {
+    await using app = await setup(snapshotAt("rules", 1), { focused: false, preview: true });
+    TestNotification.permission = permission;
+    await app.holds(1);
+    await app.moveTo("decide", 2);
+
+    expect(app.toasts).toHaveBeenCalledTimes(1);
+    expect(TestNotification.sent).toHaveLength(0);
+  }
+});
+
+it("does not toast with in-app notifications off", async () => {
+  await using app = await setup(snapshotAt("rules", 1), {
+    focused: true,
+    preview: true,
+    inAppNotifications: false,
+  });
+  await app.holds(1);
+  await app.moveTo("decide", 2);
+
+  expect(app.toasts).not.toHaveBeenCalled();
+});
+
+it("resets the last attention key when the project changes", async () => {
+  await using app = await setup(snapshotAt("rules", 1), { focused: true, preview: true });
+  await app.holds(1);
+  await app.moveTo("decide", 2);
+  expect(app.toasts).toHaveBeenCalledTimes(1);
+
+  app.server.changeUnheard(snapshotAt("stopped", 3));
+  app.changeProject(otherForkProject);
+  await app.holds(3);
+  expect(app.toasts).toHaveBeenCalledTimes(1);
+
+  await app.moveTo("decide", 4);
+  expect(app.toasts).toHaveBeenCalledTimes(2);
 });
 
 it("does not ask for the merge state with the preview off", async () => {

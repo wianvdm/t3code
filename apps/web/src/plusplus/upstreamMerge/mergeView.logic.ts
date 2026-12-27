@@ -199,13 +199,27 @@ function failedCiCheckCount(run: Run): number {
   return run.ship?.requiredChecks.filter((check) => check.state === "failed").length ?? 0;
 }
 
+function aiFixedDetail(run: Run, gt: Translate): string | null {
+  const count = run.checks.fixed?.ai ?? 0;
+  if (run.ai?.purpose === "ci" && count === 0) return null;
+  return gt`AI fixed ${{ checks: mergeCheckCount(count, gt) }}`;
+}
+
 function userDecidedEverything(counts: MergeCounts): boolean {
   return counts.ai === 0 && counts.you === counts.total;
 }
 
+function currentRunStep(run: Run): Step {
+  if (run.status === "removing" && run.removal?.reason === "rebuild") return "rules";
+  return run.step === "ship" && (run.ship?.stage === "ready" || run.ship?.stage === "main-moved")
+    ? "land"
+    : run.step;
+}
+
 function canDiscardRun(run: Run): boolean {
   if (["done", "removing", "discarded", "closed"].includes(run.status)) return false;
-  return run.ship?.pushedSha === undefined || run.ship.stage === "pr-closed";
+  if (run.ship?.stage === "pr-closed") return true;
+  return run.facts["branch-pushed"].state !== "yes" && run.ship?.pushedSha === undefined;
 }
 
 function stopReason(run: Run, gt: Translate): string {
@@ -218,7 +232,7 @@ function mainMovedReason(run: Run, gt: Translate): string {
 
 function stoppedMapping(input: RunMappingInput, gt: Translate): RunMapping {
   const { run, counts } = input;
-  const step = run.stop?.step ?? run.step;
+  const step = currentRunStep(run);
   const name = mergeStepName(step, gt);
   const base = {
     tone: "failed" as const,
@@ -236,15 +250,15 @@ function stoppedMapping(input: RunMappingInput, gt: Translate): RunMapping {
       headline: gt`AI stopped with ${{ items: mergeItemCount(count, gt) }} left.`,
     };
   }
-  if (step === "ship") {
-    return {
-      ...base,
-      screen: run.ship?.stage === "open-pr" ? "pr-refused" : "push-refused",
-      headline: stopReason(run, gt),
-    };
-  }
-  if (step === "land") {
-    return { ...base, screen: "merge-refused", headline: stopReason(run, gt) };
+  if (step === "ship" || step === "land") {
+    const stage = run.ship?.stage;
+    const screen =
+      stage === "ready"
+        ? "merge-refused"
+        : stage === "open-pr" || stage === "pr-closed"
+          ? "pr-refused"
+          : "push-refused";
+    return { ...base, screen, headline: stopReason(run, gt) };
   }
   return { ...base, screen: "stopped", headline: gt`${{ step: name }} stopped.` };
 }
@@ -338,22 +352,31 @@ function aiMapping(input: RunMappingInput, gt: Translate): RunMapping {
       need: gt`${{ path: request.path }}: ${{ reason: request.text }}`,
     };
   }
-  if (counts.waiting > 0) {
-    const count = counts.waiting;
-    const item = run.items.find(
-      (candidate) => candidate.decision === undefined && candidate.assigned === "you",
-    );
-    const path = item?.path ?? "";
+  const item = run.items.find(
+    (candidate) =>
+      !candidate.locked &&
+      (candidate.decision?.by === "you" ||
+        (candidate.decision === undefined && candidate.assigned === "you")),
+  );
+  const finishing = run.items.filter(
+    (candidate) => !candidate.locked && candidate.decision?.by === "you",
+  ).length;
+  const waiting = counts.waiting + finishing;
+  if (item !== undefined) {
+    const path = item.path;
     const aiLeft = counts.left - counts.waiting;
     return {
       screen: "yours-to-decide",
       tone: "waiting",
-      detail: gt`Waiting for you: ${{ items: mergeItemCount(count, gt) }}`,
+      detail: gt`Waiting for you: ${{ items: mergeItemCount(waiting, gt) }}`,
       headline:
         aiLeft > 0
           ? gt`AI works on. One item is yours to decide.`
           : gt`One item is yours to decide.`,
-      need: counts.left === 1 ? gt`Press Done when ${{ path }} is right.` : gt`Decide ${{ path }}.`,
+      need:
+        aiLeft === 0 && waiting === 1 && item.decision !== undefined
+          ? gt`Press Done when ${{ path }} is right.`
+          : gt`Decide ${{ path }}.`,
     };
   }
   const count = counts.left - counts.waiting;
@@ -369,8 +392,8 @@ function aiMapping(input: RunMappingInput, gt: Translate): RunMapping {
 function checksMapping(input: RunMappingInput, gt: Translate): RunMapping {
   const { run, counts } = input;
   const failed = failedCheckCount(run);
-  if (run.ai?.purpose === "checks" && run.ai.state === "working") {
-    const count = run.checks.fixed?.ai ?? failed;
+  if ((run.ai?.purpose === "checks" || run.ai?.purpose === "ci") && run.ai.state === "working") {
+    const count = run.ai.purpose === "ci" ? failedCiCheckCount(run) : failed;
     const checks = mergeCheckCount(count, gt);
     return {
       screen: "ai-fixing-checks",
@@ -420,6 +443,16 @@ function checksMapping(input: RunMappingInput, gt: Translate): RunMapping {
 
 function shipMapping(input: RunMappingInput, gt: Translate): RunMapping {
   const { run, counts } = input;
+  if (run.ai?.purpose === "ci" && run.ai.state === "working") {
+    const checks = mergeCheckCount(failedCiCheckCount(run), gt);
+    return {
+      screen: "ai-fixing-checks",
+      tone: "working",
+      detail: gt`AI is fixing ${{ checks }}`,
+      headline: gt`AI is fixing ${{ checks }}`,
+      need: null,
+    };
+  }
   const stage = run.ship?.stage ?? "push";
   if (stage === "open-pr") {
     return {
@@ -462,7 +495,7 @@ function shipMapping(input: RunMappingInput, gt: Translate): RunMapping {
       need: null,
     };
   }
-  if (stage === "ready" || run.step === "land") {
+  if (stage === "ready") {
     return {
       screen: "ship-merge",
       tone: "ready",
@@ -522,6 +555,15 @@ function runMapping(input: RunMappingInput, gt: Translate): RunMapping {
         need: run.removal.error,
       };
     }
+    if (run.removal?.reason === "rebuild") {
+      return {
+        screen: "rules",
+        tone: "working",
+        detail: gt`Rebuilding the merge`,
+        headline: gt`The merge is being rebuilt. Your choices are kept.`,
+        need: null,
+      };
+    }
     return {
       screen: "discard-removing",
       tone: "working",
@@ -566,7 +608,7 @@ function runMapping(input: RunMappingInput, gt: Translate): RunMapping {
   if (run.step === "ai") return aiMapping(input, gt);
   if (run.step === "checks") return checksMapping(input, gt);
   if (run.step === "commit") {
-    if (run.status === "running" && run.commit === undefined) {
+    if (run.status === "running") {
       return {
         screen: "checks-pass",
         tone: "working",
@@ -587,7 +629,13 @@ function runMapping(input: RunMappingInput, gt: Translate): RunMapping {
 }
 
 function countsLine(run: Run, counts: MergeCounts, gt: Translate): string | null {
-  if (run.step === "rules" || run.status === "discarded" || run.status === "closed") return null;
+  if (
+    run.step === "rules" ||
+    (run.status === "removing" && run.removal?.reason === "rebuild") ||
+    run.status === "discarded" ||
+    run.status === "closed"
+  )
+    return null;
   const beforeHandoff = run.step === "decide";
   if (beforeHandoff) {
     return gt`${{ you: counts.you }} by you · ${{ ai: counts.ai }} by AI · ${{ forAi: counts.forAi }} for AI · ${{ undecided: counts.undecided }} undecided`;
@@ -627,8 +675,8 @@ function stepDetail(
   }
   if (step === "ai") {
     if (run.ai !== undefined && run.ai.purpose !== "items" && userDecidedEverything(counts)) {
-      const count = run.checks.fixed?.ai ?? 0;
-      return gt`AI fixed ${{ checks: mergeCheckCount(count, gt) }}`;
+      const fixed = aiFixedDetail(run, gt);
+      if (fixed !== null) return fixed;
     }
     if (run.outside === true && run.ai === undefined && counts.ai === 0) return null;
     return gt`${{ ai: counts.ai }} by AI, ${{ forAi: counts.left - counts.waiting }} left for AI`;
@@ -669,16 +717,22 @@ function mergeStepState(input: {
   readonly step: Step;
   readonly index: number;
 }): StepRow["state"] {
-  const current = STEPS.indexOf(input.run.step);
+  const current = STEPS.indexOf(currentRunStep(input.run));
   if (
     input.step === "ai" &&
     input.index < current &&
     input.run.ai === undefined &&
-    input.counts.ai === 0
+    userDecidedEverything(input.counts) &&
+    (input.run.outside !== true || input.counts.total > 0)
   ) {
     return "skipped";
   }
-  if (input.run.status === "done" || input.index < current) return "done";
+  if (
+    input.run.status === "done" ||
+    (input.run.status === "removing" && input.run.removal?.reason === "close") ||
+    input.index < current
+  )
+    return "done";
   if (input.index === current) return "current";
   return "waiting";
 }
@@ -739,8 +793,8 @@ function makeRunView(context: ReadyContext, run: Run, gt: Translate): MergeView 
     countsLine: countsLine(run, counts, gt),
     steps: mergeSteps(run, counts, gt),
     currentStep: {
-      number: STEPS.indexOf(run.step) + 1,
-      name: mergeStepName(run.step, gt),
+      number: STEPS.indexOf(currentRunStep(run)) + 1,
+      name: mergeStepName(currentRunStep(run), gt),
     },
     offer: null,
     newerTag: newerRelease(run, snapshot.release)?.tag ?? null,
@@ -900,7 +954,10 @@ function readyView(context: ReadyContext, gt: Translate): MergeView {
   }
   if (activeRun !== null) {
     const newer =
-      activeRun.status === "done" && activeRun.seenAt !== undefined
+      activeRun.status === "done" &&
+      activeRun.seenAt !== undefined &&
+      snapshot.access !== "unknown" &&
+      !unreadable.some((file) => UNREADABLE_RUN_PATH.test(file.path))
         ? newerRelease(activeRun, snapshot.release)
         : null;
     if (newer === null) return makeRunView(context, activeRun, gt);
@@ -928,7 +985,10 @@ export function mergeView(source: MergeSource, review: Review, gt: Translate): M
       button: { label: gt`Upstream`, detail: gt`Try again`, badge: false },
     });
   }
-  return readyView({ snapshot: source.snapshot, review, reconnecting: source.reconnecting }, gt);
+  if (source.state === "ready") {
+    return readyView({ snapshot: source.snapshot, review, reconnecting: source.reconnecting }, gt);
+  }
+  return staticView({ screen: "unavailable", tone: "idle", headline: "" });
 }
 
 export interface StageProps {

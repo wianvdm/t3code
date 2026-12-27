@@ -47,11 +47,13 @@ function FullOutput({ run }: { readonly run: Run }) {
 export function StoppedStage({ run, view }: StageProps) {
   const gt = useGT();
   const [showOutput, setShowOutput] = useState(false);
+  const [attemptedRun, setAttemptedRun] = useState<{
+    readonly runId: string;
+    readonly revision: number;
+  } | null>(null);
   const action = run.stop?.action;
   const command = useMergeCommand(action === "rebuild" ? "rebuild" : "continueRun");
   const lines = run.stop?.lines ?? [];
-  const errorLines = lines.filter((line) => /^(fatal|error):/i.test(line));
-  const shownLines = errorLines.length === 0 ? lines : errorLines;
   const actionLabel =
     action === "rebuild"
       ? command.pending
@@ -64,14 +66,26 @@ export function StoppedStage({ run, view }: StageProps) {
   return (
     <section className="space-y-4">
       <h2 className="text-xl font-semibold">{view.headline}</h2>
-      {shownLines.length === 0 ? null : (
-        <div className="space-y-2 rounded-lg border border-destructive/32 bg-destructive/4 p-4 font-mono text-sm break-words whitespace-pre-wrap text-destructive-foreground">
-          {shownLines.map((line) => (
-            <div key={line}>{line}</div>
+      {lines.length === 0 ? null : (
+        <div className="space-y-2 rounded-lg border border-destructive/32 bg-destructive/4 p-4 font-mono text-sm break-words whitespace-pre-wrap">
+          {lines.map((line, index) => (
+            <div
+              // oxlint-disable-next-line react/no-array-index-key -- stop lines keep their position and may repeat
+              key={index}
+              className={
+                /^(fatal|error):/i.test(line)
+                  ? "font-semibold text-destructive-foreground"
+                  : "text-muted-foreground"
+              }
+            >
+              {line}
+            </div>
           ))}
         </div>
       )}
-      {command.error === null ? null : (
+      {command.error === null ||
+      attemptedRun?.runId !== run.runId ||
+      attemptedRun.revision !== run.revision ? null : (
         <p role="alert" className="text-sm text-destructive-foreground">
           {command.error.message}
         </p>
@@ -80,7 +94,10 @@ export function StoppedStage({ run, view }: StageProps) {
         {action !== "retry" && action !== "rebuild" ? null : (
           <Button
             disabled={!command.allowed || command.pending}
-            onClick={() => void command.run({ runId: run.runId })}
+            onClick={() => {
+              setAttemptedRun({ runId: run.runId, revision: run.revision });
+              void command.run({ runId: run.runId });
+            }}
           >
             {actionLabel}
           </Button>

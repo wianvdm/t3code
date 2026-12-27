@@ -7,7 +7,9 @@ import {
 import type * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -69,10 +71,30 @@ const forkProject = () => ({
 
 type Subscription = () => Stream.Stream<Snapshot, Error>;
 
+function movingSubscription(first: Snapshot) {
+  const queues = new Set<Queue.Queue<Snapshot>>();
+  const subscription: Subscription = () =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const queue = yield* Queue.unbounded<Snapshot>();
+        yield* Queue.offer(queue, first);
+        queues.add(queue);
+        yield* Effect.addFinalizer(() => Effect.sync(() => queues.delete(queue)));
+        return Stream.fromQueue(queue);
+      }),
+    );
+  return {
+    subscription,
+    push: (next: Snapshot) => {
+      for (const queue of queues) Queue.offerUnsafe(queue, next);
+    },
+  };
+}
+
 async function setup(
   snapshot: Snapshot,
   subscription?: Subscription,
-  options: { readonly preview?: boolean } = {},
+  options: { readonly preview?: boolean; readonly strictMode?: boolean } = {},
 ) {
   closeReview();
   const stack = new AsyncDisposableStack();
@@ -87,14 +109,22 @@ async function setup(
       subscription ?? (() => Stream.concat(Stream.succeed(snapshot), Stream.never)),
     ),
   );
-  const screen = stack.use(
-    await render(
-      <AppAtomRegistryProvider>
-        <UpstreamMergePage />
-      </AppAtomRegistryProvider>,
-    ),
+  const seen: unknown[] = [];
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.markSeen, (input: unknown) => {
+      seen.push(input);
+      return Effect.succeed({ runId: "run-1", revision: 2 });
+    }),
   );
-  return { stack, screen, [Symbol.asyncDispose]: () => stack.disposeAsync() };
+  const pageElement = (
+    <AppAtomRegistryProvider>
+      <UpstreamMergePage />
+    </AppAtomRegistryProvider>
+  );
+  const screen = stack.use(
+    await render(options.strictMode ? <StrictMode>{pageElement}</StrictMode> : pageElement),
+  );
+  return { stack, screen, seen, [Symbol.asyncDispose]: () => stack.disposeAsync() };
 }
 
 function successfulCommand(stack: AsyncDisposableStack, method: string) {
@@ -236,7 +266,7 @@ it("renders seven steps, the skipped AI explanation and the folder copy action",
   await expect.element(button("Copy")).toHaveClass(/focus-visible:ring-2/);
 });
 
-it("retains stopped errors after an exit line and loads full output on demand", async () => {
+it("retains stopped errors after an exit line, loads full output and returns from discard", async () => {
   const { snapshot } = mergeFixtures.stopped;
   const run = snapshot.run!;
   const stop = run.stop!;
@@ -261,6 +291,10 @@ it("retains stopped errors after an exit line and loads full output on demand", 
   const retries = successfulCommand(app.stack, UPSTREAM_MERGE_WS_METHODS.continueRun);
 
   await expect.element(page.getByText("FATAL: before exit", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByText("FATAL: before exit", { exact: true }))
+    .toHaveClass(/font-semibold/);
+  await expect.element(page.getByText("Process exited with code 1", { exact: true })).toBeVisible();
   await expect.element(page.getByText("ERROR: after exit", { exact: true })).toBeVisible();
   await expect.element(button("Resume")).not.toBeInTheDocument();
   await button("Show full output").click();
@@ -274,6 +308,25 @@ it("retains stopped errors after an exit line and loads full output on demand", 
   await expect
     .element(page.getByText("Discard this merge? Nothing is removed until you confirm."))
     .toBeVisible();
+  await button("Keep this merge").click();
+  await expect.element(page.getByText("FATAL: before exit", { exact: true })).toBeVisible();
+  await expect.element(button("Try again")).toBeVisible();
+});
+
+it("shows a discard failure on its confirmation without removing the way back", async () => {
+  await using app = await setup(mergeFixtures.stopped.snapshot);
+  const failDiscard = heldFailure(app.stack, UPSTREAM_MERGE_WS_METHODS.discard);
+
+  await button("Discard").click();
+  await button("Discard merge work").click();
+  await expect.element(button("Discarding…")).toBeDisabled();
+  failDiscard();
+
+  await expect.element(page.getByText("Could not read it.", { exact: true })).toBeVisible();
+  await expect.element(button("Discard merge work")).toBeEnabled();
+  await button("Keep this merge").click();
+  await expect.element(page.getByText("fatal: example failure", { exact: true })).toBeVisible();
+  await expect.element(button("Try again")).toBeVisible();
 });
 
 it("shows every stop line when none has a fatal or error prefix", async () => {
@@ -332,6 +385,33 @@ it("labels a pending retry and offers to retry output that cannot be read", asyn
   expect(outputReads).toBe(2);
 });
 
+it("clears a failed retry error when a new stop arrives", async () => {
+  const { snapshot } = mergeFixtures.stopped;
+  const server = movingSubscription(snapshot);
+  await using app = await setup(snapshot, server.subscription);
+  const failRetry = heldFailure(app.stack, UPSTREAM_MERGE_WS_METHODS.continueRun);
+
+  await button("Try again").click();
+  failRetry();
+  await expect.element(page.getByText("Could not read it.", { exact: true })).toBeVisible();
+
+  const run = snapshot.run!;
+  server.push({
+    ...snapshot,
+    run: {
+      ...run,
+      revision: run.revision + 1,
+      stop: { ...run.stop!, lines: ["fatal: a new stop"] },
+    },
+  });
+
+  await expect.element(page.getByText("fatal: a new stop", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByText("Could not read it.", { exact: true }))
+    .not.toBeInTheDocument();
+  await expect.element(button("Try again")).toBeVisible();
+});
+
 it("offers rebuild instead of a blind retry", async () => {
   const { snapshot } = mergeFixtures.stopped;
   const run = snapshot.run!;
@@ -369,10 +449,10 @@ it("keeps a seen done run's own headline and steps when a newer release is offer
   await expect.element(page.getByText("v9.10.0 is out.")).not.toBeInTheDocument();
 });
 
-it("marks a done run seen once when the page is left", async () => {
-  await using app = await setup(mergeFixtures.merged.snapshot);
-  const seen = successfulCommand(app.stack, UPSTREAM_MERGE_WS_METHODS.markSeen);
+it("marks a done run seen once on a real StrictMode page leave", async () => {
+  await using app = await setup(mergeFixtures.merged.snapshot, undefined, { strictMode: true });
   await expect.element(page.getByText("v9.9.0 is merged into main.")).toBeVisible();
+  expect(app.seen).toEqual([]);
   await app.screen.unmount();
-  await vi.waitFor(() => expect(seen).toEqual([{ runId: "run-1" }]));
+  await vi.waitFor(() => expect(app.seen).toEqual([{ runId: "run-1" }]));
 });
