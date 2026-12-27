@@ -66,6 +66,7 @@ const DECIDED = item("decided.ts", {
   decision: { by: "you", choice: "custom", result: "result-blob", at: AT },
   assigned: "you",
   draft: "draft-blob",
+  picks: "picks-blob",
   locked: true,
   revision: 4,
 });
@@ -417,7 +418,12 @@ describe("run", () => {
       Effect.fnUntraced(function* (test) {
         const started = yield* test.create();
         const seen: Array<string | undefined> = [];
+        const given: Run[] = [];
         test.behave({
+          reapply: (run) => {
+            given.push(run);
+            return Effect.succeed(run);
+          },
           events: [
             { _tag: "progress", label: "Applying the rules", done: 1, total: 2 },
             { _tag: "progress", label: "Applying the rules", done: 2, total: 2 },
@@ -434,24 +440,45 @@ describe("run", () => {
 
         const outcome = yield* test.rules.run(started);
 
-        expect(outcome).toEqual({
-          ...DECIDE_NEXT,
-          patch: {
-            items: FOUND,
-            files: 7,
-            noted: 3,
-            checks: { state: "not-run", results: [CHECK] },
-          },
-        });
+        // Without a patch: it would undo what reapply saved.
+        expect(outcome).toEqual(DECIDE_NEXT);
+        const rulesResult = {
+          items: FOUND,
+          files: 7,
+          noted: 3,
+          checks: { state: "not-run", results: [CHECK] },
+        };
+        expect(yield* test.store.get(RUN_ID)).toMatchObject(rulesResult);
+        expect(given).toHaveLength(1);
+        expect(given[0]).toMatchObject(rulesResult);
         expect(test.scriptArguments).toEqual([argumentsFor(test.folder, test.pins)]);
-        expect(test.labels).toEqual(["Preparing the merge folder"]);
+        expect(test.labels).toEqual(["Preparing the merge folder", "Reading the changes"]);
         expect(seen).toEqual(["Applying the rules"]);
         expect(yield* test.gitIn(test.folder, "rev-parse", "HEAD")).toBe(test.pins.baseSha);
 
         // Cut off after the folder was made: it is this merge's own, so it is checked and used.
         yield* test.rules.run(yield* test.store.get(RUN_ID));
-        expect(test.calls).toEqual(["prepare", "validate", "prepare"]);
-        expect(test.labels[1]).toBe("Preparing the merge folder");
+        expect(test.calls).toEqual(["prepare", "reapply", "validate", "prepare", "reapply"]);
+        expect(test.labels[2]).toBe("Preparing the merge folder");
+      }),
+    ),
+  );
+
+  it.live.each([
+    { name: "fails", reapply: notBuilt, logged: "not built yet" },
+    { name: "dies", reapply: () => Effect.die("broken"), logged: "Could not read the changes." },
+  ])("keeps the rules result when reading the changes $name", ({ reapply, logged }) =>
+    withRules(
+      Effect.fnUntraced(function* (test) {
+        const started = yield* test.create();
+        test.behave({ events: [...found(FOUND), { _tag: "check", check: CHECK }], reapply });
+
+        expect(yield* test.rules.run(started)).toEqual(DECIDE_NEXT);
+
+        const saved = yield* test.store.get(RUN_ID);
+        expect(saved.items).toEqual(FOUND);
+        expect(saved.checks.results).toEqual([CHECK]);
+        expect((yield* test.state.readOutput(RUN_ID, "rules")).text).toContain(logged);
       }),
     ),
   );

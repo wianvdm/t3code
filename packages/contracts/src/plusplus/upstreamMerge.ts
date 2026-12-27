@@ -131,6 +131,8 @@ export const Item = Schema.Struct({
     theirs: Schema.NullOr(Sha),
   }),
   changes: Schema.Array(ItemChange),
+  /** Blob of the saved `ChangeDecision` of every change with a choice; `changes` cannot hold them. */
+  picks: Schema.optionalKey(Sha),
   decision: Schema.optionalKey(ItemDecision),
   /** `you` was taken back from AI, which must not touch it. */
   assigned: Schema.optionalKey(Schema.Literals(["ai", "you"])),

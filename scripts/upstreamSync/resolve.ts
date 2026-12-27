@@ -6,6 +6,7 @@ import type { UpstreamSyncEvent } from "@t3tools/contracts/plusplus/upstreamSync
 import { type PathDecision, syncStartedEvent } from "../upstreamResolver.ts";
 import {
   INDEX_ABSENT,
+  LOCKFILE_PATH,
   type UpstreamSyncOptions,
   upstreamReleaseRef,
   runWithSharedOptions,
@@ -33,6 +34,7 @@ import { readRegistryAt, resolveContext, requirePendingMerge } from "./mergeStat
 const EDITED_UNSTAGED_REASON =
   "edited in the working tree but not staged; stage it, then run resolve";
 const HAND_STAGED_RULE = "kept: staged by hand after a stop";
+const INDEX_UNMERGED = "unmerged";
 
 interface WaitingPaths {
   readonly stagedByHand: Array<PathDecision>;
@@ -40,8 +42,8 @@ interface WaitingPaths {
   readonly retry: Array<PathDecision>;
 }
 
-// A halted path whose index entry moved was staged by a person or agent and is never touched. One
-// whose working file moved without staging is left alone too, and stays a stop.
+// A halted path with a different stage-0 entry was staged by a person or agent and is never
+// touched. One whose working file moved without staging stays a stop. Lockfiles always regenerate.
 const partitionWaiting = Effect.fn("upstream-sync.partitionWaiting")(function* (
   cwd: string,
   input: { readonly decisions: ReadonlyArray<PathDecision>; readonly record: ResolverRecord },
@@ -50,8 +52,16 @@ const partitionWaiting = Effect.fn("upstream-sync.partitionWaiting")(function* (
   const waiting: WaitingPaths = { stagedByHand: [], editedUnstaged: [], retry: [] };
   for (const entry of input.decisions) {
     const recorded = input.record.paths[entry.path];
-    if (recorded === undefined || !recorded.halted) continue;
-    if ((states.get(entry.path) ?? INDEX_ABSENT) !== recorded.index) {
+    const failedRegeneration =
+      entry.path === LOCKFILE_PATH &&
+      (input.record.stops?.some((stop) => stop.path === entry.path) ?? false);
+    if (recorded === undefined || (!recorded.halted && !failedRegeneration)) continue;
+    if (entry.path === LOCKFILE_PATH) {
+      waiting.retry.push(entry);
+      continue;
+    }
+    const index = states.get(entry.path) ?? INDEX_ABSENT;
+    if (index !== recorded.index && index !== INDEX_UNMERGED) {
       waiting.stagedByHand.push(entry);
       continue;
     }
@@ -108,7 +118,7 @@ export const resolveUpstreamSync = Effect.fn("upstream-sync.resolve")(function* 
   );
   const stops = [
     ...mergeRoutedStops([
-      ...waiting.retry.flatMap((entry) => entry.stops),
+      ...waiting.retry.flatMap((entry) => (entry.path === LOCKFILE_PATH ? [] : entry.stops)),
       ...regenerationStops,
       ...strays,
     ]),
@@ -117,7 +127,9 @@ export const resolveUpstreamSync = Effect.fn("upstream-sync.resolve")(function* 
   ];
   yield* recordResolution(cwd, {
     entries: [
-      ...recordedEntries(waiting.retry),
+      ...recordedEntries(waiting.retry).map((entry) =>
+        entry.path === LOCKFILE_PATH ? { ...entry, halted: regenerationStops.length > 0 } : entry,
+      ),
       ...waiting.stagedByHand.map((entry) => ({ path: entry.path, halted: false })),
     ],
     kept: record.paths,

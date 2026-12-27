@@ -40,6 +40,8 @@ const REAPPLY_LIMIT = Duration.minutes(15);
 /** Nobody can answer a prompt here, so a missing login must fail instead of waiting. */
 const FETCH_ENVIRONMENT = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", LC_ALL: "C" };
 const REAPPLY_LABEL = "Putting your choices back";
+const CHANGES_LABEL = "Reading the changes";
+const CHANGES_FAILED = "Could not read the changes.";
 
 class RulesFailed extends Schema.TaggedError<RulesFailed>()("RulesFailed", {
   code: StopCode,
@@ -105,6 +107,7 @@ const keepChoices = (before: ReadonlyArray<Item>, found: ReadonlyArray<Item>) =>
     const choices = Struct.pick(known, [
       "inputs",
       "changes",
+      "picks",
       "decision",
       "assigned",
       "draft",
@@ -247,6 +250,36 @@ const make = Effect.gen(function* () {
     return yield* prepare(run);
   });
 
+  /**
+   * The script names the files and `reapply` adds the changes inside them. The rules result is saved
+   * first, and a failure here does not stop the step, because the result must not be lost.
+   */
+  const readChanges = Effect.fn("RulesModule.readChanges")(function* (
+    current: Run,
+    result: Partial<Run>,
+  ) {
+    const saved = yield* store.change(current.runId, allowedNow(current), (latest) => ({
+      ...latest,
+      ...result,
+      progress: { label: CHANGES_LABEL },
+    }));
+    yield* log(current, CHANGES_LABEL);
+    const logFailure = (lines: ReadonlyArray<string>) =>
+      log(current, [...lines, CHANGES_FAILED].join("\n"));
+    yield* limited(decisions.reapply(saved), {
+      duration: REAPPLY_LIMIT,
+      name: CHANGES_LABEL,
+    }).pipe(
+      Effect.catchTags({
+        MergeFailure: ({ message }) => logFailure([message]),
+        RulesFailed: ({ lines }) => logFailure(lines),
+      }),
+      Effect.catchDefect((defect) =>
+        Effect.logWarning(CHANGES_FAILED, defect).pipe(Effect.andThen(logFailure([]))),
+      ),
+    );
+  });
+
   const run = Effect.fn("RulesModule.run")(function* (current: Run) {
     const stopWithAction = Effect.fnUntraced(function* ({
       code,
@@ -258,7 +291,9 @@ const make = Effect.gen(function* () {
       Effect.catchTags({ ScriptFailed: stopWithAction, RulesFailed: stopWithAction }),
     );
     if ("stopped" in result) return result;
-    return { next: "decide", status: "waiting", patch: result } satisfies Outcome;
+    yield* readChanges(current, result);
+    // No patch: it would overwrite the items that `reapply` saved.
+    return { next: "decide", status: "waiting" } satisfies Outcome;
   }, Effect.provideContext(services));
 
   const trackingRef = `refs/remotes/origin/${baseBranch}`;

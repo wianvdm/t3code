@@ -335,8 +335,10 @@ export const regenerateLockfile = Effect.fn("upstream-sync.regenerateLockfile")(
     lockfile,
     registry,
   });
+  const stops = lockfileStops({ path: LOCKFILE_PATH, breaches, missingFromStore: [] });
+  if (stops.length > 0) return stops;
   yield* gitPaths(cwd, ["add"], [LOCKFILE_PATH]);
-  return lockfileStops({ path: LOCKFILE_PATH, breaches, missingFromStore: [] });
+  return stops;
 });
 
 export const readStagedRegistry = Effect.fn("upstream-sync.readStagedRegistry")(function* (

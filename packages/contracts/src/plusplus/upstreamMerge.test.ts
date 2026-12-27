@@ -99,6 +99,7 @@ const maximalItem = (random: ReturnType<typeof makeRandom>): Item => ({
     choice: "upstream",
     locked: true,
   })),
+  picks: random.sha(),
   decision: {
     by: "you",
     choice: "custom",
