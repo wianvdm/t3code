@@ -81,6 +81,18 @@ describe("skippedLabels", () => {
     expect(skippedLabels(merged.segments, result)).toEqual(["first"]);
     expect(skippedLabels(merged.segments, bytes("a\nfirst\nsecond\nc\n"))).toEqual([]);
   });
+
+  it("does not count a change only the fork made", () => {
+    const merged = merge({
+      base: "a\nb\nc\nd\ne\n",
+      ours: "A\nb\nc\nd\ne\n",
+      upstream: "a\nb\nc\nd\nE\n",
+    });
+
+    expect(merged.changes).toHaveLength(2);
+    expect(skippedLabels(merged.segments, bytes("A\nb\nc\nd\nE\n"))).toEqual([]);
+    expect(skippedLabels(merged.segments, bytes("A\nb\nc\nd\ne\n"))).toEqual(["E"]);
+  });
 });
 
 interface ResultSides {

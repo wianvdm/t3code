@@ -8,21 +8,26 @@ import {
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import * as Struct from "effect/Struct";
 
 import { LOCKFILE_PATH } from "../../../../../scripts/upstreamSync/core.ts";
 import {
   applyResults,
+  dropRebuild,
   type FolderResult,
+  folderResult,
   type FolderState,
   isManifest,
   lockItems,
   readFolder,
   rebuildLockfile,
   refreshLockfile,
+  restoreLeftovers,
   restorePrepared,
+  stagePaths,
+  withoutRebuild,
 } from "./applyDecisions.ts";
-import { GitVcsDriver } from "../facade.server.ts";
 import {
   type LoadedItem,
   loadItems,
@@ -31,17 +36,21 @@ import {
   savePicks,
   withChanges,
 } from "./itemContent.ts";
-import { skippedLabels } from "./mergeResult.ts";
+import { changeLines, changesOf, parseFile, skippedLabels } from "./mergeResult.ts";
 import { RunStore } from "./modules.ts";
 
 type Decision = NonNullable<Item["decision"]>;
 type Purpose = NonNullable<Run["ai"]>["purpose"];
 
-/** What settling one item leaves to save. */
+/** What settling one item leaves to save, and to write into the folder after the save. */
 interface Outcome {
   readonly update?: Item;
   readonly note?: Activity;
+  readonly folder?: FolderResult;
 }
+
+/** The activity of the settle so far, kept for a settle that fails halfway. */
+type Entries = Ref.Ref<ReadonlyArray<Activity>>;
 
 interface Reading {
   readonly item: Item;
@@ -60,6 +69,12 @@ type Action =
 
 interface PlannedReading extends Reading {
   readonly action: Action;
+}
+
+/** What the whole AI turn says about one reading. */
+interface Turn {
+  readonly purpose: Purpose;
+  readonly manifestEdited: boolean;
 }
 
 const invalidState = (message: string) => new MergeFailure({ code: "invalid_state", message });
@@ -100,18 +115,6 @@ const lockfileRevision = (run: Run) =>
   run.items.find((item) => item.path === LOCKFILE_PATH && item.decision?.choice === "rebuild")
     ?.revision;
 
-const sideOf = (item: Item): FolderResult["side"] => {
-  if (item.decision?.choice === "ours") return "ours";
-  if (item.decision?.choice === "upstream") return "upstream";
-  return undefined;
-};
-
-const folderResult = (item: Item): FolderResult => {
-  const side = sideOf(item);
-  const result = item.decision?.result ?? null;
-  return { path: item.path, result, ...(side === undefined ? {} : { side }) };
-};
-
 const withResult = (item: Item, decision: Decision, result: Sha | null): Item => ({
   ...item,
   decision: { ...decision, result },
@@ -129,15 +132,6 @@ const clearDecision = (item: Item) => {
     ...cleared,
     changes: item.changes.map(clearChoice),
   };
-};
-
-/** A lockfile that is not regenerated keeps the user's choice unlocked, and loses AI's decision. */
-const withoutRebuild = (item: Item): Item => {
-  const open =
-    item.decision?.by === "ai"
-      ? withoutAiAssignment(Struct.omit(item, ["decision", "locked"]))
-      : Struct.omit(item, ["locked"]);
-  return { ...open, revision: item.revision + 1 };
 };
 
 const saveRun = Effect.fn("SettleFolder.saveRun")(function* (
@@ -162,23 +156,9 @@ const putResult = Effect.fn("SettleFolder.putResult")(function* (
   return yield* store.putBlob(run.runId, bytes);
 });
 
-const stage = Effect.fn("SettleFolder.stage")(function* (run: Run, path: string) {
-  const driver = yield* GitVcsDriver.GitVcsDriver;
-  const result = yield* driver
-    .execute({
-      operation: "SettleFolder.stage",
-      cwd: run.worktreePath,
-      args: ["add", "-A", "--", path],
-    })
-    .pipe(Effect.mapError(() => operationFailed(`The AI result for ${path} could not be staged.`)));
-  if (result.exitCode !== 0) {
-    return yield* operationFailed(`The AI result for ${path} could not be staged.`);
-  }
-});
-
 /** applyResults takes only known index states, so AI's unstaged edit is staged first. */
-const stageUnstaged = (run: Run, state: FolderState) =>
-  state.index !== "prepared" && state.worktreeChanged ? stage(run, state.path) : Effect.void;
+const stageEdit = (run: Run, state: FolderState) =>
+  state.worktreeChanged ? stagePaths(run, [state.path]) : Effect.void;
 
 const readResults = Effect.fn("SettleFolder.readResults")(function* (
   run: Run,
@@ -206,15 +186,39 @@ const failedCheckLabels = (run: Run, path: string) => {
   return labels.length === 0 ? ["a check"] : labels;
 };
 
-/** Picks of locked changes outlive AI's result; all others go with their choices. */
-const lockedPicks = Effect.fn("SettleFolder.lockedPicks")(function* (
+const idsOf = (changes: Item["changes"]) => new Set(changes.map((change) => change.id));
+
+const lockedIds = (item: Item) => idsOf(item.changes.filter((change) => change.locked));
+
+/** Saves the picks of these changes alone. */
+const keepPicks = Effect.fn("SettleFolder.keepPicks")(function* (
   runId: Run["runId"],
   item: Item,
+  ids: ReadonlySet<string>,
 ) {
-  const locked = new Set(item.changes.filter((change) => change.locked).map((change) => change.id));
-  if (locked.size === 0) return undefined;
+  if (ids.size === 0) return undefined;
   const picks = yield* readPicks(runId, item);
-  return yield* savePicks(runId, new Map([...picks].filter(([id]) => locked.has(id))));
+  return yield* savePicks(runId, new Map([...picks].filter(([id]) => ids.has(id))));
+});
+
+const holdsRun = (lines: ReadonlyArray<string>, wanted: ReadonlyArray<string>) =>
+  wanted.length === 0 ||
+  lines.some((_, start) => wanted.every((line, offset) => lines[start + offset] === line));
+
+const dropsLockedPick = Effect.fn("SettleFolder.dropsLockedPick")(function* (
+  runId: Run["runId"],
+  entry: LoadedItem,
+  bytes: Uint8Array | null,
+) {
+  const locked = lockedIds(entry.item);
+  if (entry.kind !== "text" || locked.size === 0) return false;
+  const picks = yield* readPicks(runId, entry.item);
+  const lines = parseFile(bytes ?? new Uint8Array()).lines;
+  return changesOf(entry.segments).some((change) => {
+    const pick = locked.has(change.id) ? picks.get(change.id) : undefined;
+    const wanted = pick === undefined ? null : changeLines(change, pick);
+    return wanted !== null && !holdsRun(lines, wanted);
+  });
 });
 
 const aiDecision = Effect.fn("SettleFolder.aiDecision")(function* (
@@ -222,7 +226,8 @@ const aiDecision = Effect.fn("SettleFolder.aiDecision")(function* (
   item: Item,
   decision: Omit<Decision, "by">,
 ) {
-  const picks = yield* lockedPicks(runId, item);
+  // Picks of locked changes outlive AI's result; all others go with their choices.
+  const picks = yield* keepPicks(runId, item, lockedIds(item));
   return {
     ...withoutAiAssignment(Struct.omit(item, ["picks", "draft", "locked"])),
     ...(picks === undefined ? {} : { picks }),
@@ -234,9 +239,10 @@ const aiDecision = Effect.fn("SettleFolder.aiDecision")(function* (
   } satisfies Item;
 });
 
+/** Puts back what the run says the file holds: its decision, or the state before AI. */
 const restoreDecision = Effect.fn("SettleFolder.restoreDecision")(function* (run: Run, item: Item) {
   yield* restorePrepared(run, [item.path]);
-  yield* applyResults(run, [folderResult(item)]);
+  if (item.decision !== undefined) yield* applyResults(run, [folderResult(item)]);
 });
 
 type RebuildAttempt =
@@ -279,6 +285,9 @@ const restoreUserDrift = Effect.fn("SettleFolder.restoreUserDrift")(function* (
     );
 });
 
+const alreadyNoted = (run: Run, failure: MergeFailure) =>
+  run.activity.at(-1)?.text.endsWith(failure.message) === true;
+
 const lockUserDecisions = Effect.fn("SettleFolder.lockUserDecisions")(function* (
   run: Run,
   at: string,
@@ -289,46 +298,70 @@ const lockUserDecisions = Effect.fn("SettleFolder.lockUserDecisions")(function* 
       MergeFailure: (failure) => latestAfterFailure(run, failure),
     }),
   );
-  if (locked.failure === null) return { run: locked.run, activity: [] };
+  // The user's choice is tried again every turn; the same failure says nothing new.
+  if (locked.failure === null || alreadyNoted(locked.run, locked.failure)) {
+    return { run: locked.run, activity: [] };
+  }
   const text = `Some decisions could not be locked: ${locked.failure.message}`;
   return { run: locked.run, activity: [note(at, "app", text)] };
 });
 
-const lockedAction = ({ state, contentChanged }: Reading, purpose: Purpose): Action => {
+/** A regenerated lockfile whose manifests AI edited is made again, never taken from AI. */
+const isOutdatedRebuild = (item: Item, turn: Turn) =>
+  item.canRebuild === true && item.decision?.choice === "rebuild" && turn.manifestEdited;
+
+const lockedAction = ({ item, state, contentChanged }: Reading, turn: Turn): Action => {
   if (state.index === "result" && !state.worktreeChanged && !contentChanged) return "keep";
-  return purpose === "items" || state.hasMarkers ? "restoreLocked" : "acceptFix";
+  if (turn.purpose === "items" || state.hasMarkers) return "restoreLocked";
+  return isOutdatedRebuild(item, turn) ? "restoreLocked" : "acceptFix";
 };
 
-const openAction = ({ item, state, contentChanged }: Reading): Action => {
+// A conflicted file as the rules or a restore left it is no edit of AI's.
+const needsRebuild = ({ item, state }: Reading, turn: Turn) => {
+  if (item.canRebuild !== true || !changedOnDisk(state)) return false;
+  if (state.index === "prepared" && state.hasMarkers) return false;
+  return item.decision === undefined || turn.purpose === "items" || isOutdatedRebuild(item, turn);
+};
+
+const openAction = (reading: Reading, turn: Turn): Action => {
+  const { item, state, contentChanged } = reading;
   if (item.assigned === "you" && item.decision === undefined) {
     return changedOnDisk(state) ? "restoreAssigned" : "keep";
   }
   if (item.decision?.by === "you") return "keep";
   if (item.decision !== undefined && !contentChanged) return "keep";
-  if (item.canRebuild === true && item.decision === undefined && changedOnDisk(state)) {
-    return "rebuild";
-  }
+  if (needsRebuild(reading, turn)) return "rebuild";
   if (state.hasMarkers) return item.decision === undefined ? "keep" : "restoreMarked";
   return changedOnDisk(state) ? "resolve" : "keep";
+};
+
+const editsManifest = ({ item, state, contentChanged }: Reading) =>
+  isManifest(item.path) &&
+  (contentChanged || (item.decision === undefined && changedOnDisk(state)));
+
+const plan = (reading: Reading, turn: Turn): PlannedReading => {
+  const locked = reading.item.locked === true && reading.item.decision !== undefined;
+  const action = locked ? lockedAction(reading, turn) : openAction(reading, turn);
+  return { ...reading, action };
 };
 
 const planItems = Effect.fn("SettleFolder.planItems")(function* (run: Run) {
   const states = yield* readFolder(run, run.items);
   const results = yield* readResults(run, run.items);
   const purpose = run.ai?.purpose ?? "items";
-  const open = run.items.filter((item) => item.draft === undefined);
-  return yield* Effect.forEach(open, (item): Effect.Effect<PlannedReading, MergeFailure> => {
+  // A draft keeps an item open, but the folder of the user's item is put back all the same.
+  const open = run.items.filter((item) => item.draft === undefined || item.assigned === "you");
+  const readings = yield* Effect.forEach(open, (item): Effect.Effect<Reading, MergeFailure> => {
     const state = states.get(item.path);
     if (state === undefined) {
       return Effect.fail(operationFailed(`The file ${item.path} could not be settled.`));
     }
     const previous = results.get(item.path);
     const contentChanged = previous !== undefined && !equalBytes(previous, state.bytes);
-    const reading = { item, state, contentChanged };
-    const locked = item.locked === true && item.decision !== undefined;
-    const action = locked ? lockedAction(reading, purpose) : openAction(reading);
-    return Effect.succeed({ ...reading, action });
+    return Effect.succeed({ item, state, contentChanged });
   });
+  const turn = { purpose, manifestEdited: readings.some(editsManifest) };
+  return readings.map((reading) => plan(reading, turn));
 });
 
 const restoreLocked = Effect.fn("SettleFolder.restoreLocked")(function* (
@@ -354,9 +387,9 @@ const acceptFix = Effect.fn("SettleFolder.acceptFix")(function* (
   { item, state }: Reading,
   at: string,
 ) {
-  yield* stageUnstaged(run, state);
+  yield* stageEdit(run, state);
   const result = yield* putResult(run, state.bytes);
-  yield* applyResults(run, [{ ...folderResult(item), result }]);
+  yield* applyResults(run, [folderResult(item, result)]);
   const labels = failedCheckLabels(run, item.path).join(", ");
   const entry = note(at, "ai", `AI updated ${item.path} for ${labels}.`);
   if (item.decision === undefined || item.decision.result === result) return { note: entry };
@@ -423,21 +456,29 @@ const settleResult = Effect.fn("SettleFolder.settleResult")(function* (
   { item, state, entry }: Reading & { readonly entry: LoadedItem },
   at: string,
 ) {
+  if (yield* dropsLockedPick(run.runId, entry, state.bytes)) {
+    yield* restoreDecision(run, item);
+    const text = `Put ${item.path} back; AI's result lost a locked change.`;
+    return { note: note(at, "app", text) };
+  }
   const result = yield* putResult(run, state.bytes);
   const choice = choiceOf(state.bytes, entry.sides);
   const skipped = skippedBy(entry, state.bytes, choice);
-  yield* stageUnstaged(run, state);
-  const side = choice === "custom" ? {} : { side: choice };
-  yield* applyResults(run, [{ path: item.path, result, ...side }]);
+  yield* stageEdit(run, state);
   const decision = { choice, result, at, ...(skipped === undefined ? {} : { skipped }) };
-  return { update: yield* aiDecision(run.runId, item, decision) };
+  const update = yield* aiDecision(run.runId, item, decision);
+  return { update, folder: folderResult(update) };
 });
+
+const record = (entries: Entries, { note: entry }: Outcome) =>
+  entry === undefined ? Effect.void : Ref.update(entries, (all) => [...all, entry]);
 
 const settleResults = Effect.fn("SettleFolder.settleResults")(function* (
   run: Run,
   readings: ReadonlyArray<Reading>,
-  at: string,
+  entries: Entries,
 ) {
+  const at = yield* timestamp;
   const loaded = yield* loadItems(
     run,
     readings.map(({ item }) => item),
@@ -448,7 +489,9 @@ const settleResults = Effect.fn("SettleFolder.settleResults")(function* (
     if (entry === undefined) {
       return Effect.fail(operationFailed(`The file ${reading.item.path} could not be read.`));
     }
-    return settleResult(run, { ...reading, entry }, at);
+    return Effect.tap(settleResult(run, { ...reading, entry }, at), (outcome) =>
+      record(entries, outcome),
+    );
   });
 });
 
@@ -462,11 +505,13 @@ const settleRebuild = Effect.fn("SettleFolder.settleRebuild")(function* (
   if (rebuilt.failure !== null) {
     yield* restorePrepared(run, [item.path]);
     const text = `Could not rebuild ${item.path}: ${rebuilt.failure.message}`;
-    return { note: note(at, "app", text) };
+    const entry = note(at, "app", text);
+    if (item.decision === undefined) return { note: entry };
+    return { update: withoutRebuild(item), note: entry };
   }
-  yield* applyResults(run, [{ path: item.path, result: rebuilt.result }]);
   const decision = { choice: "rebuild" as const, result: rebuilt.result, at };
-  return { update: yield* aiDecision(run.runId, item, decision) };
+  const update = yield* aiDecision(run.runId, item, decision);
+  return { update, folder: folderResult(update) };
 });
 
 /** Waits until AI's manifests are settled: the lockfile is made from them. */
@@ -497,54 +542,68 @@ const refreshAfterSettle = Effect.fn("SettleFolder.refreshAfterSettle")(function
   return yield* saveRun(refreshed.run, new Map(), [note(at, "app", text)]);
 });
 
-export const settleFromFolder = Effect.fn("SettleFolder.settleFromFolder")(function* (run: Run) {
+const settleItems = Effect.fn("SettleFolder.settleItems")(function* (run: Run, entries: Entries) {
   const at = yield* timestamp;
-  const drift = yield* restoreUserDrift(run, at);
+  yield* restoreLeftovers(run);
+  yield* Ref.set(entries, yield* restoreUserDrift(run, at));
   const locked = yield* lockUserDecisions(run, at);
+  yield* Ref.update(entries, (all) => [...all, ...locked.activity]);
   const current = locked.run;
   const planned = yield* planItems(current);
 
-  const inPlace = yield* Effect.forEach(planned, (reading) => settleInPlace(current, reading, at));
+  const inPlace = yield* Effect.forEach(planned, (reading) =>
+    Effect.tap(settleInPlace(current, reading, at), (outcome: Outcome) => record(entries, outcome)),
+  );
   const resolved = yield* settleResults(
     current,
     planned.filter(({ action }) => action === "resolve"),
-    at,
+    entries,
   );
   const settled = [...inPlace, ...resolved];
   const rebuilt = yield* rebuildPlanned(current, planned, settled);
-  const all = collect([...settled, ...rebuilt]);
-  const activity = [...drift, ...locked.activity, ...all.activity];
-  const saved =
-    all.updates.size > 0 || activity.length > 0
-      ? yield* saveRun(current, all.updates, activity)
-      : current;
-
-  // At most one regeneration per settle: locking may already have run it.
-  const regenerated = rebuilt.length > 0 || lockfileRevision(run) !== lockfileRevision(current);
-  const manifestSettledNow = [...all.updates.keys()].some(isManifest);
-  if (regenerated || !manifestSettledNow || !manifestsSettled(saved.items)) return saved;
-  return yield* refreshAfterSettle(saved, at);
+  yield* Effect.forEach(rebuilt, (outcome) => record(entries, outcome));
+  const outcomes: ReadonlyArray<Outcome> = [...settled, ...rebuilt];
+  return { current, outcomes, rebuilt: rebuilt.length > 0 };
 });
 
-const dropRebuild = Effect.fn("SettleFolder.dropRebuild")(function* (
-  run: Run,
-  item: Item,
-  activity: Activity,
-) {
-  yield* restorePrepared(run, [item.path]);
-  return yield* saveRun(run, new Map([[item.path, withoutRebuild(item)]]), [activity]);
+const saveEntries = Effect.fn("SettleFolder.saveEntries")(function* (run: Run, entries: Entries) {
+  const activity = yield* Ref.get(entries);
+  if (activity.length > 0) yield* saveRun(run, new Map(), activity);
+});
+
+export const settleFromFolder = Effect.fn("SettleFolder.settleFromFolder")(function* (run: Run) {
+  const entries = yield* Ref.make<ReadonlyArray<Activity>>([]);
+  // What was restored stays restored, so the run says so even when a later step fails.
+  const { current, outcomes, rebuilt } = yield* settleItems(run, entries).pipe(
+    Effect.tapError(() => saveEntries(run, entries)),
+  );
+  const { updates } = collect(outcomes);
+  const activity = yield* Ref.get(entries);
+  const saved =
+    updates.size > 0 || activity.length > 0 ? yield* saveRun(current, updates, activity) : current;
+  // After the save: cut off before it, the folder must not look like a lock of the user's.
+  yield* applyResults(
+    saved,
+    outcomes.flatMap(({ folder }) => (folder === undefined ? [] : [folder])),
+  );
+
+  // At most one regeneration per settle: locking may already have run it.
+  const regenerated = rebuilt || lockfileRevision(run) !== lockfileRevision(current);
+  const manifestSettledNow = [...updates.keys()].some(isManifest);
+  if (regenerated || !manifestSettledNow || !manifestsSettled(saved.items)) return saved;
+  return yield* refreshAfterSettle(saved, yield* timestamp);
 });
 
 const applyRebuild = Effect.fn("SettleFolder.applyRebuild")(function* (run: Run, item: Item) {
   const at = yield* timestamp;
   if (!manifestsSettled(run.items)) {
     const text = `${item.path} is rebuilt only after every manifest is decided.`;
-    return yield* dropRebuild(run, item, note(at, "app", text));
+    return yield* dropRebuild(run, item.path, [note(at, "app", text)]);
   }
   const rebuilt = yield* tryRebuild(run);
   if (rebuilt.failure !== null) {
     const text = `Could not rebuild ${item.path}: ${rebuilt.failure.message}`;
-    return yield* dropRebuild(run, item, note(at, "app", text));
+    return yield* dropRebuild(run, item.path, [note(at, "app", text)]);
   }
   yield* applyResults(run, [{ path: item.path, result: rebuilt.result }]);
   if (item.decision === undefined || item.decision.result === rebuilt.result) return run;
@@ -552,38 +611,60 @@ const applyRebuild = Effect.fn("SettleFolder.applyRebuild")(function* (run: Run,
   return yield* saveRun(run, new Map([[item.path, updated]]), []);
 });
 
+/** Choices of changes that still exist stay only while the item has one left to decide. */
+const undecideMoved = Effect.fn("SettleFolder.undecideMoved")(function* (
+  runId: Run["runId"],
+  item: Item,
+) {
+  const cleared = clearDecision(item);
+  const chosen = item.changes.filter((change) => change.choice !== undefined);
+  if (chosen.length === item.changes.length) return cleared;
+  const picks = yield* keepPicks(runId, item, idsOf(chosen));
+  return picks === undefined ? cleared : { ...cleared, changes: item.changes, picks };
+});
+
 /** An item whose inputs moved is undecided again; what the user had stays as a draft. */
-const reopenMoved = (item: Item): Item => {
+const reopenMoved = Effect.fn("SettleFolder.reopenMoved")(function* (
+  runId: Run["runId"],
+  item: Item,
+) {
   const draft = item.draft ?? item.decision?.result ?? undefined;
   return {
-    ...withoutAiAssignment(clearDecision(item)),
+    ...withoutAiAssignment(yield* undecideMoved(runId, item)),
     ...(draft === undefined ? {} : { draft }),
     revision: item.revision + 1,
-  };
-};
+  } satisfies Item;
+});
 
 const hasWork = (item: Item) =>
   item.decision !== undefined ||
   item.draft !== undefined ||
   item.changes.some((change) => change.choice !== undefined);
 
-const reapplyItem = (previous: Item, item: Item, at: string): Outcome => {
+const reapplyItem = Effect.fn("SettleFolder.reapplyItem")(function* (
+  runId: Run["runId"],
+  { previous, item }: { readonly previous: Item; readonly item: Item },
+  at: string,
+) {
   if (sameInputs(previous.inputs, item.inputs)) {
     if (sameChanges(previous.changes, item.changes)) return {};
     return { update: { ...item, revision: previous.revision + 1 } };
   }
-  const update = reopenMoved(item);
+  const update = yield* reopenMoved(runId, item);
   if (!hasWork(previous)) return { update };
   const text = `Reopened ${item.path} because its inputs changed after the rebuild.`;
   return { update, note: note(at, "app", text) };
-};
+});
 
 const applySettled = Effect.fn("SettleFolder.applySettled")(function* (run: Run) {
   const targets = run.items.filter(isSettled);
   const ordinary = targets
     .filter((item) => item.decision?.choice !== "rebuild")
     .sort((left, right) => Number(isManifest(right.path)) - Number(isManifest(left.path)));
-  yield* applyResults(run, ordinary.map(folderResult));
+  yield* applyResults(
+    run,
+    ordinary.map((item) => folderResult(item)),
+  );
   const lockfile = targets.find((item) => item.decision?.choice === "rebuild");
   return lockfile === undefined ? run : yield* applyRebuild(run, lockfile);
 });
@@ -599,12 +680,11 @@ export const reapply = Effect.fn("SettleFolder.reapply")(function* (run: Run) {
     run.items.map((item) => ({ ...item, inputs: inputs.get(item.path) ?? item.inputs })),
   );
   const previous = new Map(run.items.map((item) => [item.path, item]));
-  const { updates, activity } = collect(
-    loaded.map((entry) => {
-      const item = withChanges(entry);
-      return reapplyItem(previous.get(item.path) ?? entry.item, item, at);
-    }),
-  );
+  const outcomes = yield* Effect.forEach(loaded, (entry) => {
+    const item = withChanges(entry);
+    return reapplyItem(run.runId, { previous: previous.get(item.path) ?? entry.item, item }, at);
+  });
+  const { updates, activity } = collect(outcomes);
   return yield* applySettled(yield* saveRun(run, updates, activity));
 });
 

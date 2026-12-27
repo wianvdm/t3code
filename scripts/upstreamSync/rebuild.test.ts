@@ -176,6 +176,10 @@ describe("lockfile regeneration recovery", () => {
       assert.ok(stagedResolve[0]?._tag === "failed");
       assert.notInclude(stagedResolve[0].lines.join("\n"), "staged by hand");
       assert.isTrue((yield* lockfileRecord(cwd)).halted);
+
+      yield* runResolve(cwd, "success");
+      assert.isFalse((yield* lockfileRecord(cwd)).halted);
+      assert.strictEqual(yield* git(cwd, ["show", `:${LOCKFILE_PATH}`]), UPSTREAM_LOCKFILE);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

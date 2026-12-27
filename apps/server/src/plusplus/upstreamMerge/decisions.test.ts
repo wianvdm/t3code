@@ -18,14 +18,13 @@ import * as ServerConfig from "../../config.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import * as Decisions from "./decisions.ts";
-import { readInputs, savePicks } from "./itemContent.ts";
+import { CONTENT_LIMIT_BYTES, readInputs, savePicks } from "./itemContent.ts";
 import { layerChildProcesses } from "./layers.ts";
 import { LegacyRuns } from "./legacyRuns.ts";
 import { DecisionsModule, RunStore, Script } from "./modules.ts";
 import * as Process from "./process.ts";
 import * as Store from "./runStore.ts";
 
-const TIMEOUT_MS = 120_000;
 const AT = "2026-01-01T00:00:00.000Z";
 const COMMITTER = "committer Test <test@example.com> 1700000000 +0000";
 const fact = { state: "unknown" } as const;
@@ -61,6 +60,8 @@ type Files = Record<string, string | null>;
 const numbered = (changed: Record<number, string> = {}) =>
   Array.from({ length: 12 }, (_, index) => `${changed[index + 1] ?? index + 1}\n`).join("");
 
+const large = (side: string) => `${side}\n`.padEnd(CONTENT_LIMIT_BYTES + 1, "x");
+
 const BASE: Files = {
   "two.txt": "a\nb\nc\n",
   "crlf.txt": "a\nb\nc\n",
@@ -74,6 +75,10 @@ const BASE: Files = {
   "hand.txt": "a\nb\nc\n",
   "bin.dat": "a\0b\n",
   "latin.txt": "a\nb\nc\n",
+  "dropped.txt": "x\n",
+  "endings.txt": "a\nb\n",
+  "binary.test.ts": "a\0b\n",
+  "large.test.ts": large("base"),
 };
 
 const FORK: Files = {
@@ -90,6 +95,10 @@ const FORK: Files = {
   "bin.dat": "a\0fork\n",
   // Written as latin1, so the byte is not UTF-8.
   "latin.txt": "a\n\xff\nc\n",
+  "dropped.txt": null,
+  "endings.txt": "a\r\nb\r\n",
+  "binary.test.ts": "a\0fork\n",
+  "large.test.ts": large("fork"),
 };
 
 const UPSTREAM: Files = {
@@ -105,6 +114,11 @@ const UPSTREAM: Files = {
   "hand.txt": "a\nX\nc\n",
   "bin.dat": "a\0upstream\n",
   "latin.txt": "a\nX\nc\n",
+  // With a BOM, CRLF and no final newline.
+  "dropped.txt": "\xef\xbb\xbfx\r\ny",
+  "endings.txt": "a\nb",
+  "binary.test.ts": "a\0upstream\n",
+  "large.test.ts": large("upstream"),
 };
 
 const KINDS: Record<string, Partial<Item>> = {
@@ -112,6 +126,8 @@ const KINDS: Record<string, Partial<Item>> = {
   "gone.txt": { kind: "upstream-deleted" },
   "conflict.test.ts": { kind: "fork-test" },
   "clean.test.ts": { kind: "fork-test" },
+  "binary.test.ts": { kind: "fork-test" },
+  "large.test.ts": { kind: "fork-test" },
   "gen.txt": { kind: "generated", canRebuild: true },
   "hand.txt": { kind: "generated" },
 };
@@ -440,434 +456,459 @@ const withRealIds = <A>(value: A, ids: ReadonlyArray<string>): A =>
   ) as A;
 
 it.layer(layerTest, { excludeTestServices: true })("decisions", (it) => {
-  it.effect(
-    "builds the results of the table",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeRun(["two.txt", "crlf.txt", "nonl.txt"]);
-        const [id = ""] = yield* idsOf(run, "two.txt");
-        const table: ReadonlyArray<[string, DecideInput["decision"], string | null]> = [
-          ["two.txt", { choice: "upstream" }, "a\nX\nc\n"],
-          ["two.txt", { choice: "ours" }, "a\nY\nc\n"],
-          ["two.txt", { choice: "both" }, "a\nX\nY\nc\n"],
-          [
-            "two.txt",
-            { changes: [{ id, choice: "custom", upstreamLines: [1], oursLines: [] }] },
-            "a\nX\nc\n",
-          ],
-          [
-            "two.txt",
-            { changes: [{ id, choice: "custom", upstreamLines: [], oursLines: [] }] },
-            null,
-          ],
-          ["crlf.txt", { choice: "upstream" }, "a\r\nX\r\nc\r\n"],
-          ["nonl.txt", { choice: "ours" }, "a\nY\nc"],
-        ];
-        for (const [path, decision, expected] of table) {
-          const item = yield* decide(run, path, decision);
-          expect([path, decision, yield* resultOf(run, item)]).toEqual([path, decision, expected]);
-        }
-        expect(itemOf(yield* latest(run), "two.txt").revision).toBe(5);
-      }),
-    TIMEOUT_MS,
-  );
-
-  it.effect(
-    "takes choices back as the shared cases say",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeRun(["two.txt", "pair.txt"]);
-        for (const shared of TAKE_BACK_CASES) {
-          const path = shared.before.changes.length === 2 ? "pair.txt" : "two.txt";
-          const { before, sent, expected } = withRealIds(shared, yield* idsOf(run, path));
-          const { changes, ...decision } = before;
-          const picks = changes.flatMap(({ id, choice }) =>
-            choice === undefined ? [] : [{ id, choice }],
-          );
-          yield* reset(run, path);
-          yield* seedPicks(run, path, picks);
-          yield* seed(run, path, { decision });
-          const item = yield* decide(run, path, sent);
-          expect({
-            name: shared.name,
-            decided: item.decision !== undefined,
-            draft: yield* blob(run, item.draft),
-            changes: choicesOf(item),
-          }).toEqual({
-            name: shared.name,
-            ...expected,
-            changes: expected.changes.filter((change) => change.choice !== undefined),
-          });
-        }
-      }),
-    TIMEOUT_MS,
-  );
-
-  it.effect(
-    "names the choice as the shared cases say",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeRun(["pair.txt"]);
-        const ids = yield* idsOf(run, "pair.txt");
-        for (const shared of DECISION_CASES) {
-          const { before, sent, expected } = withRealIds(shared, ids);
-          yield* reset(run, "pair.txt");
-          if (before.assigned !== null) {
-            yield* seed(run, "pair.txt", { assigned: before.assigned });
-          }
-          const item = yield* decide(run, "pair.txt", sent);
-          expect({
-            name: shared.name,
-            choice: item.decision?.choice,
-            assigned: item.assigned ?? null,
-            changes: choicesOf(item),
-          }).toEqual({ name: shared.name, ...expected });
-        }
-      }),
-    TIMEOUT_MS,
-  );
-
-  it.effect(
-    "offers each kind its own whole choices and lists what they skip",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeRun([
-          "gone.txt",
-          "conflict.test.ts",
-          "clean.test.ts",
-          "place.txt",
-          "gen.txt",
-          "hand.txt",
-          "bin.dat",
-        ]);
-        const chosen = Effect.fnUntraced(function* (path: string, choice: "ours" | "upstream") {
-          const item = yield* decide(run, path, { choice });
-          return [yield* resultOf(run, item), item.decision?.skipped];
-        });
-
-        expect(yield* chosen("gone.txt", "ours")).toEqual([
-          "a\nmine\n",
-          { whole: true, labels: ["Upstream removed this file"] },
-        ]);
-        expect(yield* chosen("gone.txt", "upstream")).toEqual([null, undefined]);
-        expect(yield* chosen("place.txt", "upstream")).toEqual(["a\nX\nc\n", undefined]);
-        expect(yield* chosen("bin.dat", "ours")).toEqual([
-          "a\0fork\n",
-          { whole: true, labels: [] },
-        ]);
-        expect(yield* chosen("bin.dat", "upstream")).toEqual(["a\0upstream\n", undefined]);
-
-        const reapplied = yield* decide(run, "conflict.test.ts", { choice: "reapply" });
-        expect(yield* resultOf(run, reapplied)).toBe(numbered({ 2: "F2", 10: "U10" }));
-        expect(reapplied.decision?.skipped).toEqual({ whole: false, labels: ["U2"] });
-        const merged = yield* decide(run, "clean.test.ts", { choice: "reapply" });
-        expect(yield* resultOf(run, merged)).toBe(numbered({ 2: "F2", 10: "U10" }));
-        expect(merged.decision?.skipped).toBeUndefined();
-
-        const rebuild = yield* decide(run, "gen.txt", { choice: "rebuild" });
-        expect(rebuild.decision).toMatchObject({ by: "you", choice: "rebuild", result: null });
-
-        const refused: ReadonlyArray<[string, DecideInput["decision"]]> = [
-          ["gone.txt", { choice: "both" }],
-          ["place.txt", { choice: "ours" }],
-          ["conflict.test.ts", { choice: "ours" }],
-          ["gen.txt", { choice: "upstream" }],
-          ["hand.txt", { choice: "ours" }],
-          ["hand.txt", { choice: "rebuild" }],
-          ["bin.dat", { choice: "both" }],
-          ["bin.dat", { text: "a", complete: true }],
-          ["bin.dat", { changes: [] }],
-          ["gone.txt", { changes: [] }],
-          ["gen.txt", { changes: [] }],
-        ];
-        for (const [path, decision] of refused) {
-          expect([path, decision, yield* refusal(run, path, decision)]).toEqual([
-            path,
-            decision,
-            "invalid_state",
-          ]);
-        }
-      }),
-    TIMEOUT_MS,
-  );
-
-  it.effect(
-    "patches single changes and keeps the others",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeRun(["pair.txt", "place.txt", "latin.txt"]);
-        const [first = "", second = ""] = yield* idsOf(run, "pair.txt");
-
-        const half = yield* decide(run, "pair.txt", {
-          changes: [{ id: first, choice: "upstream" }],
-        });
-        expect(half.decision).toBeUndefined();
-        expect(choicesOf(half)).toEqual([{ id: first, choice: "upstream" }]);
-
-        yield* decide(run, "pair.txt", { choice: "both" });
-        const patched = yield* decide(run, "pair.txt", {
-          changes: [{ id: second, choice: "custom", text: "typed" }],
-        });
-        expect(choicesOf(patched)).toEqual([
-          { id: first, choice: "both" },
-          { id: second, choice: "custom" },
-        ]);
-        expect(patched.decision).toMatchObject({ by: "you", choice: "custom" });
-        expect(yield* resultOf(run, patched)).toBe(
-          numbered({ 2: "U2\nF2", 6: "typed", 10: "U10" }),
-        );
-        expect(patched.decision?.skipped).toEqual({ whole: false, labels: ["U6"] });
-
-        const [place = ""] = yield* idsOf(run, "place.txt");
-        const blank = yield* decide(run, "place.txt", {
-          changes: [{ id: place, choice: "custom", text: " \n" }],
-        });
-        expect([blank.decision, choicesOf(blank)]).toEqual([undefined, []]);
-
-        const [latin = ""] = yield* idsOf(run, "latin.txt");
-        const typed = { changes: [{ id: latin, choice: "custom", text: "x" }] } as const;
-        expect(yield* refusal(run, "latin.txt", typed)).toBe("invalid_state");
-        expect(yield* refusal(run, "latin.txt", { text: "x", complete: false })).toBe(
-          "invalid_state",
-        );
-        const kept = yield* decide(run, "latin.txt", { choice: "ours" });
-        expect(yield* resultOf(run, kept)).toBe(FORK["latin.txt"]);
-        expect(
-          yield* refusal(run, "pair.txt", { changes: [{ id: "unknown", choice: "ours" }] }),
-        ).toBe("stale");
-      }),
-    TIMEOUT_MS,
-  );
-
-  it.effect(
-    "names a file's choice after its changes and counts each save once",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeRun(["pair.txt", "two.txt", "crlf.txt"]);
-        const decisions = yield* DecisionsModule;
-        const [first = "", second = ""] = yield* idsOf(run, "pair.txt");
-        const choose = (id: string, choice: "ours" | "upstream") =>
-          decide(run, "pair.txt", { changes: [{ id, choice }] });
-
-        const one = yield* choose(first, "ours");
-        expect([one.revision, one.changes.length, one.decision]).toEqual([1, 2, undefined]);
-        const ours = yield* choose(second, "ours");
-        expect(ours.decision).toMatchObject({
-          choice: "ours",
-          skipped: { whole: true, labels: ["U2", "U6"] },
-        });
-        expect([ours.revision, ours.picks === undefined, choicesOf(ours).length]).toEqual([
-          2,
-          false,
-          2,
-        ]);
-
-        const mixed = yield* choose(second, "upstream");
-        expect(mixed.revision).toBe(3);
-        expect(mixed.decision).toMatchObject({
-          choice: "custom",
-          skipped: { whole: false, labels: ["U2"] },
-        });
-        const upstream = yield* choose(first, "upstream");
-        expect([upstream.decision?.choice, upstream.decision?.skipped]).toEqual([
-          "upstream",
-          undefined,
-        ]);
-
-        // Neither file has its changes filled yet.
-        expect((yield* decide(run, "two.txt", { clear: true })).revision).toBe(1);
-        const before = yield* latest(run);
-        const after = yield* decisions.decideMany(before, {
-          runId: run.runId,
-          paths: ["crlf.txt"],
-          choice: "ours",
-        });
-        const { revision, changes } = itemOf(after, "crlf.txt");
-        expect([revision, changes.length]).toEqual([1, 1]);
-        expect(itemOf(after, "pair.txt")).toEqual(itemOf(before, "pair.txt"));
-      }),
-    TIMEOUT_MS,
-  );
-
-  it.effect(
-    "never changes what is locked",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeRun(["pair.txt", "place.txt"]);
-        const [first = "", second = ""] = yield* idsOf(run, "pair.txt");
-        yield* seedPicks(run, "pair.txt", [{ id: first, choice: "ours", locked: true }]);
-
-        expect(
-          yield* refusal(run, "pair.txt", { changes: [{ id: first, choice: "upstream" }] }),
-        ).toBe("locked");
-        expect(yield* refusal(run, "pair.txt", { text: "x", complete: false })).toBe("locked");
-        expect(yield* refusal(run, "pair.txt", { text: "x", complete: true })).toBe("locked");
-
-        const whole = yield* decide(run, "pair.txt", { choice: "upstream" });
-        expect(yield* resultOf(run, whole)).toBe(numbered({ 2: "F2", 6: "U6", 10: "U10" }));
-        expect(whole.decision).toMatchObject({
-          choice: "custom",
-          skipped: { whole: false, labels: ["U2"] },
-        });
-        expect(choicesOf(whole)).toEqual([{ id: first, choice: "ours" }]);
-
-        const patched = yield* decide(run, "pair.txt", {
-          changes: [{ id: second, choice: "ours" }],
-        });
-        expect(yield* resultOf(run, patched)).toBe(numbered({ 2: "F2", 6: "F6", 10: "U10" }));
-        for (const decision of [{ clear: true }, { leaveForAi: true }] as const) {
-          const item = yield* decide(run, "pair.txt", decision);
-          expect(item.changes[0]).toMatchObject({ id: first, choice: "ours", locked: true });
-          expect(choicesOf(item)).toEqual([{ id: first, choice: "ours" }]);
-          expect([item.decision, item.picks === undefined]).toEqual([undefined, false]);
-        }
-
-        const [place = ""] = yield* idsOf(run, "place.txt");
-        yield* seedPicks(run, "place.txt", [{ id: place, choice: "ours", locked: true }]);
-        expect(yield* refusal(run, "place.txt", { choice: "upstream" })).toBe("locked");
-
-        yield* seed(run, "place.txt", { changes: [], locked: true });
-        expect(yield* refusal(run, "place.txt", { clear: true })).toBe("locked");
-        yield* reset(run, "place.txt");
-        yield* seed(run, "place.txt", {
-          decision: { by: "ai", choice: "custom", result: null, at: AT },
-        });
-        expect(yield* refusal(run, "place.txt", { clear: true })).toBe("locked");
-      }),
-    TIMEOUT_MS,
-  );
-
-  it.effect(
-    "saves a draft until the text is complete",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeRun(["crlf.txt"]);
-        const [id = ""] = yield* idsOf(run, "crlf.txt");
-        yield* decide(run, "crlf.txt", { changes: [{ id, choice: "ours" }] });
-
-        const draft = yield* decide(run, "crlf.txt", { text: "a\né\n", complete: false });
-        expect([draft.decision, draft.picks, choicesOf(draft)]).toEqual([undefined, undefined, []]);
-        expect(yield* blob(run, draft.draft)).toBe(Buffer.from("a\né\n").toString("latin1"));
-
-        const marked = { text: "<<<<<<< fork\na\n", complete: true } as const;
-        expect(yield* refusal(run, "crlf.txt", marked)).toBe("invalid_state");
-
-        const complete = yield* decide(run, "crlf.txt", { text: "a\nc\n", complete: true });
-        expect(complete.draft).toBeUndefined();
-        expect(yield* resultOf(run, complete)).toBe("a\r\nc\r\n");
-        expect(complete.decision?.skipped).toEqual({ whole: false, labels: ["X"] });
-
-        const blank = yield* decide(run, "crlf.txt", { text: "  \n", complete: true });
-        expect(yield* resultOf(run, blank)).toBe("");
-      }),
-    TIMEOUT_MS,
-  );
-
-  it.effect(
-    "keeps a file for the one who has it",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeRun(["two.txt"]);
-        const left = yield* decide(run, "two.txt", { leaveForAi: true });
-        expect(left.assigned).toBe("ai");
-        expect((yield* decide(run, "two.txt", { choice: "ours" })).assigned).toBeUndefined();
-        yield* decide(run, "two.txt", { leaveForAi: true });
-        expect((yield* decide(run, "two.txt", { clear: true })).assigned).toBeUndefined();
-
-        yield* seed(run, "two.txt", { assigned: "you" });
-        const all: ReadonlyArray<DecideInput["decision"]> = [
-          { choice: "ours" },
-          { text: "x", complete: false },
-          { leaveForAi: true },
-          { clear: true },
-        ];
-        for (const decision of all) {
-          expect((yield* decide(run, "two.txt", decision)).assigned).toBe("you");
-        }
-
-        const store = yield* RunStore;
-        yield* store.change(run.runId, {}, (current) => ({ ...current, step: "ai" }));
-        expect(yield* refusal(run, "two.txt", { leaveForAi: true })).toBe("invalid_state");
-        expect((yield* decide(run, "two.txt", { choice: "ours" })).decision?.by).toBe("you");
-      }),
-    TIMEOUT_MS,
-  );
-
-  it.effect(
-    "checks the latest run again while it saves",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeRun(["two.txt"]);
-        const decisions = yield* DecisionsModule;
-        const input = { runId: run.runId, path: "two.txt", revision: 0 };
-        yield* decisions.decide(run, { ...input, decision: { choice: "ours" } });
-        const saved = yield* latest(run);
-
-        // `run` is what a second client still holds.
-        const late = yield* Effect.flip(
-          decisions.decide(run, { ...input, decision: { choice: "upstream" } }),
-        );
-        expect(late.code).toBe("stale");
-        expect(yield* latest(run)).toEqual(saved);
-        const unknown = yield* Effect.flip(
-          decisions.decide(saved, { ...input, path: "nope.txt", decision: { clear: true } }),
-        );
-        expect(unknown.code).toBe("invalid_state");
-      }),
-    TIMEOUT_MS,
-  );
-
-  it.effect(
-    "chooses many files without touching what was begun",
-    () =>
-      Effect.gen(function* () {
-        const paths = [
+  it.effect("builds the results of the table", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun(["two.txt", "crlf.txt", "nonl.txt"]);
+      const [id = ""] = yield* idsOf(run, "two.txt");
+      const table: ReadonlyArray<[string, DecideInput["decision"], string | null]> = [
+        ["two.txt", { choice: "upstream" }, "a\nX\nc\n"],
+        ["two.txt", { choice: "ours" }, "a\nY\nc\n"],
+        ["two.txt", { choice: "both" }, "a\nX\nY\nc\n"],
+        [
           "two.txt",
-          "crlf.txt",
-          "nonl.txt",
-          "pair.txt",
-          "place.txt",
-          "gone.txt",
-          "bin.dat",
-          "latin.txt",
-        ];
-        const run = yield* makeRun(paths);
-        const decisions = yield* DecisionsModule;
-        const many = Effect.fnUntraced(function* (choice: "ai" | "both" | "ours") {
-          const before = yield* latest(run);
-          const after = yield* decisions.decideMany(before, { runId: run.runId, paths, choice });
-          expect(after.revision).toBe(before.revision + 1);
-          return after.items.filter((item) => item.revision > itemOf(before, item.path).revision);
-        });
+          { changes: [{ id, choice: "custom", upstreamLines: [1], oursLines: [] }] },
+          "a\nX\nc\n",
+        ],
+        [
+          "two.txt",
+          { changes: [{ id, choice: "custom", upstreamLines: [], oursLines: [] }] },
+          null,
+        ],
+        ["crlf.txt", { choice: "upstream" }, "a\r\nX\r\nc\r\n"],
+        ["nonl.txt", { choice: "ours" }, "a\nY\nc"],
+      ];
+      for (const [path, decision, expected] of table) {
+        const item = yield* decide(run, path, decision);
+        expect([path, decision, yield* resultOf(run, item)]).toEqual([path, decision, expected]);
+      }
+      expect(itemOf(yield* latest(run), "two.txt").revision).toBe(5);
+    }),
+  );
 
-        yield* decide(run, "crlf.txt", { choice: "upstream" });
-        yield* decide(run, "nonl.txt", { text: "x", complete: false });
-        yield* seed(run, "latin.txt", { assigned: "you" });
-        const [first = ""] = yield* idsOf(run, "pair.txt");
-        yield* decide(run, "pair.txt", { changes: [{ id: first, choice: "ours" }] });
-
-        const both = yield* many("both");
-        expect(both.map((item) => item.path)).toEqual(["two.txt"]);
-        expect(yield* resultOf(run, both[0]!)).toBe("a\nX\nY\nc\n");
-
-        yield* reset(run, "two.txt");
-        const ours = yield* many("ours");
-        expect(ours.map((item) => item.path)).toEqual(["two.txt", "bin.dat"]);
-
-        const ai = yield* many("ai");
-        expect(ai.map((item) => [item.path, item.assigned])).toEqual([
-          ["place.txt", "ai"],
-          ["gone.txt", "ai"],
-        ]);
-        const unknown = yield* Effect.flip(
-          decisions.decideMany(yield* latest(run), {
-            runId: run.runId,
-            paths: ["nope.txt"],
-            choice: "ai",
-          }),
+  it.effect("takes choices back as the shared cases say", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun(["two.txt", "pair.txt"]);
+      for (const shared of TAKE_BACK_CASES) {
+        const path = shared.before.changes.length === 2 ? "pair.txt" : "two.txt";
+        const { before, sent, expected } = withRealIds(shared, yield* idsOf(run, path));
+        const { changes, ...decision } = before;
+        const picks = changes.flatMap(({ id, choice }) =>
+          choice === undefined ? [] : [{ id, choice }],
         );
-        expect(unknown.code).toBe("invalid_state");
-      }),
-    TIMEOUT_MS,
+        yield* reset(run, path);
+        yield* seedPicks(run, path, picks);
+        yield* seed(run, path, { decision });
+        const item = yield* decide(run, path, sent);
+        expect({
+          name: shared.name,
+          decided: item.decision !== undefined,
+          draft: yield* blob(run, item.draft),
+          changes: choicesOf(item),
+        }).toEqual({
+          name: shared.name,
+          ...expected,
+          changes: expected.changes.filter((change) => change.choice !== undefined),
+        });
+      }
+    }),
+  );
+
+  it.effect("names the choice as the shared cases say", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun(["pair.txt"]);
+      const ids = yield* idsOf(run, "pair.txt");
+      for (const shared of DECISION_CASES) {
+        const { before, sent, expected } = withRealIds(shared, ids);
+        yield* reset(run, "pair.txt");
+        if (before.assigned !== null) {
+          yield* seed(run, "pair.txt", { assigned: before.assigned });
+        }
+        const item = yield* decide(run, "pair.txt", sent);
+        expect({
+          name: shared.name,
+          choice: item.decision?.choice,
+          assigned: item.assigned ?? null,
+          changes: choicesOf(item),
+        }).toEqual({ name: shared.name, ...expected });
+      }
+    }),
+  );
+
+  it.effect("offers each kind its own whole choices and lists what they skip", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun([
+        "gone.txt",
+        "conflict.test.ts",
+        "clean.test.ts",
+        "place.txt",
+        "gen.txt",
+        "hand.txt",
+        "bin.dat",
+      ]);
+      const chosen = Effect.fnUntraced(function* (path: string, choice: "ours" | "upstream") {
+        const item = yield* decide(run, path, { choice });
+        return [yield* resultOf(run, item), item.decision?.skipped];
+      });
+
+      expect(yield* chosen("gone.txt", "ours")).toEqual([
+        "a\nmine\n",
+        { whole: true, labels: ["Upstream removed this file"] },
+      ]);
+      expect(yield* chosen("gone.txt", "upstream")).toEqual([null, undefined]);
+      expect(yield* chosen("place.txt", "upstream")).toEqual(["a\nX\nc\n", undefined]);
+      expect(yield* chosen("bin.dat", "ours")).toEqual(["a\0fork\n", { whole: true, labels: [] }]);
+      expect(yield* chosen("bin.dat", "upstream")).toEqual(["a\0upstream\n", undefined]);
+
+      const reapplied = yield* decide(run, "conflict.test.ts", { choice: "reapply" });
+      expect(yield* resultOf(run, reapplied)).toBe(numbered({ 2: "F2", 10: "U10" }));
+      expect(reapplied.decision?.skipped).toEqual({ whole: false, labels: ["U2"] });
+      const merged = yield* decide(run, "clean.test.ts", { choice: "reapply" });
+      expect(yield* resultOf(run, merged)).toBe(numbered({ 2: "F2", 10: "U10" }));
+      expect(merged.decision?.skipped).toBeUndefined();
+
+      expect(yield* chosen("gen.txt", "ours")).toEqual([
+        "a\nY\nc\n",
+        { whole: true, labels: ["X"] },
+      ]);
+      const rebuild = yield* decide(run, "gen.txt", { choice: "rebuild" });
+      expect(rebuild.decision).toMatchObject({ by: "you", choice: "rebuild", result: null });
+
+      const refused: ReadonlyArray<[string, DecideInput["decision"]]> = [
+        ["gone.txt", { choice: "both" }],
+        ["place.txt", { choice: "ours" }],
+        ["conflict.test.ts", { choice: "ours" }],
+        ["gen.txt", { choice: "upstream" }],
+        ["hand.txt", { choice: "ours" }],
+        ["hand.txt", { choice: "rebuild" }],
+        ["bin.dat", { choice: "both" }],
+        ["bin.dat", { text: "a", complete: true }],
+        ["bin.dat", { changes: [] }],
+        ["gone.txt", { changes: [] }],
+        ["gen.txt", { changes: [] }],
+        ["gone.txt", { text: "a", complete: true }],
+        ["gen.txt", { text: "a", complete: false }],
+      ];
+      for (const [path, decision] of refused) {
+        expect([path, decision, yield* refusal(run, path, decision)]).toEqual([
+          path,
+          decision,
+          "invalid_state",
+        ]);
+      }
+    }),
+  );
+
+  it.effect("patches single changes and keeps the others", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun(["pair.txt", "place.txt", "latin.txt"]);
+      const [first = "", second = ""] = yield* idsOf(run, "pair.txt");
+
+      const half = yield* decide(run, "pair.txt", {
+        changes: [{ id: first, choice: "upstream" }],
+      });
+      expect(half.decision).toBeUndefined();
+      expect(choicesOf(half)).toEqual([{ id: first, choice: "upstream" }]);
+
+      yield* decide(run, "pair.txt", { choice: "both" });
+      const patched = yield* decide(run, "pair.txt", {
+        changes: [{ id: second, choice: "custom", text: "typed" }],
+      });
+      expect(choicesOf(patched)).toEqual([
+        { id: first, choice: "both" },
+        { id: second, choice: "custom" },
+      ]);
+      expect(patched.decision).toMatchObject({ by: "you", choice: "custom" });
+      expect(yield* resultOf(run, patched)).toBe(numbered({ 2: "U2\nF2", 6: "typed", 10: "U10" }));
+      expect(patched.decision?.skipped).toEqual({ whole: false, labels: ["U6"] });
+
+      const [place = ""] = yield* idsOf(run, "place.txt");
+      const blank = yield* decide(run, "place.txt", {
+        changes: [{ id: place, choice: "custom", text: " \n" }],
+      });
+      expect([blank.decision, choicesOf(blank)]).toEqual([undefined, []]);
+
+      const [latin = ""] = yield* idsOf(run, "latin.txt");
+      const typed = { changes: [{ id: latin, choice: "custom", text: "x" }] } as const;
+      expect(yield* refusal(run, "latin.txt", typed)).toBe("invalid_state");
+      expect(yield* refusal(run, "latin.txt", { text: "x", complete: false })).toBe(
+        "invalid_state",
+      );
+      const kept = yield* decide(run, "latin.txt", { choice: "ours" });
+      expect(yield* resultOf(run, kept)).toBe(FORK["latin.txt"]);
+      expect(
+        yield* refusal(run, "pair.txt", { changes: [{ id: "unknown", choice: "ours" }] }),
+      ).toBe("stale");
+    }),
+  );
+
+  it.effect("names a file's choice after its changes and counts each save once", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun(["pair.txt", "two.txt", "crlf.txt"]);
+      const decisions = yield* DecisionsModule;
+      const [first = "", second = ""] = yield* idsOf(run, "pair.txt");
+      const choose = (id: string, choice: "ours" | "upstream") =>
+        decide(run, "pair.txt", { changes: [{ id, choice }] });
+
+      const one = yield* choose(first, "ours");
+      expect([one.revision, one.changes.length, one.decision]).toEqual([1, 2, undefined]);
+      const ours = yield* choose(second, "ours");
+      expect(ours.decision).toMatchObject({
+        choice: "ours",
+        skipped: { whole: true, labels: ["U2", "U6"] },
+      });
+      expect([ours.revision, ours.picks === undefined, choicesOf(ours).length]).toEqual([
+        2,
+        false,
+        2,
+      ]);
+
+      const mixed = yield* choose(second, "upstream");
+      expect(mixed.revision).toBe(3);
+      expect(mixed.decision).toMatchObject({
+        choice: "custom",
+        skipped: { whole: false, labels: ["U2"] },
+      });
+      const upstream = yield* choose(first, "upstream");
+      expect([upstream.decision?.choice, upstream.decision?.skipped]).toEqual([
+        "upstream",
+        undefined,
+      ]);
+
+      // Neither file has its changes filled yet.
+      expect((yield* decide(run, "two.txt", { clear: true })).revision).toBe(1);
+      const before = yield* latest(run);
+      const after = yield* decisions.decideMany(before, {
+        runId: run.runId,
+        paths: ["crlf.txt"],
+        choice: "ours",
+      });
+      const { revision, changes } = itemOf(after, "crlf.txt");
+      expect([revision, changes.length]).toEqual([1, 1]);
+      expect(itemOf(after, "pair.txt")).toEqual(itemOf(before, "pair.txt"));
+    }),
+  );
+
+  it.effect("never changes what is locked", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun(["pair.txt", "place.txt"]);
+      const [first = "", second = ""] = yield* idsOf(run, "pair.txt");
+      yield* seedPicks(run, "pair.txt", [{ id: first, choice: "ours", locked: true }]);
+
+      expect(
+        yield* refusal(run, "pair.txt", { changes: [{ id: first, choice: "upstream" }] }),
+      ).toBe("locked");
+      expect(yield* refusal(run, "pair.txt", { text: "x", complete: false })).toBe("locked");
+      expect(yield* refusal(run, "pair.txt", { text: "x", complete: true })).toBe("locked");
+
+      const whole = yield* decide(run, "pair.txt", { choice: "upstream" });
+      expect(yield* resultOf(run, whole)).toBe(numbered({ 2: "F2", 6: "U6", 10: "U10" }));
+      expect(whole.decision).toMatchObject({
+        choice: "custom",
+        skipped: { whole: false, labels: ["U2"] },
+      });
+      expect(choicesOf(whole)).toEqual([{ id: first, choice: "ours" }]);
+
+      const patched = yield* decide(run, "pair.txt", {
+        changes: [{ id: second, choice: "ours" }],
+      });
+      expect(yield* resultOf(run, patched)).toBe(numbered({ 2: "F2", 6: "F6", 10: "U10" }));
+      for (const decision of [{ clear: true }, { leaveForAi: true }] as const) {
+        const item = yield* decide(run, "pair.txt", decision);
+        expect(item.changes[0]).toMatchObject({ id: first, choice: "ours", locked: true });
+        expect(choicesOf(item)).toEqual([{ id: first, choice: "ours" }]);
+        expect([item.decision, item.picks === undefined]).toEqual([undefined, false]);
+      }
+
+      const [place = ""] = yield* idsOf(run, "place.txt");
+      yield* seedPicks(run, "place.txt", [{ id: place, choice: "ours", locked: true }]);
+      expect(yield* refusal(run, "place.txt", { choice: "upstream" })).toBe("locked");
+
+      yield* seed(run, "place.txt", { changes: [], locked: true });
+      expect(yield* refusal(run, "place.txt", { clear: true })).toBe("locked");
+      yield* reset(run, "place.txt");
+      yield* seed(run, "place.txt", {
+        decision: { by: "ai", choice: "custom", result: null, at: AT },
+      });
+      expect(yield* refusal(run, "place.txt", { clear: true })).toBe("locked");
+    }),
+  );
+
+  it.effect("saves a draft until the text is complete", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun(["crlf.txt"]);
+      const [id = ""] = yield* idsOf(run, "crlf.txt");
+      yield* decide(run, "crlf.txt", { changes: [{ id, choice: "ours" }] });
+
+      const draft = yield* decide(run, "crlf.txt", { text: "a\né\n", complete: false });
+      expect([draft.decision, draft.picks, choicesOf(draft)]).toEqual([undefined, undefined, []]);
+      expect(yield* blob(run, draft.draft)).toBe(Buffer.from("a\né\n").toString("latin1"));
+
+      const marked = { text: "<<<<<<< fork\na\n", complete: true } as const;
+      expect(yield* refusal(run, "crlf.txt", marked)).toBe("invalid_state");
+      for (const end of ["\n", "\r"]) {
+        const text = ["<<<<<<< fork", "Y", "=======", "X", ">>>>>>> up"].join(end);
+        const typed = { changes: [{ id, choice: "custom", text }] } as const;
+        expect(yield* refusal(run, "crlf.txt", typed)).toBe("invalid_state");
+      }
+      for (const decision of [{ clear: true }, { leaveForAi: true }] as const) {
+        yield* decide(run, "crlf.txt", { text: "x", complete: false });
+        expect((yield* decide(run, "crlf.txt", decision)).draft).toBeUndefined();
+      }
+
+      const complete = yield* decide(run, "crlf.txt", { text: "a\nc\n", complete: true });
+      expect(complete.draft).toBeUndefined();
+      expect(yield* resultOf(run, complete)).toBe("a\r\nc\r\n");
+      expect(complete.decision?.skipped).toEqual({ whole: false, labels: ["X"] });
+
+      const blank = yield* decide(run, "crlf.txt", { text: "  \n", complete: true });
+      expect(yield* resultOf(run, blank)).toBe("");
+    }),
+  );
+
+  it.effect("keeps a file for the one who has it", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun(["two.txt"]);
+      const left = yield* decide(run, "two.txt", { leaveForAi: true });
+      expect(left.assigned).toBe("ai");
+      expect((yield* decide(run, "two.txt", { choice: "ours" })).assigned).toBeUndefined();
+      yield* decide(run, "two.txt", { leaveForAi: true });
+      expect((yield* decide(run, "two.txt", { clear: true })).assigned).toBeUndefined();
+
+      yield* seed(run, "two.txt", { assigned: "you" });
+      const all: ReadonlyArray<DecideInput["decision"]> = [
+        { choice: "ours" },
+        { text: "x", complete: false },
+        { leaveForAi: true },
+        { clear: true },
+      ];
+      for (const decision of all) {
+        expect((yield* decide(run, "two.txt", decision)).assigned).toBe("you");
+      }
+
+      const store = yield* RunStore;
+      yield* store.change(run.runId, {}, (current) => ({ ...current, step: "ai" }));
+      expect(yield* refusal(run, "two.txt", { leaveForAi: true })).toBe("invalid_state");
+      expect((yield* decide(run, "two.txt", { choice: "ours" })).decision?.by).toBe("you");
+    }),
+  );
+
+  it.effect("checks the latest run again while it saves", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun(["two.txt"]);
+      const decisions = yield* DecisionsModule;
+      const input = { runId: run.runId, path: "two.txt", revision: 0 };
+      yield* decisions.decide(run, { ...input, decision: { choice: "ours" } });
+      const saved = yield* latest(run);
+
+      // `run` is what a second client still holds.
+      const late = yield* Effect.flip(
+        decisions.decide(run, { ...input, decision: { choice: "upstream" } }),
+      );
+      expect(late.code).toBe("stale");
+      expect(yield* latest(run)).toEqual(saved);
+      const unknown = yield* Effect.flip(
+        decisions.decide(saved, { ...input, path: "nope.txt", decision: { clear: true } }),
+      );
+      expect(unknown.code).toBe("invalid_state");
+    }),
+  );
+
+  it.effect("chooses many files without touching what was begun", () =>
+    Effect.gen(function* () {
+      const paths = [
+        "two.txt",
+        "crlf.txt",
+        "nonl.txt",
+        "pair.txt",
+        "place.txt",
+        "gone.txt",
+        "bin.dat",
+        "latin.txt",
+      ];
+      const run = yield* makeRun(paths);
+      const decisions = yield* DecisionsModule;
+      const many = Effect.fnUntraced(function* (choice: "ai" | "both" | "ours") {
+        const before = yield* latest(run);
+        const after = yield* decisions.decideMany(before, { runId: run.runId, paths, choice });
+        expect(after.revision).toBe(before.revision + 1);
+        return after.items.filter((item) => item.revision > itemOf(before, item.path).revision);
+      });
+
+      yield* decide(run, "crlf.txt", { choice: "upstream" });
+      yield* decide(run, "nonl.txt", { text: "x", complete: false });
+      yield* seed(run, "latin.txt", { assigned: "you" });
+      const [first = ""] = yield* idsOf(run, "pair.txt");
+      yield* decide(run, "pair.txt", { changes: [{ id: first, choice: "ours" }] });
+
+      const both = yield* many("both");
+      expect(both.map((item) => item.path)).toEqual(["two.txt"]);
+      expect(yield* resultOf(run, both[0]!)).toBe("a\nX\nY\nc\n");
+
+      yield* reset(run, "two.txt");
+      const ours = yield* many("ours");
+      expect(ours.map((item) => item.path)).toEqual(["two.txt", "bin.dat"]);
+
+      const ai = yield* many("ai");
+      expect(ai.map((item) => [item.path, item.assigned])).toEqual([
+        ["place.txt", "ai"],
+        ["gone.txt", "ai"],
+      ]);
+      const unknown = yield* Effect.flip(
+        decisions.decideMany(yield* latest(run), {
+          runId: run.runId,
+          paths: ["nope.txt"],
+          choice: "ai",
+        }),
+      );
+      expect(unknown.code).toBe("invalid_state");
+
+      const store = yield* RunStore;
+      yield* store.change(run.runId, {}, (current) => ({ ...current, step: "ai" }));
+      const late = yield* Effect.flip(
+        decisions.decideMany(yield* latest(run), { runId: run.runId, paths, choice: "ai" }),
+      );
+      expect(late.code).toBe("invalid_state");
+    }),
+  );
+
+  it.effect("keeps a fork test it cannot show, but cannot reapply it", () =>
+    Effect.gen(function* () {
+      const paths = ["binary.test.ts", "large.test.ts"];
+      const run = yield* makeRun(paths);
+      for (const path of paths) {
+        expect(yield* refusal(run, path, { choice: "reapply" })).toBe("invalid_state");
+        const item = yield* decide(run, path, { choice: "ours" });
+        expect(yield* resultOf(run, item)).toBe(FORK[path]);
+        expect(item.decision?.skipped).toEqual({ whole: true, labels: [] });
+      }
+    }),
+  );
+
+  it.effect("takes upstream's file as it is where the fork has none", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun(["dropped.txt"]);
+      const [id = ""] = yield* idsOf(run, "dropped.txt");
+      const table: ReadonlyArray<DecideInput["decision"]> = [
+        { choice: "upstream" },
+        { choice: "both" },
+        { changes: [{ id, choice: "upstream" }] },
+        { changes: [{ id, choice: "both" }] },
+      ];
+      for (const decision of table) {
+        const item = yield* decide(run, "dropped.txt", decision);
+        expect([decision, yield* resultOf(run, item)]).toEqual([decision, UPSTREAM["dropped.txt"]]);
+      }
+    }),
+  );
+
+  it.effect("takes a side's own file where there is nothing to show", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun(["endings.txt"]);
+      expect(yield* idsOf(run, "endings.txt")).toEqual([]);
+      const upstream = yield* decide(run, "endings.txt", { choice: "upstream" });
+      expect(yield* resultOf(run, upstream)).toBe(UPSTREAM["endings.txt"]);
+      const ours = yield* decide(run, "endings.txt", { choice: "ours" });
+      expect(yield* resultOf(run, ours)).toBe(FORK["endings.txt"]);
+    }),
   );
 });

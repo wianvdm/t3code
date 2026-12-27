@@ -26,7 +26,6 @@ import { RunStore } from "./modules.ts";
 import * as Process from "./process.ts";
 import * as Store from "./runStore.ts";
 
-const TIMEOUT_MS = 120_000;
 const COMMITTER = "committer Test <test@example.com> 1700000000 +0000";
 const BOM = "\ufeff";
 
@@ -197,118 +196,109 @@ const idsOf = (content: { readonly changes: ReadonlyArray<{ readonly id: string 
   content.changes.map((change) => change.id);
 
 it.layer(layerTest, { excludeTestServices: true })("item content", (it) => {
-  it.effect(
-    "gives the same changes again and without the merge folder",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeFixture;
-        const fs = yield* FileSystem.FileSystem;
-        yield* git(run.forkCheckoutPath, "worktree", "add", "-q", run.worktreePath, "fork");
-        const first = yield* contentOf(run, "twenty.txt");
-        const second = yield* contentOf(run, "twenty.txt");
-        yield* fs.remove(run.worktreePath, { recursive: true });
-        const without = yield* contentOf(run, "twenty.txt");
+  it.effect("gives the same changes again and without the merge folder", () =>
+    Effect.gen(function* () {
+      const run = yield* makeFixture;
+      const fs = yield* FileSystem.FileSystem;
+      yield* git(run.forkCheckoutPath, "worktree", "add", "-q", run.worktreePath, "fork");
+      const first = yield* contentOf(run, "twenty.txt");
+      const second = yield* contentOf(run, "twenty.txt");
+      yield* fs.remove(run.worktreePath, { recursive: true });
+      const without = yield* contentOf(run, "twenty.txt");
 
-        expect(first.changes).toHaveLength(20);
-        expect(first.changes[1]).toMatchObject({
-          line: 6,
-          base: ["line 6"],
-          upstream: ["upstream 1"],
-          ours: ["fork 1"],
-        });
-        expect(second).toEqual(first);
-        expect(without).toEqual(first);
-      }),
-    TIMEOUT_MS,
+      expect(first.changes).toHaveLength(20);
+      expect(first.changes[1]).toMatchObject({
+        line: 6,
+        base: ["line 6"],
+        upstream: ["upstream 1"],
+        ours: ["fork 1"],
+      });
+      expect(second).toEqual(first);
+      expect(without).toEqual(first);
+    }),
   );
 
-  it.effect(
-    "reads each side of an item",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeFixture;
-        const blobAt = (rev: string) => git(run.forkCheckoutPath, "rev-parse", rev);
-        expect(itemOf(run, "new.txt").inputs).toEqual({
-          base: yield* blobAt("main:old.txt"),
-          ours: yield* blobAt("fork:old.txt"),
-          theirs: yield* blobAt("upstream:new.txt"),
-        });
-        const sidesOf = (path: string) =>
-          contentOf(run, path).pipe(
-            Effect.map(({ changes }) => changes.map(({ ours, upstream }) => ({ ours, upstream }))),
-          );
-        const twoSided = [
-          { ours: ["fork two"], upstream: ["line 2"] },
-          { ours: ["line 9"], upstream: ["upstream nine"] },
-        ];
-        expect(yield* sidesOf("clean.txt")).toEqual(twoSided);
-        expect(yield* sidesOf("new.txt")).toEqual(twoSided);
-        expect(yield* sidesOf("crlf.txt")).toEqual(twoSided);
-        expect(yield* sidesOf("bom.txt")).toEqual(twoSided);
-
-        expect(yield* contentOf(run, "binary.dat")).toMatchObject({
-          binary: true,
-          tooLarge: false,
-          changes: [],
-          result: null,
-        });
-        expect(yield* contentOf(run, "large.txt")).toMatchObject({
-          binary: false,
-          tooLarge: true,
-          changes: [],
-          result: null,
-        });
-        expect((yield* loadItem(run, itemOf(run, "large.txt"))).kind).toBe("tooLarge");
-
-        const gone = yield* contentOf(run, "gone.txt");
-        expect(gone.changes).toHaveLength(1);
-        expect(gone.changes[0]).toMatchObject({
-          label: "Upstream removed this file",
-          upstream: [],
-          ours: ["line 1", "fork two", "line 3"],
-        });
-
-        const invalid = yield* loadItem(run, itemOf(run, "latin.txt"));
-        expect(invalid).toMatchObject({ kind: "text", isUtf8: false });
-      }),
-    TIMEOUT_MS,
-  );
-
-  it.effect(
-    "returns the draft as the result and the custom picks",
-    () =>
-      Effect.gen(function* () {
-        const run = yield* makeFixture;
-        const store = yield* RunStore;
-        const loaded = yield* loadItem(run, itemOf(run, "clean.txt"));
-        const [first, second] = withChanges(loaded).changes;
-        const picks = yield* savePicks(
-          run.runId,
-          new Map([
-            [first!.id, { id: first!.id, choice: "custom" as const, text: "typed" }],
-            [second!.id, { id: second!.id, choice: "upstream" as const }],
-          ]),
+  it.effect("reads each side of an item", () =>
+    Effect.gen(function* () {
+      const run = yield* makeFixture;
+      const blobAt = (rev: string) => git(run.forkCheckoutPath, "rev-parse", rev);
+      expect(itemOf(run, "new.txt").inputs).toEqual({
+        base: yield* blobAt("main:old.txt"),
+        ours: yield* blobAt("fork:old.txt"),
+        theirs: yield* blobAt("upstream:new.txt"),
+      });
+      const sidesOf = (path: string) =>
+        contentOf(run, path).pipe(
+          Effect.map(({ changes }) => changes.map(({ ours, upstream }) => ({ ours, upstream }))),
         );
-        const draft = yield* store.putBlob(run.runId, Buffer.from("draft \u00e9\n"));
-        const saved = withItem(run, "clean.txt", { picks: picks!, draft });
-        const content = yield* contentOf(saved, "clean.txt");
+      const twoSided = [
+        { ours: ["fork two"], upstream: ["line 2"] },
+        { ours: ["line 9"], upstream: ["upstream nine"] },
+      ];
+      expect(yield* sidesOf("clean.txt")).toEqual(twoSided);
+      expect(yield* sidesOf("new.txt")).toEqual(twoSided);
+      expect(yield* sidesOf("crlf.txt")).toEqual(twoSided);
+      expect(yield* sidesOf("bom.txt")).toEqual(twoSided);
 
-        expect(content.result).toBe("draft \u00e9\n");
-        expect(content.changes[0]?.text).toBe("typed");
-        expect(content.changes[1]).not.toHaveProperty("text");
-        expect((yield* readPicks(run.runId, itemOf(saved, "clean.txt"))).size).toBe(2);
-        expect(yield* savePicks(run.runId, new Map())).toBeUndefined();
+      expect(yield* contentOf(run, "binary.dat")).toMatchObject({
+        binary: true,
+        tooLarge: false,
+        changes: [],
+        result: null,
+      });
+      expect(yield* contentOf(run, "large.txt")).toMatchObject({
+        binary: false,
+        tooLarge: true,
+        changes: [],
+        result: null,
+      });
+      expect((yield* loadItem(run, itemOf(run, "large.txt"))).kind).toBe("tooLarge");
 
-        const chosen = {
-          ...loaded,
-          item: { ...loaded.item, changes: [{ ...first!, choice: "ours" as const }] },
-        };
-        expect(withChanges(chosen).changes.map((change) => change.choice)).toEqual([
-          "ours",
-          undefined,
-        ]);
-        expect(idsOf(content)).toEqual([first!.id, second!.id]);
-      }),
-    TIMEOUT_MS,
+      const gone = yield* contentOf(run, "gone.txt");
+      expect(gone.changes).toHaveLength(1);
+      expect(gone.changes[0]).toMatchObject({
+        label: "Upstream removed this file",
+        upstream: [],
+        ours: ["line 1", "fork two", "line 3"],
+      });
+
+      const invalid = yield* loadItem(run, itemOf(run, "latin.txt"));
+      expect(invalid).toMatchObject({ kind: "text", isUtf8: false });
+    }),
+  );
+
+  it.effect("returns the draft as the result and the custom picks", () =>
+    Effect.gen(function* () {
+      const run = yield* makeFixture;
+      const store = yield* RunStore;
+      const loaded = yield* loadItem(run, itemOf(run, "clean.txt"));
+      const [first, second] = withChanges(loaded).changes;
+      const picks = yield* savePicks(
+        run.runId,
+        new Map([
+          [first!.id, { id: first!.id, choice: "custom" as const, text: "typed" }],
+          [second!.id, { id: second!.id, choice: "upstream" as const }],
+        ]),
+      );
+      const draft = yield* store.putBlob(run.runId, Buffer.from("draft \u00e9\n"));
+      const saved = withItem(run, "clean.txt", { picks: picks!, draft });
+      const content = yield* contentOf(saved, "clean.txt");
+
+      expect(content.result).toBe("draft \u00e9\n");
+      expect(content.changes[0]?.text).toBe("typed");
+      expect(content.changes[1]).not.toHaveProperty("text");
+      expect((yield* readPicks(run.runId, itemOf(saved, "clean.txt"))).size).toBe(2);
+      expect(yield* savePicks(run.runId, new Map())).toBeUndefined();
+
+      const chosen = {
+        ...loaded,
+        item: { ...loaded.item, changes: [{ ...first!, choice: "ours" as const }] },
+      };
+      expect(withChanges(chosen).changes.map((change) => change.choice)).toEqual([
+        "ours",
+        undefined,
+      ]);
+      expect(idsOf(content)).toEqual([first!.id, second!.id]);
+    }),
   );
 });

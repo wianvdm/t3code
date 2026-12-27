@@ -6,6 +6,7 @@ import { Command, Flag } from "effect/cli";
 import { prepareFactsOf, recordResolution } from "./apply.ts";
 import {
   asSyncError,
+  git,
   gitBytes,
   LOCKFILE_PATH,
   upstreamSyncRootCommand,
@@ -14,6 +15,19 @@ import {
 import { regenerateLockfile } from "./lockfile.ts";
 import { readResolverRecordIfPresent } from "./records.ts";
 import { commitOf } from "./trial.ts";
+
+// A release without a lockfile has nothing to restore; the install then starts from the disk.
+const restoreReleaseLockfile = Effect.fn("upstream-sync.restoreReleaseLockfile")(function* (
+  cwd: string,
+  targetRef: string,
+) {
+  const listed = yield* git(cwd, ["ls-tree", "--name-only", targetRef, "--", LOCKFILE_PATH]);
+  if (listed === "") return;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const bytes = yield* gitBytes(cwd, ["show", `${targetRef}:${LOCKFILE_PATH}`], "");
+  yield* fs.writeFile(path.join(cwd, LOCKFILE_PATH), bytes).pipe(Effect.mapError(asSyncError));
+});
 
 const rebuildGenerated = Effect.fn("upstream-sync.rebuild")(function* (input: {
   readonly cwd: string;
@@ -27,12 +41,7 @@ const rebuildGenerated = Effect.fn("upstream-sync.rebuild")(function* (input: {
     });
   }
   const targetRef = yield* commitOf(input.cwd, input.targetRef);
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const bytes = yield* gitBytes(input.cwd, ["show", `${targetRef}:${LOCKFILE_PATH}`], "");
-  yield* fs
-    .writeFile(path.join(input.cwd, LOCKFILE_PATH), bytes)
-    .pipe(Effect.mapError(asSyncError));
+  yield* restoreReleaseLockfile(input.cwd, targetRef);
   const stops = yield* regenerateLockfile(input.cwd, { targetRef });
   if (stops.length > 0) {
     return yield* new UpstreamSyncError({

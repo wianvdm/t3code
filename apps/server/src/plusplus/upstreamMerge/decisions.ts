@@ -132,14 +132,36 @@ const buildFrom = (loaded: TextItem, picks: Picks) =>
     decisions: picks,
   });
 
+const takesMissingSide = ({ sides }: TextItem, { choice }: ChangeDecision) =>
+  (choice === "ours" && sides.ours === null) || (choice === "upstream" && sides.upstream === null);
+
+/** Without a fork file there is nothing to merge into, so upstream's bytes stay as they are. */
+const takesUpstreamFile = ({ sides }: TextItem, picks: Picks) =>
+  sides.ours === null &&
+  [...picks.values()].every(({ choice }) => choice === "upstream" || choice === "both");
+
+/** A missing side is the file's only change, so taking it removes the file. */
+const buildFromPicks = (loaded: TextItem, picks: Picks) => {
+  if ([...picks.values()].some((pick) => takesMissingSide(loaded, pick))) return null;
+  if (takesUpstreamFile(loaded, picks)) return loaded.sides.upstream;
+  return buildFrom(loaded, picks);
+};
+
+/** With nothing to choose between, a side is its own file, byte for byte. */
+const takesSideFile = (loaded: TextItem, choice: Choice) => {
+  if (choice === "reapply") return false;
+  if (!isPerChange(loaded.item)) return true;
+  return choice !== "both" && changesIn(loaded).length === 0;
+};
+
 /** Null when the file is gone, or for `rebuild` not built yet. */
 const wholeResult = (loaded: LoadedItem, choice: Choice, kept: Picks): Uint8Array | null => {
   if (choice === "rebuild" || choice === "custom") return null;
   const side = choice === "upstream" ? loaded.sides.upstream : loaded.sides.ours;
   if (loaded.kind !== "text") return side;
-  if (choice !== "reapply" && !isPerChange(loaded.item)) return side;
+  if (takesSideFile(loaded, choice)) return side;
   if (side === null && choice !== "both") return null;
-  return buildFrom(loaded, picksForWhole(loaded, choice, kept));
+  return buildFromPicks(loaded, picksForWhole(loaded, choice, kept));
 };
 
 const leftOut = (segments: ReadonlyArray<Segment>, result: Uint8Array | null): Skipped => {
@@ -147,21 +169,12 @@ const leftOut = (segments: ReadonlyArray<Segment>, result: Uint8Array | null): S
   return labels.length === 0 ? undefined : { whole: false, labels };
 };
 
-/** Without the changes only the fork made: a merge of both sides drops nothing there. */
-const upstreamMade = (segments: ReadonlyArray<Segment>) =>
-  segments.map((segment) =>
-    "change" in segment && sameLines(segment.change.upstream, segment.change.base)
-      ? { change: { ...segment.change, upstream: [] } }
-      : segment,
-  );
-
 const skippedBy = (loaded: LoadedItem, choice: Choice, result: Uint8Array | null): Skipped => {
   if (choice === "ours") {
     return { whole: true, labels: changesIn(loaded).map((change) => change.label) };
   }
   if (loaded.kind !== "text") return undefined;
-  if (choice === "custom") return leftOut(loaded.segments, result);
-  if (choice === "reapply") return leftOut(upstreamMade(loaded.segments), result);
+  if (choice === "custom" || choice === "reapply") return leftOut(loaded.segments, result);
   return undefined;
 };
 
@@ -257,14 +270,14 @@ const startingPicks = Effect.fn("UpstreamMergeDecisions.startingPicks")(function
   return picksForWhole(loaded, choice, saved);
 });
 
-const takesMissingSide = ({ sides }: TextItem, { choice }: ChangeDecision) =>
-  (choice === "ours" && sides.ours === null) || (choice === "upstream" && sides.upstream === null);
+const isWholeFileOnly = (item: Item) => isRemoved(item) || item.canRebuild === true;
 
-/** A missing side is the file's only change, so taking it removes the file. */
-const buildFromPicks = (loaded: TextItem, picks: Picks) => {
-  if ([...picks.values()].some((pick) => takesMissingSide(loaded, pick))) return null;
-  return buildFrom(loaded, picks);
-};
+const wholeFileOnly = (item: Item) => invalidState(`${item.path} is decided as a whole file.`);
+
+const markersLeft = () => invalidState("The text still holds conflict markers.");
+
+const typedMarkers = ({ text }: ChangeDecision) =>
+  text !== undefined && hasConflictMarkers(resultFromText(null, text));
 
 const decideChanges = Effect.fn("UpstreamMergeDecisions.decideChanges")(function* (
   runId: RunId,
@@ -272,12 +285,11 @@ const decideChanges = Effect.fn("UpstreamMergeDecisions.decideChanges")(function
   patches: ReadonlyArray<ChangeDecision>,
 ) {
   const { item } = loaded;
-  if (loaded.kind !== "text" || isRemoved(item) || item.canRebuild) {
-    return yield* invalidState(`${item.path} is decided as a whole file.`);
-  }
+  if (loaded.kind !== "text" || isWholeFileOnly(item)) return yield* wholeFileOnly(item);
   if (!loaded.isUtf8 && patches.some((patch) => patch.text !== undefined)) {
     return yield* invalidState(`${item.path} is not UTF-8 text, so it cannot be typed into.`);
   }
+  if (patches.some(typedMarkers)) return yield* markersLeft();
   const picks = yield* patchPicks(loaded, yield* startingPicks(runId, loaded), patches);
   if (!changesIn(loaded).every((change) => picks.has(change.id))) return { picks } satisfies Saved;
   const choice = commonChoice(loaded, picks);
@@ -297,15 +309,14 @@ const decideText = Effect.fn("UpstreamMergeDecisions.decideText")(function* (
   if (loaded.kind !== "text" || !loaded.isUtf8) {
     return yield* invalidState(`${item.path} cannot be edited as text.`);
   }
+  if (isWholeFileOnly(item)) return yield* wholeFileOnly(item);
   if (!complete) {
     const store = yield* RunStore;
     const draft = yield* store.putBlob(runId, new TextEncoder().encode(text));
     return { picks: NO_PICKS, draft } satisfies Saved;
   }
   const result = text.trim() === "" ? new Uint8Array() : resultFromText(loaded.fork, text);
-  if (hasConflictMarkers(result)) {
-    return yield* invalidState("The text still holds conflict markers.");
-  }
+  if (hasConflictMarkers(result)) return yield* markersLeft();
   const skipped = leftOut(loaded.segments, result);
   const decision = yield* decisionOf(runId, { choice: "custom", result, skipped });
   return { picks: NO_PICKS, decision } satisfies Saved;

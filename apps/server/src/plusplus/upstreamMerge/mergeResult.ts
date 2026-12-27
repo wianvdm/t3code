@@ -388,6 +388,7 @@ export const skippedLabels = (
   }
   // `filter`, not `some`: every upstream line is used up, also after a missing one.
   return changesOf(segments)
+    .filter((change) => !sameLines(change.upstream, change.base))
     .filter((change) => change.upstream.filter((line) => !use(line)).length > 0)
     .map((change) => change.label);
 };

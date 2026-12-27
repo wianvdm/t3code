@@ -2,6 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  ACTIVITY_LIMIT,
+  type Activity,
   type Item,
   MergeFailure,
   type Run,
@@ -22,6 +24,8 @@ import { hasConflictMarkers } from "./mergeResult.ts";
 import { RunStore, runTrackedScript, ScriptFailed } from "./modules.ts";
 
 const INDEX_UNMERGED = "unmerged";
+// Journal value of a path whose written state no longer counts.
+const JOURNAL_DROPPED = "";
 const NULL_SHA = "0".repeat(40);
 const DEFAULT_MODE = "100644";
 const GIT_OUTPUT_LIMIT = 64 * 1024 * 1024;
@@ -58,7 +62,7 @@ interface PreparedState {
 const gitResult = Effect.fn("ApplyDecisions.git")(function* (
   cwd: string,
   args: ReadonlyArray<string>,
-  options: { readonly stdin?: string | Uint8Array; readonly allowNonZeroExit?: boolean } = {},
+  options: { readonly stdin?: string | Uint8Array } = {},
 ) {
   const driver = yield* GitVcsDriver.GitVcsDriver;
   return yield* driver
@@ -67,6 +71,8 @@ const gitResult = Effect.fn("ApplyDecisions.git")(function* (
       cwd,
       args,
       ...options,
+      // The caller reads the exit code: a driver failure would hide a held index.lock.
+      allowNonZeroExit: true,
       maxOutputBytes: GIT_OUTPUT_LIMIT,
     })
     .pipe(Effect.mapError(() => operationFailed("Git could not read or update the merge folder.")));
@@ -87,6 +93,38 @@ const git = Effect.fn("ApplyDecisions.gitText")(
     while: (error) => error.message === GIT_BUSY_MESSAGE,
   }),
 );
+
+const sideOf = (item: Item) => {
+  if (item.decision?.choice === "ours") return "ours";
+  if (item.decision?.choice === "upstream") return "upstream";
+  return undefined;
+};
+
+/** What the folder has to hold for an item: its decided result, or the one given. */
+export const folderResult = (item: Item, result?: Sha | null): FolderResult => {
+  const side = sideOf(item);
+  return {
+    path: item.path,
+    result: result === undefined ? (item.decision?.result ?? null) : result,
+    ...(side === undefined ? {} : { side }),
+  };
+};
+
+export const stagePaths = Effect.fn("ApplyDecisions.stagePaths")(function* (
+  run: Run,
+  paths: ReadonlyArray<string>,
+) {
+  // `git add -A` without a path would stage the whole folder.
+  if (paths.length === 0) return;
+  yield* git(run.worktreePath, ["--literal-pathspecs", "add", "-A", "--", ...paths]);
+});
+
+// Journal key of a restored file's hash. A git path never starts with a slash.
+const baselineKey = (path: string) => `/${path}`;
+
+/** The hash of a file as prepare, or the last restore, left it. */
+const preparedFile = (prepared: PreparedState, path: string) =>
+  prepared.applied[baselineKey(path)] ?? prepared.paths[path]?.worktree;
 
 const readPrepared = Effect.fn("ApplyDecisions.readPrepared")(function* (run: Run) {
   const fs = yield* FileSystem.FileSystem;
@@ -448,6 +486,7 @@ const inputModes = Effect.fn("ApplyDecisions.inputModes")(function* (
 const hashWorktree = Effect.fn("ApplyDecisions.hashWorktree")(function* (
   run: Run,
   paths: ReadonlyArray<string>,
+  filters: ReadonlyArray<string> = [],
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -462,7 +501,7 @@ const hashWorktree = Effect.fn("ApplyDecisions.hashWorktree")(function* (
   if (names.length === 0) return hashes;
   const output = yield* git(
     run.worktreePath,
-    ["hash-object", "-w", "--stdin-paths"],
+    ["hash-object", "-w", ...filters, "--stdin-paths"],
     `${names.join("\n")}\n`,
   );
   const shas = output.trim().split(/\r?\n/);
@@ -475,6 +514,22 @@ const hashWorktree = Effect.fn("ApplyDecisions.hashWorktree")(function* (
 
 const indexSignature = (entries: ReadonlyArray<IndexEntry> | undefined) =>
   (entries ?? []).map((entry) => `${entry.mode} ${entry.sha} ${entry.stage}`).join("\0");
+
+const bySides = (items: ReadonlyArray<Item>) => ({
+  both: items.filter((item) => item.inputs.ours !== null && item.inputs.theirs !== null),
+  ours: items.filter((item) => item.inputs.ours !== null && item.inputs.theirs === null),
+  theirs: items.filter((item) => item.inputs.ours === null && item.inputs.theirs !== null),
+});
+
+const checkoutSide = Effect.fn("ApplyDecisions.checkoutSide")(function* (
+  run: Run,
+  side: "-m" | "--ours" | "--theirs",
+  items: ReadonlyArray<Item>,
+) {
+  if (items.length === 0) return;
+  const paths = items.map((item) => item.path);
+  yield* git(run.worktreePath, ["--literal-pathspecs", "checkout", side, "--", ...paths]);
+});
 
 export const restorePrepared = Effect.fn("ApplyDecisions.restorePrepared")(function* (
   run: Run,
@@ -489,6 +544,7 @@ export const restorePrepared = Effect.fn("ApplyDecisions.restorePrepared")(funct
   if (items.length !== paths.length) {
     return yield* failure("invalid_state", "This merge has no such item.");
   }
+  const prepared = yield* readPrepared(run);
   const beforeIndex = yield* readIndex(run);
   const beforeWorktree = yield* hashWorktree(run, paths);
   const oldNames = yield* readOldNames(run);
@@ -505,44 +561,52 @@ export const restorePrepared = Effect.fn("ApplyDecisions.restorePrepared")(funct
     ["update-index", "-z", "--index-info"],
     new TextEncoder().encode(lines.join("")),
   );
-  const both = items.filter((item) => item.inputs.ours !== null && item.inputs.theirs !== null);
-  if (both.length > 0) {
-    yield* git(run.worktreePath, [
-      "--literal-pathspecs",
-      "checkout",
-      "-m",
-      "--",
-      ...both.map((item) => item.path),
-    ]);
-  }
-  const ours = items.filter((item) => item.inputs.ours !== null && item.inputs.theirs === null);
-  if (ours.length > 0) {
-    yield* git(run.worktreePath, [
-      "--literal-pathspecs",
-      "checkout",
-      "--ours",
-      "--",
-      ...ours.map((item) => item.path),
-    ]);
-  }
-  const theirs = items.filter((item) => item.inputs.ours === null && item.inputs.theirs !== null);
-  if (theirs.length > 0) {
-    yield* git(run.worktreePath, [
-      "--literal-pathspecs",
-      "checkout",
-      "--theirs",
-      "--",
-      ...theirs.map((item) => item.path),
-    ]);
-  }
+  const { both, ours, theirs } = bySides(items);
+  yield* checkoutSide(run, "-m", both);
+  yield* checkoutSide(run, "--ours", ours);
+  yield* checkoutSide(run, "--theirs", theirs);
   const afterIndex = yield* readIndex(run);
   const afterWorktree = yield* hashWorktree(run, paths);
+  const journal = paths.flatMap((path) => [
+    [path, JOURNAL_DROPPED] as const,
+    [baselineKey(path), afterWorktree.get(path) ?? INDEX_ABSENT] as const,
+  ]);
+  yield* writeApplied(run, prepared, Object.fromEntries(journal));
   const changed = paths.filter(
     (path) =>
       indexSignature(beforeIndex.get(path)) !== indexSignature(afterIndex.get(path)) ||
       beforeWorktree.get(path) !== afterWorktree.get(path),
   );
   return new Set(changed);
+});
+
+/** A lock that was cut off after the index update leaves the choice the user may take back. */
+export const restoreLeftovers = Effect.fn("ApplyDecisions.restoreLeftovers")(function* (run: Run) {
+  const prepared = yield* readPrepared(run);
+  const index = yield* readIndex(run);
+  const written = run.items.flatMap((item) => {
+    const journal = prepared.applied[item.path];
+    return item.decision === undefined && journal ? [{ item, journal }] : [];
+  });
+  const paths = written.map(({ item }) => item.path);
+  const filtered = yield* hashWorktree(run, paths);
+  const raw = yield* hashWorktree(run, paths, ["--no-filters"]);
+  // A file that holds anything else was worked on: it stays, with its index entry.
+  const leftovers = written.filter(({ item, journal }) => {
+    const entries = index.get(item.path);
+    const sha = journal.split(" ").at(-1);
+    const holdsWritten = filtered.get(item.path) === sha || raw.get(item.path) === sha;
+    // A lock cut off before its checkout left the file as it was.
+    if (indexState(entries) === journal) {
+      return holdsWritten || filtered.get(item.path) === preparedFile(prepared, item.path);
+    }
+    // A restore cut off before its checkout left the written file.
+    return holdsWritten && isPrepared(item.path, entries, item, prepared);
+  });
+  return yield* restorePrepared(
+    run,
+    leftovers.map(({ item }) => item.path),
+  );
 });
 
 export interface FolderState {
@@ -574,10 +638,18 @@ export const readFolder = Effect.fn("ApplyDecisions.readFolder")(function* (
     run,
     items.map((item) => item.path),
   );
-  const shas = [...new Set([...worktree.values()].filter((sha) => sha !== INDEX_ABSENT))];
-  const blobs = yield* readBlobs(run, shas);
   const changedOutput = yield* git(run.worktreePath, ["diff", "--name-only", "-z", "--"]);
   const changed = new Set(changedOutput.split("\0").filter((path) => path !== ""));
+  // Under `text=auto` hash-object converts CRLF that git add keeps: an unchanged file is its index blob.
+  const contentSha = (path: string) => {
+    const onDisk = worktree.get(path) ?? INDEX_ABSENT;
+    const entry = index.get(path)?.[0];
+    if (onDisk === INDEX_ABSENT || entry?.stage !== 0 || changed.has(path)) return onDisk;
+    return entry.sha;
+  };
+  const shas = new Set(items.map((item) => contentSha(item.path)));
+  shas.delete(INDEX_ABSENT);
+  const blobs = yield* readBlobs(run, [...shas]);
   const states = new Map<string, FolderState>();
   for (const item of items) {
     const entries = index.get(item.path);
@@ -588,15 +660,15 @@ export const readFolder = Effect.fn("ApplyDecisions.readFolder")(function* (
         : isPrepared(item.path, entries, item, prepared)
           ? "prepared"
           : "other";
-    const recordedWorktree = prepared.paths[item.path]?.worktree;
-    const worktreeSha = worktree.get(item.path) ?? INDEX_ABSENT;
+    const baseline = preparedFile(prepared, item.path);
+    const onDisk = worktree.get(item.path) ?? INDEX_ABSENT;
     const worktreeChanged =
-      indexKind === "prepared" && recordedWorktree !== undefined
-        ? worktreeSha !== recordedWorktree
-        : indexKind === "result" && expected !== undefined
-          ? worktreeSha !== (expected ?? INDEX_ABSENT)
+      indexKind === "prepared" && baseline !== undefined
+        ? onDisk !== baseline
+        : indexKind === "result" && expected === null
+          ? onDisk !== INDEX_ABSENT
           : changed.has(item.path);
-    const bytes = worktreeSha === INDEX_ABSENT ? null : (blobs.get(worktreeSha) ?? null);
+    const bytes = blobs.get(contentSha(item.path)) ?? null;
     states.set(item.path, {
       path: item.path,
       index: indexKind,
@@ -640,21 +712,6 @@ export const isManifest = (path: string): boolean =>
   path === ".npmrc" ||
   path === ".pnpmfile.cjs" ||
   path.startsWith("patches/");
-
-const sideOf = (item: Item) => {
-  if (item.decision?.choice === "ours") return "ours";
-  if (item.decision?.choice === "upstream") return "upstream";
-  return undefined;
-};
-
-const folderResult = (item: Item): FolderResult => {
-  const side = sideOf(item);
-  return {
-    path: item.path,
-    result: item.decision?.result ?? null,
-    ...(side === undefined ? {} : { side }),
-  };
-};
 
 const lockableChange = (item: Item) =>
   item.decision === undefined &&
@@ -700,7 +757,10 @@ const applyBatch = Effect.fn("ApplyDecisions.applyBatch")(function* (
 ) {
   const shouldSaveChanges = lockChanges && run.items.some(lockableChange);
   if (batch.length === 0 && !shouldSaveChanges) return run;
-  yield* applyResults(run, batch.map(folderResult));
+  yield* applyResults(
+    run,
+    batch.map((item) => folderResult(item)),
+  );
   return yield* saveLocks(run, {
     targets: new Set(batch.map((item) => item.path)),
     lockChanges,
@@ -736,8 +796,8 @@ const waitsForManifest = (run: Run) =>
       (item.decision === undefined || (item.decision.by === "you" && item.locked !== true)),
   );
 
-// A failed regeneration must not leave the lockfile resolved. The user's choice survives; AI's does not.
-const unresolveLockfile = (item: Item): Item => {
+// A lockfile that is not regenerated keeps the user's choice unlocked, and loses AI's decision.
+export const withoutRebuild = (item: Item): Item => {
   const revision = item.revision + 1;
   if (item.decision?.by !== "ai") return { ...Struct.omit(item, ["locked"]), revision };
   const undecided = Struct.omit(item, ["decision", "locked"]);
@@ -745,7 +805,23 @@ const unresolveLockfile = (item: Item): Item => {
   return { ...Struct.omit(undecided, ["assigned"]), revision };
 };
 
-const refreshAfterManifest = Effect.fn("ApplyDecisions.refreshAfterManifest")(function* (run: Run) {
+/** A failed regeneration must not leave the lockfile resolved, in the run or in the index. */
+export const dropRebuild = Effect.fn("ApplyDecisions.dropRebuild")(function* (
+  run: Run,
+  path: string,
+  activity: ReadonlyArray<Activity>,
+) {
+  yield* restorePrepared(run, [path]);
+  const store = yield* RunStore;
+  return yield* store.change(run.runId, {}, (current) => ({
+    ...current,
+    items: current.items.map((item) => (item.path === path ? withoutRebuild(item) : item)),
+    activity: [...current.activity, ...activity].slice(-ACTIVITY_LIMIT),
+  }));
+});
+
+/** The caller knows that a manifest changed since the lockfile was made. */
+export const refreshLockfile = Effect.fn("ApplyDecisions.refreshLockfile")(function* (run: Run) {
   const lockfile = refreshableLockfile(run);
   if (lockfile === undefined || waitsForManifest(run)) return run;
   const rebuilt = yield* Effect.gen(function* () {
@@ -765,13 +841,7 @@ const refreshAfterManifest = Effect.fn("ApplyDecisions.refreshAfterManifest")(fu
       regenerated: { path: lockfile.path, result: rebuilt.result },
     });
   }
-  const store = yield* RunStore;
-  yield* store.change(run.runId, {}, (current) => ({
-    ...current,
-    items: current.items.map((item) =>
-      item.path === lockfile.path ? unresolveLockfile(item) : item,
-    ),
-  }));
+  yield* dropRebuild(run, lockfile.path, []);
   return yield* rebuilt.failure ?? operationFailed("The lockfile could not be rebuilt.");
 });
 
@@ -795,6 +865,7 @@ export const lockItems = Effect.fn("ApplyDecisions.lockItems")(function* (
   if (selected.some((item) => item.decision?.choice === "rebuild" && item.path !== LOCKFILE_PATH)) {
     return yield* failure("invalid_state", "Only the lockfile can be rebuilt.");
   }
+  if (paths === "all") yield* restoreLeftovers(run);
   const ordinary = selected.filter((item) => item.decision?.choice !== "rebuild");
   const first = ordinary.filter((item) => item.kind !== "generated" || isManifest(item.path));
   const generated = ordinary.filter((item) => item.kind === "generated" && !isManifest(item.path));
@@ -803,21 +874,8 @@ export const lockItems = Effect.fn("ApplyDecisions.lockItems")(function* (
   const rebuild = selected.find((item) => item.decision?.choice === "rebuild");
   const heldManifest = [...first, ...generated].some((item) => isManifest(item.path));
   if (rebuild === undefined || rebuild.locked) {
-    return heldManifest ? yield* refreshAfterManifest(current) : current;
+    return heldManifest ? yield* refreshLockfile(current) : current;
   }
   if (waitsForManifest(current)) return current;
   return yield* lockRebuilt(current, rebuild, paths === "all");
-});
-
-export const refreshLockfile = Effect.fn("ApplyDecisions.refreshLockfile")(function* (run: Run) {
-  const lockfile = refreshableLockfile(run);
-  if (lockfile?.decision === undefined) return run;
-  const manifestChanged = run.items.some(
-    (item) =>
-      isManifest(item.path) &&
-      item.decision !== undefined &&
-      (item.locked === true || item.decision.by === "ai") &&
-      item.decision.at >= lockfile.decision!.at,
-  );
-  return manifestChanged ? yield* refreshAfterManifest(run) : run;
 });

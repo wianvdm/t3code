@@ -19,7 +19,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import { ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../../config.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
@@ -31,6 +30,7 @@ import {
   readFolder,
   refreshLockfile,
   restorePrepared,
+  stagePaths,
 } from "./applyDecisions.ts";
 import { RunStore, Script, ScriptFailed } from "./modules.ts";
 
@@ -951,6 +951,12 @@ it.live("refreshes a rebuilt lockfile after a later manifest and unresolves it o
               Effect.flip,
             );
             expect(failure.message).toBe("refresh failed");
+            const entries = git(world.folder, "ls-files", "-s", "--", "pnpm-lock.yaml");
+            expect(entries.split("\n").map((entry) => entry.split(/\s/)[2])).toEqual([
+              "1",
+              "2",
+              "3",
+            ]);
             const saved = yield* world.store.get(RUN_ID);
             expect(saved.items[0]).toEqual(manifest);
             expect(saved.items[1]?.locked).toBeUndefined();
@@ -979,7 +985,26 @@ it.live("refreshes a rebuilt lockfile after a later manifest and unresolves it o
   ),
 );
 
-it.live("retries an index.lock failure and then applies the result", () =>
+/** The real driver, with a real index.lock that goes away after the first write that meets it. */
+const lockedOnce = (world: World, command: string) => {
+  const gitDir = git(world.folder, "rev-parse", "--absolute-git-dir");
+  const lock = NodePath.join(gitDir, "index.lock");
+  NodeFS.writeFileSync(lock, "");
+  const attempts = { count: 0 };
+  const driver: World["driver"] = {
+    ...world.driver,
+    execute: (input) => {
+      if (!input.args.includes(command)) return world.driver.execute(input);
+      attempts.count++;
+      return world.driver
+        .execute(input)
+        .pipe(Effect.ensuring(Effect.sync(() => NodeFS.rmSync(lock, { force: true }))));
+    },
+  };
+  return { driver, attempts };
+};
+
+it.live("retries a write that meets a real index.lock", () =>
   live(
     Effect.scoped(
       Effect.gen(function* () {
@@ -993,24 +1018,242 @@ it.live("retries an index.lock failure and then applies the result", () =>
           (fork) => [itemAt(fork, "a.txt")],
         );
         const result = yield* world.store.putBlob(RUN_ID, new TextEncoder().encode("result\n"));
-        let attempts = 0;
-        const driver = {
-          ...world.driver,
-          execute: (input: Parameters<World["driver"]["execute"]>[0]) => {
-            if (input.args[0] !== "update-index" || attempts++ > 1)
-              return world.driver.execute(input);
-            return Effect.succeed({
-              exitCode: ChildProcessSpawner.ExitCode(1),
-              stdout: "",
-              stderr: "fatal: Unable to create '.git/index.lock': File exists.",
-              stdoutTruncated: false,
-              stderrTruncated: false,
-            });
-          },
-        };
-        yield* provide(world, applyResults(world.run, [{ path: "a.txt", result }]), driver);
-        expect(attempts).toBe(3);
+        const update = lockedOnce(world, "update-index");
+        yield* provide(world, applyResults(world.run, [{ path: "a.txt", result }]), update.driver);
+        expect(update.attempts.count).toBe(2);
         expect(NodeFS.readFileSync(NodePath.join(world.folder, "a.txt"), "utf8")).toBe("result\n");
+
+        NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), "edited\n");
+        const add = lockedOnce(world, "add");
+        yield* provide(world, stagePaths(world.run, ["a.txt"]), add.driver);
+        expect(add.attempts.count).toBe(2);
+        expect(git(world.folder, "show", ":a.txt")).toBe("edited");
+      }),
+    ),
+  ),
+);
+
+it.live("puts back what a cut-off lock left when the user takes the choice back", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        for (const takenBack of ["cleared", "left for AI"]) {
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cut-off-lock-" });
+          const world = yield* makeWorld(
+            root,
+            { "a.txt": "base\n" },
+            { "a.txt": "ours\n" },
+            { "a.txt": "upstream\n" },
+            (fork) => [itemAt(fork, "a.txt")],
+          );
+          const prepared = NodeFS.readFileSync(NodePath.join(world.folder, "a.txt"), "utf8");
+          const result = yield* world.store.putBlob(RUN_ID, new TextEncoder().encode("mine\n"));
+          const run = { ...world.run, items: [decided(world.run.items[0]!, result)] };
+          yield* Ref.set(world.current, run);
+          yield* provide(
+            { ...world, run },
+            lockItems(run, ["a.txt"]),
+            failingDriver(world, "update-index"),
+          ).pipe(Effect.flip);
+          expect(indexState(world.folder, "a.txt")).not.toBe("unmerged");
+
+          const item = world.run.items[0]!;
+          const undone = {
+            ...world.run,
+            items: [takenBack === "cleared" ? item : { ...item, assigned: "ai" as const }],
+          };
+          yield* Ref.set(world.current, undone);
+          yield* provide({ ...world, run: undone }, lockItems(undone, "all"));
+          expect(indexState(world.folder, "a.txt")).toBe("unmerged");
+          expect(NodeFS.readFileSync(NodePath.join(world.folder, "a.txt"), "utf8")).toContain(
+            "<<<<<<< ",
+          );
+          const states = yield* provide(world, readFolder(undone, undone.items));
+          expect(states.get("a.txt")).toMatchObject({ index: "prepared", worktreeChanged: false });
+          expect(prepared).toContain("<<<<<<< ");
+        }
+      }),
+    ),
+  ),
+);
+
+it.live("does not count a restored file as changed", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-restored-baseline-" });
+        const world = yield* makeWorld(
+          root,
+          { "a.txt": "a\nb\nc\n" },
+          { "a.txt": "ours\nb\nc\n" },
+          { "a.txt": "a\nb\nupstream\n" },
+          (fork) => [itemAt(fork, "a.txt")],
+        );
+        // What prepare recorded need not be what a restore writes back.
+        NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), "as the rules left it\n");
+        writeRecord(world.folder, world.run.items);
+        yield* provide(world, restorePrepared(world.run, ["a.txt"]));
+        const restored = yield* provide(world, readFolder(world.run, world.run.items));
+        expect(restored.get("a.txt")).toMatchObject({ index: "prepared", worktreeChanged: false });
+        NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), "edited by AI\n");
+        const edited = yield* provide(world, readFolder(world.run, world.run.items));
+        expect(edited.get("a.txt")?.worktreeChanged).toBe(true);
+      }),
+    ),
+  ),
+);
+
+it.live("locks a CRLF result under text=auto without it looking changed", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-crlf-auto-" });
+        const attributes = { ".gitattributes": "* text=auto\n" };
+        const world = yield* makeWorld(
+          root,
+          { ...attributes, "a.txt": "base\n" },
+          { ...attributes, "a.txt": "ours\n" },
+          { ...attributes, "a.txt": "upstream\n" },
+          (fork) => [itemAt(fork, "a.txt")],
+        );
+        const bytes = new TextEncoder().encode("one\r\ntwo\r\n");
+        const result = yield* world.store.putBlob(RUN_ID, bytes);
+        const run = { ...world.run, items: [decided(world.run.items[0]!, result)] };
+        yield* Ref.set(world.current, run);
+        const locked = yield* provide({ ...world, run }, lockItems(run, ["a.txt"]));
+        const states = yield* provide(world, readFolder(locked, locked.items));
+        expect(states.get("a.txt")).toMatchObject({ index: "result", worktreeChanged: false });
+        expect(states.get("a.txt")?.bytes).toEqual(Buffer.from(bytes));
+      }),
+    ),
+  ),
+);
+
+it.live("rebuilds after a script that wrote the lockfile and then failed", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-rebuild-retry-" });
+        const world = yield* makeWorld(
+          root,
+          { "pnpm-lock.yaml": "base\n" },
+          { "pnpm-lock.yaml": "ours\n" },
+          { "pnpm-lock.yaml": "upstream\n" },
+          (fork) => [itemAt(fork, "pnpm-lock.yaml", "pnpm-lock.yaml", { kind: "generated" })],
+        );
+        const run = {
+          ...world.run,
+          items: [
+            {
+              ...world.run.items[0]!,
+              decision: { by: "you", choice: "rebuild", result: null, at: AT },
+            },
+          ],
+        } satisfies Run;
+        yield* Ref.set(world.current, run);
+        const local = { ...world, run };
+        const lockfile = NodePath.join(world.folder, "pnpm-lock.yaml");
+        let calls = 0;
+        const script = fakeScript(() =>
+          Effect.gen(function* () {
+            calls++;
+            NodeFS.writeFileSync(lockfile, "upstream\n");
+            if (calls === 1) {
+              return yield* new ScriptFailed({ code: "tool", lines: ["install failed"] });
+            }
+            NodeFS.writeFileSync(lockfile, "rebuilt\n");
+            git(world.folder, "add", "--", "pnpm-lock.yaml");
+          }),
+        );
+        const attempt = provide(local, lockItems(run, "all")).pipe(
+          Effect.provideService(Script, script),
+        );
+        expect((yield* attempt.pipe(Effect.flip)).message).toBe("install failed");
+        expect((yield* attempt).items[0]?.locked).toBe(true);
+        expect(NodeFS.readFileSync(lockfile, "utf8")).toBe("rebuilt\n");
+      }),
+    ),
+  ),
+);
+
+it.live("finishes a restore that was cut off, but leaves a later edit alone", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        for (const scenario of ["cut off", "CRLF under text=auto", "edited by AI"]) {
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cut-off-restore-" });
+          const attributes: Files =
+            scenario === "CRLF under text=auto" ? { ".gitattributes": "* text=auto\n" } : {};
+          const world = yield* makeWorld(
+            root,
+            { ...attributes, "a.txt": "base\n" },
+            { ...attributes, "a.txt": "ours\n" },
+            { ...attributes, "a.txt": "upstream\n" },
+            (fork) => [itemAt(fork, "a.txt")],
+          );
+          const file = NodePath.join(world.folder, "a.txt");
+          const result = yield* world.store.putBlob(RUN_ID, new TextEncoder().encode("mine\r\n"));
+          const run = { ...world.run, items: [decided(world.run.items[0]!, result)] };
+          yield* Ref.set(world.current, run);
+          yield* provide({ ...world, run }, lockItems(run, ["a.txt"]));
+          yield* provide(
+            world,
+            restorePrepared(run, ["a.txt"]),
+            failingDriver(world, "update-index"),
+          ).pipe(Effect.flip);
+          expect(indexState(world.folder, "a.txt")).toBe("unmerged");
+          if (scenario === "edited by AI") NodeFS.writeFileSync(file, "AI's work\n");
+
+          yield* Ref.set(world.current, world.run);
+          yield* provide(world, lockItems(world.run, "all"));
+          const states = yield* provide(world, readFolder(world.run, world.run.items));
+          expect(states.get("a.txt")).toMatchObject({
+            index: "prepared",
+            worktreeChanged: scenario === "edited by AI",
+          });
+          expect(NodeFS.readFileSync(file, "utf8")).toContain(
+            scenario === "edited by AI" ? "AI's work" : "<<<<<<< ",
+          );
+        }
+      }),
+    ),
+  ),
+);
+
+it.live("leaves an unstaged edit on top of a cut-off lock alone", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-edited-leftover-" });
+        const world = yield* makeWorld(
+          root,
+          { "a.txt": "base\n" },
+          { "a.txt": "ours\n" },
+          { "a.txt": "upstream\n" },
+          (fork) => [itemAt(fork, "a.txt")],
+        );
+        const file = NodePath.join(world.folder, "a.txt");
+        const result = yield* world.store.putBlob(RUN_ID, new TextEncoder().encode("mine\n"));
+        const run = { ...world.run, items: [decided(world.run.items[0]!, result)] };
+        yield* Ref.set(world.current, run);
+        yield* provide(
+          { ...world, run },
+          lockItems(run, ["a.txt"]),
+          failingDriver(world, "update-index"),
+        ).pipe(Effect.flip);
+        const staged = indexState(world.folder, "a.txt");
+        NodeFS.writeFileSync(file, "AI's work\n");
+
+        yield* Ref.set(world.current, world.run);
+        yield* provide(world, lockItems(world.run, "all"));
+        expect(NodeFS.readFileSync(file, "utf8")).toBe("AI's work\n");
+        expect(indexState(world.folder, "a.txt")).toBe(staged);
       }),
     ),
   ),

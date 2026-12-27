@@ -60,8 +60,6 @@ const TAG = "v1.2.3";
 const RUN_ID = "run-1";
 const AT = "2026-01-01T00:00:00.000Z";
 const FORK_URL = "https://github.com/WianVDM/t3code.git";
-const TEMPLATE_TIMEOUT = 120_000;
-const TEST_TIMEOUT = 90_000;
 
 const CONFLICT = "packages/area/conflict.txt";
 const CLEAN = "packages/area/clean.txt";
@@ -208,7 +206,7 @@ const STATE = NodePath.join(LIVE, "state");
 const FOLDER = `${CHECKOUT}-upstream-sync-${TAG}`;
 
 /** How far the shared merge of a snapshot got. */
-type Stage = "prepared" | "decided" | "handedToAi" | "chosenBeforeRebuild";
+type Stage = "prepared" | "decided" | "decidedAgain" | "handedToAi" | "chosenBeforeRebuild";
 
 const copy = (from: string, to: string) =>
   NodeFS.cpSync(from, to, { recursive: true, preserveTimestamps: true });
@@ -265,20 +263,26 @@ const createRepositories = () => {
 interface Point {
   readonly has: ReadonlyArray<string>;
   readonly nth?: number;
+  /** Calls count only from the one that matches this on. */
+  readonly since?: ReadonlyArray<string>;
 }
 
 const makeFault = () => {
   let armed: Point | null = null;
   let seen = 0;
+  let started = false;
   return {
     arm: (point: Point) => {
       armed = point;
       seen = 0;
+      started = point.since === undefined;
     },
     fired: () => armed === null,
     after: (call: ReadonlyArray<string>) =>
       Effect.suspend(() => {
-        if (armed === null || !armed.has.every((part) => call.includes(part))) return Effect.void;
+        if (armed === null) return Effect.void;
+        started ||= armed.since?.every((part) => call.includes(part)) === true;
+        if (!started || !armed.has.every((part) => call.includes(part))) return Effect.void;
         seen++;
         if (seen < (armed.nth ?? 1)) return Effect.void;
         armed = null;
@@ -565,7 +569,7 @@ beforeAll(() => {
     Effect.provide(layerGit),
   );
   return prepare;
-}, TEMPLATE_TIMEOUT);
+});
 
 afterAll(() => NodeFS.rmSync(ROOT, { recursive: true, force: true }));
 
@@ -590,71 +594,65 @@ const expectSurvivesRestart = Effect.fn("decisions.test.expectSurvivesRestart")(
 });
 
 describe("a restart after a choice was saved", () => {
-  it.live(
-    "keeps a choice, ticked lines, typed text, a draft and a clear",
-    () =>
-      onMerge(
-        "prepared",
-        Effect.gen(function* () {
-          const [first, sixth] = yield* serve((app) => changeIds(app, CONFLICT));
+  it.live("keeps a choice, ticked lines, typed text, a draft and a clear", () =>
+    onMerge(
+      "prepared",
+      Effect.gen(function* () {
+        const [first, sixth] = yield* serve((app) => changeIds(app, CONFLICT));
 
-          const whole = yield* expectSurvivesRestart(CLEAN, { choice: "upstream" });
-          expect(whole.decision?.choice).toBe("upstream");
+        const whole = yield* expectSurvivesRestart(CLEAN, { choice: "upstream" });
+        expect(whole.decision?.choice).toBe("upstream");
 
-          const ticked = yield* expectSurvivesRestart(CONFLICT, {
-            changes: [{ id: first!, choice: "custom", upstreamLines: [1], oursLines: [1] }],
-          });
-          expect(ticked.changes.map((change) => change.choice)).toEqual(["custom", undefined]);
+        const ticked = yield* expectSurvivesRestart(CONFLICT, {
+          changes: [{ id: first!, choice: "custom", upstreamLines: [1], oursLines: [1] }],
+        });
+        expect(ticked.changes.map((change) => change.choice)).toEqual(["custom", undefined]);
 
-          const typed = yield* expectSurvivesRestart(CONFLICT, {
-            changes: [{ id: sixth!, choice: "custom", text: "typed six\n" }],
-          });
-          expect(typed.decision?.result).toBeTypeOf("string");
+        const typed = yield* expectSurvivesRestart(CONFLICT, {
+          changes: [{ id: sixth!, choice: "custom", text: "typed six\n" }],
+        });
+        expect(typed.decision?.result).toBeTypeOf("string");
 
-          const draft = yield* expectSurvivesRestart(GENERATED, {
-            text: "half typed",
-            complete: false,
-          });
-          expect(draft.draft).toBeTypeOf("string");
-          expect(draft.decision).toBeUndefined();
+        const draft = yield* expectSurvivesRestart(GENERATED, {
+          text: "half typed",
+          complete: false,
+        });
+        expect(draft.draft).toBeTypeOf("string");
+        expect(draft.decision).toBeUndefined();
 
-          const cleared = yield* expectSurvivesRestart(CLEAN, { clear: true });
-          expect(cleared.decision).toBeUndefined();
+        const cleared = yield* expectSurvivesRestart(CLEAN, { clear: true });
+        expect(cleared.decision).toBeUndefined();
 
-          const content = yield* serve((app) => contentAndRun(app, CONFLICT));
-          expect(content.content.changes).toMatchObject([
-            { upstreamLines: [1], oursLines: [1] },
-            { text: "typed six\n" },
-          ]);
-        }),
-      ),
-    TEST_TIMEOUT,
+        const content = yield* serve((app) => contentAndRun(app, CONFLICT));
+        expect(content.content.changes).toMatchObject([
+          { upstreamLines: [1], oursLines: [1] },
+          { text: "typed six\n" },
+        ]);
+      }),
+    ),
   );
 
-  it.live(
-    "after the blob is written but the run is not saved, the choice can be made again",
-    () =>
-      onMerge(
-        "prepared",
-        Effect.gen(function* () {
-          const before = yield* serve((app) =>
-            Effect.gen(function* () {
-              const run = yield* currentRun(app);
-              yield* expectCutOff(app, { has: ["save"] }, decide(app, CLEAN, { choice: "both" }));
-              return run;
-            }),
-          );
-          yield* serve((app) =>
-            Effect.gen(function* () {
-              expect(yield* currentRun(app)).toEqual(before);
-              yield* decideEverything(app);
-              yield* lock(app, "all");
-              expect(treeOf()).toBe(uninterruptedTree);
-            }),
-          );
-        }),
-      ),
-    TEST_TIMEOUT,
+  it.live("after the blob is written but the run is not saved, the choice can be made again", () =>
+    onMerge(
+      "prepared",
+      Effect.gen(function* () {
+        const before = yield* serve((app) =>
+          Effect.gen(function* () {
+            const run = yield* currentRun(app);
+            yield* expectCutOff(app, { has: ["save"] }, decide(app, CLEAN, { choice: "both" }));
+            return run;
+          }),
+        );
+        yield* serve((app) =>
+          Effect.gen(function* () {
+            expect(yield* currentRun(app)).toEqual(before);
+            yield* decideEverything(app);
+            yield* lock(app, "all");
+            expect(treeOf()).toBe(uninterruptedTree);
+          }),
+        );
+      }),
+    ),
   );
 });
 
@@ -696,54 +694,45 @@ describe("a restart while choices are locked", () => {
           );
         }),
       ),
-    TEST_TIMEOUT,
   );
 
-  it.live(
-    "after lock, the locks hold and nothing is written again",
-    () =>
-      onMerge(
-        "decided",
-        Effect.gen(function* () {
-          const locked = yield* serve((app) => lock(app, "all"));
-          yield* serve((app) =>
-            Effect.gen(function* () {
-              expect(yield* currentRun(app)).toEqual(locked);
-              expect(yield* lock(app, "all")).toEqual(locked);
-              const failure = yield* decide(app, CLEAN, { clear: true }).pipe(Effect.flip);
-              expect(failure).toMatchObject({ code: "locked" });
-              expect(treeOf()).toBe(uninterruptedTree);
-            }),
-          );
-        }),
-      ),
-    TEST_TIMEOUT,
+  it.live("after lock, the locks hold and nothing is written again", () =>
+    onMerge(
+      "decided",
+      Effect.gen(function* () {
+        const locked = yield* serve((app) => lock(app, "all"));
+        yield* serve((app) =>
+          Effect.gen(function* () {
+            expect(yield* currentRun(app)).toEqual(locked);
+            expect(yield* lock(app, "all")).toEqual(locked);
+            const failure = yield* decide(app, CLEAN, { clear: true }).pipe(Effect.flip);
+            expect(failure).toMatchObject({ code: "locked" });
+            expect(treeOf()).toBe(uninterruptedTree);
+          }),
+        );
+      }),
+    ),
   );
 
-  it.live(
-    "a rebuilt lockfile can be reopened, decided as ours and locked again",
-    () =>
-      onMerge(
-        "decided",
-        Effect.gen(function* () {
-          yield* serve((app) => lock(app, "all"));
-          yield* serve((app) =>
-            Effect.flatMap(currentRun(app), (run) =>
-              app.decisions.reopenForUser(run, LOCKFILE_PATH),
-            ),
-          );
-          yield* serve((app) => decide(app, LOCKFILE_PATH, { choice: "ours" }));
-          const locked = yield* serve((app) => lock(app, "all"));
-          expect(itemOf(locked, LOCKFILE_PATH)).toMatchObject({
-            assigned: "you",
-            decision: { by: "you", choice: "ours" },
-            locked: true,
-          });
-          expect(staged(LOCKFILE_PATH)).toBe(lockfileText("fork"));
-          expect(filesDifferingFromIndex()).toBe("");
-        }),
-      ),
-    TEST_TIMEOUT,
+  it.live("a rebuilt lockfile can be reopened, decided as ours and locked again", () =>
+    onMerge(
+      "decided",
+      Effect.gen(function* () {
+        yield* serve((app) => lock(app, "all"));
+        yield* serve((app) =>
+          Effect.flatMap(currentRun(app), (run) => app.decisions.reopenForUser(run, LOCKFILE_PATH)),
+        );
+        yield* serve((app) => decide(app, LOCKFILE_PATH, { choice: "ours" }));
+        const locked = yield* serve((app) => lock(app, "all"));
+        expect(itemOf(locked, LOCKFILE_PATH)).toMatchObject({
+          assigned: "you",
+          decision: { by: "you", choice: "ours" },
+          locked: true,
+        });
+        expect(staged(LOCKFILE_PATH)).toBe(lockfileText("fork"));
+        expect(filesDifferingFromIndex()).toBe("");
+      }),
+    ),
   );
 });
 
@@ -757,16 +746,8 @@ const aiStages = (path: string, text: string) => {
   git(FOLDER, "add", "--", path);
 };
 
-/** The user decides most files and leaves three to AI, which also overwrites one of the user's. */
-const handToAi = Effect.fn("decisions.test.handToAi")(function* (app: App) {
-  yield* decideConflict(app);
-  const leftToAi = [PLACED, FORK_TEST, RENAMED];
-  for (const [path, decision] of WHOLE_DECISIONS) {
-    if (leftToAi.includes(path)) continue;
-    yield* decide(app, path, decision);
-  }
-  for (const path of leftToAi) yield* decide(app, path, { leaveForAi: true });
-  yield* app.store.change(RUN_ID, {}, (run) => ({
+const startAiTurn = (app: App) =>
+  app.store.change(RUN_ID, {}, (run) => ({
     ...run,
     step: "ai",
     ai: {
@@ -776,6 +757,17 @@ const handToAi = Effect.fn("decisions.test.handToAi")(function* (app: App) {
       requests: [],
     },
   }));
+
+/** The user decides most files and leaves three to AI, which also overwrites one of the user's. */
+const handToAi = Effect.fn("decisions.test.handToAi")(function* (app: App) {
+  yield* decideConflict(app);
+  const leftToAi = [PLACED, FORK_TEST, RENAMED];
+  for (const [path, decision] of WHOLE_DECISIONS) {
+    if (leftToAi.includes(path)) continue;
+    yield* decide(app, path, decision);
+  }
+  for (const path of leftToAi) yield* decide(app, path, { leaveForAi: true });
+  yield* startAiTurn(app);
   aiStages(PLACED, AI_PLACED);
   aiStages(RENAMED, AI_RENAMED);
   aiStages(CONFLICT, "AI overwrote the user's file\n");
@@ -797,32 +789,56 @@ describe("a restart during settleFromFolder", () => {
       }),
     );
     return onMerge("prepared", settleOnce);
-  }, TEMPLATE_TIMEOUT);
+  });
 
-  const points: ReadonlyArray<{ readonly name: string; readonly point: Point }> = [
+  // AI's unstaged file is staged first, so the writes that follow that `add` are its own.
+  const sinceStaged = ["add", FORK_TEST];
+  const journaled = () => {
+    const gitDir = git(FOLDER, "rev-parse", "--absolute-git-dir").trim();
+    const journal = NodePath.join(gitDir, "upstream-merge-applied.json");
+    return NodeFS.readFileSync(journal, "utf8").includes(FORK_TEST);
+  };
+  const points: ReadonlyArray<{
+    readonly name: string;
+    readonly point: Point;
+    /** Whether the cut-off comes after this app recorded its write of AI's unstaged file. */
+    readonly journaled?: boolean;
+  }> = [
     { name: "while the user's file is restored", point: { has: ["--index-info"] } },
     { name: "after the result blobs of its lock", point: { has: ["--no-filters"] } },
     { name: "before its first locks are saved", point: { has: ["save"] } },
     {
-      name: "after a file AI did not stage is restored",
-      point: { has: ["checkout", "-m", FORK_TEST] },
+      name: "after the result blob of a file AI did not stage",
+      point: { since: sinceStaged, has: ["--no-filters"] },
+      journaled: false,
+    },
+    {
+      name: "after the index update of a file AI did not stage",
+      point: { since: sinceStaged, has: ["--index-info"] },
+      journaled: true,
+    },
+    {
+      name: "after the checkout of a file AI did not stage",
+      point: { since: sinceStaged, has: ["checkout-index"] },
+      journaled: true,
     },
     { name: "before AI's results are saved", point: { has: ["save"], nth: 4 } },
   ];
 
-  it.live.each(points)(
-    "$name: settling again gives the uninterrupted result",
-    ({ point }) =>
-      onMerge(
-        "handedToAi",
-        Effect.gen(function* () {
-          yield* serve((app) => expectCutOff(app, point, settle(app)));
-          const settled = yield* serve(settle);
-          expect(choicesOf(settled)).toEqual(uninterrupted.choices);
-          expect(treeOf()).toBe(uninterrupted.tree);
-        }),
-      ),
-    TEST_TIMEOUT,
+  it.live.each(points)("$name: settling again gives the uninterrupted result", (cut) =>
+    onMerge(
+      "handedToAi",
+      Effect.gen(function* () {
+        yield* serve((app) => expectCutOff(app, cut.point, settle(app)));
+        if (cut.journaled !== undefined) {
+          expect(journaled()).toBe(cut.journaled);
+          expect(staged(FORK_TEST)).toBe(AI_FORK_TEST);
+        }
+        const settled = yield* serve(settle);
+        expect(choicesOf(settled)).toEqual(uninterrupted.choices);
+        expect(treeOf()).toBe(uninterrupted.tree);
+      }),
+    ),
   );
 });
 
@@ -865,59 +881,53 @@ describe("a rebuild", () => {
       ),
     );
     return onMerge("prepared", choose);
-  }, TEMPLATE_TIMEOUT);
+  });
 
-  it.live(
-    "keeps every choice, pick, draft and lock and stages the locked results again",
-    () =>
-      onMerge(
-        "chosenBeforeRebuild",
-        serve((app) =>
-          Effect.gen(function* () {
-            const before = yield* currentRun(app);
-            const index = indexOf();
-            expect(itemOf(before, CONFLICT).changes[0]).toMatchObject({ locked: true });
-            expect(isUnmerged(FORK_TEST)).toBe(true);
+  it.live("keeps every choice, pick, draft and lock and stages the locked results again", () =>
+    onMerge(
+      "chosenBeforeRebuild",
+      serve((app) =>
+        Effect.gen(function* () {
+          const before = yield* currentRun(app);
+          const index = indexOf();
+          expect(itemOf(before, CONFLICT).changes[0]).toMatchObject({ locked: true });
+          expect(isUnmerged(FORK_TEST)).toBe(true);
 
-            const after = yield* rebuild(app);
+          const after = yield* rebuild(app);
 
-            expect(byPath(after)).toEqual(byPath(before));
-            expect(indexOf()).toBe(index);
-            expect(filesDifferingFromIndex()).not.toContain(CLEAN);
-          }),
-        ),
+          expect(byPath(after)).toEqual(byPath(before));
+          expect(indexOf()).toBe(index);
+          expect(filesDifferingFromIndex()).not.toContain(CLEAN);
+        }),
       ),
-    TEST_TIMEOUT,
+    ),
   );
 
-  it.live(
-    "with one moved input reopens only that item, with its old text as the draft",
-    () =>
-      onMerge(
-        "chosenBeforeRebuild",
-        serve((app) =>
-          Effect.gen(function* () {
-            const before = yield* currentRun(app);
-            const old = yield* app.decisions.content(before, CLEAN);
-            commitFiles(FORK, "move one input", {
-              [CLEAN]: cleanText("alpha", "eta moved on main"),
-            });
+  it.live("with one moved input reopens only that item, with its old text as the draft", () =>
+    onMerge(
+      "chosenBeforeRebuild",
+      serve((app) =>
+        Effect.gen(function* () {
+          const before = yield* currentRun(app);
+          const old = yield* app.decisions.content(before, CLEAN);
+          commitFiles(FORK, "move one input", {
+            [CLEAN]: cleanText("alpha", "eta moved on main"),
+          });
 
-            const after = yield* rebuild(app);
+          const after = yield* rebuild(app);
 
-            const reopened = itemOf(after, CLEAN);
-            expect(reopened.decision).toBeUndefined();
-            expect(reopened.locked).toBeUndefined();
-            expect(reopened.picks).toBeUndefined();
-            expect(reopened.draft).toBe(itemOf(before, CLEAN).decision?.result);
-            expect((yield* app.decisions.content(after, CLEAN)).result).toBe(old.result);
-            expect(isUnmerged(CLEAN)).toBe(true);
-            const others = (run: Run) => byPath(run).filter((item) => item.path !== CLEAN);
-            expect(others(after)).toEqual(others(before));
-          }),
-        ),
+          const reopened = itemOf(after, CLEAN);
+          expect(reopened.decision).toBeUndefined();
+          expect(reopened.locked).toBeUndefined();
+          expect(reopened.picks).toBeUndefined();
+          expect(reopened.draft).toBe(itemOf(before, CLEAN).decision?.result);
+          expect((yield* app.decisions.content(after, CLEAN)).result).toBe(old.result);
+          expect(isUnmerged(CLEAN)).toBe(true);
+          const others = (run: Run) => byPath(run).filter((item) => item.path !== CLEAN);
+          expect(others(after)).toEqual(others(before));
+        }),
       ),
-    TEST_TIMEOUT,
+    ),
   );
 
   it.live(
@@ -946,6 +956,97 @@ describe("a rebuild", () => {
           );
         }),
       ),
-    TEST_TIMEOUT,
+  );
+});
+
+const USER_TEXT = conflictText("one-mine", "six-mine");
+
+const folderText = (path: string) => NodeFS.readFileSync(NodePath.join(FOLDER, path), "latin1");
+const itemsBesides = (run: Run, path: string) => run.items.filter((item) => item.path !== path);
+
+/**
+ * `Decide it again myself` on a locked `ours`, AI edits the file twice while the server restarts,
+ * and the user completes the text. Leaves only `Done` to do.
+ */
+const decideAgainWhileAiEdits = Effect.fn("decisions.test.decideAgainWhileAiEdits")(function* () {
+  const locked = yield* serve((app) =>
+    Effect.gen(function* () {
+      yield* decide(app, CONFLICT, { choice: "ours" });
+      yield* lock(app, "all");
+      return yield* startAiTurn(app);
+    }),
+  );
+  const reopened = yield* serve((app) =>
+    Effect.flatMap(currentRun(app), (run) => app.decisions.reopenForUser(run, CONFLICT)),
+  );
+  const item = itemOf(reopened, CONFLICT);
+  expect(item).toMatchObject({ assigned: "you", draft: expect.any(String) });
+  expect(item.decision).toBeUndefined();
+  const index = indexOf();
+  const file = folderText(CONFLICT);
+
+  const expectPutBack = Effect.fn("decisions.test.expectPutBack")(function* (app: App) {
+    const before = yield* currentRun(app);
+    const settled = yield* settle(app);
+    expect(indexOf()).toBe(index);
+    expect(folderText(CONFLICT)).toBe(file);
+    expect(itemOf(settled, CONFLICT)).toEqual(item);
+    expect(settled.activity.slice(before.activity.length)).toMatchObject([
+      { by: "app", text: expect.stringContaining(CONFLICT) },
+    ]);
+  });
+
+  yield* serve((app) =>
+    Effect.gen(function* () {
+      aiStages(CONFLICT, "AI staged an edit\n");
+      yield* expectPutBack(app);
+      aiWrites(CONFLICT, "AI left an edit unstaged\n");
+    }),
+  );
+  yield* serve((app) =>
+    expectPutBack(app).pipe(
+      Effect.andThen(decide(app, CONFLICT, { text: USER_TEXT, complete: true })),
+    ),
+  );
+  return locked;
+});
+
+/** As `finishItem` locks it. */
+const done = serve((app) => lock(app, [CONFLICT]));
+
+const expectDone = (run: Run) => {
+  expect(itemOf(run, CONFLICT)).toMatchObject({ locked: true, decision: { by: "you" } });
+  expect(staged(CONFLICT)).toBe(USER_TEXT);
+  expect(folderText(CONFLICT)).toBe(USER_TEXT);
+  expect(filesDifferingFromIndex()).toBe("");
+};
+
+describe("from `Decide it again myself` to `Done`", () => {
+  it.live("puts AI's edits back and locks the user's text, changing no other item", () =>
+    onMerge(
+      "decided",
+      Effect.gen(function* () {
+        const before = yield* decideAgainWhileAiEdits();
+        const finished = yield* done;
+        expectDone(finished);
+        expect(itemsBesides(finished, CONFLICT)).toEqual(itemsBesides(before, CONFLICT));
+      }),
+    ),
+  );
+
+  it.live("cut off after the index update of `Done`, locking again gives the same tree", () =>
+    onMerge(
+      "decided",
+      Effect.gen(function* () {
+        yield* decideAgainWhileAiEdits();
+        saveSnapshot("decidedAgain");
+        yield* done;
+        const tree = treeOf();
+        restore("decidedAgain");
+        yield* serve((app) => expectCutOff(app, { has: ["--index-info"] }, lock(app, [CONFLICT])));
+        expectDone(yield* done);
+        expect(treeOf()).toBe(tree);
+      }),
+    ),
   );
 });
