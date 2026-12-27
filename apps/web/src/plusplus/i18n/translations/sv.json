@@ -154,6 +154,59 @@
   "b0136af10704ba73": ["Uppströms ", ["tag"], " är redo att mergas"],
   "0e15ab79796d2289": "Uppdatera först forken och sammanfoga sedan upstream.",
   "f9ef06813e910c7c": "Sammanfoga upstream",
+  "cc61c0e08d01bcfe": "Alla",
+  "4c86204b50608099": "Obestämda",
+  "e1a9aced12e88551": "AI-arbete",
+  "a4cd9d9132538977": "Alla typer",
+  "e9d1b90a9c66d781": "Alla områden",
+  "408171f93cda5fb6": "AI har bestämt det här objektet.",
+  "3fbc4b928e63ad16": "Inget val än.",
+  "0ebfd6b7bd046260": ["Val: ", ["label"]],
+  "a80584b6f3bc986f": " Låst.",
+  "74f3d74f4f27ffb0": [["shown"], " av ", ["total"], " objekt"],
+  "668a029f101b3c7b": "Båda sidor ändrade",
+  "3504551575163a28": "Din ändring behöver en ny plats",
+  "f1458edb28069089": "Uppströms har tagit bort filen",
+  "81d91c92ceef3b20": "Din egen teständring",
+  "ca8cb1097ea3baa3": "Genererad fil",
+  "3e5edb3c70869b10": "Git registrerar ändå hela releasen som sammanfogad och erbjuder inte den överhoppade uppströmsändringen igen.",
+  "5e605435d482d393": "Ta uppströms",
+  "9ac01f43add5439a": "Använd uppströms version för den här ändringen.",
+  "446e626a59bbf7ff": "Behåll vår",
+  "6e4f4f6b35e59219": "Din fork behåller sin version. Git registrerar ändå hela releasen som sammanfogad och erbjuder inte den överhoppade uppströmsändringen igen.",
+  "54a6cd24a0d5ab76": "Behåll båda",
+  "0b455f40d1a359b7": "Lägg båda ändringarna i resultatet och granska sedan raderna.",
+  "b600e5e0833d739d": "Placera min ändring för hand",
+  "7f720866f3a43a2a": "Redigera din forks rader och placera dem i uppströms omskrivna kod.",
+  "41ff1e55f7370413": "Släpp min ändring, använd uppströms kod",
+  "5a19b3bf3f9aa73e": "Använd uppströms omskrivna kod och släpp din forks ändring.",
+  "143265aa6d6e12af": "Låt AI placera min ändring",
+  "77d67c7b1b711bc5": "AI placerar din forks ändring och kan be att få öppna ett beslut igen.",
+  "bc567e010e458924": "Tillämpa min ändring igen",
+  "b833a745a47c027d": "Tillämpa din avsiktliga teständring igen på uppströms fil.",
+  "6b191bc1d25a56a3": "Använd uppströms fil, släpp min ändring",
+  "7ebdb32486e9625a": "Använd uppströms fil och släpp din avsiktliga teständring.",
+  "e2b4f3ff766fd7e3": "Generera om",
+  "529d49c807c2f19c": "Generera om den här filen från de avgjorda källorna.",
+  "b79104d85bcd9b4a": "Behåll min fil som den är",
+  "3f7869de8f921f9f": "Behåll den nuvarande genererade filen och hoppa över uppströms genererade ändringar. Git registrerar ändå hela releasen som sammanfogad och erbjuder inte den överhoppade uppströmsändringen igen.",
+  "018d1d3f1a7e8a42": "Sammanfoga för hand",
+  "c832ffd1da75524a": "Det finns inget omgenereringssteg för filen. Ange de sammanfogade raderna själv.",
+  "55da23259f97f501": "Låt AI sammanfoga",
+  "61d3d8342708df04": "AI sammanfogar de två versionerna och kan be att få öppna ett beslut igen.",
+  "bcc126fed1055970": "Behåll min fil",
+  "26def1874433b30d": "Behåll filen och dina ändringar och hoppa över uppströms borttagning. Git registrerar ändå hela releasen som sammanfogad och erbjuder inte den överhoppade uppströmsändringen igen.",
+  "c7d7c7a751d67f3f": "Ta bort den också, släpp mina ändringar",
+  "740a2310003a6e33": "Godta uppströms borttagning och släpp din forks ändringar.",
+  "f39b21532e6a5cbb": "Låt AI flytta mina ändringar till den nya koden",
+  "52024a2f53f3a986": "AI flyttar dina ändringar och kan be att få öppna ett beslut igen.",
+  "a1afb4ef157c0ebf": "Lämna till AI",
+  "f21004b0d1851bbe": "AI arbetar med objektet och kan be att få öppna ett beslut igen.",
+  "f8e18a72aedf4f94": "Lämna alla till AI",
+  "fad47558656bd005": "Alla visade öppna objekt:",
+  "e26f0c9b1a738c51": "Färre filter",
+  "2587d509ab533f80": "Fler filter",
+  "538a7439b6b10f41": "Inget matchar filtren.",
   "a03e9995af0c2907": ["Öppna upstream-sammanfogning: ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "Ny",
   "5dc761fa370c125b": "Sammanfogning av upstream",
@@ -201,7 +254,6 @@
   "196456fc8c04123b": [" · Utan beslut: ", ["undecided"]],
   "fdd84b7633150ae6": "Regler",
   "00bbfdf5e258e2a7": "Dina beslut",
-  "e1a9aced12e88551": "AI-arbete",
   "400332c710cab6ac": "Kontroller",
   "dcf3017c7b2e7acd": "Push och PR",
   "4b6f20b50be0e4d7": "Sammanfoga till main",
@@ -490,6 +542,37 @@
   "446d681828f8ad80": [["tag"], " är sammanfogad. Din fork är uppdaterad."],
   "e5b6cc4e3b95ea69": ["Din fork är uppdaterad med ", ["tag"], "."],
   "176fe5038ccf3bd1": "Öppna upstream-sammanfogning",
+  "c6a6b8fd16c8dd31": "Överhoppade uppströmsändringar",
+  "42680e9ecc63ed94": "Ditt resultat utelämnar uppströms ändring.",
+  "056d3c23e2fc29cf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hel fil"],
+        "other": [["count"], " hela filer"]
+      }
+    ]
+  ],
+  "e575e0b758ab07d4": [["count"], " delvis"],
+  "40d6ad7075b599f3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil delvis"],
+        "other": [["count"], " filer delvis"]
+      }
+    ]
+  ],
+  "3884aed6452d553c": "Inga filer",
+  "13dda59490feccf0": "Din fil behölls och uppströms borttagning hoppades över.",
+  "95a41524f5d55ea2": "Din genererade fil behölls och uppströms genererade ändringar hoppades över.",
+  "c1ec4d6f72f24e89": "Din forks version behölls och uppströms ändring hoppades över.",
+  "113abcf76a1f9068": "Överhoppade uppströmsändringar",
+  "c54d62801d344495": "Inga uppströmsändringar har hoppats över.",
+  "2b4ea8d97ae19186": "AI",
+  "f47b1b81ea6bb712": "”Behåll vår” behåller din forks version. Git registrerar hela releasen som sammanfogad och erbjuder inte den uppströmsändringen igen.",
   "f1b3633c66af9ae1": "Sammanfogningssteg",
   "62063d2276e4602c": "Dölj stegdetaljer",
   "ee5407ccd9498a3e": "Visa stegdetaljer",
@@ -610,9 +693,184 @@
   "3919b19ce28ce6f9": "Använt",
   "8a2170ce31943198": "Kvar",
   "b2ed0922f23dae5a": "Gräns",
+  "8d22f1b929cc6858": "Din fork",
+  "6d0ec7e21cac4427": ["Välj den här ändringen: ", ["side"]],
+  "ce70357c2c0c78c4": "Oförändrade rader nedanför",
+  "a99951b96343d9be": ["rad ", ["line"]],
+  "7f48893c2beabb5b": "Rensa beslutet",
+  "a069b8e067b76254": "Väntar på dig",
+  "e76ad116e75878e1": "Påbörjad, inte klar",
+  "270edf98298794d7": "För AI",
+  "cbe0a0efc24be642": [["decided"], " av ", ["total"], " bestämda"],
+  "c9aae24fd4741240": "Du",
+  "3bcd2376256e02d6": "AI",
+  "142a3bea18012c84": "Regel",
+  "2d73953823ca7484": [["position"], " av ", ["total"]],
+  "abbc4bf3d8c5aec6": [["decided"], " av ", ["total"], " ändringar bestämda"],
+  "fad31d8861abe682": "Filen har inget omgenereringssteg. Sammanfoga den för hand eller låt AI göra det.",
+  "49c6777ac4ece335": "Det finns inga två sidor att välja mellan. Välj vad som ska hända med filen.",
+  "dabe3b528411192f": "Eget radurval. Redigera resultatet eller ändra de valda raderna.",
+  "edb544a2d4cd765a": [["label"], ": ", ["warning"]],
+  "0d4814684b05d3ac": [
+    "De här knapparna avgör alla ",
+    ["count"],
+    " ändringar i filen. Nedan kan du avgöra en i taget."
+  ],
+  "dd01809faf3684da": "Dina tidigare ändringar är låsta. Bestäm bara de som saknar beslut.",
+  "a4ecd7a4bf76f3c5": "Klar med objektet",
+  "d3de3558225993bc": "AI har redan löst objektet.",
+  "33d5b0c95279abf8": "Ditt val är låst. Det kan bara ändras om AI ber att få öppna det igen.",
+  "f96d0e7b9f502dcc": "Objekt kan avgöras när reglerna är klara och tills kontrollerna startar.",
+  "1ae8371ff4f470f0": "Avgör liknande objekt utan beslut",
+  "f78e1ec845540724": [
+    ["kind"],
+    ": ",
+    ["count"],
+    " objekt utan beslut kan ändras. Bestämda objekt lämnas orörda."
+  ],
+  "52a4b50b9d2bb178": "En konflikt per skärm, med tangenter. Går vidare efter varje val.",
+  "a7feef2620b0dac2": "Föregående objekt",
+  "4b0fd90100b02f9e": "Nästa objekt",
+  "2b3a7da017f4361d": "Tangenter: U ta uppströms, O behåll vår, B behåll båda, A lämna till AI, pilarna byter objekt.",
+  "1299dac3a7f27025": "Avgör liknande objekt utan beslut",
+  "d4a1644b4efcb973": "Läser in objektet…",
+  "7e28998e7537abaa": "Kunde inte läsa in objektet.",
+  "3b656203a5e3edf0": "valt av AI",
+  "bd215e9d48f419f6": "valt av en regel",
+  "bee132851aba5400": "valt av dig",
+  "054dc91c891fe677": "Kommer att sparas",
+  "894e0bd9c35c0043": "Lämnat till AI",
+  "bf891c2315928988": "AI avgör det här objektet. Inget är sparat här än.",
+  "45bea3a76d07c6be": "Inget valt än",
+  "4a913de98a95b904": "Det här beslutet är ditt. Inget sparas här förrän du gör det.",
+  "accc332a550048df": "Om du lämnar det utan beslut sparas inget här och AI får objektet.",
+  "7614a97175bb46ec": "Raderna nedan är versionen båda sidor utgick från.",
+  "6981983c7f63aa6a": "Inget fanns här tidigare",
+  "a723d7e341d3dab1": "Versionen båda sidor utgick från",
+  "b56968f59f773b84": "Rader som sparas",
+  "848472c8a4ac15f4": "Använd de här raderna",
+  "aa460fd6e752fdd6": ["Din ändring: ", ["label"]],
+  "22c1c94c51e1e34c": "Din forks rader i den omskrivna koden",
+  "5e93698843f60428": "De sammanfogade raderna",
+  "e068e6f3977b39b0": "Uppströms har skrivit om koden runt din ändring. Placera din forks rader i den omskrivna koden.",
+  "9ce6fe29d6812aca": "Ange filens sammanfogade innehåll.",
+  "026b1e918602b4a2": "Placera din forks ändring för hand i uppströms omskrivna kod. Att redigera raderna behåller resten av uppströms ändring.",
+  "5d6a45f8250823f4": "Det räknas när du använder raderna eller anger egna.",
+  "05535e2ebb3876e7": ["Välj hela sidan ", ["side"], " för ", ["change"]],
+  "4bfb0678790f4876": [["side"], ": ", ["change"]],
+  "5447a3136c11d619": ["Välj rad ", ["line"], " från ", ["side"], " i ", ["change"]],
+  "52c6689700735f97": "Välj hela den här sidan",
+  "ed9d5c34eecbb7ff": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileLabel"], " fil kontrollerad"],
+        "other": [["fileLabel"], " filer kontrollerade"]
+      }
+    ]
+  ],
+  "48e1e281805689be": [
+    [
+      "notedCount",
+      "plural",
+      {
+        "one": [["notedLabel"], " ändring till noteras för kännedom"],
+        "other": [["notedLabel"], " ändringar till noteras för kännedom"]
+      }
+    ]
+  ],
+  "2c227a774ed8b361": [
+    "Uppskattningen ",
+    ["estimate"],
+    " räknade bara filer som git inte kan sammanfoga. Reglerna listar även forkändringar att kontrollera."
+  ],
+  "272c31b916ebbf98": "Sida vid sida",
+  "f3c1e1569d194fdb": "På plats",
+  "1632a8363b6f3ebb": "En i taget",
+  "b05df641ed6ace5d": "Sätt att avgöra",
+  "cf3d25aab107d28a": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Lämna ", ["leftLabel"], " objekt utan beslut till AI"],
+        "other": ["Lämna ", ["leftLabel"], " objekt utan beslut till AI"]
+      }
+    ]
+  ],
+  "d6af2b0dce622edf": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Lämna ", ["leftLabel"], " objekt till AI"],
+        "other": ["Lämna ", ["leftLabel"], " objekt till AI"]
+      }
+    ]
+  ],
+  "e9f09235ba442478": [["path"], " är inte sparad. Öppna den och försök igen."],
+  "30cbedc5bed263e2": "Bestämda objekt",
+  "06e926e81a6a45f0": [["decided"], " av ", ["total"]],
+  "fb6530b558d60744": [
+    [
+      "startedCount",
+      "plural",
+      {
+        "one": [["startedLabel"], " objekt du påbörjat för hand är inte klart. Det går till AI."],
+        "other": [["startedLabel"], " objekt du påbörjat för hand är inte klara. De går till AI."]
+      }
+    ]
+  ],
+  "1bdc79c93ee90d95": "Dina val låses när du fortsätter.",
+  "86b4fc790e61f9a8": "Fortsätt till kontrollerna",
+  "26939cf98bac6cd2": "Dina beslut",
   "9a55179b52dd022d": "Kastar…",
   "dfb480218048edef": "Behåll den här sammanfogningen",
   "5e1fe35ea6a98807": "Kasta arbetet med sammanfogningen",
+  "63ae373017c8c382": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " objekt du påbörjat för hand är inte klart. Det går till AI."],
+        "other": [["count"], " objekt du påbörjat för hand är inte klara. De går till AI."]
+      }
+    ]
+  ],
+  "a75ebd85a8ff72c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Lämna ", ["count"], " objekt till AI"],
+        "other": ["Lämna ", ["count"], " objekt till AI"]
+      }
+    ]
+  ],
+  "9bbb774bdc3a6b8b": "Kunde inte läsa in projektlistan.",
+  "da9f19db2153bff5": "Kunde inte läsa in modellerna.",
+  "191733cdbbea0571": "Mer",
+  "4fec8660b25d17c5": "dina val",
+  "126faaeb5fdca7d2": "objekt som går till AI",
+  "8a40a8d8f266044f": "filer med överhoppade uppströmsändringar",
+  "35dfd187a3f73c68": "Typ",
+  "e2f5a3551c85ac34": "Du",
+  "ecf6f61258387f0d": [
+    "Överhoppade uppströmsändringar: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "35b3daaa89928aa8": "”Behåll vår” betyder att din fork behåller sin version. Det är ändå en riktig git-sammanfogning, så git registrerar hela releasen som sammanfogad och erbjuder inte den överhoppade uppströmsändringen igen.",
+  "debb65196ba7a496": "Dina beslut: lämna resten till AI",
+  "6ca29d95c9b7d0a4": "Dina val låses när AI startar. Om ett inte kan fungera ber den att få öppna just det objektet. Den kör aldrig över dig.",
+  "6335536b19b2e555": "Läser in modellerna…",
+  "a729b9e85ec407a7": "Sparar dina val…",
+  "bb169627f95180dd": "Alla val är inte sparade. Fortsätt avgöra för att skicka igen.",
+  "db06b642b96e3965": "Fortsätt avgöra",
   "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": [["done"], " av ", ["total"], " filer kontrollerade"],
   "341f4e7d42c9dc9b": ["av ", ["total"], " filer kontrollerade"],

@@ -158,6 +158,59 @@
   "b0136af10704ba73": ["Upstream ", ["tag"], " está pronto para mesclar"],
   "0e15ab79796d2289": "Atualize primeiro o fork e depois faça o merge do upstream.",
   "f9ef06813e910c7c": "Fazer merge do upstream",
+  "cc61c0e08d01bcfe": "Todos",
+  "4c86204b50608099": "Sem decisão",
+  "e1a9aced12e88551": "IA",
+  "a4cd9d9132538977": "Qualquer tipo",
+  "e9d1b90a9c66d781": "Qualquer área",
+  "408171f93cda5fb6": "A IA decidiu este item.",
+  "3fbc4b928e63ad16": "Nenhuma escolha ainda.",
+  "0ebfd6b7bd046260": ["Escolha: ", ["label"]],
+  "a80584b6f3bc986f": " Bloqueado.",
+  "74f3d74f4f27ffb0": [["shown"], " de ", ["total"], " itens"],
+  "668a029f101b3c7b": "Os dois lados mudaram",
+  "3504551575163a28": "Sua mudança precisa de outro lugar",
+  "f1458edb28069089": "O upstream excluiu este arquivo",
+  "81d91c92ceef3b20": "Sua própria edição de teste",
+  "ca8cb1097ea3baa3": "Arquivo gerado",
+  "3e5edb3c70869b10": "O Git ainda registra a versão inteira como mesclada e não oferecerá de novo esta mudança ignorada do upstream.",
+  "5e605435d482d393": "Usar upstream",
+  "9ac01f43add5439a": "Use a versão do upstream para esta mudança.",
+  "446e626a59bbf7ff": "Manter o nosso",
+  "6e4f4f6b35e59219": "Seu fork mantém a própria versão. O Git ainda registra a versão inteira como mesclada e não oferecerá de novo esta mudança ignorada do upstream.",
+  "54a6cd24a0d5ab76": "Manter ambos",
+  "0b455f40d1a359b7": "Coloque as duas mudanças no resultado e revise as linhas.",
+  "b600e5e0833d739d": "Posicionar minha mudança à mão",
+  "7f720866f3a43a2a": "Edite as linhas do seu fork e coloque-as no código reescrito do upstream.",
+  "41ff1e55f7370413": "Descartar minha mudança, usar o código do upstream",
+  "5a19b3bf3f9aa73e": "Use o código reescrito do upstream e descarte a mudança do seu fork.",
+  "143265aa6d6e12af": "Deixar a IA posicionar minha mudança",
+  "77d67c7b1b711bc5": "A IA vai posicionar a mudança do seu fork e pode pedir para reabrir uma decisão.",
+  "bc567e010e458924": "Reaplicar minha edição",
+  "b833a745a47c027d": "Reaplique sua edição intencional de teste sobre o arquivo do upstream.",
+  "6b191bc1d25a56a3": "Usar o arquivo do upstream, descartar minha edição",
+  "7ebdb32486e9625a": "Use o arquivo do upstream e descarte sua edição intencional de teste.",
+  "e2b4f3ff766fd7e3": "Gerar de novo",
+  "529d49c807c2f19c": "Gere este arquivo novamente a partir das fontes resolvidas.",
+  "b79104d85bcd9b4a": "Manter meu arquivo como está",
+  "3f7869de8f921f9f": "Manter o arquivo gerado atual, ignorando as mudanças geradas do upstream. O Git ainda registra a versão inteira como mesclada e não oferecerá de novo esta mudança ignorada do upstream.",
+  "018d1d3f1a7e8a42": "Fazer o merge à mão",
+  "c832ffd1da75524a": "Não há etapa de regeração para este arquivo. Digite você mesmo as linhas mescladas.",
+  "55da23259f97f501": "Deixar a IA fazer o merge",
+  "61d3d8342708df04": "A IA vai mesclar as duas versões e pode pedir para reabrir uma decisão.",
+  "bcc126fed1055970": "Manter meu arquivo",
+  "26def1874433b30d": "Manter o arquivo e suas mudanças, ignorando a exclusão do upstream. O Git ainda registra a versão inteira como mesclada e não oferecerá de novo esta mudança ignorada do upstream.",
+  "c7d7c7a751d67f3f": "Excluir também, descartar minhas mudanças",
+  "740a2310003a6e33": "Aceite a exclusão do upstream e descarte as mudanças do seu fork.",
+  "f39b21532e6a5cbb": "Deixar a IA mover minhas mudanças para o novo código",
+  "52024a2f53f3a986": "A IA vai mover suas mudanças e pode pedir para reabrir uma decisão.",
+  "a1afb4ef157c0ebf": "Deixar para a IA",
+  "f21004b0d1851bbe": "A IA vai trabalhar neste item e pode pedir para reabrir uma decisão.",
+  "f8e18a72aedf4f94": "Deixar tudo para a IA",
+  "fad47558656bd005": "Todos os itens abertos exibidos:",
+  "e26f0c9b1a738c51": "Menos filtros",
+  "2587d509ab533f80": "Mais filtros",
+  "538a7439b6b10f41": "Nada corresponde a estes filtros.",
   "a03e9995af0c2907": ["Abrir merge do upstream: ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "Novo",
   "5dc761fa370c125b": "Merge do upstream",
@@ -205,7 +258,6 @@
   "196456fc8c04123b": [" · Sem decidir: ", ["undecided"]],
   "fdd84b7633150ae6": "Regras",
   "00bbfdf5e258e2a7": "Suas decisões",
-  "e1a9aced12e88551": "IA",
   "400332c710cab6ac": "Verificações",
   "dcf3017c7b2e7acd": "Push e PR",
   "4b6f20b50be0e4d7": "Fazer merge na main",
@@ -494,6 +546,37 @@
   "446d681828f8ad80": [["tag"], " foi mesclada. Seu fork está atualizado."],
   "e5b6cc4e3b95ea69": ["Seu fork está atualizado com ", ["tag"], "."],
   "176fe5038ccf3bd1": "Abrir merge do upstream",
+  "c6a6b8fd16c8dd31": "Mudanças do upstream ignoradas",
+  "42680e9ecc63ed94": "Seu resultado deixa de fora a mudança do upstream.",
+  "056d3c23e2fc29cf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " arquivo inteiro"],
+        "other": [["count"], " arquivos inteiros"]
+      }
+    ]
+  ],
+  "e575e0b758ab07d4": [["count"], " em parte"],
+  "40d6ad7075b599f3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " arquivo em parte"],
+        "other": [["count"], " arquivos em parte"]
+      }
+    ]
+  ],
+  "3884aed6452d553c": "Nenhum arquivo",
+  "13dda59490feccf0": "Seu arquivo foi mantido, ignorando a exclusão do upstream.",
+  "95a41524f5d55ea2": "Seu arquivo gerado foi mantido, ignorando as mudanças geradas do upstream.",
+  "c1ec4d6f72f24e89": "A versão do seu fork foi mantida, ignorando a mudança do upstream.",
+  "113abcf76a1f9068": "Mudanças do upstream ignoradas",
+  "c54d62801d344495": "Nenhuma mudança do upstream foi ignorada.",
+  "2b4ea8d97ae19186": "IA",
+  "f47b1b81ea6bb712": "“Manter o nosso” mantém a versão do seu fork. O Git registra a versão inteira como mesclada e não oferecerá de novo essa mudança do upstream.",
   "f1b3633c66af9ae1": "Etapas do merge",
   "62063d2276e4602c": "Ocultar detalhes da etapa",
   "ee5407ccd9498a3e": "Mostrar detalhes da etapa",
@@ -610,9 +693,193 @@
   "3919b19ce28ce6f9": "Usado",
   "8a2170ce31943198": "Restante",
   "b2ed0922f23dae5a": "Limite",
+  "8d22f1b929cc6858": "Seu fork",
+  "6d0ec7e21cac4427": ["Escolher esta mudança: ", ["side"]],
+  "ce70357c2c0c78c4": "Linhas inalteradas abaixo",
+  "a99951b96343d9be": ["linha ", ["line"]],
+  "7f48893c2beabb5b": "Limpar decisão",
+  "a069b8e067b76254": "Aguardando você",
+  "e76ad116e75878e1": "Iniciado, não concluído",
+  "270edf98298794d7": "Para a IA",
+  "cbe0a0efc24be642": [["decided"], " de ", ["total"], " decididos"],
+  "c9aae24fd4741240": "Você",
+  "3bcd2376256e02d6": "IA",
+  "142a3bea18012c84": "Regra",
+  "2d73953823ca7484": [["position"], " de ", ["total"]],
+  "abbc4bf3d8c5aec6": [["decided"], " de ", ["total"], " mudanças decididas"],
+  "fad31d8861abe682": "Este arquivo não tem etapa de regeração. Faça o merge à mão ou deixe a IA fazer.",
+  "49c6777ac4ece335": "Não há dois lados para escolher. Escolha o que deve acontecer com este arquivo.",
+  "dabe3b528411192f": "Seleção de linhas personalizada. Edite o resultado ou mude as linhas selecionadas.",
+  "edb544a2d4cd765a": [["label"], ": ", ["warning"]],
+  "0d4814684b05d3ac": [
+    "Estes botões decidem todas as ",
+    ["count"],
+    " mudanças deste arquivo. Decida uma de cada vez abaixo."
+  ],
+  "dd01809faf3684da": "Suas mudanças anteriores estão bloqueadas. Decida apenas as que faltam.",
+  "a4ecd7a4bf76f3c5": "Concluir este item",
+  "d3de3558225993bc": "A IA já resolveu este item.",
+  "33d5b0c95279abf8": "Sua escolha está bloqueada. Só pode mudar se a IA pedir para reabri-la.",
+  "f96d0e7b9f502dcc": "Os itens podem ser decididos depois que as regras terminam e até o início das verificações.",
+  "1ae8371ff4f470f0": "Resolver itens semelhantes sem decisão",
+  "f78e1ec845540724": [
+    ["kind"],
+    ": ",
+    ["count"],
+    " itens sem decisão podem mudar. Os decididos não são alterados."
+  ],
+  "52a4b50b9d2bb178": "Um conflito por tela, com teclas. Avança após cada escolha.",
+  "a7feef2620b0dac2": "Item anterior",
+  "4b0fd90100b02f9e": "Próximo item",
+  "2b3a7da017f4361d": "Teclas: U usar upstream, O manter o nosso, B manter ambos, A deixar para a IA, setas alternam entre os itens.",
+  "1299dac3a7f27025": "Resolver itens semelhantes sem decisão",
+  "d4a1644b4efcb973": "Carregando este item…",
+  "7e28998e7537abaa": "Não foi possível carregar este item.",
+  "3b656203a5e3edf0": "escolhido pela IA",
+  "bd215e9d48f419f6": "escolhido por uma regra",
+  "bee132851aba5400": "escolhido por você",
+  "054dc91c891fe677": "Será salvo",
+  "894e0bd9c35c0043": "Deixado para a IA",
+  "bf891c2315928988": "A IA vai decidir este item. Nada foi salvo aqui ainda.",
+  "45bea3a76d07c6be": "Nada escolhido ainda",
+  "4a913de98a95b904": "Esta decisão é sua. Nada é salvo aqui até você decidir.",
+  "accc332a550048df": "Se você deixar sem decidir, nada é salvo aqui e a IA recebe este item.",
+  "7614a97175bb46ec": "As linhas abaixo são a versão de onde os dois lados partiram.",
+  "6981983c7f63aa6a": "Não havia nada aqui antes",
+  "a723d7e341d3dab1": "A versão de onde os dois lados partiram",
+  "b56968f59f773b84": "Linhas que serão salvas",
+  "848472c8a4ac15f4": "Usar estas linhas",
+  "aa460fd6e752fdd6": ["Sua mudança: ", ["label"]],
+  "22c1c94c51e1e34c": "As linhas do seu fork no código reescrito",
+  "5e93698843f60428": "As linhas mescladas",
+  "e068e6f3977b39b0": "O upstream reescreveu o código ao redor da sua mudança. Coloque as linhas do seu fork no código reescrito.",
+  "9ce6fe29d6812aca": "Digite o conteúdo mesclado do arquivo.",
+  "026b1e918602b4a2": "Posicione à mão a mudança do seu fork no código reescrito do upstream. Editar estas linhas mantém o restante da mudança do upstream.",
+  "5d6a45f8250823f4": "Só vale quando você usar estas linhas ou digitar as suas.",
+  "05535e2ebb3876e7": ["Escolher todo o lado ", ["side"], " para ", ["change"]],
+  "4bfb0678790f4876": [["side"], ": ", ["change"]],
+  "5447a3136c11d619": ["Escolher a linha ", ["line"], " de ", ["side"], " em ", ["change"]],
+  "52c6689700735f97": "Escolher este lado inteiro",
+  "ed9d5c34eecbb7ff": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileLabel"], " arquivo verificado"],
+        "other": [["fileLabel"], " arquivos verificados"]
+      }
+    ]
+  ],
+  "48e1e281805689be": [
+    [
+      "notedCount",
+      "plural",
+      {
+        "one": ["Mais ", ["notedLabel"], " mudança anotada para informação"],
+        "other": ["Mais ", ["notedLabel"], " mudanças anotadas para informação"]
+      }
+    ]
+  ],
+  "2c227a774ed8b361": [
+    "A estimativa de ",
+    ["estimate"],
+    " contava apenas arquivos que o git não consegue mesclar. As regras também listam edições do fork para verificar."
+  ],
+  "272c31b916ebbf98": "Lado a lado",
+  "f3c1e1569d194fdb": "No próprio código",
+  "1632a8363b6f3ebb": "Um por vez",
+  "b05df641ed6ace5d": "Forma de decidir",
+  "cf3d25aab107d28a": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Entregar ", ["leftLabel"], " item sem decisão à IA"],
+        "other": ["Entregar ", ["leftLabel"], " itens sem decisão à IA"]
+      }
+    ]
+  ],
+  "d6af2b0dce622edf": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Entregar ", ["leftLabel"], " item à IA"],
+        "other": ["Entregar ", ["leftLabel"], " itens à IA"]
+      }
+    ]
+  ],
+  "e9f09235ba442478": [["path"], " não está salvo. Abra e tente de novo."],
+  "30cbedc5bed263e2": "Itens decididos",
+  "06e926e81a6a45f0": [["decided"], " de ", ["total"]],
+  "fb6530b558d60744": [
+    [
+      "startedCount",
+      "plural",
+      {
+        "one": [
+          ["startedLabel"],
+          " item que você começou à mão não está concluído. Ele vai para a IA."
+        ],
+        "other": [
+          ["startedLabel"],
+          " itens que você começou à mão não estão concluídos. Eles vão para a IA."
+        ]
+      }
+    ]
+  ],
+  "1bdc79c93ee90d95": "Suas escolhas são bloqueadas quando você continuar.",
+  "86b4fc790e61f9a8": "Continuar para as verificações",
+  "26939cf98bac6cd2": "Suas decisões",
   "9a55179b52dd022d": "Descartando…",
   "dfb480218048edef": "Manter este merge",
   "5e1fe35ea6a98807": "Descartar o trabalho do merge",
+  "63ae373017c8c382": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item que você começou à mão não está concluído. Ele vai para a IA."],
+        "other": [
+          ["count"],
+          " itens que você começou à mão não estão concluídos. Eles vão para a IA."
+        ]
+      }
+    ]
+  ],
+  "a75ebd85a8ff72c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Entregar ", ["count"], " item à IA"],
+        "other": ["Entregar ", ["count"], " itens à IA"]
+      }
+    ]
+  ],
+  "9bbb774bdc3a6b8b": "Não foi possível carregar a lista de projetos.",
+  "da9f19db2153bff5": "Não foi possível carregar os modelos.",
+  "191733cdbbea0571": "Mais",
+  "4fec8660b25d17c5": "suas escolhas",
+  "126faaeb5fdca7d2": "itens que vão para a IA",
+  "8a40a8d8f266044f": "arquivos com mudanças do upstream ignoradas",
+  "35dfd187a3f73c68": "Tipo",
+  "e2f5a3551c85ac34": "Você",
+  "ecf6f61258387f0d": [
+    "Mudanças do upstream ignoradas: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "35b3daaa89928aa8": "“Manter o nosso” significa que seu fork mantém a própria versão. Continua sendo um merge real do git, então o git registra a versão inteira como mesclada e não oferecerá de novo a mudança ignorada do upstream.",
+  "debb65196ba7a496": "Suas decisões: entregar o resto à IA",
+  "6ca29d95c9b7d0a4": "Suas escolhas são bloqueadas quando a IA começa. Se uma não puder funcionar, ela pede para reabrir aquele item. Nunca passa por cima.",
+  "6335536b19b2e555": "Carregando os modelos…",
+  "a729b9e85ec407a7": "Salvando suas escolhas…",
+  "bb169627f95180dd": "Nem todas as escolhas foram salvas. Continue decidindo para enviá-las de novo.",
+  "db06b642b96e3965": "Continuar decidindo",
   "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": [["done"], " de ", ["total"], " arquivos verificados"],
   "341f4e7d42c9dc9b": ["de ", ["total"], " arquivos verificados"],

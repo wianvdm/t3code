@@ -1,9 +1,260 @@
-import type { ConflictSelection, StageProps } from "../mergeView.logic";
+import type { Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { part, plural, T, useGT, useLocale } from "gt-react";
 
-export function DecideStage(_props: StageProps & ConflictSelection) {
-  return null;
+import { Button } from "../../facade";
+import { openReview, useMergeCommand } from "../mergeState";
+import {
+  mergeCounts,
+  type ConflictSelection,
+  type MergeCounts,
+  type StageProps,
+} from "../mergeView.logic";
+import { Resolver } from "../resolver/Resolver";
+import {
+  isEditable,
+  openPath,
+  startedItems,
+  visibleItems,
+  type ViewMode,
+} from "../resolver/resolver.logic";
+import { useDecideView, useResolver, type ResolverHandle } from "../resolver/useResolver";
+
+function RunFacts({ run }: { readonly run: Run }) {
+  const gt = useGT();
+  const number = new Intl.NumberFormat(useLocale());
+  const { files, noted, estimate } = run;
+  const checked =
+    files === undefined
+      ? null
+      : gt`${plural(
+          { fileCount: files },
+          {
+            one: part`${{ fileLabel: number.format(files) }} file checked`,
+            other: part`${{ fileLabel: number.format(files) }} files checked`,
+          },
+        )}`;
+  const informational =
+    noted === undefined
+      ? null
+      : gt`${plural(
+          { notedCount: noted },
+          {
+            one: part`${{ notedLabel: number.format(noted) }} more change is noted for information`,
+            other: part`${{ notedLabel: number.format(noted) }} more changes are noted for information`,
+          },
+        )}`;
+  return (
+    <div className="space-y-1 text-xs text-muted-foreground">
+      <p>{[checked, informational].filter((fact) => fact !== null).join(" · ")}</p>
+      {estimate === undefined ? null : (
+        <p>
+          {gt`The estimate of ${{ estimate: number.format(estimate) }} counted only files git cannot merge. The rules also list fork edits to check.`}
+        </p>
+      )}
+    </div>
+  );
 }
 
-export function Banner(_props: StageProps & ConflictSelection) {
+function ViewSwitch({
+  mode,
+  disabled,
+  onChange,
+}: {
+  readonly mode: ViewMode;
+  readonly disabled: boolean;
+  readonly onChange: (mode: ViewMode) => void;
+}) {
+  const gt = useGT();
+  const views: ReadonlyArray<{ readonly mode: ViewMode; readonly label: string }> = [
+    { mode: "side-by-side", label: gt`Side by side` },
+    { mode: "in-place", label: gt`In place` },
+    { mode: "one-at-a-time", label: gt`One at a time` },
+  ];
+  return (
+    <div
+      role="group"
+      aria-label={gt`Way of deciding`}
+      className="flex flex-wrap gap-1 rounded-lg border p-0.5"
+    >
+      {views.map((view) => (
+        <Button
+          key={view.mode}
+          size="xs"
+          variant={view.mode === mode ? "secondary" : "ghost"}
+          aria-pressed={view.mode === mode}
+          disabled={disabled}
+          onClick={() => onChange(view.mode)}
+        >
+          {view.label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+function HandOver({
+  run,
+  counts,
+  disabled,
+}: {
+  readonly run: Run;
+  readonly counts: MergeCounts;
+  readonly disabled: boolean;
+}) {
+  const gt = useGT();
+  const number = new Intl.NumberFormat(useLocale());
+  const { left, forAi } = counts;
+  const leftLabel = number.format(left);
+  const label =
+    forAi === 0
+      ? gt`${plural(
+          { leftCount: left },
+          {
+            one: part`Hand ${{ leftLabel }} undecided item to AI`,
+            other: part`Hand ${{ leftLabel }} undecided items to AI`,
+          },
+        )}`
+      : gt`${plural(
+          { leftCount: left },
+          {
+            one: part`Hand ${{ leftLabel }} item to AI`,
+            other: part`Hand ${{ leftLabel }} items to AI`,
+          },
+        )}`;
+  return (
+    <Button disabled={disabled} onClick={() => openReview("handoff", run.runId)}>
+      {label}
+    </Button>
+  );
+}
+
+function ContinueToChecks({
+  run,
+  resolver,
+}: {
+  readonly run: Run;
+  readonly resolver: ResolverHandle;
+}) {
+  const gt = useGT();
+  const command = useMergeCommand("continueToChecks");
+  // A save refused on a locked item cannot be retried into place, so it does not hold the run.
+  const unsaved = run.items.find(
+    (item) => resolver.failureOf(item.path) !== null && isEditable(run, item),
+  );
+  const error = command.error?.input.runId === run.runId ? command.error.message : null;
+  return (
+    <div className="space-y-2">
+      <p className="text-xs text-muted-foreground">
+        <T>Your choices are locked once you continue.</T>
+      </p>
+      {unsaved === undefined ? null : (
+        <p role="alert" className="text-xs text-destructive-foreground">
+          {gt`${{ path: unsaved.path }} is not saved. Open it and try again.`}
+        </p>
+      )}
+      {error === null ? null : (
+        <p role="alert" className="text-xs text-destructive-foreground">
+          {error}
+        </p>
+      )}
+      <Button
+        disabled={!command.allowed || command.pending || resolver.saving || unsaved !== undefined}
+        onClick={() => void command.run({ runId: run.runId })}
+      >
+        <T>Continue to checks</T>
+      </Button>
+    </div>
+  );
+}
+
+function DecidedProgress({ counts }: { readonly counts: MergeCounts }) {
+  const gt = useGT();
+  const number = new Intl.NumberFormat(useLocale());
+  const { total, undecided } = counts;
+  const decided = total - undecided;
+  return (
+    <div
+      role="progressbar"
+      aria-label={gt`Items decided`}
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={decided}
+      aria-valuetext={gt`${{ decided: number.format(decided) }} of ${{ total: number.format(total) }}`}
+      className="h-2 overflow-hidden rounded-full bg-border"
+    >
+      <div
+        className="h-full rounded-full bg-primary"
+        style={{ width: `${total === 0 ? 0 : (decided / total) * 100}%` }}
+      />
+    </div>
+  );
+}
+
+function UnfinishedNote({ count }: { readonly count: number }) {
+  const gt = useGT();
+  const number = new Intl.NumberFormat(useLocale());
+  if (count === 0) return null;
+  const startedLabel = number.format(count);
+  return (
+    <p role="status" className="rounded-lg border border-warning/32 p-3 text-sm">
+      {gt`${plural(
+        { startedCount: count },
+        {
+          one: part`${{ startedLabel }} item you started by hand is not finished. It goes to AI.`,
+          other: part`${{ startedLabel }} items you started by hand are not finished. They go to AI.`,
+        },
+      )}`}
+    </p>
+  );
+}
+
+export function DecideStage({
+  run,
+  view,
+  selectedPath,
+  onSelectPath,
+}: StageProps & ConflictSelection) {
+  const resolver = useResolver(run);
+  const { view: mode, setView, filter } = useDecideView(run);
+  const items = visibleItems(run);
+  const path = openPath({ items, filter, drafts: resolver.drafts, view: mode, selectedPath });
+  const counts = mergeCounts(run);
+  // Touching the item that opened by itself keeps it open, so deciding it does not bring another in.
+  const keepOpen = () => {
+    if (path !== null && path !== selectedPath) onSelectPath(path);
+  };
+
+  return (
+    <section className="space-y-4">
+      <header className="space-y-2">
+        <h1 className="text-lg font-semibold">
+          <T>Your decisions</T>
+        </h1>
+        <RunFacts run={run} />
+      </header>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <ViewSwitch mode={mode} disabled={!resolver.allowed} onChange={setView} />
+        {view.screen === "self-decide" ? (
+          <ContinueToChecks run={run} resolver={resolver} />
+        ) : (
+          <HandOver run={run} counts={counts} disabled={!resolver.allowed} />
+        )}
+      </div>
+      <DecidedProgress counts={counts} />
+      <UnfinishedNote count={startedItems(items, resolver.drafts).length} />
+      {path === null ? (
+        <p className="text-sm text-muted-foreground">
+          <T>Nothing matches these filters.</T>
+        </p>
+      ) : (
+        <div onClickCapture={keepOpen} onChangeCapture={keepOpen}>
+          <Resolver run={run} path={path} view={mode} filter={filter} onSelectPath={onSelectPath} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function Banner(_props: StageProps) {
   return null;
 }
