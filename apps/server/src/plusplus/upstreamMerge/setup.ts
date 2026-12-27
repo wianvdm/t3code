@@ -3,7 +3,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { GitVcsDriver } from "../facade.server.ts";
-import { findFolderStop } from "./folder.ts";
+import {
+  findFolderStop,
+  findOwnFolder,
+  FOLDER_MARK_FILE,
+  foreignLine,
+  mergeMark,
+} from "./folder.ts";
 import { RunStore } from "./modules.ts";
 import { failureLines, ProcessRunner } from "./process.ts";
 
@@ -12,9 +18,6 @@ const DEFAULT_CHECKOUT_WORKERS = "6";
 
 const REF_MISSING = 1;
 const NO_COMMIT = "0".repeat(40);
-
-/** The oldest reflog entry of a merge branch. Runs that already exist are recognised by it. */
-const branchMark = (run: Run) => `upstream-merge run ${run.runId}`;
 
 const operationFailed = (cause: { readonly message: string }) =>
   new MergeFailure({ code: "operation_failed", message: cause.message });
@@ -36,11 +39,11 @@ interface MergeNames {
 
 const branchRefOf = (run: Run) => `refs/heads/${run.branch}`;
 
-/** Asked in `cwd`, so that a clone standing in the place of the merge folder has no mark. */
+/** The oldest reflog entry names the run that made the branch. Git drops old entries in time. */
 const readBranch = Effect.fn("MergeSetup.readBranch")(function* (
   run: Run,
-  cwd: string,
 ): Effect.fn.Return<NameState, MergeFailure, GitVcsDriver.GitVcsDriver> {
+  const cwd = run.forkCheckoutPath;
   const ref = branchRefOf(run);
   const lookup = yield* askGit(cwd, ["show-ref", "--verify", "--quiet", ref]);
   if (Number(lookup.exitCode) === REF_MISSING) return "none";
@@ -49,23 +52,18 @@ const readBranch = Effect.fn("MergeSetup.readBranch")(function* (
     return yield* operationFailed({ message: `Git could not read the branch ${run.branch}.` });
   }
   const oldest = reflog.stdout.trim().split(/\r?\n/).at(-1);
-  return oldest === branchMark(run) ? "own" : "foreign";
+  return oldest === mergeMark(run) ? "own" : "foreign";
 });
 
-const readFolder = Effect.fn("MergeSetup.readFolder")(function* (
-  run: Run,
-): Effect.fn.Return<NameState, MergeFailure, GitVcsDriver.GitVcsDriver | FileSystem.FileSystem> {
+const hasFolder = Effect.fn("MergeSetup.hasFolder")(function* (run: Run) {
   const fs = yield* FileSystem.FileSystem;
-  const { worktreePath } = run;
-  if (!(yield* fs.exists(worktreePath).pipe(Effect.mapError(operationFailed)))) return "none";
-  const { type } = yield* fs.stat(worktreePath).pipe(Effect.mapError(operationFailed));
-  if (type !== "Directory") return "foreign";
-  const args = ["rev-parse", "--show-prefix", "--symbolic-full-name", "HEAD"];
-  const { exitCode, stdout } = yield* askGit(worktreePath, args);
-  // The prefix is empty only at the top of a working tree.
-  const [prefix, head] = stdout.split(/\r?\n/);
-  if (exitCode !== 0 || prefix !== "" || head !== branchRefOf(run)) return "foreign";
-  return (yield* readBranch(run, worktreePath)) === "own" ? "own" : "foreign";
+  return yield* fs.exists(run.worktreePath).pipe(Effect.mapError(operationFailed));
+});
+
+const isDirectory = Effect.fn("MergeSetup.isDirectory")(function* (run: Run) {
+  const fs = yield* FileSystem.FileSystem;
+  const { type } = yield* fs.stat(run.worktreePath).pipe(Effect.mapError(operationFailed));
+  return type === "Directory";
 });
 
 /**
@@ -73,10 +71,12 @@ const readFolder = Effect.fn("MergeSetup.readFolder")(function* (
  * proven is `foreign` and must not be used or deleted. Fails when git gives no answer.
  */
 export const readMergeNames = Effect.fn("MergeSetup.readMergeNames")(function* (run: Run) {
-  return {
-    folder: yield* readFolder(run),
-    branch: yield* readBranch(run, run.forkCheckoutPath),
-  } satisfies MergeNames;
+  const branch = yield* readBranch(run);
+  if (!(yield* hasFolder(run))) return { folder: "none", branch } satisfies MergeNames;
+  const folder = (yield* isDirectory(run)) ? yield* findOwnFolder(run) : null;
+  if (folder === null) return { folder: "foreign", branch } satisfies MergeNames;
+  const holdsBranch = branch !== "none" && folder.branch === branchRefOf(run);
+  return { folder: "own", branch: holdsBranch ? "own" : branch } satisfies MergeNames;
 });
 
 /** Null when the run may go on. A rebuild asks again first, so offering it is safe. */
@@ -89,9 +89,7 @@ export const foreignNamesStop = (run: Run, { folder, branch }: MergeNames): Stop
   return {
     step: "rules",
     code: "folder",
-    lines: names.map(
-      (name) => `${name} was not made by this merge. Move or rename it, then rebuild the merge.`,
-    ),
+    lines: names.map(foreignLine),
     action: "rebuild",
     hasOutput: false,
   };
@@ -105,7 +103,7 @@ const createBranch = Effect.fn("MergeSetup.createBranch")(function* (run: Run) {
     "update-ref",
     "--create-reflog",
     "-m",
-    branchMark(run),
+    mergeMark(run),
     branchRefOf(run),
     run.pins.baseSha,
     NO_COMMIT,
@@ -142,6 +140,23 @@ const restoreReleaseRef = Effect.fn("MergeSetup.restoreReleaseRef")(function* (r
   return stop;
 });
 
+/** Until this is done the folder stays locked, which shows a creation that was cut off. */
+const markFolder = Effect.fn("MergeSetup.markFolder")(function* (run: Run) {
+  const fs = yield* FileSystem.FileSystem;
+  const { forkCheckoutPath, worktreePath } = run;
+  const args = ["rev-parse", "--path-format=absolute", "--git-path", FOLDER_MARK_FILE];
+  const markPath = yield* askGit(worktreePath, args);
+  if (markPath.exitCode !== 0) {
+    return yield* operationFailed({ message: "Git could not read the new merge folder." });
+  }
+  yield* fs
+    .writeFileString(markPath.stdout.trim(), `${mergeMark(run)}\n`)
+    .pipe(Effect.mapError(operationFailed));
+  const unlocked = yield* askGit(forkCheckoutPath, ["worktree", "unlock", worktreePath]);
+  if (unlocked.exitCode === 0) return;
+  return yield* operationFailed({ message: "Git could not unlock the new merge folder." });
+});
+
 /**
  * A full checkout: in a sparse one `git add`, `git rm` and `git checkout <commit> --` refuse or skip
  * the files that are left out, and the rules have to stage those. Runs outside the git driver,
@@ -151,7 +166,7 @@ const addWorktree = Effect.fn("MergeSetup.addWorktree")(function* (run: Run) {
   const driver = yield* GitVcsDriver.GitVcsDriver;
   const runner = yield* ProcessRunner;
   const store = yield* RunStore;
-  const { forkCheckoutPath: cwd, pins } = run;
+  const { forkCheckoutPath: cwd } = run;
   const checkoutWorkers = yield* driver
     .readConfigValue(cwd, "checkout.workers")
     .pipe(Effect.mapError(operationFailed));
@@ -165,6 +180,9 @@ const addWorktree = Effect.fn("MergeSetup.addWorktree")(function* (run: Run) {
         `checkout.workers=${checkoutWorkers ?? DEFAULT_CHECKOUT_WORKERS}`,
         "worktree",
         "add",
+        "--lock",
+        "--reason",
+        mergeMark(run),
         "--",
         run.worktreePath,
         run.branch,
@@ -173,9 +191,10 @@ const addWorktree = Effect.fn("MergeSetup.addWorktree")(function* (run: Run) {
       onSpawn: (child) => store.trackChild(run.runId, { ...child, label: "Create merge folder" }),
     }),
   ).pipe(Effect.mapError(operationFailed));
-  if (result.exitCode === 0) return null;
-  // The expected commit protects a branch that has moved since. The rebuild removes what is left.
-  yield* askGit(cwd, ["update-ref", "-d", branchRefOf(run), pins.baseSha]);
+  if (result.exitCode === 0) {
+    yield* markFolder(run);
+    return null;
+  }
   const lines = failureLines(result);
   const stop: Stop = {
     step: "rules",
@@ -187,6 +206,23 @@ const addWorktree = Effect.fn("MergeSetup.addWorktree")(function* (run: Run) {
   return stop;
 });
 
+const addWithNewBranch = Effect.fn("MergeSetup.addWithNewBranch")(function* (run: Run) {
+  const branchStop = yield* createBranch(run);
+  if (branchStop !== null) return branchStop;
+  const stop = yield* addWorktree(run);
+  // Git can fail and still leave the folder, as it does for a failing hook. Then it keeps its branch.
+  if (stop === null || (yield* hasFolder(run))) return stop;
+  // The expected commit protects a branch that has moved since.
+  yield* askGit(run.forkCheckoutPath, ["update-ref", "-d", branchRefOf(run), run.pins.baseSha]);
+  return stop;
+});
+
+const checkFolder = (run: Run) => {
+  // A rebuild can start from a later step, whose merge commit is not in the new folder.
+  const { commit: _commit, ...uncommitted } = run;
+  return findFolderStop({ ...uncommitted, step: "rules" });
+};
+
 /** Null when the folder is ready. Keeps the run's own folder, also with the merge already begun. */
 export const createMergeFolder = Effect.fn("MergeSetup.createMergeFolder")(function* (run: Run) {
   const names = yield* readMergeNames(run);
@@ -194,11 +230,8 @@ export const createMergeFolder = Effect.fn("MergeSetup.createMergeFolder")(funct
   if (foreign !== null) return foreign;
   const refStop = yield* restoreReleaseRef(run);
   if (refStop !== null) return refStop;
-  if (names.folder === "none") {
-    const branchStop = names.branch === "none" ? yield* createBranch(run) : null;
-    return branchStop ?? (yield* addWorktree(run));
-  }
-  // A rebuild can start from a later step, whose merge commit is not in the new folder.
-  const { commit: _commit, ...uncommitted } = run;
-  return yield* findFolderStop({ ...uncommitted, step: "rules" });
+  if (names.folder === "own") return yield* checkFolder(run);
+  if (names.branch === "none") return yield* addWithNewBranch(run);
+  // The branch of an earlier attempt may stand elsewhere, which the check afterwards shows.
+  return (yield* addWorktree(run)) ?? (yield* checkFolder(run));
 });

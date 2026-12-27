@@ -12,12 +12,18 @@ import * as Schema from "effect/Schema";
 import { GitVcsDriver } from "../facade.server.ts";
 import { FolderModule } from "./modules.ts";
 
-// What `git worktree add` writes into `locked` until its checkout is complete.
-const UNFINISHED_ADD_REASON = "initializing";
+/** In git's own folder for the worktree, so it lives as long as the merge folder is registered. */
+export const FOLDER_MARK_FILE = "upstream-merge-run";
 const UNBORN_HEAD = /^0+$/;
 const INDEX_LOCK_GRACE = Duration.seconds(1);
 const ABANDONED_LOCK_AGE_MS = Duration.toMillis(Duration.minutes(10));
 const GIT_TIMEOUT_MS = Duration.toMillis(Duration.minutes(2));
+
+/** Names the run that made a merge folder or branch. A saved format: older runs must match it. */
+export const mergeMark = ({ runId }: Run) => `upstream-merge run ${runId}`;
+
+export const foreignLine = (name: string) =>
+  `${name} was not made by this merge. Move or rename it, then rebuild the merge.`;
 
 class FolderProblem extends Schema.TaggedError<FolderProblem>()("FolderProblem", {
   reason: Schema.String,
@@ -126,6 +132,46 @@ const findMergeFolder = Effect.fn("FolderModule.findMergeFolder")(function* (run
   return { ...worktree, gitDir };
 });
 
+const readGitDirFile = Effect.fn("FolderModule.readGitDirFile")(function* (
+  gitDir: string,
+  name: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* fs.readFileString(path.join(gitDir, name)).pipe(
+    Effect.map((text) => text.trim()),
+    Effect.catch((cause) =>
+      cause.reason._tag === "NotFound" ? Effect.succeed(null) : Effect.fail(operationFailed(cause)),
+    ),
+  );
+});
+
+/** The folder is made locked, with the mark as the reason, until its mark file is written. */
+const isUnfinished = (run: Run, folder: MergeFolder) => folder.locked === mergeMark(run);
+
+const hasMark = Effect.fn("FolderModule.hasMark")(function* (run: Run, { gitDir }: MergeFolder) {
+  return (yield* readGitDirFile(gitDir, FOLDER_MARK_FILE)) === mergeMark(run);
+});
+
+/** Null when nothing proves that this run made what stands at the path of the merge folder. */
+export const findOwnFolder = Effect.fn("FolderModule.findOwnFolder")(function* (run: Run) {
+  const folder = yield* findMergeFolder(run).pipe(
+    Effect.catchTags({ FolderProblem: () => Effect.succeed(null) }),
+  );
+  if (folder === null) return null;
+  return isUnfinished(run, folder) || (yield* hasMark(run, folder)) ? folder : null;
+});
+
+const requireOwn = Effect.fn("FolderModule.requireOwn")(function* (run: Run, folder: MergeFolder) {
+  if (isUnfinished(run, folder)) {
+    return yield* new FolderProblem({
+      reason: "Git was stopped before it finished creating the merge folder.",
+    });
+  }
+  if (yield* hasMark(run, folder)) return;
+  return yield* new FolderProblem({ reason: foreignLine(`The folder ${run.worktreePath}`) });
+});
+
 const isAbandoned = Effect.fn("FolderModule.isAbandoned")(function* (lock: string) {
   const fs = yield* FileSystem.FileSystem;
   const { mtime } = yield* fs.stat(lock).pipe(Effect.mapError(operationFailed));
@@ -138,11 +184,6 @@ const requireNoLocks = Effect.fn("FolderModule.requireNoLocks")(function* (
   folder: MergeFolder,
 ) {
   const path = yield* Path.Path;
-  if (folder.locked === UNFINISHED_ADD_REASON) {
-    return yield* new FolderProblem({
-      reason: "Git was stopped before it finished creating the merge folder.",
-    });
-  }
   const indexLock = path.join(folder.gitDir, "index.lock");
   if (!(yield* fileExists(indexLock))) return;
   // An editor's refresh holds the same file for a moment.
@@ -169,17 +210,6 @@ const requireBranch = Effect.fn("FolderModule.requireBranch")(function* (
   return yield* new FolderProblem({
     reason: `The merge folder is on ${actual} instead of ${run.branch}.`,
   });
-});
-
-const readMergeHead = Effect.fn("FolderModule.readMergeHead")(function* (gitDir: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  return yield* fs.readFileString(path.join(gitDir, "MERGE_HEAD")).pipe(
-    Effect.map((text) => text.trim()),
-    Effect.catch((cause) =>
-      cause.reason._tag === "NotFound" ? Effect.succeed(null) : Effect.fail(operationFailed(cause)),
-    ),
-  );
 });
 
 const requireClean = Effect.fn("FolderModule.requireClean")(function* (worktreePath: string) {
@@ -217,7 +247,7 @@ const requirePinnedCommits = Effect.fn("FolderModule.requirePinnedCommits")(func
 ) {
   const { baseSha, upstreamSha } = run.pins;
   if (head === undefined || UNBORN_HEAD.test(head)) return yield* wrongBase;
-  const mergeHead = run.commit === undefined ? yield* readMergeHead(gitDir) : null;
+  const mergeHead = run.commit === undefined ? yield* readGitDirFile(gitDir, "MERGE_HEAD") : null;
   if (mergeHead !== null) return yield* requirePendingMerge(run, { head, mergeHead });
   if (head === run.commit?.sha) return;
 
@@ -239,6 +269,7 @@ const requirePinnedCommits = Effect.fn("FolderModule.requirePinnedCommits")(func
 
 const checkFolder = Effect.fn("FolderModule.checkFolder")(function* (run: Run) {
   const folder = yield* findMergeFolder(run);
+  yield* requireOwn(run, folder);
   yield* requireNoLocks(run, folder);
   yield* requireBranch(run, folder);
   yield* requirePinnedCommits(run, folder);

@@ -16,6 +16,9 @@ import { FolderModule } from "./modules.ts";
 
 const AT = "2026-01-01T00:00:00.000Z";
 const BRANCH = "sync/upstream-v1.2.3";
+/** Saved formats: the proof that a folder belongs to the run. */
+const MARK = "upstream-merge run run-1";
+const MARK_FILE = "upstream-merge-run";
 const OLD_LOCK_UNIX_SECONDS = 1_700_000_000;
 const fact = { state: "unknown" } as const;
 
@@ -89,6 +92,7 @@ const makeMerge = Effect.gen(function* () {
   yield* git(fork, "worktree", "add", "-q", "-b", BRANCH, "--", folder, baseSha);
   yield* git(folder, "merge", "-q", "--no-commit", "--no-ff", upstreamSha);
   const adminDir = path.join(fork, ".git", "worktrees", path.basename(folder));
+  yield* fs.writeFileString(path.join(adminDir, MARK_FILE), `${MARK}\n`);
   const run: Run = {
     version: 2,
     revision: 0,
@@ -177,8 +181,17 @@ const broken = {
     arrange: Effect.fnUntraced(function* ({ adminDir, run }: Merge) {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      yield* fs.writeFileString(path.join(adminDir, "locked"), "initializing");
+      yield* fs.writeFileString(path.join(adminDir, "locked"), MARK);
       return run;
+    }),
+  },
+  "a worktree that something else made on the same branch": {
+    reason: "was not made by this merge",
+    arrange: Effect.fnUntraced(function* ({ folder, fork, run, upstreamSha }: Merge) {
+      yield* git(fork, "worktree", "remove", "--force", folder);
+      yield* git(fork, "worktree", "add", "-q", folder, BRANCH);
+      yield* git(folder, "merge", "-q", "--no-commit", "--no-ff", upstreamSha);
+      return { ...run, step: "checks" as const };
     }),
   },
   "a missing .git file": {

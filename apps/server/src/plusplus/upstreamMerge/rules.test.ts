@@ -43,8 +43,8 @@ import * as Store from "./runStore.ts";
 const TAG = "v1.2.3";
 const RUN_ID = "run-1";
 const AT = "2026-01-01T00:00:00.000Z";
-/** The saved format by which a run knows its own branch. */
-const BRANCH_MARK = `upstream-merge run ${RUN_ID}`;
+/** The saved format by which a run knows its own folder and branch. */
+const MERGE_MARK = `upstream-merge run ${RUN_ID}`;
 const FATAL_LINE = "fatal: refusing to merge unrelated histories";
 
 const item = (path: string, overrides: Partial<Item> = {}): Item => ({
@@ -136,6 +136,9 @@ interface Behaviour {
   readonly reapply?: (run: Run) => Effect.Effect<Run, MergeFailure>;
 }
 
+const FOREIGN_NAMES = ["branch", "folder", "worktree on its branch"] as const;
+type ForeignName = (typeof FOREIGN_NAMES)[number];
+
 interface Fixture {
   readonly behave: (behaviour: Behaviour) => void;
   /** Cleanup, script and reapply calls, in order. */
@@ -152,7 +155,7 @@ interface Fixture {
   /** Makes the branch at the base, as the module does before it makes the folder. */
   readonly markBranch: (branch: string) => Effect.Effect<string>;
   /** Takes the name as something else would, and returns how the stop calls it. */
-  readonly makeForeign: (kind: "branch" | "folder") => Effect.Effect<string>;
+  readonly makeForeign: (kind: ForeignName) => Effect.Effect<string>;
 }
 
 const layerGit = GitVcsDriver.layer.pipe(
@@ -220,6 +223,11 @@ const withRules = <A, E, R>(
     const folder = `${fork}-upstream-sync-${TAG}`;
     const branch = `sync/upstream-${TAG}`;
 
+    const markBranch: Fixture["markBranch"] = (name) => {
+      const mark = ["--create-reflog", "-m", MERGE_MARK, `refs/heads/${name}`, pins.baseSha];
+      return gitIn(fork, "update-ref", ...mark);
+    };
+
     let behaviour: Behaviour = {};
     const calls: string[] = [];
     const scriptArguments: ReadonlyArray<string>[] = [];
@@ -255,7 +263,7 @@ const withRules = <A, E, R>(
               Effect.gen(function* () {
                 yield* record(`remove ${reason}`);
                 if (yield* fileSystem.exists(folder)) {
-                  yield* gitIn(fork, "worktree", "remove", "--force", folder);
+                  yield* gitIn(fork, "worktree", "remove", "--force", "--force", folder);
                   yield* gitIn(fork, "branch", "-D", branch);
                 }
                 yield* gitIn(fork, "update-ref", "-d", `refs/upstream-sync/${TAG}`);
@@ -309,14 +317,19 @@ const withRules = <A, E, R>(
         fork,
         folder,
         gitIn,
-        makeForeign: (kind) =>
-          kind === "branch"
-            ? Effect.as(gitIn(fork, "branch", branch), `branch ${branch}`)
-            : fileSystem.makeDirectory(folder).pipe(Effect.orDie, Effect.as(`folder ${folder}`)),
-        markBranch: (name) => {
-          const mark = ["--create-reflog", "-m", BRANCH_MARK, `refs/heads/${name}`, pins.baseSha];
-          return gitIn(fork, "update-ref", ...mark);
-        },
+        makeForeign: Effect.fnUntraced(function* (kind) {
+          if (kind === "branch") {
+            yield* gitIn(fork, "branch", branch);
+            return `branch ${branch}`;
+          }
+          if (kind === "folder") yield* fileSystem.makeDirectory(folder).pipe(Effect.orDie);
+          if (kind === "worktree on its branch") {
+            yield* markBranch(branch);
+            yield* gitIn(fork, "worktree", "add", "--quiet", folder, branch);
+          }
+          return `folder ${folder}`;
+        }),
+        markBranch,
         create: (overrides) =>
           store.create({
             version: 2,
@@ -424,7 +437,7 @@ describe("run", () => {
     ),
   );
 
-  it.live.each(["branch", "folder"] as const)(
+  it.live.each(FOREIGN_NAMES)(
     "never adopts a foreign %s, also after a restart before the names were looked at",
     (kind) =>
       withRules(
@@ -606,7 +619,16 @@ describe("rebuild", () => {
           const removing = yield* test.create(MAIN_MOVED);
           const { upstreamSha } = test.pins;
           yield* test.markBranch(removing.branch);
-          yield* test.gitIn(test.fork, "worktree", "add", "-q", test.folder, removing.branch);
+          const lock = ["--lock", "--reason", MERGE_MARK];
+          yield* test.gitIn(
+            test.fork,
+            "worktree",
+            "add",
+            "-q",
+            ...lock,
+            test.folder,
+            removing.branch,
+          );
           const identity = ["-c", "user.name=Test", "-c", "user.email=test@test.com"];
           yield* test.gitIn(test.folder, ...identity, "merge", "-q", "-m", "merge", upstreamSha);
           const finished = yield* test.gitIn(test.folder, "rev-parse", "HEAD");
@@ -650,7 +672,7 @@ describe("rebuild", () => {
       ),
   );
 
-  it.live.each(["branch", "folder"] as const)(
+  it.live.each(FOREIGN_NAMES)(
     "never hands a foreign %s to the removal, and keeps the choices",
     (kind) =>
       withRules(
