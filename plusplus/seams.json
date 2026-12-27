@@ -14765,6 +14765,6 @@
     "scripts/npm-launcher/t3.mjs",
     "scripts/scenarios/add-project-tab-reaches-submit.e2e.ts",
     "scripts/upstream-sync.test.ts",
-    "scripts/upstream-sync.ts"
+    "scripts/upstreamSync/core.ts"
   ]
 }

@@ -1,6 +1,10 @@
 import type { importOldForkCommand, retryOldForkMergeCommand } from "../cli/importOldFork.ts";
+import type { upstreamMergeScriptCommand } from "./upstreamMerge/scriptCommand.ts";
 
-export type PlusPlusSubcommand = typeof importOldForkCommand | typeof retryOldForkMergeCommand;
+export type PlusPlusSubcommand =
+  | typeof importOldForkCommand
+  | typeof retryOldForkMergeCommand
+  | typeof upstreamMergeScriptCommand;
 
 // Mirrors binCli.ts's LazySubcommandDescriptor, optional keys included: TypeScript only narrows an
 // entry out of the stub branch when it is a strict subtype of that descriptor.
@@ -26,5 +30,12 @@ export const plusPlusSubcommandEntries: ReadonlyArray<PlusPlusSubcommandEntry> =
     description:
       "Retry the one-time old fork merge for this installation's home. Re-runs merge steps that can safely be repeated; live servers are refused and running turns are never resumed or deleted.",
     load: () => import("../cli/importOldFork.ts").then((m) => m.retryOldForkMergeCommand),
+  },
+  {
+    name: "upstream-merge-script",
+    description: "Synchronize an upstream release into the fork in explicit phases.",
+    unlisted: true,
+    load: () =>
+      import("./upstreamMerge/scriptCommand.ts").then((m) => m.upstreamMergeScriptCommand),
   },
 ];
