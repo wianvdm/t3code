@@ -99,7 +99,9 @@ it.live("streams events after onSpawn, delivers the final line, and uses --cwd",
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-script-test-" });
+      const directory = yield* fileSystem
+        .makeTempDirectoryScoped({ prefix: "t3-script-test-" })
+        .pipe(Effect.flatMap((created) => fileSystem.realPath(created)));
       const releasePath = path.join(directory, "release");
       const calls: string[] = [];
       let child: Process.TrackedChild | undefined;

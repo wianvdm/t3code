@@ -354,17 +354,30 @@ describe("upstream-sync --events v2", () => {
     }),
   );
 
-  it.effect("bounds the number of failed lines, keeping the first and the last", () =>
+  it.effect("a failure of 130 unmerged files lists all of them", () =>
     Effect.gen(function* () {
-      const reported = Array.from({ length: 500 }, (_, index) => `fatal: ${index}`);
+      const unmerged = Array.from({ length: 130 }, (_, index) => `packages/unmerged/${index}.ts`);
+      const reported = ["Unmerged files remain:", ...unmerged];
+
+      const failed = yield* failedByDefect(reported.join("\n"));
+
+      assert.deepStrictEqual(failed, { code: "tool", lines: reported });
+    }),
+  );
+
+  it.effect("cuts a report above 1 MiB, keeping the first and the last lines", () =>
+    Effect.gen(function* () {
+      const reported = Array.from(
+        { length: 500 },
+        (_, index) => `fatal: ${index} ${"x".repeat(3_000)}`,
+      );
 
       const lines = yield* failedGitLines({ stderr: reported.join("\n") });
 
-      assert.deepStrictEqual(lines, [
-        ...reported.slice(0, 50),
-        "[400 lines omitted]",
-        ...reported.slice(-50),
-      ]);
+      assert.strictEqual(lines.length, 101);
+      assert.strictEqual(lines[50], "[400 lines omitted]");
+      assert.match(lines[0]!, /^fatal: 0 x+ \[\d+ characters omitted\] x+$/);
+      assert.match(lines[100]!, /^fatal: 499 x/);
     }),
   );
 

@@ -35,7 +35,8 @@ const GIT_FAILURE_HEADER = /^(?:[^\n]*?: )?(?<command>git [\s\S]*? exited with c
 const GIT_REPORT_LINE = /^(?:fatal|error):/;
 // Git lists the files of a `fatal:` or `error:` line indented below it.
 const INDENTED_LINE = /^\s/;
-// Far below the size at which the runner splits a protocol line, which would lose git's text.
+// The runner splits a protocol line above 4 MiB characters, which would lose the report.
+const MAX_REPORT_CHARACTERS = 1024 * 1024;
 const KEPT_LINES_PER_END = 50;
 const KEPT_CHARACTERS_PER_END = 1000;
 const isGitCommandError = Schema.is(GitCommandError);
@@ -65,7 +66,9 @@ function boundedLine(line: string): string {
   return `${head} [${omitted} characters omitted] ${tail}`;
 }
 
-function boundedLines(lines: ReadonlyArray<string>): Array<string> {
+function boundedLines(lines: ReadonlyArray<string>): ReadonlyArray<string> {
+  // Encoded, because a control character takes six there.
+  if (JSON.stringify(lines).length <= MAX_REPORT_CHARACTERS) return lines;
   const omitted = lines.length - 2 * KEPT_LINES_PER_END;
   if (omitted <= 0) return lines.map(boundedLine);
   return [

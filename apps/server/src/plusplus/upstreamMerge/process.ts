@@ -27,6 +27,9 @@ const MAX_ERROR_LINE_CHARACTERS = 4 * 1024;
 const ERROR_LINE_PATTERN = /^(?:fatal|error):/;
 const EXITED_STREAM_QUIET_MS = 1_000;
 const EXITED_STREAM_MAX_WAIT_MS = 5_000;
+const OUTPUT_BUFFER_BYTES = 4 * 1024 * 1024;
+// More than any pipe holds, so output this long after the exit is not the child's.
+const EXITED_STREAM_MAX_BYTES = 4 * 1024 * 1024;
 const NANOS_PER_MILLI = 1_000_000;
 const START_TIME_COMMAND_TIMEOUT_MS = 15_000;
 const START_TIME_OUTPUT_LIMIT = 64 * 1024;
@@ -53,6 +56,7 @@ export interface ProcessCommand<E, R> {
 
 export interface ProcessResult {
   readonly exitCode: number;
+  readonly signal?: NodeJS.Signals;
   readonly stdoutTail: ReadonlyArray<string>;
   readonly stderrTail: ReadonlyArray<string>;
   readonly errorLines: ReadonlyArray<string>;
@@ -69,8 +73,6 @@ export class ProcessSpawnError extends Schema.TaggedError<ProcessSpawnError>()(
     return `Failed to start ${this.command}.`;
   }
 }
-
-const isProcessSpawnError = Schema.is(ProcessSpawnError);
 
 class ProcessStartTimeError extends Schema.TaggedError<ProcessStartTimeError>()(
   "ProcessStartTimeError",
@@ -97,16 +99,27 @@ export class ProcessTimeoutError extends Schema.TaggedError<ProcessTimeoutError>
   }
 }
 
+const errorTextOf = (line: string) => line.slice(0, MAX_ERROR_LINE_CHARACTERS);
+
+const holdsInOrder = (lines: ReadonlyArray<string>, errorLines: ReadonlyArray<string>) => {
+  let held = 0;
+  for (const line of lines) {
+    if (errorTextOf(line) === errorLines[held]) held++;
+  }
+  return held === errorLines.length;
+};
+
 export const failureLines = (result: {
   readonly stderrTail: ReadonlyArray<string>;
   readonly errorLines: ReadonlyArray<string>;
 }): ReadonlyArray<string> => {
   const [firstError] = result.errorLines;
   if (firstError === undefined) return result.stderrTail;
-  const firstErrorInTail = result.stderrTail.findIndex(
-    (line) => line.slice(0, MAX_ERROR_LINE_CHARACTERS) === firstError,
-  );
-  if (firstErrorInTail >= 0) return result.stderrTail.slice(firstErrorInTail);
+  const firstErrorInTail = result.stderrTail.findIndex((line) => errorTextOf(line) === firstError);
+  const fromFirstError = result.stderrTail.slice(firstErrorInTail);
+  if (firstErrorInTail >= 0 && holdsInOrder(fromFirstError, result.errorLines)) {
+    return fromFirstError;
+  }
   const lastError = result.stderrTail.findLastIndex((line) => ERROR_LINE_PATTERN.test(line));
   return [...result.errorLines, ...result.stderrTail.slice(lastError + 1)];
 };
@@ -262,7 +275,7 @@ const appendTail = (tail: BoundedLines, line: string) => {
 const recordLine = (state: OutputState, stream: "stdout" | "stderr", line: string) => {
   appendTail(state[stream], line);
   if (!ERROR_LINE_PATTERN.test(line)) return;
-  state.errorLines.push(line.slice(0, MAX_ERROR_LINE_CHARACTERS));
+  state.errorLines.push(errorTextOf(line));
   if (state.errorLines.length <= KEPT_FIRST_ERROR_LINES + KEPT_LAST_ERROR_LINES) return;
   state.errorLines.splice(KEPT_FIRST_ERROR_LINES, 1);
 };
@@ -272,6 +285,16 @@ interface LineBuffer {
   parts: string[];
   characters: number;
 }
+
+// One read can hold a whole buffer, so a line that ends inside it can exceed the maximum too.
+const pushBoundedLine = (lines: string[], line: string) => {
+  let rest = line;
+  while (rest.length > MAX_LINE_CHARACTERS) {
+    lines.push(rest.slice(0, MAX_LINE_CHARACTERS));
+    rest = rest.slice(MAX_LINE_CHARACTERS);
+  }
+  lines.push(rest);
+};
 
 const takeCompleteLines = (buffer: LineBuffer, text: string): string[] => {
   buffer.parts.push(text);
@@ -283,7 +306,7 @@ const takeCompleteLines = (buffer: LineBuffer, text: string): string[] => {
   let newline = pending.indexOf("\n", pending.length - text.length);
   while (newline >= 0) {
     const line = pending.slice(lineStart, newline);
-    lines.push(line.endsWith("\r") ? line.slice(0, -1) : line);
+    pushBoundedLine(lines, line.endsWith("\r") ? line.slice(0, -1) : line);
     lineStart = newline + 1;
     newline = pending.indexOf("\n", lineStart);
   }
@@ -312,7 +335,24 @@ type SpawnedChild = NodeChildProcess.ChildProcess & {
   readonly stderr: NodeStream.Readable;
 };
 
-const retainOutput = () => undefined;
+interface StartedChild {
+  readonly child: SpawnedChild;
+  readonly stdout: NodeStream.PassThrough;
+  readonly stderr: NodeStream.PassThrough;
+}
+
+const ignoreStreamError = () => undefined;
+
+// Reading must not wait for line delivery, and Node's exit flush discards unread output.
+const bufferOutput = (source: NodeStream.Readable | null) => {
+  const buffered = new NodeStream.PassThrough({ readableHighWaterMark: OUTPUT_BUFFER_BYTES });
+  if (source === null) return buffered;
+  // The reader rethrows the error; this covers the time before it starts.
+  buffered.on("error", ignoreStreamError);
+  source.once("error", (error) => buffered.destroy(error));
+  source.pipe(buffered);
+  return buffered;
+};
 
 const startChild = (
   command: string,
@@ -321,7 +361,7 @@ const startChild = (
   environment: NodeJS.ProcessEnv,
   isWindows: boolean,
 ) =>
-  new Promise<SpawnedChild>((resolve, reject) => {
+  new Promise<StartedChild>((resolve, reject) => {
     const child = NodeChildProcess.spawn(command, [...args], {
       cwd,
       env: environment,
@@ -330,16 +370,15 @@ const startChild = (
       detached: !isWindows,
       windowsHide: true,
     });
-    // Node's exit flush resumes unread streams and discards their buffered output.
-    child.stdout?.on("readable", retainOutput);
-    child.stderr?.on("readable", retainOutput);
+    const stdout = bufferOutput(child.stdout);
+    const stderr = bufferOutput(child.stderr);
     child.once("error", reject);
     child.once("spawn", () => {
       if (child.pid === undefined || child.stdout === null || child.stderr === null) {
         reject(new Error("The child has no pid or output pipes."));
         return;
       }
-      resolve(child as SpawnedChild);
+      resolve({ child: child as SpawnedChild, stdout, stderr });
     });
   });
 
@@ -347,12 +386,6 @@ const childHasExited = (child: SpawnedChild) =>
   child.exitCode !== null || child.signalCode !== null;
 
 const childIsAlive = (child: SpawnedChild) => !childHasExited(child) && processExists(child.pid);
-
-const isPrematureClose = (cause: unknown) =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  cause.code === "ERR_STREAM_PREMATURE_CLOSE";
 
 const killProcessTree = (child: SpawnedChild, isWindows: boolean, environment: NodeJS.ProcessEnv) =>
   new Promise<void>((resolve) => {
@@ -387,59 +420,80 @@ const make = Effect.gen(function* () {
   const clock = yield* Clock.Clock;
   const nowMillis = () => Number(clock.currentTimeNanosUnsafe()) / NANOS_PER_MILLI;
 
+  // A process the child left behind can hold a pipe open and write to it for as long as it runs.
+  const stopReadingAfterExit = (
+    child: SpawnedChild,
+    source: NodeStream.Readable,
+    buffered: NodeStream.PassThrough,
+  ) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        let timer: Fiber.Fiber<void> | undefined;
+        let timerStartedAt = 0;
+        // Only time in which the buffer accepted output counts against the budget.
+        let budgetMs = EXITED_STREAM_MAX_WAIT_MS;
+        let bytesSinceExit = 0;
+        let stopped = false;
+        const disarm = () => {
+          if (timer === undefined) return;
+          timer.interruptUnsafe();
+          timer = undefined;
+          budgetMs -= nowMillis() - timerStartedAt;
+        };
+        const stop = () => {
+          disarm();
+          stopped = true;
+          source.unpipe(buffered);
+          buffered.end();
+          source.destroy();
+        };
+        const arm = () => {
+          disarm();
+          if (stopped || !childHasExited(child) || buffered.writableNeedDrain) return;
+          timerStartedAt = nowMillis();
+          timer = runFork(
+            Effect.sleep(Math.max(0, Math.min(EXITED_STREAM_QUIET_MS, budgetMs))).pipe(
+              Effect.andThen(Effect.sync(stop)),
+            ),
+          );
+        };
+        const onData = (chunk: Buffer) => {
+          if (stopped || !childHasExited(child)) return;
+          bytesSinceExit += chunk.length;
+          disarm();
+          // A timer could lose to a writer that never pauses, so a spent budget stops at once.
+          if (budgetMs <= 0 || bytesSinceExit >= EXITED_STREAM_MAX_BYTES) return stop();
+          arm();
+        };
+        source.on("data", onData);
+        buffered.on("drain", arm);
+        child.once("exit", arm);
+        arm();
+        return () => {
+          disarm();
+          stopped = true;
+          source.off("data", onData);
+          buffered.off("drain", arm);
+          child.off("exit", arm);
+        };
+      }),
+      (release) => Effect.sync(release),
+    );
+
   const consumeOutput = Effect.fn("ProcessRunner.consumeOutput")(function* <E, R>(input: {
-    readonly child: SpawnedChild;
     readonly stream: "stdout" | "stderr";
     readonly output: NodeStream.Readable;
     readonly state: OutputState;
     readonly onLine: ((line: string) => Effect.Effect<void, E, R>) | undefined;
     readonly onDeliveryStart: () => void;
     readonly onDeliveryEnd: () => void;
-    readonly onChildExit: (listener: () => void) => () => void;
     readonly spawnError: (cause: unknown) => ProcessSpawnError;
   }) {
     const decoder = new NodeStringDecoder.StringDecoder("utf8");
     const buffer: LineBuffer = { parts: [], characters: 0 };
-    let processing = false;
-    let ended = false;
-    let quietTimer: Fiber.Fiber<void> | undefined;
-    let waitStartedAt = 0;
-    // Total waiting for output after the exit; time spent in line callbacks does not count.
-    let waitBudgetMs = EXITED_STREAM_MAX_WAIT_MS;
-    const clearQuietTimer = () => {
-      if (quietTimer === undefined) return;
-      quietTimer.interruptUnsafe();
-      quietTimer = undefined;
-      waitBudgetMs -= nowMillis() - waitStartedAt;
-    };
-    const stopReading = () => {
-      ended = true;
-      input.output.destroy();
-    };
-    const closeAfterQuiet = () => {
-      if (processing || ended || quietTimer !== undefined || !childHasExited(input.child)) return;
-      // A timer could lose to a writer that never pauses, so a spent budget closes at once.
-      if (waitBudgetMs <= 0) return stopReading();
-      waitStartedAt = nowMillis();
-      quietTimer = runFork(
-        Effect.sleep(Math.min(EXITED_STREAM_QUIET_MS, waitBudgetMs)).pipe(
-          Effect.andThen(Effect.sync(stopReading)),
-        ),
-      );
-    };
-    const removeExitListener = input.onChildExit(closeAfterQuiet);
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        ended = true;
-        clearQuietTimer();
-        removeExitListener();
-      }),
-    );
     // Per-chunk delivery stays in the enclosing process run's span.
     const deliver = Effect.fnUntraced(
       function* (lines: ReadonlyArray<string>) {
-        clearQuietTimer();
-        processing = true;
         input.onDeliveryStart();
         yield* Effect.forEach(
           lines,
@@ -450,30 +504,15 @@ const make = Effect.gen(function* () {
           { discard: true },
         );
       },
-      Effect.ensuring(
-        Effect.sync(() => {
-          processing = false;
-          input.onDeliveryEnd();
-          closeAfterQuiet();
-        }),
-      ),
+      Effect.ensuring(Effect.sync(() => input.onDeliveryEnd())),
     );
     const readable = Stream.fromAsyncIterable(input.output, input.spawnError);
     yield* readable.pipe(
       Stream.runForEach((chunk) =>
         deliver(takeCompleteLines(buffer, decoder.write(Buffer.from(chunk)))),
       ),
-      Effect.catchIf(
-        (error): error is ProcessSpawnError =>
-          isProcessSpawnError(error) &&
-          childHasExited(input.child) &&
-          isPrematureClose(error.cause),
-        () => Effect.void,
-      ),
     );
     yield* deliver(takeFinalLine(buffer, decoder));
-    ended = true;
-    clearQuietTimer();
   });
 
   const run = Effect.fn("ProcessRunner.run")(function* <E, R>(command: ProcessCommand<E, R>) {
@@ -492,14 +531,16 @@ const make = Effect.gen(function* () {
 
     return yield* Effect.scoped(
       Effect.gen(function* () {
-        const child = yield* Effect.acquireRelease(
+        const { child, ...output } = yield* Effect.acquireRelease(
           Effect.tryPromise({
             try: () => startChild(resolved.command, resolved.args, command.cwd, env, isWindows),
             catch: spawnError,
           }),
-          (child, exit) =>
+          ({ child }, exit) =>
             Effect.promise(async () => {
               // POSIX grandchildren stay in the group: only a clean run and exit code 0 spare them.
+              // Windows has no group: what an exited child left behind lives on, because a kill by
+              // its reused pid could hit a stranger.
               const spared =
                 childHasExited(child) &&
                 (isWindows || (Exit.isSuccess(exit) && child.exitCode === 0));
@@ -516,7 +557,6 @@ const make = Effect.gen(function* () {
         };
         const timeout = yield* Deferred.make<never, ProcessTimeoutError>();
         const exit = yield* Deferred.make<number, ProcessSpawnError>();
-        const exitListeners = new Set<() => void>();
         let idleTimer: Fiber.Fiber<void> | undefined;
         let totalTimer: Fiber.Fiber<void> | undefined;
         let deliveriesRunning = 0;
@@ -556,10 +596,7 @@ const make = Effect.gen(function* () {
         };
         yield* Effect.sync(() => {
           child.once("error", (cause) => Deferred.doneUnsafe(exit, Exit.fail(spawnError(cause))));
-          child.once("exit", (code) => {
-            for (const listener of exitListeners) listener();
-            Deferred.doneUnsafe(exit, Exit.succeed(code ?? -1));
-          });
+          child.once("exit", (code) => Deferred.doneUnsafe(exit, Exit.succeed(code ?? -1)));
           if (command.totalLimit !== undefined) {
             const millis = durationMillis(command.totalLimit);
             if (Number.isFinite(millis)) {
@@ -569,22 +606,17 @@ const make = Effect.gen(function* () {
             }
           }
           if (childHasExited(child)) {
-            for (const listener of exitListeners) listener();
             Deferred.doneUnsafe(exit, Exit.succeed(child.exitCode ?? -1));
           }
         });
+        yield* stopReadingAfterExit(child, child.stdout, output.stdout);
+        yield* stopReadingAfterExit(child, child.stderr, output.stderr);
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             idleTimer?.interruptUnsafe();
             totalTimer?.interruptUnsafe();
           }),
         );
-        const onChildExit = (listener: () => void) => {
-          exitListeners.add(listener);
-          if (childHasExited(child)) listener();
-          return () => void exitListeners.delete(listener);
-        };
-
         const execute = Effect.gen(function* () {
           if (command.onSpawn !== undefined && !childHasExited(child)) {
             const startedAt = yield* Effect.tryPromise({
@@ -607,25 +639,21 @@ const make = Effect.gen(function* () {
             [
               Deferred.await(exit),
               consumeOutput({
-                child,
                 stream: "stdout",
-                output: child.stdout,
+                output: output.stdout,
                 state,
                 onLine: command.onStdoutLine,
                 onDeliveryStart,
                 onDeliveryEnd,
-                onChildExit,
                 spawnError,
               }),
               consumeOutput({
-                child,
                 stream: "stderr",
-                output: child.stderr,
+                output: output.stderr,
                 state,
                 onLine: command.onStderrLine,
                 onDeliveryStart,
                 onDeliveryEnd,
-                onChildExit,
                 spawnError,
               }),
             ],
@@ -634,6 +662,7 @@ const make = Effect.gen(function* () {
           const exitCode = yield* Deferred.await(exit);
           return {
             exitCode,
+            ...(child.signalCode === null ? {} : { signal: child.signalCode }),
             stdoutTail: [...state.stdout.lines],
             stderrTail: [...state.stderr.lines],
             errorLines: [...state.errorLines],

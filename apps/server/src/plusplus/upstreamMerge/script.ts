@@ -98,6 +98,9 @@ const diagnosticLines = (
   return lines.length > 0 ? lines : [diagnostic];
 };
 
+const exitDescription = (result: Process.ProcessResult) =>
+  result.signal === undefined ? `with code ${result.exitCode}` : `on signal ${result.signal}`;
+
 const make = Effect.gen(function* () {
   const runner = yield* Process.ProcessRunner;
   const path = yield* Path.Path;
@@ -190,7 +193,7 @@ const make = Effect.gen(function* () {
         const diagnostic =
           result.exitCode === 0
             ? "Script ended without a terminal done or failed event."
-            : `Script exited with code ${result.exitCode} without a terminal event.`;
+            : `Script exited ${exitDescription(result)} without a terminal event.`;
         return yield* new ScriptFailed({
           code: "tool",
           lines: diagnosticLines(result, diagnostic),
@@ -201,7 +204,7 @@ const make = Effect.gen(function* () {
           code: "tool",
           lines: diagnosticLines(
             result,
-            `Script exited with code ${result.exitCode} after its done event.`,
+            `Script exited ${exitDescription(result)} after its done event.`,
           ),
         });
       }

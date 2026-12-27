@@ -33,6 +33,7 @@ export const plusPlusSubcommandEntries: ReadonlyArray<PlusPlusSubcommandEntry> =
   },
   {
     name: "upstream-merge-script",
+    description: "Synchronize an upstream release into the fork in explicit phases.",
     unlisted: true,
     load: () =>
       import("./upstreamMerge/scriptCommand.ts").then((m) => m.upstreamMergeScriptCommand),

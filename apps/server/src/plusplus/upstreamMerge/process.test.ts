@@ -3,15 +3,18 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeDiagnosticsChannel from "node:diagnostics_channel";
 import * as NodeNet from "node:net";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Process from "./process.ts";
+import * as Script from "./script.ts";
 
 const NODE = process.execPath;
 const IS_WINDOWS = HostProcess.Platform.defaultValue() === "win32";
@@ -77,21 +80,13 @@ const holdSocketSource = (port: number) =>
 const treeSource = (port: number, grandchildOptions: NodeChildProcess.SpawnOptions = {}) =>
   `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(holdSocketSource(port))}], ${JSON.stringify({ ...grandchildOptions, stdio: ["ignore", "pipe", "pipe"] })}); ${holdSocketSource(port)} console.log("ready");`;
 
-// A process's socket closes only when it dies, so the closes prove a kill without pid checks.
-const watchSockets = (count: number) =>
+const listen = (onConnection: (socket: NodeNet.Socket) => void) =>
   Effect.gen(function* () {
-    const connected = yield* Deferred.make<void>();
-    const closed = yield* Deferred.make<void>();
-    let connections = 0;
-    let closes = 0;
     const server = NodeNet.createServer((socket) => {
       // A killed process may reset its connection, which still ends in "close".
       socket.on("error", () => undefined);
       socket.resume();
-      socket.once("close", () => {
-        if (++closes === count) Deferred.doneUnsafe(closed, Exit.void);
-      });
-      if (++connections === count) Deferred.doneUnsafe(connected, Exit.void);
+      onConnection(socket);
     });
     yield* Effect.acquireRelease(
       Effect.promise(
@@ -99,7 +94,40 @@ const watchSockets = (count: number) =>
       ),
       () => Effect.sync(() => void server.close()),
     );
-    const { port } = server.address() as NodeNet.AddressInfo;
+    return (server.address() as NodeNet.AddressInfo).port;
+  });
+
+const acceptSocket = Effect.gen(function* () {
+  const accepted = yield* Deferred.make<NodeNet.Socket>();
+  const port = yield* listen((socket) => Deferred.doneUnsafe(accepted, Exit.succeed(socket)));
+  return { port, socket: Deferred.await(accepted) };
+});
+
+const nextData = (socket: NodeNet.Socket) =>
+  Effect.callback<void>((resume) => {
+    if (socket.destroyed) return resume(Effect.void);
+    const done = () => {
+      socket.off("data", done);
+      socket.off("close", done);
+      resume(Effect.void);
+    };
+    socket.once("data", done);
+    socket.once("close", done);
+  });
+
+// A process's socket closes only when it dies, so the closes prove a kill without pid checks.
+const watchSockets = (count: number) =>
+  Effect.gen(function* () {
+    const connected = yield* Deferred.make<void>();
+    const closed = yield* Deferred.make<void>();
+    let connections = 0;
+    let closes = 0;
+    const port = yield* listen((socket) => {
+      socket.once("close", () => {
+        if (++closes === count) Deferred.doneUnsafe(closed, Exit.void);
+      });
+      if (++connections === count) Deferred.doneUnsafe(connected, Exit.void);
+    });
     return { port, connected: Deferred.await(connected), closed: Deferred.await(closed) };
   });
 
@@ -145,6 +173,23 @@ it.live("keeps the first and last error lines and the stderr after the last one"
       expect(Process.failureLines(result)).toEqual([
         ...result.errorLines,
         "    at merge (script.ts:1)",
+      ]);
+    }),
+  ),
+);
+
+it.live("keeps an earlier different fatal: line when the first error line repeats", () =>
+  provideRunner(
+    Effect.gen(function* () {
+      const result = yield* runNode(
+        'console.error("error: could not lock ref"); console.error("fatal: disk full"); for (let index = 0; index < 70; index++) console.error("noise " + index); console.error("error: could not lock ref"); console.error("bye"); process.exitCode = 1',
+      );
+
+      expect(Process.failureLines(result)).toEqual([
+        "error: could not lock ref",
+        "fatal: disk full",
+        "error: could not lock ref",
+        "bye",
       ]);
     }),
   ),
@@ -316,6 +361,39 @@ it.live("returns while a grandchild keeps writing to the exited child's stdout",
   ),
 );
 
+const processAlive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
+it.live("returns while a grandchild writes faster than the line callback", () =>
+  provideRunner(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const track = yield* trackGrandchild;
+        const ticks = yield* acceptSocket;
+        // Two lines a tick against one tick per callback: output is always waiting.
+        const writer = `const tick = require("node:net").connect(${ticks.port}, "127.0.0.1"); process.stdout.on("error", () => {}); setInterval(() => { console.log("noise\\nnoise"); tick.write("."); }, 25); setTimeout(() => process.exit(), 20000);`;
+        let grandchild: number | undefined;
+        const result = yield* runNode(`${spawnHolderSource(writer)} console.log("child done");`, {
+          onStdoutLine: (line) => {
+            track(line);
+            if (line.startsWith("grandchild:")) grandchild = Number(line.slice(11));
+            if (line !== "noise") return Effect.void;
+            return ticks.socket.pipe(Effect.flatMap(nextData));
+          },
+        });
+
+        expect(result.exitCode).toBe(0);
+        expect(processAlive(grandchild!)).toBe(true);
+      }),
+    ),
+  ),
+);
+
 const recordSpawns = Effect.gen(function* () {
   const spawned: NodeChildProcess.ChildProcess[] = [];
   const record = (message: unknown) => {
@@ -394,6 +472,121 @@ it.effect.each(["idle", "total"] as const)("%s limit kills the child and its gra
         expect(error).toMatchObject({ _tag: "ProcessTimeoutError", limit });
         yield* tree.closed;
       }),
+    ),
+  ),
+);
+
+const BUFFERED_PLUS_PIPE_LINES = 4 * 1024 + 96;
+
+it.effect("delivers all output of a child that exits while a line callback is busy", () =>
+  provideRunner(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const spawned = yield* recordSpawns;
+        const firstLine = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const exited = yield* Deferred.make<void>();
+        let lines = 0;
+        const source = `const line = "x".repeat(1023) + "\\n"; for (let index = 0; index < ${BUFFERED_PLUS_PIPE_LINES}; index++) process.stdout.write(line);`;
+        const running = yield* runNode(source, {
+          onStdoutLine: () => {
+            if (++lines > 1) return Effect.void;
+            return Deferred.succeed(firstLine, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+            );
+          },
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(firstLine);
+        spawned[0]!.once("exit", () => Deferred.doneUnsafe(exited, Exit.void));
+        yield* Deferred.await(exited);
+
+        yield* TestClock.adjust("10 seconds");
+        yield* Deferred.succeed(release, undefined);
+        const result = yield* Fiber.join(running);
+
+        expect(result.exitCode).toBe(0);
+        expect(lines).toBe(BUFFERED_PLUS_PIPE_LINES);
+      }),
+    ),
+  ),
+);
+
+it.effect("output restarts the idle limit", () =>
+  provideRunner(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const trigger = yield* acceptSocket;
+        const first = yield* Deferred.make<void>();
+        const second = yield* Deferred.make<void>();
+        const third = yield* Deferred.make<void>();
+        const arrivals = [first, second, third];
+        const source = `require("node:net").connect(${trigger.port}, "127.0.0.1").on("data", () => console.log("more")); console.log("ready"); setTimeout(() => process.exit(), 300000);`;
+        const running = yield* runNode(source, {
+          idleLimit: "2 seconds",
+          onStdoutLine: () => Effect.asVoid(Deferred.succeed(arrivals.shift()!, undefined)),
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(first);
+        const socket = yield* trigger.socket;
+
+        yield* TestClock.adjust("1500 millis");
+        socket.write("go");
+        yield* Deferred.await(second);
+        // Past the deadline that "ready" set: only a run that restarted the limit reads on.
+        yield* TestClock.adjust("1 second");
+        socket.write("go");
+        yield* Effect.raceFirst(Deferred.await(third), Fiber.join(running));
+        yield* TestClock.adjust("2 seconds");
+        const error = yield* Fiber.join(running).pipe(Effect.flip);
+
+        expect(error).toMatchObject({ _tag: "ProcessTimeoutError", limit: "idle" });
+      }),
+    ),
+  ),
+);
+
+it.live("reports the signal that ended the child", () =>
+  provideRunner(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const spawned = yield* recordSpawns;
+
+        // Windows reports a signal only for a kill through the child's own handle.
+        const result = yield* runNode('console.log("ready"); setInterval(() => {}, 1000)', {
+          onStdoutLine: () => Effect.sync(() => void spawned[0]!.kill("SIGTERM")),
+        });
+
+        expect(result).toMatchObject({ exitCode: -1, signal: "SIGTERM" });
+      }),
+    ),
+  ),
+);
+
+const signalledRunner = Layer.succeed(
+  Process.ProcessRunner,
+  Process.ProcessRunner.of({
+    run: () =>
+      Effect.succeed({
+        exitCode: -1,
+        signal: "SIGKILL",
+        stdoutTail: [],
+        stderrTail: [],
+        errorLines: [],
+      }),
+  }),
+);
+
+it.effect("the script diagnostic names the signal that ended the child", () =>
+  Effect.gen(function* () {
+    const script = yield* Script.Script;
+
+    const error = yield* script
+      .run("verify", [], { onEvent: () => Effect.void, onSpawn: () => Effect.void })
+      .pipe(Effect.flip);
+
+    expect(error.lines).toEqual(["Script exited on signal SIGKILL without a terminal event."]);
+  }).pipe(
+    Effect.provide(
+      Script.layer.pipe(Layer.provide(signalledRunner), Layer.provide(NodeServices.layer)),
     ),
   ),
 );
