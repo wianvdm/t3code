@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 
 import { GitVcsDriver } from "../facade.server.ts";
 import { RunStore } from "./modules.ts";
-import { failureLines, ProcessRunner, type ProcessResult } from "./process.ts";
+import { failureLines, ProcessRunner, type ProcessResult, spawnCause } from "./process.ts";
 
 const LOCKFILE = "pnpm-lock.yaml";
 /** Read from the folder's root whether git tracks them or not. */
@@ -144,7 +144,7 @@ const runVp = Effect.fn("MergeInstall.runVp")(function* (run: Run, command: VpCo
   ).pipe(
     Effect.catchTags({
       ProcessSpawnError: (error) =>
-        Effect.fail(new InstallCommandFailed({ lines: [error.message] })),
+        Effect.fail(new InstallCommandFailed({ lines: [error.message, spawnCause(error)] })),
       ProcessTimeoutError: (error) =>
         Effect.fail(
           new InstallCommandFailed({

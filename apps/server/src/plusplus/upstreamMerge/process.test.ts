@@ -766,6 +766,60 @@ const ARGUMENTS = [
 const ECHO_SCRIPT =
   "console.log(JSON.stringify([process.argv.slice(2), process.env.NODE_PATH])); process.exitCode = 3;";
 
+// Reading a wrapper is text and path work, so these run on every platform.
+describe("parseWrapper", () => {
+  it.each([
+    {
+      shape: "pnpm script",
+      content: pnpmScriptWrapper("..\\tool\\tool.js"),
+      runner: "node",
+      target: "..\\tool\\tool.js",
+    },
+    {
+      shape: "npm script",
+      content: npmScriptWrapper("node_modules\\tool\\tool.js"),
+      runner: "node",
+      target: "node_modules\\tool\\tool.js",
+    },
+    {
+      shape: "pnpm exe",
+      content: pnpmExeWrapper("..\\tool\\tool.exe"),
+      runner: "exe",
+      target: "..\\tool\\tool.exe",
+    },
+    {
+      shape: "npm exe",
+      content: npmExeWrapper("node_modules\\tool\\tool.exe"),
+      runner: "exe",
+      target: "node_modules\\tool\\tool.exe",
+    },
+  ])("reads the $shape wrapper", ({ content, runner, target }) => {
+    expect(Process.parseWrapper(content)).toMatchObject({ runner, target });
+  });
+
+  it("refuses a wrapper that is only nearly one of them", () => {
+    const script = npmScriptWrapper("tool.js");
+    const refused = [
+      `${script}calc.exe\r\n`,
+      script.replace("SETLOCAL", "SETLOCAL ENABLEEXTENSIONS"),
+      pnpmExeWrapper("tool.cmd"),
+    ];
+    expect(refused.map(Process.parseWrapper)).toEqual([undefined, undefined, undefined]);
+  });
+});
+
+describe("isOwnTarget", () => {
+  it.each([
+    ["C:\\r\\node_modules\\.bin\\tool.cmd", "C:\\r\\node_modules\\tool\\tool.js", true],
+    ["C:\\r\\node_modules\\.bin\\tool.cmd", "C:\\r\\tool.js", false],
+    ["C:\\r\\bin\\tool.cmd", "C:\\r\\bin\\lib\\tool.js", true],
+    ["C:\\r\\bin\\tool.cmd", "C:\\r\\tool.js", false],
+    ["C:\\r\\bin\\tool.cmd", "D:\\r\\bin\\tool.js", false],
+  ])("lets %s start %s: %s", (wrapper, target, isOwn) => {
+    expect(Process.isOwnTarget(wrapper, target)).toBe(isOwn);
+  });
+});
+
 describe.skipIf(!IS_WINDOWS)("Windows .cmd wrappers", () => {
   it.live.each([
     {

@@ -22,7 +22,8 @@ import {
 } from "../seamRegistry.ts";
 import {
   unallowedIdentityHits,
-  scanTrackedSource,
+  upstreamMentioningPaths,
+  scanText,
   identityAllowedPaths,
   renderIdentityHits,
 } from "../identityScan.ts";
@@ -217,12 +218,13 @@ const readWorkflowsAt = Effect.fn("upstream-sync.readWorkflowsAt")(function* (
   const paths = parseNullSeparated(
     yield* git(cwd, ["ls-tree", "-z", "--name-only", ref, "--", `${WORKFLOWS_DIRECTORY}/`]),
   );
-  const workflows = new Map<string, string>();
-  for (const path of paths.filter((candidate) => WORKFLOW_FILE_PATTERN.test(candidate))) {
-    const file = path.slice(WORKFLOWS_DIRECTORY.length + 1);
-    workflows.set(file, yield* git(cwd, ["show", `${ref}:${path}`]));
-  }
-  return workflows;
+  const workflowPaths = paths.filter((candidate) => WORKFLOW_FILE_PATTERN.test(candidate));
+  const texts = yield* readFilesAt(cwd, ref, workflowPaths).pipe(Effect.mapError(asSyncError));
+  return new Map(
+    [...texts].flatMap(([path, text]): Array<[string, string]> =>
+      Option.isNone(text) ? [] : [[path.slice(WORKFLOWS_DIRECTORY.length + 1), text.value]],
+    ),
+  );
 });
 
 export const workflowGateIssues = Effect.fn("upstream-sync.workflowGateIssues")(function* (
@@ -230,11 +232,11 @@ export const workflowGateIssues = Effect.fn("upstream-sync.workflowGateIssues")(
   range: { readonly upstreamRef: string; readonly targetRef: string },
   workflows: RegistryWorkflows | undefined,
 ) {
-  return findWorkflowGateIssues({
-    before: yield* readWorkflowsAt(cwd, range.upstreamRef),
-    after: yield* readWorkflowsAt(cwd, range.targetRef),
-    workflows: workflows ?? NO_REGISTRY_WORKFLOWS,
-  });
+  const [before, after] = yield* Effect.all(
+    [readWorkflowsAt(cwd, range.upstreamRef), readWorkflowsAt(cwd, range.targetRef)],
+    { concurrency: 2 },
+  );
+  return findWorkflowGateIssues({ before, after, workflows: workflows ?? NO_REGISTRY_WORKFLOWS });
 });
 
 const isNewWorkflow = (issue: WorkflowGateIssue) => issue.reason === `new workflow ${issue.file}`;
@@ -262,6 +264,25 @@ export function workflowOutcome(
   };
 }
 
+// What `scanTrackedSource` finds in a tree, without one git process for every file.
+const scanStagedSource = Effect.fn("upstream-sync.scanStagedSource")(function* (
+  cwd: string,
+  tree: string,
+) {
+  const paths = yield* upstreamMentioningPaths(cwd, tree).pipe(
+    Effect.mapError((message) => new UpstreamSyncError({ message })),
+  );
+  const texts = yield* readFilesAt(cwd, tree, paths).pipe(Effect.mapError(asSyncError));
+  const hitsPerFile = yield* Effect.forEach(paths, (path) =>
+    Option.match(texts.get(path) ?? Option.none<string>(), {
+      onNone: () =>
+        Effect.fail(new UpstreamSyncError({ message: `identity-scan: cannot read ${path}` })),
+      onSome: (text) => Effect.succeed(scanText(path, text)),
+    }),
+  );
+  return hitsPerFile.flat();
+});
+
 export const identityGate = Effect.fn("upstream-sync.identityGate")(function* (input: {
   readonly cwd: string;
   readonly tag: string;
@@ -270,9 +291,7 @@ export const identityGate = Effect.fn("upstream-sync.identityGate")(function* (i
 }) {
   const { cwd, tag, stagedTree, registry } = input;
   const hits = unallowedIdentityHits(
-    yield* scanTrackedSource(cwd, stagedTree).pipe(
-      Effect.mapError((message) => new UpstreamSyncError({ message })),
-    ),
+    yield* scanStagedSource(cwd, stagedTree),
     identityAllowedPaths(registry),
   );
   if (hits.length === 0) return CLEAR;
@@ -610,7 +629,7 @@ export const replayIdentityGate = Effect.fn("upstream-sync.replayIdentityGate")(
     readFilesAt(cwd, registry.upstreamRef, paths),
     readIndexFiles(cwd, paths),
   ]).pipe(Effect.mapError(asSyncError));
-  const problems = rows.flatMap(({ path, seams }) => {
+  const problemsOf = ({ path, seams }: (typeof rows)[number]): Array<ReplayProblem> => {
     const upstream = upstreamTexts.get(path) ?? Option.none();
     const staged = stagedTexts.get(path) ?? Option.none();
     if (Option.isNone(upstream) || Option.isNone(staged)) {
@@ -620,7 +639,12 @@ export const replayIdentityGate = Effect.fn("upstream-sync.replayIdentityGate")(
       path,
       replayIdentity({ path, upstream: upstream.value, fork: staged.value, seams }),
     );
-  });
+  };
+  // Parsing blocks for many seconds on a whole registry; yielding lets the other gates' processes
+  // be read meanwhile.
+  const problems = (yield* Effect.forEach(rows, (row) =>
+    Effect.yieldNow.pipe(Effect.map(() => problemsOf(row))),
+  )).flat();
   if (problems.length === 0) return CLEAR;
   return {
     findings: problems.map((problem) => ({

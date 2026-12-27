@@ -5,6 +5,7 @@ import {
   type UpstreamSyncOptions,
   UpstreamSyncError,
   git,
+  GitCommandError,
   runGit,
   runWithSharedOptions,
   upstreamReleaseRef,
@@ -30,6 +31,7 @@ import {
   resolveContext,
   shaFlags,
   verifyMergeState,
+  writeTree,
 } from "./mergeState.ts";
 
 export interface FinishRequest {
@@ -93,12 +95,21 @@ const tagCommitOf = Effect.fn("upstream-sync.tagCommitOf")(function* (cwd: strin
   return result.exitCode === 0 ? result.stdout.trim() : undefined;
 });
 
+// Exit 1 also covers an unmerged index, which holds no tree at all.
+const indexHolds = Effect.fn("upstream-sync.indexHolds")(function* (cwd: string, tree: string) {
+  const args = ["diff-index", "--cached", "--quiet", tree, "--"];
+  const result = yield* runGit(cwd, args);
+  if (result.exitCode > 1) return yield* new GitCommandError({ args, ...result });
+  return result.exitCode === 0;
+});
+
 // The verified merge commit, when HEAD already is it: a run that was killed after committing.
+// A staged change on top of it was not verified, so that is not adopted.
 const earlierCommit = Effect.fn("upstream-sync.earlierCommit")(function* (run: FinishRun) {
   const record = yield* readUsableVerifiedRecord(run.cwd);
   if (record === undefined || record.scriptVersion !== SCRIPT_VERSION) return undefined;
   const commit = yield* readCommitIdentity(run.cwd);
-  if (!isCommitOf(commit, record)) return undefined;
+  if (!isCommitOf(commit, record) || !(yield* indexHolds(run.cwd, record.tree))) return undefined;
   if (run.shas !== undefined && record.head !== run.shas.baseSha) return undefined;
   const upstreamSha = run.shas?.upstreamSha ?? (yield* tagCommitOf(run.cwd, run.tag));
   return record.mergeHead === upstreamSha ? commit : undefined;
@@ -137,7 +148,9 @@ const commitVerified = Effect.fn("upstream-sync.commitVerified")(function* (
   yield* finishGate(options, "finish-state", Effect.void);
   const amend = subject.kind === "committed" ? ["--amend"] : [];
   // Hooks off through an empty hooksPath: the commit must be the verified merge, not what a clone's hooks make of it.
-  const output = yield* git(cwd, ["-c", "core.hooksPath=", "commit", ...amend, "--no-edit"]);
+  const commitArgs = ["-c", "core.hooksPath=", "commit", ...amend, "--no-edit"];
+  // An amend takes its parents from HEAD, so a refs/replace entry must not stand in for it.
+  const output = yield* git(cwd, ["--no-replace-objects", ...commitArgs]);
 
   // On mismatch the record stays, so a later finish cannot hide the drift.
   const commit = yield* readCommitIdentity(cwd);
@@ -182,7 +195,7 @@ const refuse = Effect.fn("upstream-sync.refuse")(function* (
       yield* runCheck("merge-state", Effect.succeed(leftovers));
       return;
     }
-    const tree = (yield* git(cwd, ["write-tree"])).trim();
+    const tree = yield* writeTree(cwd);
     const merge = { head: subject.baseSha, mergeHead: subject.upstreamSha, tree };
     const record = yield* readUsableVerifiedRecord(cwd);
     yield* runCheck("merge-state", Effect.succeed(unverifiedOutcome(record, merge)));
@@ -204,7 +217,7 @@ const commitSubject = Effect.fn("upstream-sync.commitSubject")(function* (
   const mayCommit =
     leftovers.halt === undefined && (subject.kind === "pending" || run.amend === true);
   if (!mayCommit) return yield* refuse(run, subject, leftovers);
-  const tree = (yield* git(run.cwd, ["write-tree"])).trim();
+  const tree = yield* writeTree(run.cwd);
   const merge = { head: subject.baseSha, mergeHead: subject.upstreamSha, tree };
   if (!recordMatches(yield* readUsableVerifiedRecord(run.cwd), merge)) {
     return yield* refuse(run, subject, leftovers);

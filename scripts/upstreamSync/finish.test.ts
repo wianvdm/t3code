@@ -17,8 +17,6 @@ import { finishUpstreamSync } from "./finish.ts";
 import { verifyUpstreamSync } from "./verify.ts";
 
 const TAG = "v9.9.9";
-// Each test spawns git many times, which is slow on a loaded Windows machine.
-const SLOW = 240_000;
 const REPOSITORY_CONFIG = `[core]
 	repositoryformatversion = 0
 	autocrlf = false
@@ -95,21 +93,18 @@ const offline = <A, E, R>(work: Effect.Effect<A, E, R>) =>
 const headOf = (cwd: string) => Effect.map(git(cwd, ["rev-parse", "HEAD"]), (text) => text.trim());
 
 describe("upstream-sync finish", () => {
-  it.live(
-    "adopts the commit of a run that was interrupted right after committing",
-    () =>
-      Effect.gen(function* () {
-        const { cwd } = yield* makePendingMerge();
-        const options = { tag: TAG, cwd };
-        yield* verifyUpstreamSync(options);
-        yield* git(cwd, ["commit", "--no-edit"]);
-        const committed = yield* headOf(cwd);
+  it.live("adopts the commit of a run that was interrupted right after committing", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge();
+      const options = { tag: TAG, cwd };
+      yield* verifyUpstreamSync(options);
+      yield* git(cwd, ["commit", "--no-edit"]);
+      const committed = yield* headOf(cwd);
 
-        yield* finishUpstreamSync(options);
+      yield* finishUpstreamSync(options);
 
-        assert.strictEqual(yield* headOf(cwd), committed);
-      }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
-    SLOW,
+      assert.strictEqual(yield* headOf(cwd), committed);
+    }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
 
@@ -164,95 +159,142 @@ const statesOf = (checks: ReadonlyArray<{ readonly id: string; readonly state: s
   checks.map((check) => [check.id, check.state]);
 
 describe("upstream-sync finish on a committed merge", () => {
-  it.live(
-    "keeps and reports a commit with another tree, and amends a verified fix",
-    () =>
-      Effect.gen(function* () {
-        const merge = yield* makePendingMerge();
-        const { cwd, baseSha, upstreamSha } = merge;
-        yield* runScript(merge, ["verify"]);
-        yield* stageFile(cwd, "external.txt");
-        yield* git(cwd, ["commit", "--no-edit"]);
-        const external = yield* headOf(cwd);
+  it.live("keeps a commit with another tree and reports it once that tree is verified", () =>
+    Effect.gen(function* () {
+      const merge = yield* makePendingMerge();
+      const { cwd } = merge;
+      yield* runScript(merge, ["verify"]);
+      yield* stageFile(cwd, "external.txt");
+      yield* git(cwd, ["commit", "--no-edit"]);
+      const external = yield* headOf(cwd);
 
-        const refused = yield* runScript(merge, ["finish"]);
+      const refused = yield* runScript(merge, ["finish"]);
+      assert.deepStrictEqual(statesOf(refused.checks), [["merge-state", "failed"]]);
+      assert.include(refused.checks[0]!.findings[0]!.message, "the staged tree changed");
+      assert.strictEqual(yield* headOf(cwd), external);
+
+      yield* runScript(merge, ["verify"]);
+      const adopted = yield* runScript(merge, ["finish"]);
+      assert.deepStrictEqual(adopted.commits, [external]);
+    }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("amends a verified fix only when asked", () =>
+    Effect.gen(function* () {
+      const merge = yield* makePendingMerge();
+      const { cwd, baseSha, upstreamSha } = merge;
+      yield* runScript(merge, ["verify"]);
+      yield* git(cwd, ["commit", "--no-edit"]);
+      const committed = yield* headOf(cwd);
+      yield* stageFile(cwd, "fix.txt");
+      yield* runScript(merge, ["verify"]);
+      const unasked = yield* runScript(merge, ["finish"]);
+      assert.include(unasked.checks[0]!.findings[0]!.message, "--amend");
+      assert.strictEqual(yield* headOf(cwd), committed);
+
+      const amended = yield* runScript(merge, ["finish", "--amend"]);
+      assert.deepStrictEqual(amended.commits, [yield* headOf(cwd)]);
+      assert.deepStrictEqual(yield* parentsOf(cwd), [baseSha, upstreamSha]);
+      assert.strictEqual((yield* git(cwd, ["show", "HEAD:fix.txt"])).trim(), "fix.txt");
+    }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("takes a commit that left MERGE_HEAD behind as committed, and no other MERGE_HEAD", () =>
+    Effect.gen(function* () {
+      const merge = yield* makePendingMerge();
+      const { cwd, baseSha, upstreamSha } = merge;
+      const fs = yield* FileSystem.FileSystem;
+      const mergeHead = `${cwd}/.git/MERGE_HEAD`;
+      yield* runScript(merge, ["verify"]);
+      yield* git(cwd, ["commit", "--no-edit"]);
+      const committed = yield* headOf(cwd);
+      yield* fs.writeFileString(mergeHead, `${upstreamSha}\n`);
+
+      const verified = yield* runScript(merge, ["verify", "--stage", "state"]);
+      const finished = yield* runScript(merge, ["finish"]);
+
+      assert.deepStrictEqual(statesOf(verified.checks), [
+        ["merge-state", "passed"],
+        ["seam-refresh", "passed"],
+      ]);
+      assert.deepStrictEqual(finished.commits, [committed]);
+      // Removing it is the server's job: the script only adopts.
+      assert.strictEqual(yield* fs.readFileString(mergeHead), `${upstreamSha}\n`);
+
+      yield* fs.writeFileString(mergeHead, `${baseSha}\n`);
+      const refused = yield* runScript(merge, ["verify", "--stage", "state"]);
+      assert.deepStrictEqual(statesOf(refused.checks), [
+        ["merge-state", "failed"],
+        ["seam-refresh", "skipped"],
+      ]);
+    }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("does not adopt the verified commit under a staged change that was not verified", () =>
+    Effect.gen(function* () {
+      const merge = yield* makePendingMerge();
+      const { cwd } = merge;
+      yield* runScript(merge, ["verify"]);
+      yield* git(cwd, ["commit", "--no-edit"]);
+      const committed = yield* headOf(cwd);
+      yield* stageFile(cwd, "later.txt");
+
+      const plain = yield* runScript(merge, ["finish"]);
+      const amending = yield* runScript(merge, ["finish", "--amend"]);
+
+      for (const refused of [plain, amending]) {
         assert.deepStrictEqual(statesOf(refused.checks), [["merge-state", "failed"]]);
         assert.include(refused.checks[0]!.findings[0]!.message, "the staged tree changed");
-        assert.strictEqual(yield* headOf(cwd), external);
-
-        yield* runScript(merge, ["verify"]);
-        const adopted = yield* runScript(merge, ["finish"]);
-        assert.deepStrictEqual(adopted.commits, [external]);
-
-        yield* stageFile(cwd, "fix.txt");
-        yield* runScript(merge, ["verify"]);
-        const unasked = yield* runScript(merge, ["finish"]);
-        assert.include(unasked.checks[0]!.findings[0]!.message, "--amend");
-        assert.strictEqual(yield* headOf(cwd), external);
-
-        const amended = yield* runScript(merge, ["finish", "--amend"]);
-        assert.deepStrictEqual(amended.commits, [yield* headOf(cwd)]);
-        assert.deepStrictEqual(yield* parentsOf(cwd), [baseSha, upstreamSha]);
-        assert.strictEqual((yield* git(cwd, ["show", "HEAD:fix.txt"])).trim(), "fix.txt");
-      }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
-    SLOW,
+        assert.deepStrictEqual(refused.commits, []);
+      }
+      assert.strictEqual(yield* headOf(cwd), committed);
+    }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.live(
-    "takes a commit that left MERGE_HEAD behind as committed, and no other MERGE_HEAD",
-    () =>
-      Effect.gen(function* () {
-        const merge = yield* makePendingMerge();
-        const { cwd, baseSha, upstreamSha } = merge;
-        const fs = yield* FileSystem.FileSystem;
-        const mergeHead = `${cwd}/.git/MERGE_HEAD`;
-        yield* runScript(merge, ["verify"]);
-        yield* git(cwd, ["commit", "--no-edit"]);
-        const committed = yield* headOf(cwd);
-        yield* fs.writeFileString(mergeHead, `${upstreamSha}\n`);
+  it.live("reads the parents of the commit itself, not of a replacement for it", () =>
+    Effect.gen(function* () {
+      const merge = yield* makePendingMerge();
+      const { cwd, baseSha, upstreamSha } = merge;
+      yield* runScript(merge, ["verify"]);
+      const tree = (yield* git(cwd, ["write-tree"])).trim();
+      const commitTree = (parents: ReadonlyArray<string>) =>
+        git(cwd, [
+          "commit-tree",
+          tree,
+          ...parents.flatMap((parent) => ["-p", parent]),
+          "-m",
+          "merge",
+        ]).pipe(Effect.map((text) => text.trim()));
+      const single = yield* commitTree([baseSha]);
+      yield* git(cwd, ["update-ref", "HEAD", single]);
+      yield* (yield* FileSystem.FileSystem).remove(`${cwd}/.git/MERGE_HEAD`);
+      yield* git(cwd, ["replace", single, yield* commitTree([baseSha, upstreamSha])]);
 
-        const verified = yield* runScript(merge, ["verify", "--stage", "state"]);
-        const finished = yield* runScript(merge, ["finish"]);
+      const finished = yield* runScript(merge, ["finish"]);
 
-        assert.deepStrictEqual(statesOf(verified.checks), [
-          ["merge-state", "passed"],
-          ["seam-refresh", "passed"],
-        ]);
-        assert.deepStrictEqual(finished.commits, [committed]);
-        // Removing it is the server's job: the script only adopts.
-        assert.strictEqual(yield* fs.readFileString(mergeHead), `${upstreamSha}\n`);
-
-        yield* fs.writeFileString(mergeHead, `${baseSha}\n`);
-        const refused = yield* runScript(merge, ["verify", "--stage", "state"]);
-        assert.deepStrictEqual(statesOf(refused.checks), [
-          ["merge-state", "failed"],
-          ["seam-refresh", "skipped"],
-        ]);
-      }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
-    SLOW,
+      assert.deepStrictEqual(statesOf(finished.checks), [["merge-state", "failed"]]);
+      assert.deepStrictEqual(finished.commits, []);
+    }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.live(
-    "changes nothing when HEAD is neither the merge nor its base",
-    () =>
-      Effect.gen(function* () {
-        const merge = yield* makePendingMerge();
-        const { cwd } = merge;
-        yield* git(cwd, ["commit", "--no-edit"]);
-        yield* git(cwd, ["commit", "--allow-empty", "--message", "on top"]);
-        const head = yield* headOf(cwd);
+  it.live("changes nothing when HEAD is neither the merge nor its base", () =>
+    Effect.gen(function* () {
+      const merge = yield* makePendingMerge();
+      const { cwd } = merge;
+      yield* git(cwd, ["commit", "--no-edit"]);
+      yield* git(cwd, ["commit", "--allow-empty", "--message", "on top"]);
+      const head = yield* headOf(cwd);
 
-        const verified = yield* runScript(merge, ["verify", "--stage", "state"]);
-        const finished = yield* runScript(merge, ["finish", "--amend"]);
+      const verified = yield* runScript(merge, ["verify", "--stage", "state"]);
+      const finished = yield* runScript(merge, ["finish", "--amend"]);
 
-        assert.deepStrictEqual(statesOf(verified.checks), [
-          ["merge-state", "failed"],
-          ["seam-refresh", "skipped"],
-        ]);
-        assert.deepStrictEqual(statesOf(finished.checks), [["merge-state", "failed"]]);
-        assert.strictEqual(yield* headOf(cwd), head);
-        assert.strictEqual((yield* git(cwd, ["status", "--porcelain"])).trim(), "");
-      }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
-    SLOW,
+      assert.deepStrictEqual(statesOf(verified.checks), [
+        ["merge-state", "failed"],
+        ["seam-refresh", "skipped"],
+      ]);
+      assert.deepStrictEqual(statesOf(finished.checks), [["merge-state", "failed"]]);
+      assert.strictEqual(yield* headOf(cwd), head);
+      assert.strictEqual((yield* git(cwd, ["status", "--porcelain"])).trim(), "");
+    }).pipe(offline, Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

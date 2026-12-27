@@ -75,6 +75,10 @@ export class ProcessSpawnError extends Schema.TaggedError<ProcessSpawnError>()(
   }
 }
 
+/** Why a command did not start, which names the file when a wrapper was refused. */
+export const spawnCause = ({ cause }: ProcessSpawnError) =>
+  cause instanceof Error ? cause.message : String(cause);
+
 class ProcessStartTimeError extends Schema.TaggedError<ProcessStartTimeError>()(
   "ProcessStartTimeError",
   {
@@ -196,7 +200,8 @@ interface Wrapper {
   readonly nodePath?: { readonly unset: string; readonly set: string };
 }
 
-const parseWrapper = (content: string): Wrapper | undefined => {
+/** @public */
+export const parseWrapper = (content: string): Wrapper | undefined => {
   const lines = content
     .split(/\r?\n/)
     .filter((line) => line.length > 0)
@@ -229,6 +234,10 @@ const isInside = (root: string, path: string) => {
   return !NodePath.win32.isAbsolute(relative) && relative.split("\\")[0] !== "..";
 };
 
+/** @public */
+export const isOwnTarget = (wrapperPath: string, target: string) =>
+  isInside(wrapperRoot(NodePath.win32.dirname(wrapperPath)), target);
+
 const readWrapper = Effect.fnUntraced(function* (wrapperPath: string) {
   const refuse = (problem: string, cause?: unknown) =>
     new WrapperError({ wrapperPath, problem, cause });
@@ -240,7 +249,7 @@ const readWrapper = Effect.fnUntraced(function* (wrapperPath: string) {
   if (wrapper === undefined) return yield* refuse("has an unknown shape.");
   const folder = NodePath.win32.dirname(wrapperPath);
   const target = NodePath.win32.resolve(folder, wrapper.target);
-  if (!isInside(wrapperRoot(folder), target)) {
+  if (!isOwnTarget(wrapperPath, target)) {
     return yield* refuse(`points outside its folder: ${target}`);
   }
   if (!isFile(target)) return yield* refuse(`points at a missing file: ${target}`);

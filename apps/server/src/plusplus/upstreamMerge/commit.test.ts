@@ -360,12 +360,14 @@ describe("commitMerge", () => {
         yield* test.git("commit", "--quiet", "--no-edit");
         const outside = yield* committedPatch(test);
 
-        const outcome = yield* commitMerge(makeRun(test));
+        const fixed = { you: 2, ai: 1 };
+        const checks: Run["checks"] = { state: "passed", results: [], fixed };
+        const outcome = yield* commitMerge(makeRun(test, { checks }));
 
         expect(outcome).toEqual({
           next: "checks",
           status: "waiting",
-          patch: { checks: { state: "not-run", results: [] }, commit: outside },
+          patch: { checks: { state: "not-run", results: [], fixed }, commit: outside },
         });
         expect(yield* test.git("rev-parse", "HEAD")).toBe(outside.sha);
         expect(yield* test.readOutput("checks")).toContain(NOT_VERIFIED);
@@ -425,6 +427,34 @@ describe("commitMerge", () => {
 
         expect(yield* commitMerge(makeRun(test))).toMatchObject(rebuild);
         expect(yield* test.git("rev-parse", "HEAD")).toBe(unrelated);
+        expect(test.script.calls).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live("is not fooled by a replace ref that gives a commit the merge's parents", () =>
+    withMerge(
+      Effect.fnUntraced(function* (test) {
+        const { baseSha, upstreamSha } = test.pins;
+        const tree = yield* test.git("write-tree");
+        const ordinary = yield* test.git("commit-tree", tree, "-p", baseSha, "-m", "ordinary");
+        const merge = yield* test.git(
+          "commit-tree",
+          tree,
+          "-p",
+          baseSha,
+          "-p",
+          upstreamSha,
+          "-m",
+          "merge",
+        );
+        yield* test.git("merge", "--quit");
+        yield* test.git("update-ref", "HEAD", ordinary);
+        yield* test.git("replace", ordinary, merge);
+
+        expect(yield* commitMerge(makeRun(test))).toMatchObject({
+          stopped: { code: "git", action: "rebuild" },
+        });
         expect(test.script.calls).toEqual([]);
       }),
     ),

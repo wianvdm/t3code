@@ -10,16 +10,20 @@ import * as Schema from "effect/Schema";
 import { Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { SEAM_REGISTRY_PATH, type SeamRegistry, serializeRegistry } from "../seamRegistry.ts";
+import {
+  SEAM_REGISTRY_PATH,
+  type SeamRegistry,
+  serializeRegistry,
+  SYNC_HISTORY_PATH,
+  SYNC_STATS_PATH,
+} from "../seamRegistry.ts";
 import { upstreamSyncCommand } from "./cli.ts";
-import { EXPECTED_REMOTES, git, upstreamReleaseRef } from "./core.ts";
+import { EXPECTED_REMOTES, git, UPSTREAM_URL, upstreamReleaseRef } from "./core.ts";
 import { ScriptOutput } from "./events.ts";
 import { finishUpstreamSync } from "./finish.ts";
 import { verifyUpstreamSync } from "./verify.ts";
 
 const TAG = "v9.9.9";
-// Each test spawns git many times, which is slow on a loaded Windows machine.
-const SLOW = 240_000;
 const REPOSITORY_CONFIG = `[core]
 	repositoryformatversion = 0
 	autocrlf = false
@@ -35,7 +39,7 @@ const PASSING_OVERLAY_SCRIPT = "process.exit(0);\n";
 const FAILING_OVERLAY_SCRIPT =
   'console.error("apps/web: overlay key is stale");\nprocess.exit(1);\n';
 const LEAK_PATH = "docs/upstream-link.md";
-const LEAK_LINE = `${"Download every release from the upstream project page. ".repeat(3)}https://github.com/pingdotgg/t3code`;
+const LEAK_LINE = `${"Download every release from the upstream project page. ".repeat(3)}${UPSTREAM_URL.replace(/\.git$/, "")}`;
 const UNKNOWN_TABLE = "orchestration_v2_projection_unknown_to_the_fork";
 const RELEASE_COMMAND = `gh workflow disable release.yml -R ${EXPECTED_REMOTES.origin}`;
 
@@ -137,6 +141,9 @@ const runVerify = Effect.fn("verify.test.runVerify")(function* (
   return { exit, events, checks };
 });
 
+// Gates run side by side, so their events arrive in the order they end.
+const byId = (checks: ReadonlyArray<Check>) => checks.toSorted((a, b) => a.id.localeCompare(b.id));
+
 const checkOf = (checks: ReadonlyArray<Check>, id: string): Check => {
   const check = checks.find((candidate) => candidate.id === id);
   assert.ok(check !== undefined, `no ${id} check among ${checks.map((entry) => entry.id)}`);
@@ -152,68 +159,59 @@ const leakingMerge = {
 };
 
 describe("upstream-sync verify --events v2", () => {
-  it.live(
-    "reports three broken independent gates in one pass",
-    () =>
-      Effect.gen(function* () {
-        const { cwd } = yield* makePendingMerge(leakingMerge);
+  it.live("reports three broken independent gates in one pass", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge(leakingMerge);
 
-        const run = yield* runVerify(cwd);
+      const run = yield* runVerify(cwd);
 
-        const failed = run.checks.filter((check) => check.state === "failed");
-        assert.deepStrictEqual(
-          failed.map((check) => [check.id, check.findings.length > 0]),
-          [
-            ["projection-table-set", true],
-            ["identity-scan", true],
-            ["i18n-overlay", true],
-          ],
-        );
-        assert.strictEqual(checkOf(run.checks, "lockfile-scope").state, "passed");
-        assert.deepStrictEqual(run.events.at(-1), { _tag: "done" });
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    SLOW,
+      const failed = byId(run.checks).filter((check) => check.state === "failed");
+      assert.deepStrictEqual(
+        failed.map((check) => [check.id, check.findings.length > 0]),
+        [
+          ["i18n-overlay", true],
+          ["identity-scan", true],
+          ["projection-table-set", true],
+        ],
+      );
+      assert.strictEqual(checkOf(run.checks, "lockfile-scope").state, "passed");
+      assert.deepStrictEqual(run.events.at(-1), { _tag: "done" });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.live(
-    "keeps path, line and the whole text of a long failure",
-    () =>
-      Effect.gen(function* () {
-        const { cwd } = yield* makePendingMerge(leakingMerge);
+  it.live("keeps path, line and the whole text of a long failure", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge(leakingMerge);
 
-        const run = yield* runVerify(cwd);
+      const run = yield* runVerify(cwd);
 
-        const [finding] = checkOf(run.checks, "identity-scan").findings;
-        assert.ok(finding !== undefined);
-        assert.strictEqual(finding.path, LEAK_PATH);
-        assert.strictEqual(finding.line, 2);
-        assert.isAbove(finding.message.length, 300);
-        assert.include(finding.message, "identityAllowList");
-        assert.include(finding.message, SEAM_REGISTRY_PATH);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    SLOW,
+      const [finding] = checkOf(run.checks, "identity-scan").findings;
+      assert.ok(finding !== undefined);
+      assert.strictEqual(finding.path, LEAK_PATH);
+      assert.strictEqual(finding.line, 2);
+      assert.isAbove(finding.message.length, 300);
+      assert.include(finding.message, "identityAllowList");
+      assert.include(finding.message, SEAM_REGISTRY_PATH);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.live(
-    "passes with the command to run for a workflow GitHub does not know yet",
-    () =>
-      Effect.gen(function* () {
-        const { cwd } = yield* makePendingMerge({
-          workflows: { disabled: ["release.yml"], allowed: [] },
-        });
+  it.live("passes with the command to run for a workflow GitHub does not know yet", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge({
+        workflows: { disabled: ["release.yml"], allowed: [] },
+      });
 
-        const run = yield* runVerify(cwd);
+      const run = yield* runVerify(cwd);
 
-        const check = checkOf(run.checks, "workflow-forge");
-        assert.strictEqual(check.state, "passed");
-        const [finding, ...rest] = check.findings;
-        assert.ok(finding !== undefined);
-        assert.deepStrictEqual(rest, []);
-        assert.strictEqual(finding.userOnly, true);
-        assert.deepStrictEqual(finding.commands, [RELEASE_COMMAND]);
-        assert.include(finding.message, "after the first push");
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    SLOW,
+      const check = checkOf(run.checks, "workflow-forge");
+      assert.strictEqual(check.state, "passed");
+      const [finding, ...rest] = check.findings;
+      assert.ok(finding !== undefined);
+      assert.deepStrictEqual(rest, []);
+      assert.strictEqual(finding.userOnly, true);
+      assert.deepStrictEqual(finding.commands, [RELEASE_COMMAND]);
+      assert.include(finding.message, "after the first push");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
 
@@ -249,50 +247,51 @@ const runJsonl = Effect.fn("verify.test.runJsonl")(function* (
 });
 
 describe("upstream-sync --events jsonl", () => {
-  it.live(
-    "keeps the lines of a passing verify and finish",
-    () =>
-      Effect.gen(function* () {
-        const { cwd } = yield* makePendingMerge({});
+  it.live("keeps the lines of a passing verify and finish", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge({});
 
-        const verified = yield* runJsonl(verifyUpstreamSync, cwd);
-        const finished = yield* runJsonl(finishUpstreamSync, cwd);
+      const verified = yield* runJsonl(verifyUpstreamSync, cwd);
+      const finished = yield* runJsonl(finishUpstreamSync, cwd);
 
-        assert.deepStrictEqual(verified, PASSED_VERIFY_LINES);
-        assert.deepStrictEqual(finished, [
-          '{"_tag":"gateResult","gate":"finish-state","status":"passed"}',
-          '{"_tag":"gateResult","gate":"finish-commit","status":"passed"}',
-        ]);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    SLOW,
+      assert.deepStrictEqual(verified, PASSED_VERIFY_LINES);
+      assert.deepStrictEqual(finished, [
+        '{"_tag":"gateResult","gate":"finish-state","status":"passed"}',
+        '{"_tag":"gateResult","gate":"finish-commit","status":"passed"}',
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.live(
-    "keeps the lines of a verify that stops at a gate and of a drifted finish",
-    () =>
-      Effect.gen(function* () {
-        const broken = yield* makePendingMerge({
-          fork: { "scripts/plusplus-i18n.ts": FAILING_OVERLAY_SCRIPT },
-        });
-        const drifted = yield* makePendingMerge({});
-        yield* runJsonl(verifyUpstreamSync, drifted.cwd);
-        const verifiedTree = (yield* git(drifted.cwd, ["write-tree"])).trim();
-        yield* writeFiles(drifted.cwd, { "fork.txt": "revised\n" });
-        yield* git(drifted.cwd, ["add", "fork.txt"]);
+  it.live("keeps the lines of a verify that stops at a gate", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge({
+        fork: { "scripts/plusplus-i18n.ts": FAILING_OVERLAY_SCRIPT },
+      });
 
-        const verified = yield* runJsonl(verifyUpstreamSync, broken.cwd);
-        const finished = yield* runJsonl(finishUpstreamSync, drifted.cwd);
+      const verified = yield* runJsonl(verifyUpstreamSync, cwd);
 
-        const stagedTree = (yield* git(drifted.cwd, ["write-tree"])).trim();
-        assert.deepStrictEqual(verified, [
-          ...PASSED_VERIFY_LINES.slice(0, 5),
-          `{"_tag":"gateResult","gate":"i18n-overlay","status":"failed","detail":"i18n overlay gate (halt ④): the merge of ${TAG} leaves the ++ i18n overlay out of step with the source."}`,
-        ]);
-        assert.deepStrictEqual(finished, [
-          `{"_tag":"gateResult","gate":"finish-state","status":"failed","detail":"The pending merge no longer matches the verified resolution: the staged tree changed from ${verifiedTree} to ${stagedTree}. Run verify --tag ${TAG} again before finish."}`,
-        ]);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    SLOW,
+      assert.deepStrictEqual(verified, [
+        ...PASSED_VERIFY_LINES.slice(0, 5),
+        `{"_tag":"gateResult","gate":"i18n-overlay","status":"failed","detail":"i18n overlay gate (halt ④): the merge of ${TAG} leaves the ++ i18n overlay out of step with the source."}`,
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("keeps the lines of a drifted finish", () =>
+    Effect.gen(function* () {
+      const drifted = yield* makePendingMerge({});
+      yield* runJsonl(verifyUpstreamSync, drifted.cwd);
+      const verifiedTree = (yield* git(drifted.cwd, ["write-tree"])).trim();
+      yield* writeFiles(drifted.cwd, { "fork.txt": "revised\n" });
+      yield* git(drifted.cwd, ["add", "fork.txt"]);
+
+      const finished = yield* runJsonl(finishUpstreamSync, drifted.cwd);
+
+      const stagedTree = (yield* git(drifted.cwd, ["write-tree"])).trim();
+      assert.deepStrictEqual(finished, [
+        `{"_tag":"gateResult","gate":"finish-state","status":"failed","detail":"The pending merge no longer matches the verified resolution: the staged tree changed from ${verifiedTree} to ${stagedTree}. Run verify --tag ${TAG} again before finish."}`,
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
 
@@ -302,41 +301,106 @@ const RECORD_PATHS = {
 };
 
 describe("upstream-sync verify records", () => {
-  it.live(
-    "trusts only a whole record of the same script version",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { cwd } = yield* makePendingMerge({});
-        const gates = () => runVerify(cwd, ["--stage", "gates"]);
-        const verifiedPath = path.join(cwd, RECORD_PATHS.verified);
+  it.live("trusts only a whole record of the same script version", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { cwd } = yield* makePendingMerge({});
+      const gates = () => runVerify(cwd, ["--stage", "gates"]);
+      const verifiedPath = path.join(cwd, RECORD_PATHS.verified);
 
-        // A run killed between the stages leaves nothing that finish accepts.
-        yield* runVerify(cwd, ["--stage", "state"]);
-        assert.isFalse(yield* fs.exists(verifiedPath));
+      // A run killed between the stages leaves nothing that finish accepts.
+      yield* runVerify(cwd, ["--stage", "state"]);
+      assert.isFalse(yield* fs.exists(verifiedPath));
 
-        const first = yield* gates();
-        const saved = yield* gates();
-        assert.deepStrictEqual(saved.checks, first.checks);
+      const first = yield* gates();
+      const saved = yield* gates();
+      assert.deepStrictEqual(byId(saved.checks), byId(first.checks));
 
-        const record = yield* fs.readFileString(verifiedPath);
-        const legacy = record.replace(/"scriptVersion":"[^"]*",/, "");
-        assert.notStrictEqual(legacy, record);
-        for (const unusable of [legacy, record.slice(0, record.length / 2)]) {
-          yield* fs.writeFileString(verifiedPath, unusable);
-          const again = yield* gates();
-          assert.notDeepEqual(again.checks, first.checks);
-          assert.isTrue(again.checks.every((check) => check.state === "passed"));
-        }
+      const record = yield* fs.readFileString(verifiedPath);
+      const legacy = record.replace(/"scriptVersion":"[^"]*",/, "");
+      assert.notStrictEqual(legacy, record);
+      for (const unusable of [legacy, record.slice(0, record.length / 2)]) {
+        yield* fs.writeFileString(verifiedPath, unusable);
+        const again = yield* gates();
+        assert.notDeepEqual(byId(again.checks), byId(first.checks));
+        assert.isTrue(again.checks.every((check) => check.state === "passed"));
+      }
 
-        yield* fs.writeFileString(path.join(cwd, RECORD_PATHS.state), "{");
-        const unchecked = yield* gates();
-        assert.deepStrictEqual(unchecked.checks, []);
-        const last = unchecked.events.at(-1);
-        assert.ok(last?._tag === "failed");
-        assert.include(last.lines.join("\n"), "--stage state");
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    SLOW,
+      yield* fs.writeFileString(path.join(cwd, RECORD_PATHS.state), "{");
+      const unchecked = yield* gates();
+      assert.deepStrictEqual(unchecked.checks, []);
+      const last = unchecked.events.at(-1);
+      assert.ok(last?._tag === "failed");
+      assert.include(last.lines.join("\n"), "--stage state");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+// Holds the index lock over the first `write-tree` and lets go before the next one.
+const lockedOnce = Effect.fn("verify.test.lockedOnce")(function* (cwd: string) {
+  const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const fs = yield* FileSystem.FileSystem;
+  const lock = `${cwd}/.git/index.lock`;
+  let attempts = 0;
+  const spawner = ChildProcessSpawner.make((command) => {
+    const isWriteTree =
+      ChildProcess.isStandardCommand(command) && command.args.includes("write-tree");
+    if (!isWriteTree) return native.spawn(command);
+    attempts += 1;
+    const turn = attempts === 1 ? fs.writeFileString(lock, "") : fs.remove(lock, { force: true });
+    return turn.pipe(Effect.orDie, Effect.andThen(native.spawn(command)));
+  });
+  return { spawner, attempts: () => attempts };
+});
+
+describe("upstream-sync verify recovery", () => {
+  it.live("stages a seam refresh that was cut before `git add`, and no other edit", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { cwd } = yield* makePendingMerge({});
+      const stage = () => runVerify(cwd, ["--stage", "state"]);
+      const refreshed = [SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH, SYNC_STATS_PATH];
+      // What a kill between writing the files and staging them leaves.
+      const cut = () => git(cwd, ["reset", "--quiet", "HEAD", "--", ...refreshed]);
+      yield* stage();
+      const staged = (yield* git(cwd, ["write-tree"])).trim();
+      yield* cut();
+      const stats = yield* fs.readFileString(`${cwd}/${SYNC_STATS_PATH}`);
+      yield* fs.writeFileString(`${cwd}/${SYNC_STATS_PATH}`, `${stats}\n`);
+
+      const refused = yield* stage();
+      yield* fs.writeFileString(`${cwd}/${SYNC_STATS_PATH}`, stats);
+      const healed = yield* stage();
+
+      const mergeState = checkOf(refused.checks, "merge-state");
+      assert.strictEqual(mergeState.state, "failed");
+      assert.deepStrictEqual(
+        mergeState.findings.map((finding) => finding.path),
+        [SYNC_STATS_PATH],
+      );
+      assert.deepStrictEqual(
+        healed.checks.map((check) => check.state),
+        ["passed", "passed"],
+      );
+      assert.strictEqual((yield* git(cwd, ["write-tree"])).trim(), staged);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("waits out an index lock that another git process holds for a moment", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge({});
+      const lock = yield* lockedOnce(cwd);
+
+      const run = yield* runVerify(cwd, ["--stage", "state"]).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, lock.spawner),
+      );
+
+      assert.deepStrictEqual(
+        run.checks.map((check) => check.state),
+        ["passed", "passed"],
+      );
+      assert.isAbove(lock.attempts(), 1);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

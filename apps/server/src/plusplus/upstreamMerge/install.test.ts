@@ -236,7 +236,7 @@ describe("ensureInstalled", () => {
         ]);
         const missing = new Process.ProcessSpawnError({ command: "vp", cause: "ENOENT" });
         expect(yield* failing(NODE_VERSION, Effect.fail(missing))).toEqual([
-          { message: "Failed to start vp." },
+          { message: "Failed to start vp.\nENOENT" },
         ]);
       }),
     ),
@@ -255,6 +255,7 @@ describe("ensureInstalled", () => {
         ]);
         for (const environment of test.environments) {
           expect(environment).toHaveProperty("ELECTRON_RUN_AS_NODE", undefined);
+          expect(environment).toHaveProperty("CI", "true");
         }
       }),
     ),

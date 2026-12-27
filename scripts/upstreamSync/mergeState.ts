@@ -2,11 +2,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import { Flag } from "effect/cli";
 
 import {
   SEAM_REGISTRY_PATH,
   readFileAt,
+  readFilesAt,
   parseSeamRegistry,
   type SeamRegistry,
   refreshRegistry,
@@ -53,6 +55,21 @@ import { mergeTreeConflicts } from "./trial.ts";
 import { renameSimilarityOf } from "./apply.ts";
 import { syncStatsEntryOf } from "./stats.ts";
 import { featuresOf } from "./impact.ts";
+
+const LOCK_RETRY = Schedule.spaced("250 millis");
+const LOCK_RETRIES = 8;
+
+/** The index as a tree. Waits out another git process that holds the index lock for a moment. */
+export const writeTree = Effect.fn("upstream-sync.writeTree")(
+  function* (cwd: string) {
+    return (yield* git(cwd, ["write-tree"])).trim();
+  },
+  Effect.retry({
+    schedule: LOCK_RETRY,
+    times: LOCK_RETRIES,
+    while: (error) => error._tag === "GitCommandError" && error.stderr.includes("index.lock"),
+  }),
+);
 
 export const requireExpectedRemotes = Effect.fn("upstream-sync.requireExpectedRemotes")(function* (
   cwd: string,
@@ -174,9 +191,11 @@ export const readCommitIdentity = Effect.fn("upstream-sync.readCommitIdentity")(
   cwd: string,
   ref = "HEAD",
 ) {
-  const parentsLine = (yield* git(cwd, ["rev-list", "--parents", "-n", "1", ref])).trim();
+  // A refs/replace entry must not stand in for the commit's own parents and tree.
+  const real = (args: ReadonlyArray<string>) => git(cwd, ["--no-replace-objects", ...args]);
+  const parentsLine = (yield* real(["rev-list", "--parents", "-n", "1", ref])).trim();
   const [commit, ...parents] = parentsLine.split(/\s+/);
-  const tree = (yield* git(cwd, ["rev-parse", "--verify", `${ref}^{tree}`])).trim();
+  const tree = (yield* real(["rev-parse", "--verify", `${ref}^{tree}`])).trim();
   return { commit: commit ?? "", parents, tree };
 });
 
@@ -248,18 +267,12 @@ export const readMergeSubject = Effect.fn("upstream-sync.readMergeSubject")(func
 interface Leftovers {
   readonly message: string;
   readonly instruction: string;
-  /** Paths another check already reports. */
-  readonly reported?: ReadonlySet<string>;
+  /** Paths that are not a problem here. */
+  readonly skipped?: ReadonlySet<string>;
 }
 
-const leftoverGate = Effect.fn("upstream-sync.leftoverGate")(function* (
-  cwd: string,
-  args: ReadonlyArray<string>,
-  options: Leftovers,
-) {
-  const paths = parseNullSeparated(yield* git(cwd, args)).filter(
-    (path) => !options.reported?.has(path),
-  );
+function leftoverOutcome(listed: ReadonlyArray<string>, options: Leftovers): GateOutcome {
+  const paths = listed.filter((path) => !options.skipped?.has(path));
   if (paths.length === 0) return CLEAR;
   const message = `${options.message}:\n${indentLines(paths)}`;
   return {
@@ -277,7 +290,12 @@ const leftoverGate = Effect.fn("upstream-sync.leftoverGate")(function* (
       })),
     }),
   };
-});
+}
+
+const leftoverGate = (cwd: string, args: ReadonlyArray<string>, options: Leftovers) =>
+  git(cwd, args).pipe(
+    Effect.map((listing) => leftoverOutcome(parseNullSeparated(listing), options)),
+  );
 
 const unmergedGate = (cwd: string) =>
   leftoverGate(cwd, ["diff", "--name-only", "--diff-filter=U", "-z", "--"], {
@@ -285,28 +303,35 @@ const unmergedGate = (cwd: string) =>
     instruction: "Resolve and stage this path",
   });
 
-const unstagedGate = (cwd: string, reported?: ReadonlySet<string>) =>
+const unstagedGate = (cwd: string, skipped: ReadonlySet<string> = new Set()) =>
   leftoverGate(cwd, ["diff", "--name-only", "-z", "--"], {
     message:
       "Tracked working-tree changes are not staged for the merge. Stage or revert these paths so the commit matches the verified tree",
     instruction: "Stage or revert this path",
-    ...(reported === undefined ? {} : { reported }),
+    skipped,
   });
 
-const untrackedGate = (cwd: string) =>
+const untrackedGate = (cwd: string, skipped: ReadonlySet<string> = new Set()) =>
   leftoverGate(cwd, ["ls-files", "--others", "--exclude-standard", "-z", "--"], {
     message:
       "Untracked files would not be part of the merge commit. Remove, stage, or ignore these paths so the working tree matches the verified tree",
     instruction: "Remove, stage, or ignore this path",
+    skipped,
   });
 
-// The index is what gets checked and committed; the unstaged gate proves the worktree equals it.
-const markerGate = Effect.fn("upstream-sync.markerGate")(function* (
+const MARKER_LINE_PATTERN = "^(<{7}|={7}|>{7}|\\|{7})";
+// More paths than this could overrun the Windows command line.
+const MAX_MARKER_CANDIDATES = 100;
+
+// Without paths, the whole staged diff.
+const haltingMarkersIn = Effect.fn("upstream-sync.haltingMarkersIn")(function* (
   cwd: string,
   { baseSha, upstreamSha }: MergeShas,
+  paths: ReadonlyArray<string>,
 ) {
   const diffAgainst = (parent: string) =>
     git(cwd, [
+      "--literal-pathspecs",
       "-c",
       "core.quotePath=false",
       "diff",
@@ -319,14 +344,36 @@ const markerGate = Effect.fn("upstream-sync.markerGate")(function* (
       "--cached",
       parent,
       "--",
+      ...paths,
     ]);
   const patch = yield* diffAgainst(baseSha);
-  const markerFiles = haltingConflictMarkerFiles(patch, yield* diffAgainst(upstreamSha)).map(
-    ({ path, markers }) => ({
-      path,
-      detail: `${path === undefined ? "" : `${path}: `}${markers.join("; ")}`,
-    }),
-  );
+  return haltingConflictMarkerFiles(patch, yield* diffAgainst(upstreamSha));
+});
+
+// The staged diff of a whole release runs past 100 MB, so only files holding a marker line are
+// diffed first. That diff sees no renames and can only report too much, so the whole one decides.
+const stagedMarkerFiles = Effect.fn("upstream-sync.stagedMarkerFiles")(function* (
+  cwd: string,
+  shas: MergeShas,
+) {
+  const args = ["grep", "--cached", "-l", "-z", "-E", "-e", MARKER_LINE_PATTERN];
+  const found = yield* runGit(cwd, args);
+  // git grep exits 1 when nothing matches.
+  if (found.exitCode === 1) return [];
+  if (found.exitCode !== 0) return yield* new GitCommandError({ args, ...found });
+  const candidates = parseNullSeparated(found.stdout);
+  if (candidates.length <= MAX_MARKER_CANDIDATES) {
+    if ((yield* haltingMarkersIn(cwd, shas, candidates)).length === 0) return [];
+  }
+  return yield* haltingMarkersIn(cwd, shas, []);
+});
+
+// The index is what gets checked and committed; the unstaged gate proves the worktree equals it.
+const markerGate = Effect.fn("upstream-sync.markerGate")(function* (cwd: string, shas: MergeShas) {
+  const markerFiles = (yield* stagedMarkerFiles(cwd, shas)).map(({ path, markers }) => ({
+    path,
+    detail: `${path === undefined ? "" : `${path}: `}${markers.join("; ")}`,
+  }));
   if (markerFiles.length === 0) return CLEAR;
   const message = `Conflict markers remain in the staged merge. Remove them and stage the fixes:\n${indentLines(markerFiles.map((file) => file.detail))}`;
   return {
@@ -379,30 +426,41 @@ const whitespaceGate = Effect.fn("upstream-sync.whitespaceGate")(function* (
   };
 });
 
-/** Whether everything in the folder is staged, every kind of leftover at once. */
-export const folderLeftovers = Effect.fn("upstream-sync.folderLeftovers")(function* (cwd: string) {
-  const unmerged = yield* unmergedGate(cwd);
-  const unmergedPaths = new Set(unmerged.findings.flatMap((finding) => finding.path ?? []));
+const leftoversBeside = Effect.fn("upstream-sync.leftoversBeside")(function* (
+  cwd: string,
+  unmerged: GateOutcome,
+  ours: ReadonlySet<string>,
+) {
+  const unmergedPaths = unmerged.findings.flatMap((finding) => finding.path ?? []);
   return combinedOutcome([
     unmerged,
-    yield* unstagedGate(cwd, unmergedPaths),
-    yield* untrackedGate(cwd),
+    yield* unstagedGate(cwd, new Set([...unmergedPaths, ...ours])),
+    yield* untrackedGate(cwd, ours),
   ]);
+});
+
+/** Whether everything in the folder is staged, every kind of leftover at once. */
+export const folderLeftovers = Effect.fn("upstream-sync.folderLeftovers")(function* (cwd: string) {
+  return yield* leftoversBeside(cwd, yield* unmergedGate(cwd), new Set());
 });
 
 /** Every merge-state problem that can be judged now. Changes nothing. */
 export const mergeStateGate = Effect.fn("upstream-sync.mergeStateGate")(function* (
   cwd: string,
+  tag: string,
   subject: MergeSubject,
 ) {
-  const leftovers = yield* folderLeftovers(cwd);
+  const unmerged = yield* unmergedGate(cwd);
   // An unmerged path has no staged text to read.
-  if ((yield* unmergedGate(cwd)).halt !== undefined) return leftovers;
-  return combinedOutcome([
-    leftovers,
-    yield* markerGate(cwd, subject),
-    yield* whitespaceGate(cwd, subject),
-  ]);
+  if (unmerged.halt !== undefined) return yield* leftoversBeside(cwd, unmerged, new Set());
+  const leftovers = cutRefreshFiles(cwd, tag, subject).pipe(
+    Effect.flatMap((ours) => leftoversBeside(cwd, unmerged, ours)),
+  );
+  return combinedOutcome(
+    yield* Effect.all([leftovers, markerGate(cwd, subject), whitespaceGate(cwd, subject)], {
+      concurrency: 3,
+    }),
+  );
 });
 
 // The pending subject of `verify` and `finish` without SHAs, stopping at the first problem.
@@ -422,7 +480,7 @@ export const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(func
   yield* requireClear({}, markerGate(cwd, subject));
   yield* requireClear({}, whitespaceGate(cwd, subject));
 
-  const tree = (yield* git(cwd, ["write-tree"])).trim();
+  const tree = yield* writeTree(cwd);
   return { head: subject.baseSha, mergeHead: subject.upstreamSha, tree, seamProblems };
 });
 
@@ -538,22 +596,18 @@ const rekeyRenamedRows = Effect.fn("upstream-sync.rekeyRenamedRows")(function* (
   };
 });
 
-// Stages the registry and history refresh into the merge; idempotent.
-// Returns the problems that blocked it (nothing is staged then) so callers
-// decide whether to refuse or only report.
-const stageSeamRefresh = Effect.fn("upstream-sync.stageSeamRefresh")(function* (
+// What the refresh would write, or the problems that block it. Changes nothing in the folder.
+const planSeamRefresh = Effect.fn("upstream-sync.planSeamRefresh")(function* (
   cwd: string,
   tag: string,
   { baseSha, upstreamSha }: MergeShas,
 ) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
   const stagedRegistry = yield* readStagedRegistry(cwd);
   const registry = yield* rekeyRenamedRows(cwd, {
     registry: stagedRegistry,
     mergeHead: upstreamSha,
   });
-  const forkTree = (yield* git(cwd, ["write-tree"])).trim();
+  const forkTree = yield* writeTree(cwd);
   const refreshed = yield* refreshRegistry({
     cwd,
     registry,
@@ -564,17 +618,18 @@ const stageSeamRefresh = Effect.fn("upstream-sync.stageSeamRefresh")(function* (
     ...refreshed.broken,
     ...refreshed.unregistered.map((unregistered) => `unregistered fork delta: ${unregistered}`),
   ];
-  if (problems.length > 0) return problems;
+  if (problems.length > 0) return { problems, writes: new Map<string, string>() };
 
-  const historyText = Option.getOrElse(
-    yield* readFileAt(cwd, forkTree, SYNC_HISTORY_PATH).pipe(Effect.mapError(asSyncError)),
-    () => jsonText({ version: 1, syncs: [] }),
+  const saved = yield* readFilesAt(cwd, forkTree, [SYNC_HISTORY_PATH, SYNC_STATS_PATH]).pipe(
+    Effect.mapError(asSyncError),
   );
+  const savedText = (file: string) =>
+    Option.getOrElse(saved.get(file) ?? Option.none<string>(), () =>
+      jsonText({ version: 1, syncs: [] }),
+    );
+  const historyText = savedText(SYNC_HISTORY_PATH);
   const history = yield* parseSyncHistory(historyText).pipe(Effect.mapError(asSyncError));
-  const statsText = Option.getOrElse(
-    yield* readFileAt(cwd, forkTree, SYNC_STATS_PATH).pipe(Effect.mapError(asSyncError)),
-    () => jsonText({ version: 1, syncs: [] }),
-  );
+  const statsText = savedText(SYNC_STATS_PATH);
   const stats = yield* parseSyncStats(statsText).pipe(Effect.mapError(asSyncError));
   const statsEntry = yield* syncStatsEntryOf(cwd, {
     registry: yield* readRegistryAt(cwd, baseSha),
@@ -598,33 +653,86 @@ const stageSeamRefresh = Effect.fn("upstream-sync.stageSeamRefresh")(function* (
   };
   const nextHistory: SyncHistory = upsertSyncEntry(history, entry);
 
-  // The refresh overwrites these files, so an unstaged or untracked copy would be lost.
-  for (const listing of [
-    ["diff", "--name-only"],
-    ["ls-files", "--others", "--exclude-standard"],
-  ]) {
-    yield* requireClear(
-      {},
-      leftoverGate(
-        cwd,
-        [...listing, "-z", "--", SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH, SYNC_STATS_PATH],
-        {
-          message:
-            "The seam registry refresh would overwrite unstaged edits. Stage or revert these paths",
-          instruction: "Stage or revert this path",
-        },
-      ),
-    );
-  }
-
-  const writes = [
+  const writes = new Map<string, string>([
     [SEAM_REGISTRY_PATH, serializeRegistry(refreshed.registry)],
     [SYNC_HISTORY_PATH, serializeSyncHistory(nextHistory)],
     [SYNC_STATS_PATH, serializeSyncStats(upsertSyncStatsEntry(stats, statsEntry))],
-  ] as const;
+  ]);
+  return { problems, writes };
+});
+
+const REFRESHED_PATHS = [SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH, SYNC_STATS_PATH];
+
+// Unstaged or untracked copies of the files the refresh writes.
+const leftoverRefreshFiles = Effect.fn("upstream-sync.leftoverRefreshFiles")(function* (
+  cwd: string,
+) {
+  const list = (listing: ReadonlyArray<string>) =>
+    git(cwd, [...listing, "-z", "--", ...REFRESHED_PATHS]).pipe(Effect.map(parseNullSeparated));
+  const unstaged = yield* list(["diff", "--name-only"]);
+  return [...unstaged, ...(yield* list(["ls-files", "--others", "--exclude-standard"]))];
+});
+
+// A file that holds exactly what the refresh writes is one a killed run never staged.
+const ownRefreshFiles = Effect.fn("upstream-sync.ownRefreshFiles")(function* (
+  cwd: string,
+  writes: ReadonlyMap<string, string>,
+  files: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const own = yield* Effect.filter(files, (file) =>
+    fs.readFileString(path.join(cwd, file)).pipe(
+      Effect.map((text) => text === writes.get(file)),
+      // A deleted file is an edit like any other.
+      Effect.catch((cause) =>
+        cause.reason._tag === "NotFound" ? Effect.succeed(false) : Effect.fail(asSyncError(cause)),
+      ),
+    ),
+  );
+  return new Set(own);
+});
+
+const cutRefreshFiles = Effect.fn("upstream-sync.cutRefreshFiles")(function* (
+  cwd: string,
+  tag: string,
+  shas: MergeShas,
+) {
+  const files = yield* leftoverRefreshFiles(cwd);
+  if (files.length === 0) return new Set<string>();
+  // A refresh that cannot be planned owns nothing; the seam refresh check then says why.
+  return yield* planSeamRefresh(cwd, tag, shas).pipe(
+    Effect.flatMap(({ writes }) => ownRefreshFiles(cwd, writes, files)),
+    Effect.catchTags({ UpstreamSyncError: () => Effect.succeed(new Set<string>()) }),
+  );
+});
+
+// Stages the registry and history refresh into the merge; idempotent.
+// Returns the problems that blocked it (nothing is staged then) so callers
+// decide whether to refuse or only report.
+const stageSeamRefresh = Effect.fn("upstream-sync.stageSeamRefresh")(function* (
+  cwd: string,
+  tag: string,
+  shas: MergeShas,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { problems, writes } = yield* planSeamRefresh(cwd, tag, shas);
+  if (problems.length > 0) return problems;
+
+  // The refresh overwrites these files, so any other edit of them would be lost.
+  const files = yield* leftoverRefreshFiles(cwd);
+  const overwritten = leftoverOutcome(files, {
+    message:
+      "The seam registry refresh would overwrite unstaged edits. Stage or revert these paths",
+    instruction: "Stage or revert this path",
+    skipped: yield* ownRefreshFiles(cwd, writes, files),
+  });
+  yield* requireClear({}, Effect.succeed(overwritten));
+
   for (const [target, contents] of writes) {
     yield* fs.writeFileString(path.join(cwd, target), contents).pipe(Effect.mapError(asSyncError));
   }
-  yield* git(cwd, ["add", "--", SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH, SYNC_STATS_PATH]);
+  yield* git(cwd, ["add", "--", ...REFRESHED_PATHS]);
   return [];
 });

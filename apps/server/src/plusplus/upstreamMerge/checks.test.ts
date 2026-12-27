@@ -14,11 +14,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Struct from "effect/Struct";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
-import { queuedChecks } from "./checkList.ts";
+import { MAX_FINDINGS, queuedChecks } from "./checkList.ts";
 import * as Checks from "./checks.ts";
 import { layerChildProcesses } from "./layers.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
@@ -29,6 +31,7 @@ import {
   type Outcome,
   RunStore,
   Script,
+  ScriptFailed,
 } from "./modules.ts";
 import * as Process from "./process.ts";
 import * as Store from "./runStore.ts";
@@ -38,7 +41,9 @@ const TAG = "v1.2.3";
 const AT = "2026-01-01T00:00:00.000Z";
 const ALL_CHECKS = 18;
 const CHECK = "vp run check";
+const NODE_VERSION = "vp node --version";
 const INSTALL = "vp i --ignore-scripts --frozen-lockfile";
+const REBUILD = "vp pm rebuild esbuild node-pty sharp";
 const RELEASE_SMOKE = "vp exec node scripts/release-smoke.ts";
 const I18N = "vp exec node scripts/plusplus-i18n.ts";
 const CATALOG = "apps/web/src/plusplus/i18n/translations/en.json";
@@ -58,7 +63,14 @@ interface Behaviour {
   readonly command?: (line: string) => Effect.Effect<number>;
   /** Runs before the events of a script stage. */
   readonly stage?: (stage: string) => Effect.Effect<void>;
+  /** Runs before the script reports this check. */
+  readonly beforeCheck?: (id: string) => Effect.Effect<void, ScriptFailed>;
+  /** Runs after the script reported every check of a stage. */
+  readonly afterStage?: (stage: string) => Effect.Effect<void, ScriptFailed>;
   readonly failingGates?: ReadonlyArray<string>;
+  /** How many findings a failing gate has; 1 without it. */
+  readonly gateFindings?: number;
+  readonly saved?: (results: ReadonlyArray<Check>) => Effect.Effect<unknown>;
 }
 
 interface Fixture {
@@ -70,6 +82,8 @@ interface Fixture {
   readonly calls: ReadonlyArray<string>;
   /** The check results after every saved change. */
   readonly saves: ReadonlyArray<ReadonlyArray<Check>>;
+  /** What was appended to the full output. */
+  readonly output: ReadonlyArray<string>;
   readonly create: (overrides?: Partial<Run>) => Effect.Effect<Run>;
   /** What the service saves after a pass, ready for the next one. */
   readonly settle: (outcome: Outcome) => Effect.Effect<Run>;
@@ -152,6 +166,12 @@ const withChecks = <A, E, R>(body: (fixture: Fixture) => Effect.Effect<A, E, R>)
     let behaviour: Behaviour = {};
     const calls: string[] = [];
     const saves: ReadonlyArray<Check>[] = [];
+    const output: string[] = [];
+    const findingsOf = (id: string) =>
+      Array.from({ length: behaviour.gateFindings ?? 1 }, (_, index) => ({
+        path: "fork.txt",
+        message: `${id} broke ${index + 1}`,
+      }));
 
     const layerFakes = Layer.mergeAll(
       Layer.succeed(Process.ProcessRunner, {
@@ -174,6 +194,7 @@ const withChecks = <A, E, R>(body: (fixture: Fixture) => Effect.Effect<A, E, R>)
             yield* behaviour.stage?.(stage) ?? Effect.void;
             const ids = stage === "state" ? STATE_IDS : GATE_IDS;
             for (const { id, label } of queuedChecks().filter((check) => ids.includes(check.id))) {
+              yield* behaviour.beforeCheck?.(id) ?? Effect.void;
               yield* onEvent({ _tag: "progress", label });
               const failed = behaviour.failingGates?.includes(id) === true;
               yield* onEvent({
@@ -184,10 +205,11 @@ const withChecks = <A, E, R>(body: (fixture: Fixture) => Effect.Effect<A, E, R>)
                   state: failed ? "failed" : "passed",
                   startedAt: AT,
                   endedAt: AT,
-                  findings: failed ? [{ path: "fork.txt", message: `${id} broke` }] : [],
+                  findings: failed ? findingsOf(id) : [],
                 },
               });
             }
+            yield* behaviour.afterStage?.(stage) ?? Effect.void;
             return {};
           }),
       }),
@@ -209,9 +231,16 @@ const withChecks = <A, E, R>(body: (fixture: Fixture) => Effect.Effect<A, E, R>)
         return RunStore.of({
           ...store,
           change: (runId, allowed, change) =>
-            store
-              .change(runId, allowed, change)
-              .pipe(Effect.tap((run) => Effect.sync(() => saves.push(run.checks.results)))),
+            store.change(runId, allowed, change).pipe(
+              Effect.tap((run) => {
+                saves.push(run.checks.results);
+                return behaviour.saved?.(run.checks.results) ?? Effect.void;
+              }),
+            ),
+          appendOutput: (runId, step, text) => {
+            output.push(text);
+            return store.appendOutput(runId, step, text);
+          },
         });
       }),
     ).pipe(Layer.provide(layerStore(root)));
@@ -232,6 +261,7 @@ const withChecks = <A, E, R>(body: (fixture: Fixture) => Effect.Effect<A, E, R>)
         },
         calls,
         saves,
+        output,
         git,
         write,
         read: (file) => fileSystem.readFileString(path.join(folder, file)).pipe(Effect.orDie),
@@ -313,11 +343,69 @@ const lockedItem: Item = {
   revision: 3,
 };
 
+/** The third gate the fake script reports, and everything after it. */
+const LAST_GATES: ReadonlyArray<string> = queuedChecks()
+  .map((check) => check.id)
+  .filter((id) => GATE_IDS.includes(id))
+  .slice(2);
+const THIRD_GATE = LAST_GATES[0]!;
+
+const makeHold = Effect.gen(function* () {
+  const reached = yield* Deferred.make<void>();
+  const released = yield* Deferred.make<void>();
+  return {
+    reached,
+    wait: Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released))),
+    release: Deferred.succeed(released, undefined),
+  };
+});
+
+describe("install", () => {
+  const undecidedLockfile: Item = {
+    ...Struct.omit(lockedItem, ["decision", "locked"]),
+    path: "pnpm-lock.yaml",
+  };
+
+  it.live("installs only once no file it reads is undecided", () =>
+    withChecks(({ checks, create, calls, store }) =>
+      Effect.gen(function* () {
+        const run = yield* create({ items: [undecidedLockfile] });
+
+        expect(yield* checks.install(run)).toEqual(run);
+        expect(calls).toEqual([]);
+
+        const settled = yield* store.change(RUN_ID, {}, (current) => ({
+          ...current,
+          items: [lockedItem],
+        }));
+        expect(yield* checks.install(settled)).toEqual(settled);
+        expect(calls).toEqual([NODE_VERSION, INSTALL, REBUILD]);
+      }).pipe(Effect.orDie),
+    ),
+  );
+
+  it.live("answers a failed install with the run and its finding in the output", () =>
+    withChecks(({ checks, create, behave, output }) =>
+      Effect.gen(function* () {
+        behave(failing(INSTALL));
+        const run = yield* create();
+
+        expect(yield* checks.install(run)).toEqual(run);
+        expect(output.join("")).toContain(`Install:\n${INSTALL} ended with code 1.`);
+      }),
+    ),
+  );
+});
+
 describe("run", () => {
   it.live("reports every failure of one pass and saves each finished check once", () =>
-    withChecks(({ checks, create, behave, calls, saves }) =>
+    withChecks(({ checks, create, behave, calls, saves, output }) =>
       Effect.gen(function* () {
-        behave({ ...failing(CHECK, RELEASE_SMOKE), failingGates: ["replay-identity"] });
+        behave({
+          ...failing(CHECK, RELEASE_SMOKE),
+          failingGates: ["replay-identity"],
+          gateFindings: MAX_FINDINGS + 1,
+        });
 
         const outcome = yield* checks.run(yield* create());
 
@@ -326,6 +414,16 @@ describe("run", () => {
         expect(idsIn(results, "failed")).toEqual(["check", "release-smoke", "replay-identity"]);
         expect(idsIn(results, "queued")).toEqual([]);
         expect(idsIn(results, "running")).toEqual([]);
+        for (const { id, startedAt, endedAt } of results) {
+          expect(Date.parse(endedAt!), id).toBeGreaterThanOrEqual(Date.parse(startedAt!));
+        }
+        const replay = results.find((check) => check.id === "replay-identity")!;
+        expect([replay.startedAt, replay.endedAt]).toEqual([AT, AT]);
+        expect(replay.findings).toHaveLength(MAX_FINDINGS);
+        const printed = output.join("").split("\n");
+        expect(printed.filter((line) => line.includes("replay-identity broke"))).toHaveLength(
+          MAX_FINDINGS + 1,
+        );
         expect(calls.indexOf("verify state")).toBeGreaterThan(calls.indexOf(INSTALL));
         expect(calls.indexOf("verify gates")).toBeGreaterThan(calls.indexOf("verify state"));
         expect(calls.indexOf(CHECK)).toBeGreaterThan(calls.indexOf("verify state"));
@@ -369,6 +467,113 @@ describe("run", () => {
           "verify gates",
         ]);
         expect(yield* git("diff", "--cached", "--name-only")).toContain(CATALOG);
+      }),
+    ),
+  );
+
+  it.live("starts nothing else while the merge state or the translations are written", () =>
+    withChecks(({ checks, create, behave, calls, git, write }) =>
+      Effect.gen(function* () {
+        yield* write("scripts/plusplus-i18n.ts", "\n");
+        const state = yield* makeHold;
+        const translations = yield* makeHold;
+        behave({
+          stage: (stage) => (stage === "state" ? state.wait : Effect.void),
+          command: (line) =>
+            line === `${I18N} check` ? Effect.as(translations.wait, 0) : Effect.succeed(0),
+        });
+        const pass = yield* Effect.forkChild(checks.run(yield* create()));
+        const written = [NODE_VERSION, INSTALL, REBUILD, "verify state"];
+
+        yield* Deferred.await(state.reached);
+        // A round trip to git gives anything wrongly started the time to show up.
+        yield* git("status");
+        expect(calls).toEqual(written);
+        yield* state.release;
+
+        yield* Deferred.await(translations.reached);
+        yield* git("status");
+        expect(calls).toEqual([...written, `${I18N} check`]);
+        yield* translations.release;
+
+        expect(checksOf(yield* Fiber.join(pass)).state).toBe("passed");
+      }),
+    ),
+  );
+
+  it.live("fails the gates a broken script left out and still runs the command checks", () =>
+    withChecks(({ checks, create, behave }) =>
+      Effect.gen(function* () {
+        const broken = new ScriptFailed({ code: "tool", lines: ["fatal: gate crashed"] });
+        behave({
+          beforeCheck: (id) => (id === THIRD_GATE ? Effect.fail(broken) : Effect.void),
+        });
+
+        const { state, results } = checksOf(yield* checks.run(yield* create()));
+
+        expect(state).toBe("failed");
+        expect(idsIn(results, "failed").toSorted()).toEqual(LAST_GATES.toSorted());
+        for (const check of results.filter(({ id }) => LAST_GATES.includes(id))) {
+          expect(check.findings).toEqual([{ message: "fatal: gate crashed" }]);
+        }
+        expect(idsIn(results, "passed")).toHaveLength(ALL_CHECKS - LAST_GATES.length - 2);
+        expect(idsIn(results, "skipped")).toEqual(["typecheck", "i18n-regenerate"]);
+      }),
+    ),
+  );
+
+  it.effect("fails the gates of a stage that takes too long", () =>
+    withChecks(({ checks, create, behave }) =>
+      Effect.gen(function* () {
+        const othersEnded = yield* Deferred.make<void>();
+        const hanging = yield* Deferred.make<void>();
+        behave({
+          beforeCheck: (id) =>
+            id === THIRD_GATE
+              ? Deferred.await(othersEnded).pipe(
+                  Effect.andThen(Deferred.succeed(hanging, undefined)),
+                  Effect.andThen(Effect.never),
+                )
+              : Effect.void,
+          saved: (results) =>
+            results.every(
+              ({ id, state }) =>
+                LAST_GATES.includes(id) || (state !== "queued" && state !== "running"),
+            )
+              ? Deferred.succeed(othersEnded, undefined)
+              : Effect.void,
+        });
+        const pass = yield* Effect.forkChild(checks.run(yield* create()));
+        yield* Deferred.await(hanging);
+
+        yield* TestClock.adjust("30 minutes");
+
+        const { results } = checksOf(yield* Fiber.join(pass));
+        expect(idsIn(results, "failed").toSorted()).toEqual(LAST_GATES.toSorted());
+        const late = results.find((check) => check.id === THIRD_GATE)!;
+        expect(late.findings).toEqual([{ message: "The script took longer than 30m." }]);
+      }),
+    ),
+  );
+
+  it.live.each([
+    { stage: "state", last: "seam-refresh", skippedGates: true },
+    { stage: "gates", last: "lockfile-scope", skippedGates: false },
+  ])("does not pass a $stage stage that breaks after its last result", (broken) =>
+    withChecks(({ checks, create, behave, calls }) =>
+      Effect.gen(function* () {
+        const failure = new ScriptFailed({ code: "tool", lines: ["fatal: no record"] });
+        behave({
+          afterStage: (stage) => (stage === broken.stage ? Effect.fail(failure) : Effect.void),
+        });
+
+        const { state, results } = checksOf(yield* checks.run(yield* create()));
+
+        expect(state).toBe("failed");
+        expect(idsIn(results, "failed")).toEqual([broken.last]);
+        const last = results.find((check) => check.id === broken.last)!;
+        expect(last.findings).toEqual([{ message: "fatal: no record" }]);
+        expect(calls.includes("verify gates")).toBe(!broken.skippedGates);
       }),
     ),
   );
@@ -501,6 +706,53 @@ const failedOn = (paths: ReadonlyArray<string>): Partial<Run> => ({
 });
 
 describe("saveFix", () => {
+  it.live("saves the decision before it writes, so a fix cut off can be repeated", () =>
+    withChecks(({ checks, create, store, folder, git, read }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const lock = path.join(folder, ".git", "index.lock");
+        const fix = [{ path: "upstream.txt", text: "fixed upstream\n" }];
+        yield* fileSystem.writeFileString(lock, "");
+
+        yield* checks.saveFix(yield* create(failedOn([])), fix).pipe(Effect.flip);
+
+        const cut = yield* store.get(RUN_ID);
+        expect(cut.items[0]!.decision).toMatchObject({ by: "you", choice: "custom" });
+        const result = yield* store.getBlob(RUN_ID, cut.items[0]!.decision!.result!);
+        expect(new TextDecoder().decode(result)).toBe("fixed upstream\n");
+
+        yield* fileSystem.remove(lock);
+        yield* checks.saveFix(cut, fix);
+        expect(yield* read("upstream.txt")).toBe("fixed upstream\n");
+        expect(yield* git("show", ":upstream.txt")).toBe("fixed upstream");
+        expect(yield* git("status", "--porcelain", "--untracked-files=all")).not.toContain("tmp");
+      }),
+    ),
+  );
+
+  it.live("fixes a tracked file that an ignore rule matches and keeps its mode", () =>
+    withChecks(({ checks, create, folder, git, write }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* write(".gitignore", "dist/\n");
+        yield* write("dist/kept.js", "old\n");
+        yield* git("add", "--force", "dist/kept.js");
+        const target = path.join(folder, "dist", "kept.js");
+        yield* fileSystem.chmod(target, 0o755);
+        const before = (yield* fileSystem.stat(target)).mode;
+
+        yield* checks.saveFix(yield* create(failedOn(["dist/kept.js"])), [
+          { path: "dist/kept.js", text: "new\n" },
+        ]);
+
+        expect(yield* git("show", ":dist/kept.js")).toBe("new");
+        expect((yield* fileSystem.stat(target)).mode).toBe(before);
+      }),
+    ),
+  );
+
   it.live("stages the fixes and makes the fix of a locked file its result", () =>
     withChecks(({ checks, create, store, git, read }) =>
       Effect.gen(function* () {
@@ -530,7 +782,7 @@ describe("saveFix", () => {
   );
 
   it.live("refuses all files when one path is unknown, leaves the folder or follows a link", () =>
-    withChecks(({ checks, create, folder, read }) =>
+    withChecks(({ checks, create, folder, read, write, git }) =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const fileSystem = yield* FileSystem.FileSystem;
@@ -546,7 +798,17 @@ describe("saveFix", () => {
           ".GIT./config",
           "away/escape.txt",
           "link",
+          "node_modules/.pnpm/pkg/index.js",
+          "apps/web/NODE_MODULES./pkg.js",
+          "dist/[id].js",
+          "twin.txt",
         ];
+        yield* write(".gitignore", "dist/\n");
+        yield* write("dist/i.js", "tracked\n");
+        yield* git("add", "--force", "dist/i.js");
+        yield* write("dist/[id].js", "built\n");
+        yield* fileSystem.writeFileString(path.join(outside, "store.txt"), "store\n");
+        NodeFS.linkSync(path.join(outside, "store.txt"), path.join(folder, "twin.txt"));
         const run = yield* create(failedOn(["fork.txt", ...unsafe]));
 
         for (const file of [...unsafe, "shared.txt"]) {
@@ -561,7 +823,8 @@ describe("saveFix", () => {
         }
 
         expect(yield* read("fork.txt")).toBe("fork.txt\n");
-        expect(yield* fileSystem.readDirectory(outside)).toEqual([]);
+        expect(yield* fileSystem.readDirectory(outside)).toEqual(["store.txt"]);
+        expect(yield* fileSystem.readFileString(path.join(outside, "store.txt"))).toBe("store\n");
       }),
     ),
   );

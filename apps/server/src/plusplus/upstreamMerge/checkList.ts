@@ -9,11 +9,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
+import { UPSTREAM_URL } from "../../../../../scripts/upstreamSync/core.ts";
 import { GitVcsDriver } from "../facade.server.ts";
 import { RunStore } from "./modules.ts";
-import { failureLines, ProcessRunner } from "./process.ts";
+import { failureLines, ProcessRunner, spawnCause } from "./process.ts";
 
 export const MAX_FINDINGS = 50;
 export const MAX_PARALLEL_CHECKS = 3;
@@ -147,22 +150,35 @@ const CLEAN_ENVIRONMENT: Readonly<Record<string, string | undefined>> = {
 const operationFailed = (cause: { readonly message: string }) =>
   new MergeFailure({ code: "operation_failed", message: cause.message });
 
-const git = Effect.fn("upstreamMerge.checkList.git")(function* (
+const tryGit = Effect.fn("upstreamMerge.checkList.git")(function* (
   run: Run,
   args: ReadonlyArray<string>,
 ) {
   const driver = yield* GitVcsDriver.GitVcsDriver;
-  const { stdout } = yield* driver
+  const { exitCode, stdout, stderr } = yield* driver
     .execute({
       operation: "upstreamMerge.checkList",
       cwd: run.worktreePath,
       args,
+      // The driver's own error drops stderr, which alone says that the index is locked.
+      allowNonZeroExit: true,
       timeoutMs: GIT_TIMEOUT_MS,
       maxOutputBytes: GIT_OUTPUT_BYTES,
     })
     .pipe(Effect.mapError(operationFailed));
-  return stdout;
+  if (exitCode === 0) return stdout;
+  return yield* operationFailed({ message: `git ${args[0]} failed: ${stderr.trim()}` });
 });
+
+// Another git holds the index only for a moment. These waits add up to 1.5 seconds.
+const INDEX_LOCK_RETRY = {
+  schedule: Schedule.exponential("100 millis"),
+  times: 4,
+  while: (failure: MergeFailure) => failure.message.includes("index.lock"),
+};
+
+const git = (run: Run, args: ReadonlyArray<string>) =>
+  tryGit(run, args).pipe(Effect.retry(INDEX_LOCK_RETRY));
 
 const gitPaths = (run: Run, args: ReadonlyArray<string>) =>
   git(run, args).pipe(Effect.map((stdout) => stdout.split("\0").filter((path) => path !== "")));
@@ -274,11 +290,22 @@ const lineFinding = (
   return undefined;
 };
 
+/** Whether a path leads into installed packages, by any spelling Windows accepts. */
+export const isDependencyPath = (file: string) =>
+  file.split(/[\\/]/).some((segment) => /^node_modules[. ]*$/i.test(segment));
+
+// A dependency is not the user's to edit, and pnpm hard-links it into its store.
+const withoutDependency = (finding: Finding): Finding => {
+  if (finding.path === undefined || !isDependencyPath(finding.path)) return finding;
+  return Struct.omit(finding, ["path", "line"]);
+};
+
 const parseFindings = (lines: ReadonlyArray<string>, where: Where): ReadonlyArray<Finding> => {
   const found = new Map<string, Finding>();
   lines.forEach((_, index) => {
-    const finding = lineFinding(lines, index, where);
-    if (finding === undefined) return;
+    const parsed = lineFinding(lines, index, where);
+    if (parsed === undefined) return;
+    const finding = withoutDependency(parsed);
     const key = `${finding.path}:${finding.line ?? ""}:${finding.message}`;
     found.set(key, finding);
   });
@@ -356,7 +383,7 @@ const runCommand = Effect.fn("upstreamMerge.checkList.runCommand")(function* (
   ).pipe(
     Effect.map((result): Ran => ({ exitCode: result.exitCode, lines: output.lines() })),
     Effect.catchTags({
-      ProcessSpawnError: (error) => broken(error.message, []),
+      ProcessSpawnError: (error) => broken(error.message, [spawnCause(error)]),
       ProcessTimeoutError: (error) => {
         const limit = error.limit === "idle" ? command.idleLimit : command.totalLimit;
         const reason = `${name} exceeded its ${error.limit} time limit of ${Duration.format(limit)}.`;
@@ -462,7 +489,9 @@ const boundariesCommand = (args: ReadonlyArray<string>, env: Record<string, stri
 });
 
 const isMergeOfPins = Effect.fn("upstreamMerge.checkList.isMergeOfPins")(function* (run: Run) {
-  const line = yield* git(run, ["rev-list", "--parents", "-n", "1", "HEAD"]);
+  // A replace ref can give any commit the parents of the merge.
+  const args = ["--no-replace-objects", "rev-list", "--parents", "-n", "1", "HEAD"];
+  const line = yield* git(run, args);
   const [, ...parents] = line.trim().split(" ");
   return parents.join(" ") === `${run.pins.baseSha} ${run.pins.upstreamSha}`;
 });
@@ -644,7 +673,6 @@ const releaseSmokeCommand: Command = {
 };
 
 const COMPAT_REF = "refs/upstream-sync/compat-main";
-const UPSTREAM_URL = "https://github.com/pingdotgg/t3code.git";
 
 // A full fetch: a shallow one would cut the history of the checkout this folder shares.
 const compatFetchCommand: Command = {
@@ -709,9 +737,11 @@ const stageCatalogs = Effect.fn("upstreamMerge.checkList.stageCatalogs")(functio
     readText(run, file).pipe(Effect.map(Option.isSome)),
   );
   if (catalogs.length === 0) return false;
-  const before = yield* git(run, ["write-tree"]);
+  // Not `write-tree`, which fails while any file of the merge is still in conflict.
+  const readStaged = git(run, ["ls-files", "--stage", "-z", "--", ...catalogs]);
+  const before = yield* readStaged;
   yield* git(run, ["add", "--", ...catalogs]);
-  return (yield* git(run, ["write-tree"])) !== before;
+  return (yield* readStaged) !== before;
 });
 
 export const regenerateTranslations: (
@@ -720,7 +750,8 @@ export const regenerateTranslations: (
   Effect.fn("upstreamMerge.regenerateTranslations")(function* (run: Run) {
     if (Option.isNone(yield* readText(run, I18N_SCRIPT))) return { ...skipped, changed: false };
     const current = yield* runCommand(run, i18nCommand("check", I18N_CHECK_LIMITS));
-    if (current.exitCode === 0) return { ...passed, changed: false };
+    // Catalogs an earlier pass generated may not be staged yet: it can be cut off in between.
+    if (current.exitCode === 0) return { ...passed, changed: yield* stageCatalogs(run) };
     const generate = i18nCommand("generate", I18N_GENERATE_LIMITS);
     const end = yield* judge(run, generate);
     if (end.state === "failed") return { ...end, changed: false };

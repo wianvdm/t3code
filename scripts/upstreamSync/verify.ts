@@ -7,7 +7,6 @@ import {
   type UpstreamSyncOptions,
   NO_REGISTRY_WORKFLOWS,
   UpstreamSyncError,
-  git,
   runWithSharedOptions,
 } from "./core.ts";
 import { emitEvents, IsV2Run, runGate, say, scriptEvents } from "./events.ts";
@@ -48,9 +47,11 @@ import {
   seamRefreshGate,
   shaFlags,
   verifyMergeState,
+  writeTree,
 } from "./mergeState.ts";
 
 const STAGES = ["state", "gates"] as const;
+const MAX_PARALLEL_GATES = 3;
 
 export interface VerifyRequest {
   readonly shas?: MergeShas | undefined;
@@ -77,7 +78,7 @@ const checkedMergeOf = Effect.fn("upstream-sync.checkedMergeOf")(function* (
   cwd: string,
   { baseSha, upstreamSha }: MergeSubject,
 ) {
-  const tree = (yield* git(cwd, ["write-tree"])).trim();
+  const tree = yield* writeTree(cwd);
   return { head: baseSha, mergeHead: upstreamSha, tree } satisfies CheckedMerge;
 });
 
@@ -157,7 +158,7 @@ const checkTextState = Effect.fn("upstream-sync.checkTextState")(function* (
 ) {
   const { cwd, tag } = run;
   if (options.events !== "jsonl") {
-    yield* requireClear(options, mergeStateGate(cwd, subject));
+    yield* requireClear(options, mergeStateGate(cwd, tag, subject));
     yield* requireClear(options, seamRefreshGate(cwd, tag, subject));
     return;
   }
@@ -218,7 +219,7 @@ const runStateStage = Effect.fn("upstream-sync.runStateStage")(function* (run: V
     yield* emitSkippedCheck("seam-refresh");
     return false;
   }
-  const mergeState = yield* runCheck("merge-state", mergeStateGate(cwd, subject.value));
+  const mergeState = yield* runCheck("merge-state", mergeStateGate(cwd, tag, subject.value));
   if (mergeState.state === "failed") {
     yield* emitSkippedCheck("seam-refresh");
     return false;
@@ -241,8 +242,11 @@ const runGatesStage = Effect.fn("upstream-sync.runGatesStage")(function* (run: V
     for (const check of verified.checks) yield* scriptEvents.check({ check });
     return;
   }
-  const checks = yield* Effect.forEach(yield* gatesOf(run, merge), ({ id, gate }) =>
-    runCheck(id, gate),
+  // Gates only read, so they run side by side; the saved checks keep the order of the gates.
+  const checks = yield* Effect.forEach(
+    yield* gatesOf(run, merge),
+    ({ id, gate }) => runCheck(id, gate),
+    { concurrency: MAX_PARALLEL_GATES },
   );
   if (checks.some((check) => check.state === "failed")) return;
   yield* writeVerifiedMergeRecord(cwd, { ...merge, checks });

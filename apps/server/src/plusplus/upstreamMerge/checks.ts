@@ -26,6 +26,7 @@ import {
   type CheckId,
   type CheckServices,
   commandChecks,
+  isDependencyPath,
   MAX_PARALLEL_CHECKS,
   queuedChecks,
   regenerateTranslations,
@@ -77,6 +78,7 @@ const NEEDS_INSTALL: ReadonlySet<CheckId> = new Set<CheckId>([
 const INSTALL_FAILED = "Not run: the dependencies could not be installed.";
 const STATE_FAILED = "Not run: the merge state checks did not pass.";
 const NO_RESULT = "The script ended without a result for this check.";
+const TEMPORARY_SUFFIX = ".upstream-merge-tmp";
 const CHECKING: Allowed = { step: ["checks"], status: ["running"] };
 
 const currentTime = Effect.map(DateTime.now, DateTime.formatIso);
@@ -206,9 +208,11 @@ const stageCheck = (stage: Stage, id: string | undefined) =>
 const runStage = Effect.fn("ChecksModule.runStage")(function* (run: Run, stage: Stage) {
   const waiting = new Set(STAGE_CHECKS[stage]);
   let passed = true;
+  let last: { readonly id: CheckId; readonly end: Ended } | undefined;
   const report = (id: CheckId, end: Ended) => {
     waiting.delete(id);
     passed &&= end.state === "passed";
+    last = { id, end };
     return finishCheck(run, id, end);
   };
   const startLabelled = (label: string) => {
@@ -224,7 +228,7 @@ const runStage = Effect.fn("ChecksModule.runStage")(function* (run: Run, stage: 
     yield* report(id, { ...event.check, state });
   });
   const limit = STAGE_LIMITS[stage];
-  const lines = yield* runTrackedScript({
+  const failure = yield* runTrackedScript({
     runId: run.runId,
     label: `verify ${stage}`,
     command: "verify",
@@ -241,10 +245,15 @@ const runStage = Effect.fn("ChecksModule.runStage")(function* (run: Run, stage: 
           }),
         ),
     }),
-    Effect.as([NO_RESULT]),
-    Effect.catchTags({ ScriptFailed: (failed) => Effect.succeed(failed.lines) }),
+    Effect.as(Option.none<ReadonlyArray<string>>()),
+    Effect.catchTags({ ScriptFailed: (failed) => Effect.succeedSome(failed.lines) }),
   );
-  const message = lines.join("\n") || NO_RESULT;
+  const message = Option.getOrElse(failure, () => []).join("\n") || NO_RESULT;
+  // A script that breaks after its last result must not leave the stage green.
+  if (Option.isSome(failure) && waiting.size === 0 && last !== undefined) {
+    const findings = [{ message }, ...last.end.findings];
+    yield* report(last.id, { ...last.end, state: "failed", findings });
+  }
   yield* Effect.forEach([...waiting], (id) => report(id, failedWith(message)), {
     discard: true,
   });
@@ -455,34 +464,79 @@ const requireInside = Effect.fn("ChecksModule.requireInside")(function* (run: Ru
   if (path.isAbsolute(relative) || !(relative === "" || isPlainPath(relative))) {
     return yield* refused(file, "leads outside the merge folder.");
   }
+  if (isDependencyPath(relative)) return yield* refused(file, "leads into installed packages.");
   const info = yield* exists(parent);
   if (Option.exists(info, ({ type }) => type !== "Directory")) {
     return yield* refused(file, "is below something that is not a folder.");
   }
 });
 
+/** Writing must reach no other name of the file, as in pnpm's store. */
+const requireOwnFile = Effect.fn("ChecksModule.requireOwnFile")(function* (run: Run, file: string) {
+  const path = yield* Path.Path;
+  const target = path.join(run.worktreePath, file);
+  if (yield* isLink(target)) return yield* refused(file, "is a link.");
+  const info = yield* exists(target);
+  if (Option.isNone(info)) return;
+  if (info.value.type !== "File") return yield* refused(file, "is not a file.");
+  if (Option.exists(info.value.nlink, (names) => names > 1)) {
+    return yield* refused(file, "shares its content with another file.");
+  }
+});
+
+/** Whether git ignores the path. A tracked file never counts. */
+const isIgnored = Effect.fn("ChecksModule.isIgnored")(function* (run: Run, file: string) {
+  const driver = yield* GitVcsDriver.GitVcsDriver;
+  const ask = (args: ReadonlyArray<string>) =>
+    driver
+      .execute({
+        operation: "ChecksModule.isIgnored",
+        cwd: run.worktreePath,
+        args,
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.mapError(operationFailed));
+  const tracked = yield* ask(["--literal-pathspecs", "ls-files", "-z", "--", file]);
+  if (tracked.stdout !== "") return false;
+  // `check-ignore` cannot take paths literally, and reads `[id].ts` as a pattern over the index.
+  const { exitCode, stderr } = yield* ask(["check-ignore", "--no-index", "-q", "--", file]);
+  if (exitCode === 0) return true;
+  if (exitCode === 1) return false;
+  return yield* operationFailed({ message: stderr.trim() });
+});
+
 const requireWritable = Effect.fn("ChecksModule.requireWritable")(function* (
   run: Run,
   file: string,
 ) {
-  const path = yield* Path.Path;
   if (!knownPaths(run).has(file)) return yield* refused(file, "is not a file of this merge.");
   if (!isPlainPath(file)) return yield* refused(file, "is not a path inside the merge folder.");
+  if (isDependencyPath(file)) return yield* refused(file, "is a file of an installed package.");
   yield* requireInside(run, file);
-  const target = path.join(run.worktreePath, file);
-  if (yield* isLink(target)) return yield* refused(file, "is a link.");
-  if (Option.exists(yield* exists(target), ({ type }) => type !== "File")) {
-    return yield* refused(file, "is not a file.");
-  }
+  yield* requireOwnFile(run, file);
+  if (yield* isIgnored(run, file)) return yield* refused(file, "is ignored by git.");
 });
 
 const writeFix = Effect.fn("ChecksModule.writeFix")(function* (run: Run, fix: FixedFile) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const target = path.join(run.worktreePath, fix.path);
-  yield* fs
-    .makeDirectory(path.dirname(target), { recursive: true })
-    .pipe(Effect.andThen(fs.writeFileString(target, fix.text)), Effect.mapError(operationFailed));
+  // One fixed name, so repeating a fix that was cut off removes what it left.
+  const temporary = `${target}${TEMPORARY_SUFFIX}`;
+  const info = yield* exists(target);
+  const remove = fs.remove(temporary, { force: true });
+  // Renaming over the target changes no file another name may still point to.
+  const replace = Effect.gen(function* () {
+    yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+    yield* remove;
+    yield* fs.writeFileString(temporary, fix.text, { flag: "wx" });
+    if (Option.isSome(info)) yield* fs.chmod(temporary, info.value.mode & 0o777);
+    yield* fs.rename(temporary, target);
+  });
+  yield* replace.pipe(
+    Effect.onError(() => Effect.ignore(remove)),
+    Effect.mapError(operationFailed),
+  );
 });
 
 const stage = Effect.fn("ChecksModule.stage")(function* (run: Run, paths: ReadonlyArray<string>) {
@@ -491,7 +545,8 @@ const stage = Effect.fn("ChecksModule.stage")(function* (run: Run, paths: Readon
     .execute({
       operation: "ChecksModule.stage",
       cwd: run.worktreePath,
-      args: ["--literal-pathspecs", "add", "--", ...paths],
+      // `--force` for a tracked file in an ignored folder; ignored files are refused before this.
+      args: ["--literal-pathspecs", "add", "--force", "--", ...paths],
     })
     .pipe(Effect.mapError(operationFailed));
 });
@@ -517,15 +572,12 @@ const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
 ) {
   if (files.length === 0) return run;
   for (const file of files) yield* requireWritable(run, file.path);
-  for (const file of files) yield* writeFix(run, file);
-  yield* stage(
-    run,
-    files.map((file) => file.path),
-  );
   const results = yield* storeResults(run, files);
   const at = yield* currentTime;
   const store = yield* RunStore;
-  return yield* store.change(run.runId, { step: [run.step], status: [run.status] }, (current) => ({
+  const allowed = { step: [run.step], status: [run.status] };
+  // Saved before anything is written: after a cut, the next lock writes these results back.
+  const saved = yield* store.change(run.runId, allowed, (current) => ({
     ...current,
     items: current.items.map((item) => {
       const result = results.get(item.path);
@@ -541,6 +593,12 @@ const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
       return { ...item, decision, revision: item.revision + 1 };
     }),
   }));
+  for (const file of files) yield* writeFix(run, file);
+  yield* stage(
+    run,
+    files.map((file) => file.path),
+  );
+  return saved;
 });
 
 const make = Effect.gen(function* () {

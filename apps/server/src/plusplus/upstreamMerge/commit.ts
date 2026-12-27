@@ -18,6 +18,8 @@ import { type Outcome, RunStore, runTrackedScript, type Script, ScriptFailed } f
 
 const GIT_TIMEOUT_MS = Duration.toMillis(Duration.minutes(2));
 const FINISH_LIMIT = Duration.minutes(10);
+// A replace ref can give any commit the parents, or the tree, of the merge.
+const REAL_OBJECTS = "--no-replace-objects";
 // MERGE_HEAD goes last: while it is there, a removal that was cut off is found and finished.
 const MERGE_STATE_FILES = ["MERGE_MODE", "MERGE_MSG", "MERGE_HEAD"];
 
@@ -33,7 +35,12 @@ const git = Effect.fn("upstreamMerge.commit.git")(function* (
 ) {
   const driver = yield* GitVcsDriver.GitVcsDriver;
   const result = yield* driver
-    .execute({ operation: "upstreamMerge.commit", cwd, args, timeoutMs: GIT_TIMEOUT_MS })
+    .execute({
+      operation: "upstreamMerge.commit",
+      cwd,
+      args: [REAL_OBJECTS, ...args],
+      timeoutMs: GIT_TIMEOUT_MS,
+    })
     .pipe(Effect.mapError(operationFailed));
   return result.stdout.trim();
 });
@@ -93,7 +100,7 @@ const hasStagedChanges = Effect.fn("upstreamMerge.commit.hasStagedChanges")(func
     .execute({
       operation: "upstreamMerge.commit.hasStagedChanges",
       cwd,
-      args: ["diff-index", "--cached", "--quiet", "HEAD"],
+      args: [REAL_OBJECTS, "diff-index", "--cached", "--quiet", "HEAD"],
       allowNonZeroExit: true,
       timeoutMs: GIT_TIMEOUT_MS,
     })
@@ -187,7 +194,9 @@ const backToChecks = Effect.fn("upstreamMerge.commit.backToChecks")(function* (
   yield* store.appendOutput(run.runId, "checks", `${lines.join("\n")}\n`);
 
   const { sha, parents } = yield* readHead(run.worktreePath);
-  const checks: Run["checks"] = { state: "not-run", results: [] };
+  const { fixed } = run.checks;
+  const counts = fixed === undefined ? {} : { fixed };
+  const checks: Run["checks"] = { state: "not-run", results: [], ...counts };
   if (!isMergeOfPins(run, parents)) {
     return { next: "checks", status: "waiting", patch: { checks } } satisfies Outcome;
   }
