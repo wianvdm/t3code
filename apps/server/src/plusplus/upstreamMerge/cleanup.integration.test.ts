@@ -7,7 +7,9 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { GitCommandError, type Project, ProjectId } from "@t3tools/contracts";
+import { FORK_HOST, FORK_REPOSITORY } from "@t3tools/plusplus/forkRepository";
 import {
+  type Item,
   MergeFailure,
   type Release,
   type RemovalReason,
@@ -32,6 +34,7 @@ import { isProcessAlive, ProjectService } from "../facade.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
 import * as Cleanup from "./cleanup.ts";
+import * as Folder from "./folder.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
@@ -45,10 +48,12 @@ import {
   ReleaseModule,
   RulesModule,
   RunStore,
+  Script,
   ShipModule,
 } from "./modules.ts";
-import { processStartedAt } from "./process.ts";
+import * as Process from "./process.ts";
 import { applyOutcome, createRun } from "./runMachine.ts";
+import * as Rules from "./rules.ts";
 import * as Store from "./runStore.ts";
 import * as Service from "./UpstreamMergeService.ts";
 
@@ -65,6 +70,7 @@ const SENTINEL_TEXT = "outside the merge folder";
 const WORKER_COMMAND = "__remove-worktree-contents";
 const SLOW_FILE_COUNT = 5_000;
 const READY: Release = { state: "ready", tag: TAG, attention: "new", skipped: [] };
+const FORK_URL = `https://${FORK_HOST}/${FORK_REPOSITORY}.git`;
 const STAGES = ["stop-work", "folder", "branch", "verify"] as const;
 type Stage = (typeof STAGES)[number];
 
@@ -518,6 +524,7 @@ const RESTARTS: ReadonlyArray<{ readonly stage: Stage; readonly reason: RemovalR
   { stage: "stop-work", reason: "discard" },
   { stage: "folder", reason: "close" },
   { stage: "branch", reason: "discard" },
+  { stage: "verify", reason: "rebuild" },
   { stage: "verify", reason: "close" },
 ];
 
@@ -561,7 +568,10 @@ it.live.each(RESTARTS)(
 
           // Repeated while the run still says "removing", as after a crash before the last save.
           const done = yield* removeAndSave(services, fixture, cutOff);
-          expect(done.status).toBe(reason === "close" ? "closed" : "discarded");
+          expect(done.status).toBe(
+            reason === "close" ? "closed" : reason === "rebuild" ? "removing" : "discarded",
+          );
+          if (reason === "rebuild") expect(done.commit).toBeUndefined();
           yield* services.cleanup.resumeDeletes();
           yield* harness.asidesGone;
         }),
@@ -647,16 +657,43 @@ it.live.each([
 
 // The real service
 
-const layerOtherModules = (rebuildWithCleanup = false) =>
-  Layer.mergeAll(
-    Layer.succeed(ReleaseModule, {
-      check: () => Effect.succeed(READY),
-      setOffer: notBuilt,
-      fixBlocker: notBuilt,
-      cancelFix: notBuilt,
-    }),
-    Layer.succeed(FolderModule, { validate: () => Effect.succeed(null) }),
-    rebuildWithCleanup
+const layerOtherModules = (rebuildWithCleanup = false, realRules = false) => {
+  const folder = realRules
+    ? Folder.layer
+    : Layer.succeed(FolderModule, { validate: () => Effect.succeed(null) });
+  const script = Layer.succeed(Script, {
+    run: (command, args, { onEvent }) =>
+      Effect.gen(function* () {
+        if (command !== "prepare") return yield* Effect.die(`Unexpected script: ${command}`);
+        const folder = args[args.indexOf("--cwd") + 1];
+        const upstream = args[args.indexOf("--upstream-sha") + 1];
+        if (folder === undefined || upstream === undefined) {
+          return yield* Effect.die("Prepare arguments are missing.");
+        }
+        git(folder, "merge", "--no-commit", "--no-ff", upstream);
+        yield* onEvent({ _tag: "item", item: PREPARED_ITEM });
+        return {};
+      }),
+  });
+  const decisions = Layer.succeed(DecisionsModule, {
+    content: notBuilt,
+    decide: notBuilt,
+    decideMany: notBuilt,
+    lock: notBuilt,
+    reopenForAi: notBuilt,
+    reopenForUser: notBuilt,
+    reapply: realRules ? Effect.succeed : notBuilt,
+    settleFromFolder: notBuilt,
+  });
+  const rules = realRules
+    ? Rules.layer.pipe(
+        Layer.provideMerge(Cleanup.layer),
+        Layer.provideMerge(folder),
+        Layer.provideMerge(script),
+        Layer.provideMerge(decisions),
+        Layer.provideMerge(Process.layer),
+      )
+    : rebuildWithCleanup
       ? Layer.effect(
           RulesModule,
           Effect.map(CleanupModule, (cleanup) => ({
@@ -664,22 +701,37 @@ const layerOtherModules = (rebuildWithCleanup = false) =>
             rebuild: (run: Run) => cleanup.remove(run, "rebuild"),
           })),
         ).pipe(Layer.provide(Cleanup.layer))
-      : Layer.succeed(RulesModule, { run: notBuilt, rebuild: notBuilt }),
-    Layer.succeed(DecisionsModule, {
-      content: notBuilt,
-      decide: notBuilt,
-      decideMany: notBuilt,
-      lock: notBuilt,
-      reopenForAi: notBuilt,
-      reopenForUser: notBuilt,
-      reapply: notBuilt,
-      settleFromFolder: notBuilt,
+      : Layer.succeed(RulesModule, { run: notBuilt, rebuild: notBuilt });
+  return Layer.mergeAll(
+    Layer.succeed(ReleaseModule, {
+      check: () => Effect.succeed(READY),
+      setOffer: notBuilt,
+      fixBlocker: notBuilt,
+      cancelFix: notBuilt,
     }),
+    folder,
+    rules,
+    script,
+    decisions,
     Layer.succeed(ChecksModule, {
       install: notBuilt,
       run: notBuilt,
       saveFix: notBuilt,
-      commit: notBuilt,
+      commit: realRules
+        ? (run: Run) =>
+            Effect.sync(() => {
+              git(run.worktreePath, "commit", "--no-edit");
+              const sha = git(run.worktreePath, "rev-parse", "HEAD");
+              const tree = git(run.worktreePath, "rev-parse", "HEAD^{tree}");
+              return {
+                next: "commit" as const,
+                status: "waiting" as const,
+                patch: {
+                  commit: { sha, parents: [run.pins.baseSha, run.pins.upstreamSha], tree },
+                },
+              };
+            })
+        : notBuilt,
     }),
     Layer.succeed(AiModule, {
       start: notBuilt,
@@ -693,13 +745,35 @@ const layerOtherModules = (rebuildWithCleanup = false) =>
     }),
     Layer.succeed(FactsModule, { read: (run) => Effect.succeed(run.facts) }),
     Layer.succeed(ShipModule, {
-      push: notBuilt,
+      push: realRules
+        ? (run: Run, sha: string) =>
+            run.commit?.sha === sha && run.ship !== undefined
+              ? Effect.succeed({ ...run, ship: { ...run.ship, pushedSha: sha } })
+              : Effect.die(`Push named ${sha}, not the current commit ${run.commit?.sha}.`)
+        : notBuilt,
       openPullRequest: notBuilt,
       merge: notBuilt,
       refresh: notBuilt,
     }),
     Layer.succeed(UpstreamMergeAccessState, { access: Effect.succeed("allowed" as const) }),
   );
+};
+
+const mergeItem = (decided: boolean): Item => ({
+  path: "a.txt",
+  kind: "both-changed",
+  area: "server",
+  title: "A",
+  summary: "A changed",
+  inputs: { base: "base", ours: "ours", theirs: "theirs" },
+  changes: [],
+  revision: 1,
+  ...(decided
+    ? { decision: { by: "you" as const, choice: "ours" as const, result: "ours", at: NOW } }
+    : {}),
+});
+const OLD_ITEM = mergeItem(true);
+const PREPARED_ITEM = mergeItem(false);
 
 const unchanged = (run: Run) => Effect.succeed(run);
 const THREADS = { stop: unchanged, resume: unchanged, archive: unchanged };
@@ -720,6 +794,7 @@ const serve = <A, E>(
   options: {
     readonly hooks?: Partial<Hooks>;
     readonly rebuildWithCleanup?: boolean;
+    readonly realRules?: boolean;
     readonly body: (services: {
       readonly service: Service.UpstreamMergeService["Service"];
       readonly store: RunStore["Service"];
@@ -730,7 +805,9 @@ const serve = <A, E>(
     Effect.gen(function* () {
       const layer = Service.layer.pipe(
         Layer.provide(Cleanup.layer),
-        Layer.provide(layerOtherModules(options.rebuildWithCleanup === true)),
+        Layer.provide(
+          layerOtherModules(options.rebuildWithCleanup === true, options.realRules === true),
+        ),
         Layer.provideMerge(harness.layerFor({ ...harness.defaults, ...options.hooks })),
       );
       const context = yield* Layer.build(layer);
@@ -761,6 +838,111 @@ const rebuildStart = (fixture: Fixture, state: "stopped" | "main-moved"): Run =>
   };
 };
 
+const committedRebuild = (fixture: Fixture) => {
+  addMergeFolder(fixture);
+  git(fixture.checkout, "remote", "add", "origin", FORK_URL);
+  git(fixture.checkout, "config", `url.${fixture.checkout}.insteadOf`, FORK_URL);
+  const upstreamSha = git(
+    fixture.checkout,
+    "commit-tree",
+    "HEAD^{tree}",
+    "-p",
+    "HEAD",
+    "-m",
+    "release",
+  );
+  git(fixture.checkout, "update-ref", TAG_REF, upstreamSha);
+  git(fixture.folder, "merge", "--no-ff", "--no-edit", upstreamSha);
+  const oldCommit = git(fixture.folder, "rev-parse", "HEAD");
+  const tree = git(fixture.folder, "rev-parse", "HEAD^{tree}");
+  NodeFS.writeFileSync(NodePath.join(fixture.checkout, "main-moved.txt"), "moved\n");
+  git(fixture.checkout, "add", "main-moved.txt");
+  git(fixture.checkout, "commit", "-m", "main moved");
+  const baseSha = git(fixture.checkout, "rev-parse", "HEAD");
+  git(fixture.checkout, "update-ref", "refs/remotes/origin/main", baseSha);
+  const initial = rebuildStart(fixture, "main-moved");
+  const run: Run = {
+    ...initial,
+    pins: { baseSha: fixture.head, upstreamSha, mergeBaseSha: fixture.head },
+    commit: { sha: oldCommit, parents: [fixture.head, upstreamSha], tree },
+    ship: { stage: "main-moved", requiredChecks: [], pushedSha: oldCommit },
+    items: [OLD_ITEM],
+  };
+  return { run, oldCommit, upstreamSha, baseSha };
+};
+
+it.live("a main-moved rebuild accepts its own commit and a later push names only the new one", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    const { run, oldCommit, upstreamSha, baseSha } = committedRebuild(fixture);
+    yield* seed(harness, run);
+    yield* serve(fixture, harness, {
+      realRules: true,
+      body: ({ service, store }) =>
+        Effect.gen(function* () {
+          yield* service.rebuild({ runId: RUN_ID }, unchanged);
+          const finished = yield* Effect.raceFirst(
+            harness
+              .reached((current) => current.step === "decide" && current.status === "waiting")
+              .pipe(Effect.as("decide" as const)),
+            harness
+              .reached((current) => current.status === "stopped")
+              .pipe(Effect.as("stopped" as const)),
+          );
+          const rebuilt = yield* store.get(RUN_ID);
+          expect({ finished, stop: rebuilt.stop?.lines }).toEqual({
+            finished: "decide",
+            stop: undefined,
+          });
+          expect(rebuilt.commit).toBeUndefined();
+          expect(rebuilt.pins).toEqual({ baseSha, upstreamSha, mergeBaseSha: fixture.head });
+          expect(rebuilt.items[0]?.decision).toEqual(OLD_ITEM.decision);
+          expect(git(fixture.folder, "rev-parse", "HEAD")).toBe(baseSha);
+          expect(git(fixture.folder, "rev-parse", "MERGE_HEAD")).toBe(upstreamSha);
+          const savedText = NodeFS.readFileSync(
+            NodePath.join(
+              fixture.state,
+              "userdata",
+              "plusplus",
+              "upstream-merge",
+              "runs",
+              RUN_ID,
+              "run.json",
+            ),
+            "utf8",
+          );
+          const oldPushLease = `"pushedSha":"${oldCommit}"`;
+          expect(savedText).toContain(oldPushLease);
+          expect(savedText.replace(oldPushLease, "")).not.toContain(oldCommit);
+
+          yield* store.change(RUN_ID, {}, (current) => ({
+            ...current,
+            step: "checks",
+            status: "waiting",
+            checks: { state: "passed", results: [] },
+          }));
+          yield* service.commit({ runId: RUN_ID });
+          yield* harness.reached(
+            (current) =>
+              current.step === "commit" &&
+              current.status === "waiting" &&
+              current.commit !== undefined,
+          );
+          const committed = yield* store.get(RUN_ID);
+          const newCommit = committed.commit!.sha;
+          expect(newCommit).not.toBe(oldCommit);
+          yield* service.continueToShip({ runId: RUN_ID });
+          const pushed = yield* service.push({ runId: RUN_ID, sha: newCommit });
+          expect(pushed.commit?.sha).toBe(newCommit);
+          expect(pushed.ship?.pushedSha).toBe(newCommit);
+        }),
+    });
+    yield* harness.asidesGone;
+    assertSentinel(fixture);
+  }),
+);
+
 it.live("a rebuild refusal accepts Discard and retry from stopped and main-moved states", () =>
   Effect.gen(function* () {
     const exercise = (mode: "discard" | "retry", state: "stopped" | "main-moved") =>
@@ -772,7 +954,21 @@ it.live("a rebuild refusal accepts Discard and retry from stopped and main-moved
         git(fixture.folder, "add", "user-commit.txt");
         git(fixture.folder, "commit", "-m", "user work");
         const loose = git(fixture.folder, "rev-parse", "HEAD");
-        yield* seed(harness, rebuildStart(fixture, state));
+        const before = yield* seed(harness, rebuildStart(fixture, state));
+        const runState = (current: Run) => ({
+          commit: current.commit,
+          pins: current.pins,
+          items: current.items,
+          pushedSha: current.ship?.pushedSha,
+        });
+        const diskState = () => ({
+          folder: NodeFS.existsSync(fixture.folder),
+          head: git(fixture.folder, "rev-parse", "HEAD"),
+          branch: git(fixture.checkout, "rev-parse", BRANCH),
+          tag: git(fixture.checkout, "rev-parse", TAG_REF),
+        });
+        const beforeState = runState(before);
+        const beforeDisk = diskState();
         yield* serve(fixture, harness, {
           rebuildWithCleanup: true,
           body: ({ service, store }) =>
@@ -799,9 +995,18 @@ it.live("a rebuild refusal accepts Discard and retry from stopped and main-moved
                 status: "stopped",
                 stop: { action: "rebuild" },
               });
-              expect(NodeFS.existsSync(fixture.folder)).toBe(true);
-              expect(git(fixture.folder, "rev-parse", "HEAD")).toBe(loose);
+              expect(runState(refused)).toEqual(beforeState);
+              expect(diskState()).toEqual(beforeDisk);
+            }),
+        });
 
+        yield* serve(fixture, harness, {
+          rebuildWithCleanup: true,
+          body: ({ service, store }) =>
+            Effect.gen(function* () {
+              const restarted = yield* store.get(RUN_ID);
+              expect(runState(restarted)).toEqual(beforeState);
+              expect(diskState()).toEqual(beforeDisk);
               if (mode === "discard") {
                 yield* service.discard({ runId: RUN_ID }, unchanged);
                 yield* harness.reached(isDiscarded);
@@ -954,13 +1159,13 @@ it.live("ends a recorded live child before the folder goes", () =>
     ]);
     yield* firstOutput(child);
     const pid = child.pid ?? 0;
-    const startedAt = yield* processStartedAt(pid);
+    const startedAt = yield* Process.processStartedAt(pid);
     expect(startedAt).not.toBeNull();
     const folderAtEnd: Array<boolean> = [];
     // Only the child spawned above can be ended.
     const children: Store.ChildProcesses["Service"] = {
       isAlive: (target) => Effect.sync(() => isProcessAlive(target)),
-      processStartedAt,
+      processStartedAt: Process.processStartedAt,
       end: (target) => {
         if (target !== pid) return Effect.die(new Error(`not the test child: ${target}`));
         folderAtEnd.push(NodeFS.existsSync(fixture.folder));

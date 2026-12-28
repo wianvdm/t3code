@@ -292,8 +292,8 @@ const make = Effect.gen(function* () {
     return yield* stageFailure("folder", lines, quotedPath(lines.join("\n")) ?? target);
   });
 
-  const removeWithWorkerDetached = (target: string, timeout: Duration.Duration) =>
-    Effect.uninterruptibleMask(() =>
+  const removeWithWorkerAndWait = (target: string, timeout: Duration.Duration) =>
+    Effect.uninterruptible(
       removeWithWorker(target, timeout).pipe(
         Effect.forkIn(scope, { startImmediately: true }),
         Effect.flatMap((fiber) => Fiber.join(fiber)),
@@ -936,6 +936,12 @@ const make = Effect.gen(function* () {
     current = yield* store.get(current.runId);
     const verified = yield* runStage(current, "verify", verify(folder));
     if (verified !== null) return verified;
+    if (reason === "rebuild") {
+      yield* store.change(current.runId, { status: ["removing"] }, (saved) => {
+        const { commit: _commit, ...withoutCommit } = saved;
+        return withoutCommit;
+      });
+    }
     yield* scanForDeletes(folder.checkout);
     return reason === "rebuild"
       ? { next: "rules", status: "removing" }
@@ -1040,7 +1046,7 @@ const make = Effect.gen(function* () {
     }
     const registration = yield* currentRegistration(folder);
     if (yield* pathExists(folder.path)) {
-      yield* removeWithWorkerDetached(folder.path, FOREGROUND_WORKER_TIMEOUT);
+      yield* removeWithWorkerAndWait(folder.path, FOREGROUND_WORKER_TIMEOUT);
     }
     yield* dropRegistration(folder, registration);
     if (expected?.tip != null) {

@@ -355,7 +355,7 @@ const pushedShip = (ship: Run["ship"]): Pick<Run, "ship"> => {
 };
 
 const startRebuild = (run: Run, now: string): Run => {
-  const { commit: _commit, ship, ...rest } = startRemoval(run, "rebuild", now);
+  const { ship, ...rest } = startRemoval(run, "rebuild", now);
   return { ...rest, ...pushedShip(ship), checks: { state: "not-run", results: [] } };
 };
 

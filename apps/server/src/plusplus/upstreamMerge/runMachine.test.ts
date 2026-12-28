@@ -646,7 +646,7 @@ describe("state changes", () => {
     const run = at("ship", "stopped", { stop, commit, checks: passed, ship: before });
     const rebuilding = acceptCommand(command("rebuild"), run, NOW);
     expect(rebuilding.ship).toEqual(after);
-    expect(rebuilding).not.toHaveProperty("commit");
+    expect(rebuilding.commit).toEqual(commit);
     expect(rebuilding.checks.state).toBe("not-run");
     if (after === undefined) return;
 

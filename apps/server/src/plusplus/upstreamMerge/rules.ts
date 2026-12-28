@@ -413,7 +413,8 @@ const make = Effect.gen(function* () {
     const removed = yield* cleanup.remove(current, "rebuild");
     if ("stopped" in removed) return removed;
 
-    const result = yield* applyRules({ ...current, step: "rules", pins });
+    const afterRemoval = yield* store.get(current.runId);
+    const result = yield* applyRules({ ...afterRemoval, step: "rules", pins });
     if ("stopped" in result) return result;
     const saved = yield* store.change(current.runId, allowedNow(current), (latest) => ({
       ...latest,

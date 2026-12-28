@@ -944,6 +944,7 @@ it.effect("rebuild removes an unmerged owned run", () =>
         status: "removing",
       });
       expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+      expect((yield* Ref.get(harness.current)).commit).toBeUndefined();
     }),
   ),
 );
