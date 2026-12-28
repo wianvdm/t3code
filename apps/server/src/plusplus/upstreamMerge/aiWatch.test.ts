@@ -530,7 +530,8 @@ it.effect("settleAnswers stops on a commit before settling the folder or moving 
     } as unknown as GitVcsDriver.GitVcsDriver["Service"];
     const world = yield* makeWorld({ run, driver });
     const result = yield* provide(world, settleAnswers(run));
-    expect(result).toMatchObject({ status: "stopped", stop: { action: "rebuild" } });
+    expect(result.misused).toBe(true);
+    expect(result.run).toMatchObject({ status: "stopped", stop: { action: "rebuild" } });
     expect(yield* Ref.get(world.events)).toEqual(["save"]);
     expect((yield* Ref.get(world.gitCalls)).some((input) => input.args[0] === "ls-remote")).toBe(
       false,

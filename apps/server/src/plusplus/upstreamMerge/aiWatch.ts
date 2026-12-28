@@ -163,7 +163,7 @@ const hasItemsForUser = (run: Run) =>
     (item) => item.decision === undefined || (item.decision.by === "you" && item.locked !== true),
   );
 
-const saveSettledPosition = Effect.fn("AiWatch.saveSettledPosition")(function* (
+export const settlePosition = Effect.fn("AiWatch.settlePosition")(function* (
   run: Run,
   thread: OrchestrationV2ThreadShell | null,
 ) {
@@ -196,12 +196,15 @@ export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (run: 
     const lines = [
       "AI made a commit, which only you may do. Rebuild the merge; your choices are kept.",
     ];
-    return yield* saveStop(answered, stop(answered, lines, "rebuild"));
+    return { run: yield* saveStop(answered, stop(answered, lines, "rebuild")), misused: true };
   }
   if (answered.commit === undefined) {
     const mergeHead = yield* git(answered, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]);
     if (mergeHead.exitCode !== 0) {
-      return yield* saveStop(answered, stop(answered, ["AI ended the merge."], "rebuild"));
+      return {
+        run: yield* saveStop(answered, stop(answered, ["AI ended the merge."], "rebuild")),
+        misused: true,
+      };
     }
   }
 
@@ -214,17 +217,9 @@ export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (run: 
     const lines = [
       `AI pushed ${answered.branch}, which only you may do. Delete it with: git push origin --delete ${answered.branch}`,
     ];
-    return yield* saveStop(settled, stop(settled, lines, "retry"));
+    return { run: yield* saveStop(settled, stop(settled, lines, "retry")), misused: true };
   }
-  return settled;
-});
-
-/** Saves where a settled run stands now that no turn is active. */
-export const settlePosition = Effect.fn("AiWatch.settlePosition")(function* (
-  run: Run,
-  thread: OrchestrationV2ThreadShell | null,
-) {
-  return yield* saveSettledPosition(run, thread);
+  return { run: settled, misused: false };
 });
 
 /** Settles the folder and saves where the run stands now that no turn is active. */
@@ -233,8 +228,8 @@ export const settleTurn = Effect.fn("AiWatch.settleTurn")(function* (
   thread: OrchestrationV2ThreadShell | null,
 ) {
   const settled = yield* settleAnswers(run);
-  if (settled.status === "stopped") return settled;
-  return yield* saveSettledPosition(settled, thread);
+  if (settled.misused) return settled.run;
+  return yield* settlePosition(settled.run, thread);
 });
 
 const turnEndedSince = (run: Run, thread: OrchestrationV2ThreadShell | null) => {
@@ -255,5 +250,5 @@ export const watch = Effect.fn("AiWatch.watch")(function* (run: Run) {
   if (run.ai.state === "working" || (run.ai.state === "waiting" && turnEndedSince(run, thread))) {
     return yield* settleTurn(run, thread);
   }
-  return yield* saveSettledPosition(run, thread);
+  return yield* settlePosition(run, thread);
 });

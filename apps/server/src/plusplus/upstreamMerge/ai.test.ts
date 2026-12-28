@@ -151,6 +151,7 @@ interface WorldOptions {
   readonly cancelError?: boolean;
   readonly detachError?: "missing" | "fatal";
   readonly headSha?: string;
+  readonly remoteSha?: string;
 }
 
 const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
@@ -174,6 +175,7 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
   const launchModes = yield* Ref.make<ReadonlyArray<LaunchMode>>(options.launches ?? ["succeed"]);
   const failSends = yield* Ref.make(false);
   const keepSessions = yield* Ref.make(false);
+  const detachFailures = yield* Ref.make(options.detachError);
   const settleBehavior = yield* Ref.make<Settle>((run) => Effect.succeed(run));
 
   const store = RunStore.of({
@@ -282,13 +284,14 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
             return new Map(all).set(id, updated);
           });
           break;
-        case "provider-session.detach":
-          if (options.detachError === "missing") {
+        case "provider-session.detach": {
+          const detachError = yield* Ref.get(detachFailures);
+          if (detachError === "missing") {
             return yield* fakeFailure(
               `Provider session ${String(command.providerSessionId)} does not belong to thread ${id}.`,
             );
           }
-          if (options.detachError === "fatal") {
+          if (detachError === "fatal") {
             return yield* fakeFailure("detach failed");
           }
           if (!(yield* Ref.get(keepSessions))) {
@@ -300,6 +303,7 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
             });
           }
           break;
+        }
       }
       return {};
     })) as unknown as ThreadManagementService.ThreadManagementService["Service"]["dispatch"];
@@ -405,16 +409,19 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
           execute: ({ args }: { readonly args: ReadonlyArray<string> }) =>
             Effect.gen(function* () {
               yield* Ref.update(gitCalls, (all) => [...all, args]);
+              const run = yield* Ref.get(saved);
               if (args[0] === "ls-remote") {
                 return {
-                  exitCode: 1,
-                  stdout: "",
+                  exitCode: options.remoteSha === undefined ? 1 : 0,
+                  stdout:
+                    options.remoteSha === undefined
+                      ? ""
+                      : `${options.remoteSha}\trefs/heads/${run.branch}\n`,
                   stderr: "",
                   stdoutTruncated: false,
                   stderrTruncated: false,
                 };
               }
-              const run = yield* Ref.get(saved);
               const sha = options.headSha ?? run.commit?.sha ?? run.pins.baseSha;
               return {
                 exitCode: 0,
@@ -498,6 +505,7 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
     gitCalls,
     failSends,
     keepSessions,
+    detachFailures,
     settleBehavior,
     layer,
     putShell,
@@ -995,13 +1003,17 @@ it.effect("stop cancels queued work, detaches every session, and is idempotent",
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("an already stopped run with no open request saves nothing", () =>
+it.effect("an already stopped run detaches its idle session without saving", () =>
   Effect.gen(function* () {
     const initial = aiRun();
     const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    yield* Ref.set(world.sessions, new Map([[THREAD_ID, [session("idle")]]]));
     expect(yield* world.ai.stop(initial)).toBe(initial);
     expect((yield* Ref.get(world.saved)).revision).toBe(initial.revision);
-    expect(yield* Ref.get(world.commands)).toEqual([]);
+    expect((yield* Ref.get(world.commands)).map((command) => command.type)).toEqual([
+      "provider-session.detach",
+    ]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -1076,6 +1088,23 @@ it.effect("a detach failure is reported after every detach was attempted", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("a failed detach is retried even after the run was saved stopped", () =>
+  Effect.gen(function* () {
+    const initial = workingRun();
+    const world = yield* makeWorld(initial, { detachError: "fatal" });
+    yield* world.putShell(shellOf());
+    yield* Ref.set(world.sessions, new Map([[THREAD_ID, [session("one")]]]));
+    yield* world.ai.stop(initial).pipe(Effect.ignore);
+    yield* Ref.set(world.detachFailures, undefined);
+    const saved = yield* Ref.get(world.saved);
+    yield* world.ai.stop(saved);
+    expect((yield* Ref.get(world.commands)).map((command) => command.type)).toEqual([
+      "provider-session.detach",
+      "provider-session.detach",
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("stop on a missing thread only saves stopped state and answered requests", () =>
   Effect.gen(function* () {
     const initial = workingRun({
@@ -1119,6 +1148,19 @@ it.effect("resume returns a new commit misuse stop without settling or sending",
     expect(resumed).toMatchObject({ status: "stopped", stop: { action: "rebuild", code: "ai" } });
     expect(yield* Ref.get(world.sent)).toEqual([]);
     expect((yield* Ref.get(world.gitCalls)).some((args) => args[0] === "add")).toBe(false);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("resume twice with the branch still pushed sends nothing", () =>
+  Effect.gen(function* () {
+    const initial = aiRun();
+    const world = yield* makeWorld(initial, { remoteSha: initial.pins.baseSha });
+    yield* world.putShell(shellOf());
+    const first = yield* world.ai.resume(initial);
+    expect(first.stop?.lines[0]).toContain("AI pushed");
+    const second = yield* world.ai.resume(first);
+    expect(second.status).toBe("stopped");
+    expect(yield* Ref.get(world.sent)).toEqual([]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -1199,14 +1241,19 @@ it.effect("agent.item returns content only for a real item", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("stop leaves a finished run unchanged", () =>
+it.effect("stop leaves a finished run unchanged but detaches its idle session", () =>
   Effect.gen(function* () {
     const initial = aiRun({
       ai: { threadId: THREAD_ID, purpose: "items", state: "finished", requests: [] },
     });
     const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    yield* Ref.set(world.sessions, new Map([[THREAD_ID, [session("finished-idle")]]]));
     expect(yield* world.ai.stop(initial)).toBe(initial);
     expect((yield* Ref.get(world.saved)).revision).toBe(initial.revision);
+    expect((yield* Ref.get(world.commands)).map((command) => command.type)).toEqual([
+      "provider-session.detach",
+    ]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

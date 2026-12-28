@@ -226,7 +226,6 @@ const make = Effect.gen(function* () {
     readonly purpose: AiPurpose;
     readonly thread: OrchestrationV2ThreadShell | null;
     readonly model?: ModelSelection | undefined;
-    readonly resetRequests: boolean;
     readonly continued: boolean;
   }) {
     const { run, purpose, thread, model } = input;
@@ -243,11 +242,11 @@ const make = Effect.gen(function* () {
     const now = yield* timestamp;
     const saved = yield* store.change(run.runId, {}, (current) => {
       const requests = (current.ai?.requests ?? []).filter(
-        (request) => !input.resetRequests || !isOpen(request),
+        (request) => input.continued || !isOpen(request),
       );
       const ai = { threadId, purpose, state: "working" as const, requests };
       const items =
-        purpose === "items" && input.resetRequests
+        purpose === "items" && !input.continued
           ? current.items.map((item) =>
               isUndecided(item)
                 ? { ...Struct.omit(item, ["draft"]), assigned: "ai" as const }
@@ -290,7 +289,6 @@ const make = Effect.gen(function* () {
       purpose,
       thread,
       model,
-      resetRequests: true,
       continued: false,
     });
   });
@@ -299,23 +297,22 @@ const make = Effect.gen(function* () {
     if (run.ai === undefined) return yield* invalid("This merge has no AI thread to continue.");
     const thread = yield* requireInactive(run);
     const settled = yield* withWatchServices(settleAnswers(run));
-    const stoppedForMisuse =
-      settled.status === "stopped" && settled.stop !== undefined && settled.stop !== run.stop;
-    if (stoppedForMisuse) return settled;
-    const purpose = settled.ai!.purpose;
-    const remaining = purpose === "items" ? itemsForAi(settled) : checksForAi(settled);
-    if (remaining.length === 0) return yield* withWatchServices(settlePosition(settled, thread));
+    if (settled.misused) return settled.run;
+    const purpose = settled.run.ai!.purpose;
+    const remaining = purpose === "items" ? itemsForAi(settled.run) : checksForAi(settled.run);
+    if (remaining.length === 0) {
+      return yield* withWatchServices(settlePosition(settled.run, thread));
+    }
     const allWaiting =
       purpose === "items" &&
-      itemsForAi(settled).every((item) =>
-        settled.ai!.requests.some((request) => request.path === item.path && isOpen(request)),
+      itemsForAi(settled.run).every((item) =>
+        settled.run.ai!.requests.some((request) => request.path === item.path && isOpen(request)),
       );
-    if (allWaiting) return yield* withWatchServices(settlePosition(settled, thread));
+    if (allWaiting) return yield* withWatchServices(settlePosition(settled.run, thread));
     return yield* prepare({
-      run: settled,
+      run: settled.run,
       purpose,
       thread,
-      resetRequests: false,
       continued: true,
     });
   });
@@ -389,15 +386,20 @@ const make = Effect.gen(function* () {
   });
 
   const saveStopped = Effect.fn("AiModule.saveStopped")(function* (run: Run) {
+    const ai = run.ai;
+    if (ai === undefined) return run;
+    const unchanged =
+      (ai.state === "stopped" || ai.state === "finished") && !ai.requests.some(isOpen);
+    if (unchanged) return run;
     return yield* store.change(run.runId, {}, (current) => {
       if (current.ai === undefined) return current;
-      const ai = current.ai;
+      const currentAi = current.ai;
       return {
         ...current,
         ai: {
-          ...ai,
-          state: ai.state === "finished" ? "finished" : "stopped",
-          requests: ai.requests.filter((request) => !isOpen(request)),
+          ...currentAi,
+          state: currentAi.state === "finished" ? "finished" : "stopped",
+          requests: currentAi.requests.filter((request) => !isOpen(request)),
         },
       };
     });
@@ -405,12 +407,6 @@ const make = Effect.gen(function* () {
 
   const stop = Effect.fn("AiModule.stop")(function* (run: Run) {
     if (run.ai === undefined) return run;
-    if (
-      (run.ai.state === "stopped" || run.ai.state === "finished") &&
-      !run.ai.requests.some(isOpen)
-    ) {
-      return run;
-    }
     const thread = yield* read(run.ai.threadId);
     if (thread === null) return yield* saveStopped(run);
     const threads = yield* ThreadManagementService.ThreadManagementService;
