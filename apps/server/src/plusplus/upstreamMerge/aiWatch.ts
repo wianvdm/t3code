@@ -13,11 +13,10 @@ import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 
 import { ProjectionStoreV2 } from "../facade.ts";
-import { GitVcsDriver } from "../facade.server.ts";
-import { isMergeOfPins, readRawCommit } from "./checkList.ts";
+import { GitVcsDriver, type ProcessRunner } from "../facade.server.ts";
 import { readUserCommit } from "./commit.ts";
 import { DecisionsModule, RunStore } from "./modules.ts";
-import { lockedChangesStop } from "./outsideMerge.ts";
+import { headChangesStop, keepCommitLines } from "./outsideMerge.ts";
 import { applyOutcome } from "./runMachine.ts";
 
 export type WatchServices =
@@ -25,6 +24,7 @@ export type WatchServices =
   | DecisionsModule
   | ProjectionStoreV2
   | GitVcsDriver.GitVcsDriver
+  | ProcessRunner.ProcessRunner
   | FileSystem.FileSystem
   | Path.Path;
 
@@ -291,29 +291,33 @@ export const settlePosition = Effect.fn("AiWatch.settlePosition")(function* (
   return yield* savePosition(run, "finished", "waiting", "checks");
 });
 
-/** The locked-files stop, for a foreign commit the app could take over. Null for any other. */
-const readLockedStop = Effect.fn("AiWatch.readLockedStop")(function* (run: Run) {
-  const head = yield* git(run, ["rev-parse", "--verify", "HEAD"]);
-  const sha = head.stdout.trim();
-  const committed = yield* readRawCommit(run.worktreePath, sha);
-  if (!isMergeOfPins(run.pins, committed.parents)) return null;
-  const tip = yield* git(run, ["rev-parse", "--verify", "--quiet", `refs/heads/${run.branch}`]);
-  if (tip.stdout.trim() !== sha) return null;
-  const parents = [committed.parents[0]!, committed.parents[1]!] as const;
-  return yield* lockedChangesStop(run, { sha, tree: committed.tree, parents });
+const FOREIGN_COMMIT_LINE =
+  "There is a commit in the merge folder that this merge did not make. If AI made it, it went against its rules.";
+
+/** For a commit whose files cannot be compared with the user's choices, so nothing takes it over. */
+const unreadCommitStop = Effect.fn("AiWatch.unreadCommitStop")(function* (
+  run: Run,
+  userStop: Stop,
+  error: MergeFailure,
+) {
+  const sha = (yield* git(run, ["rev-parse", "--verify", "HEAD"])).stdout.trim();
+  const lines = [
+    FOREIGN_COMMIT_LINE,
+    `The app could not read its files, so it cannot take it over: ${error.message}`,
+    ...keepCommitLines(run, sha),
+  ];
+  return { ...userStop, lines };
 });
 
 const foreignCommitStop = Effect.fn("AiWatch.foreignCommitStop")(function* (
   run: Run,
   userStop: Stop,
 ) {
-  const locked = yield* readLockedStop(run);
-  if (locked !== null) return locked;
-  const lines = [
-    "There is a commit in the merge folder that this merge did not make. If AI made it, it went against its rules.",
-    ...userStop.lines,
-  ];
-  return { ...userStop, lines };
+  const generic = { ...userStop, lines: [FOREIGN_COMMIT_LINE, ...userStop.lines] };
+  return yield* headChangesStop(run).pipe(
+    Effect.map((changed) => changed ?? generic),
+    Effect.catchTags({ MergeFailure: (error) => unreadCommitStop(run, userStop, error) }),
+  );
 });
 
 /** Applies answers, rejects forbidden Git changes, and reads the folder once. */

@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, describe, expect, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { type Check, type Item, type Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
@@ -27,7 +27,7 @@ import * as Checks from "./checks.ts";
 import * as Decisions from "./decisions.ts";
 import { contentOf, savePicks } from "./itemContent.ts";
 import { layerChildProcesses } from "./layers.ts";
-import { adopt } from "./outsideMerge.ts";
+import { adopt, adoptAccepted, lockedStopSha } from "./outsideMerge.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
 import {
   ChecksModule,
@@ -40,7 +40,7 @@ import {
 } from "./modules.ts";
 import { settleFromFolder } from "./settleFolder.ts";
 import * as Process from "./process.ts";
-import { checkRunCommand } from "./runMachine.ts";
+import { applyOutcome, checkRunCommand } from "./runMachine.ts";
 import * as Store from "./runStore.ts";
 import { agentStatus } from "./view.ts";
 
@@ -1329,6 +1329,54 @@ describe("a commit the user made in the merge folder", () => {
 
         yield* expectUntouched(fixture, amended);
         expect((yield* fixture.store.get(RUN_ID).pipe(Effect.orDie)).commit?.sha).toBe(amended);
+      }),
+    ),
+  );
+
+  it.live.each([
+    { name: "an AI commit with a changed file", thread: true, text: OWN, stops: true },
+    { name: "the app's own commit that was cut off", thread: true, text: DECIDED, stops: false },
+    { name: "a changed file in a run without a thread", thread: false, text: OWN, stops: false },
+  ])("is judged before the commit step records it: $name", ({ thread, text, stops }) =>
+    withDecisions(
+      Effect.fnUntraced(function* (fixture) {
+        const { git, write, store } = fixture;
+        const run = yield* commitDecided(fixture);
+        // As after a commit the run never saved.
+        yield* store.change(RUN_ID, {}, (current) => ({
+          ...Struct.omit(current, ["commit"]),
+          ...(thread
+            ? {
+                ai: {
+                  threadId: ThreadId.make("thread-1"),
+                  purpose: "items" as const,
+                  state: "finished" as const,
+                  requests: [],
+                },
+              }
+            : {}),
+        }));
+        yield* write("fork.txt", text);
+        yield* git("commit", "--quiet", "--all", "--allow-empty", "--amend", "--no-edit");
+        const sha = yield* git("rev-parse", "HEAD");
+
+        const outcome = yield* commitStep(fixture);
+
+        expect(sha === run.commit!.sha).toBe(false);
+        if (!stops) {
+          expect(outcome).toMatchObject({ next: "commit", patch: { commit: { sha } } });
+          return;
+        }
+        if (!("stopped" in outcome)) throw new Error("the commit step did not stop");
+        expect(lockedStopSha(outcome.stopped)).toBe(sha);
+        expect(outcome.stopped.lines).toContain("fork.txt");
+        const stopped = yield* store.change(RUN_ID, {}, (current) =>
+          applyOutcome(current, outcome, AT),
+        );
+        expect(stopped.commit).toBeUndefined();
+        expect(yield* git("rev-parse", "HEAD")).toBe(sha);
+        const accepted = yield* adoptAccepted(stopped, yield* readCommit(fixture));
+        expect(accepted).toMatchObject({ step: "checks", status: "waiting", commit: { sha } });
       }),
     ),
   );

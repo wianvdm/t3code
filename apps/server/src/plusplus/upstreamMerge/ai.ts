@@ -21,6 +21,7 @@ import {
   MergeFailure,
   type Request,
   type Run,
+  type Step,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -93,6 +94,19 @@ const isUserHeld = (item: Item) =>
   (isUndecided(item) && item.assigned === "you") ||
   (item.decision?.by === "you" && item.locked !== true);
 const isOpen = (request: Request) => request.answer === undefined;
+
+/** Where a run stands again once nothing is wrong with the merge folder after a foreign commit. */
+const positionOf = (run: Run): Step => {
+  if (run.ship?.stage === "ci-failed") return "ship";
+  if (run.commit === undefined || run.checks.state !== "passed") return "checks";
+  return run.ship === undefined ? "commit" : "ship";
+};
+
+/** Such a run has no file left for AI to resolve, so it goes on from its own state. */
+const isPastItems = (run: Run) =>
+  run.status === "stopped" &&
+  run.step === "ai" &&
+  (run.ai?.purpose !== "items" || run.commit !== undefined);
 
 const timestamp = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -413,7 +427,7 @@ const make = Effect.gen(function* () {
 
   const restoreStoppedPosition = Effect.fn("AiModule.restoreStoppedPosition")(function* (run: Run) {
     const now = yield* timestamp;
-    const next = run.ship !== undefined ? "ship" : run.commit !== undefined ? "commit" : "checks";
+    const next = positionOf(run);
     return yield* store.change(run.runId, {}, (current) =>
       applyOutcome(
         {
@@ -476,16 +490,8 @@ const make = Effect.gen(function* () {
     );
     if (!("misused" in settled)) return settled;
     if (settled.misused) return settled.run;
+    if (isPastItems(settled.run)) return yield* restoreStoppedPosition(settled.run);
     const purpose = settled.run.ai!.purpose;
-    if (
-      (purpose === "checks" ||
-        settled.run.ship !== undefined ||
-        settled.run.commit !== undefined) &&
-      settled.run.status === "stopped" &&
-      lockedStopSha(run.stop) !== null
-    ) {
-      return yield* restoreStoppedPosition(settled.run);
-    }
     const remaining = purpose === "items" ? itemsForAi(settled.run) : checksForAi(settled.run);
     if (remaining.length === 0) {
       return yield* withWatchServices(settlePosition(settled.run, thread));
@@ -554,6 +560,9 @@ const make = Effect.gen(function* () {
 
   const takeBack = Effect.fn("AiModule.takeBack")(function* (run: Run) {
     if (run.ai === undefined) return yield* invalid("This merge has no AI work to take back.");
+    if (run.ai.purpose !== "items" || run.commit !== undefined) {
+      return yield* invalid("AI has no files to hand back to you. Press Try again to go on.");
+    }
     yield* requireInactive(run);
     const applied = yield* withWatchServices(applyAnswers(run));
     const now = yield* timestamp;

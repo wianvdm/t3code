@@ -274,7 +274,7 @@ const keepsPick = (lines: ReadonlyArray<string>, { change, wanted, elsewhere }: 
   });
 };
 
-const dropsLockedPick = Effect.fn("SettleFolder.dropsLockedPick")(function* (
+export const dropsLockedPick = Effect.fn("SettleFolder.dropsLockedPick")(function* (
   runId: Run["runId"],
   entry: LoadedItem,
   bytes: Uint8Array | null,

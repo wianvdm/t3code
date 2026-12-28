@@ -16,12 +16,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
-import { isMergeOfPins, runGit } from "./checkList.ts";
+import { isMergeOfPins, readRawCommit, runGit } from "./checkList.ts";
 import type { Observation } from "./facts.ts";
 import { loadItems, type LoadedItem, skippedIn } from "./itemContent.ts";
 import { upstreamLabels } from "./mergeResult.ts";
 import { RunStore } from "./modules.ts";
 import { applyOutcome } from "./runMachine.ts";
+import { dropsLockedPick } from "./settleFolder.ts";
 
 const LANDED_ACTIVITY = "The release is reachable from the base; the merge is finished.";
 const SQUASH_NOTE =
@@ -358,7 +359,8 @@ const shipAfterAdoption = (ship: Ship | undefined, sha: Sha): Pick<Run, "ship"> 
 };
 
 const LOCKED_LINE_START = "The commit ";
-const LOCKED_LINE_END = " changes files you decided:";
+const LOCKED_LINE_END = " changes files you decided or kept:";
+const LISTED_PATHS = 20;
 
 /** The commit a locked-files Stop names. Null for any other Stop. */
 export const lockedStopSha = (stopped: Stop | undefined): string | null => {
@@ -368,24 +370,79 @@ export const lockedStopSha = (stopped: Stop | undefined): string | null => {
   return line.slice(LOCKED_LINE_START.length, -LOCKED_LINE_END.length);
 };
 
-const stopFor = (run: Run, commit: MergeCommit, paths: ReadonlyArray<string>): Stop => {
+/** The commands that keep a foreign commit and put the branch back where this merge left it. */
+export const keepCommitLines = (run: Run, sha: Sha): ReadonlyArray<string> => {
   const expected = run.commit?.sha ?? run.pins.baseSha;
+  // Without a commit of its own the merge was only in the folder, and a reset does not restore it.
+  const rebuild = run.commit === undefined ? ", then rebuild the merge" : "";
+  return [
+    `Keep it on another branch: \`git -C "${run.worktreePath}" branch <name> ${sha}\`.`,
+    `Then point the branch back: \`git -C "${run.worktreePath}" reset --keep ${expected}\`${rebuild}.`,
+    "Or discard the merge if you do not need the commit.",
+  ];
+};
+
+const stopFor = (run: Run, commit: MergeCommit, paths: ReadonlyArray<string>): Stop => {
+  const changed = new Set(paths);
+  const drafts = run.items.flatMap((item) =>
+    changed.has(item.path) && item.draft !== undefined ? [item.path] : [],
+  );
   return {
     step: "ai",
     code: "git",
     lines: [
       `${LOCKED_LINE_START}${commit.sha}${LOCKED_LINE_END}`,
-      ...paths.slice(0, 20),
-      ...(paths.length > 20 ? [`and ${paths.length - 20} more`] : []),
+      ...paths.slice(0, LISTED_PATHS),
+      ...(paths.length > LISTED_PATHS ? [`and ${paths.length - LISTED_PATHS} more`] : []),
+      ...(drafts.length > 0
+        ? [`Accepting also replaces text you started in: ${drafts.join(", ")}`]
+        : []),
       "Try again accepts the commit as it is.",
-      `Keep it on another branch: \`git -C "${run.worktreePath}" branch <name> ${commit.sha}\`.`,
-      `Then point the branch back: \`git -C "${run.worktreePath}" reset --keep ${expected}\`.`,
-      "Or discard the merge if you do not need the commit.",
+      ...keepCommitLines(run, commit.sha),
     ],
     action: "retry",
     hasOutput: false,
   };
 };
+
+type Claim = "changed" | "check-picks" | "untouched";
+
+/** A text or a choice the user began and has not locked. */
+const hasOpenWork = (item: Item) =>
+  item.draft !== undefined ||
+  item.changes.some((change) => change.choice !== undefined && change.locked !== true);
+
+/** What the committed result of an item does to the user's decision, draft or locked choices. */
+const claimOf = (item: Item, result: Sha | null): Claim => {
+  if (item.decision !== undefined) {
+    // What the run already holds, as after the app's own commit or a saved fix.
+    if (item.decision.result === result) return "untouched";
+    if (item.decision.by === "you") return "changed";
+  } else if (item.assigned === "you" || hasOpenWork(item)) {
+    return item.draft === result ? "untouched" : "changed";
+  }
+  return item.changes.some((change) => change.locked === true) ? "check-picks" : "untouched";
+};
+
+/** The files whose committed content changes something the user decided or kept. */
+const readChangedPaths = Effect.fn("upstreamMerge.outsideMerge.readChangedPaths")(function* (
+  run: Run,
+  contents: AdoptionReadings["contents"],
+) {
+  const claims = new Map(
+    run.items.map((item) => [item.path, claimOf(item, contents.get(item.path)?.result ?? null)]),
+  );
+  const picked = yield* loadItems(
+    run,
+    run.items.filter((item) => claims.get(item.path) === "check-picks"),
+  );
+  for (const loaded of picked) {
+    const { path } = loaded.item;
+    const bytes = contents.get(path)?.bytes ?? null;
+    if (yield* dropsLockedPick(run.runId, loaded, bytes)) claims.set(path, "changed");
+  }
+  return run.items.flatMap((item) => (claims.get(item.path) === "changed" ? [item.path] : []));
+});
 
 interface LockedReading {
   readonly contents: AdoptionReadings["contents"];
@@ -398,24 +455,42 @@ const readLocked = Effect.fn("upstreamMerge.outsideMerge.readLocked")(function* 
 ): Effect.fn.Return<
   LockedReading,
   MergeFailure,
-  RunStore | GitVcsDriver.GitVcsDriver | FileSystem.FileSystem | Path.Path
+  | RunStore
+  | GitVcsDriver.GitVcsDriver
+  | ProcessRunner.ProcessRunner
+  | FileSystem.FileSystem
+  | Path.Path
 > {
   const contents = yield* readResults(run, commit);
   if (run.ai === undefined) return { contents, stop: null };
-  const paths = run.items.flatMap((item) => {
-    if (item.locked !== true || item.decision?.by !== "you") return [];
-    const result = contents.get(item.path)?.result ?? null;
-    return item.decision.result === result ? [] : [item.path];
-  });
+  const paths = yield* readChangedPaths(run, contents);
   return { contents, stop: paths.length === 0 ? null : stopFor(run, commit, paths) };
 });
 
-/** The AI stop when a locked user decision differs from the committed content. */
+/**
+ * The AI stop when the commit changes something the user decided or kept. Every way an AI commit can
+ * enter the merge asks here: the take-over, the watch and the commit step.
+ */
 export const lockedChangesStop = Effect.fn("upstreamMerge.outsideMerge.lockedChangesStop")(
   function* (run: Run, commit: MergeCommit) {
     return (yield* readLocked(run, commit)).stop;
   },
 );
+
+/** The same stop for what HEAD holds, when that is a merge of the pins at the branch tip. */
+export const headChangesStop = Effect.fn("upstreamMerge.outsideMerge.headChangesStop")(function* (
+  run: Run,
+) {
+  if (run.ai === undefined) return null;
+  const cwd = run.worktreePath;
+  const sha = (yield* runGit({ cwd, args: ["rev-parse", "--verify", "HEAD"] })).stdout.trim();
+  const { tree, parents } = yield* readRawCommit(cwd, sha);
+  if (!isMergeOfPins(run.pins, parents)) return null;
+  const tipArgs = ["rev-parse", "--verify", "--quiet", `refs/heads/${run.branch}`];
+  const tip = yield* runGit({ cwd, args: tipArgs, answer: 1 });
+  if (tip.stdout.trim() !== sha) return null;
+  return yield* lockedChangesStop(run, { sha, tree, parents: [parents[0]!, parents[1]!] });
+});
 
 const saveLockedStop = Effect.fn("upstreamMerge.outsideMerge.saveLockedStop")(function* (
   run: Run,

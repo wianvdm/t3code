@@ -979,7 +979,33 @@ const ciFix: Partial<Run> = { ...shipped("ci-failed"), ai: makeAi("ci", "stopped
 /** The folder can turn out broken while the thread still works. */
 const aiStillWorking: Partial<Run> = { ...reached("ai"), ai: makeAi() };
 
+/** A commit made outside the app changed a locked choice, with the lines the server writes. */
+function lockedChangeState(): StopState {
+  const run = makeRun({ ...reached("ai"), status: "stopped" });
+  const commit = mergeCommit.sha;
+  const stop: Stop = {
+    step: "ai",
+    code: "git",
+    lines: [
+      `The commit ${commit} changes files you decided or kept:`,
+      "apps/server/src/ws.ts",
+      "Try again accepts the commit as it is.",
+      `Keep it on another branch: \`git -C "${run.worktreePath}" branch <name> ${commit}\`.`,
+      `Then point the branch back: \`git -C "${run.worktreePath}" reset --keep ${run.pins.baseSha}\`.`,
+      "Or discard the merge if you do not need the commit.",
+    ],
+    action: "retry",
+    hasOutput: false,
+  };
+  return {
+    name: "stopped-ai-git-retry",
+    run: { ...run, stop },
+    accepts: withDiscard(run, ["continueRun", "rebuild", "takeBack"]),
+  };
+}
+
 export const STOP_STATES: ReadonlyArray<StopState> = [
+  lockedChangeState(),
   ...STOP_ACTIONS.flatMap((action) => [
     ...WORK_STEPS.map((step) => stoppedState(step, reached(step), action)),
     ...SHIP_STAGES.map((stage) => stoppedState(`ship-${stage}`, shipped(stage), action)),

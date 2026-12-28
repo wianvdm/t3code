@@ -1742,6 +1742,8 @@ it.effect("an interrupted resume delivers answered requests without resending th
     );
     const resumed = yield* world.ai.resume(initial);
     expect(resumed).toMatchObject({ status: "running", ai: { state: "working" } });
+    expect(resumed.items[0]).toMatchObject({ assigned: "ai" });
+    expect(resumed.items[0]?.locked).toBeUndefined();
     const sent = yield* Ref.get(world.sent);
     expect(sent.map((input) => input.commandId)).toEqual([
       "upstream-merge:answer:thread-1:request-1",
@@ -1816,7 +1818,7 @@ it.effect("a failed handoff leaves items whose revision moved", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.live("accepts only the stopped commit and restores position after a reset", () =>
+it.live("accepts only the stopped commit, and asks for a rebuild once it is reset away", () =>
   Effect.gen(function* () {
     const driver = yield* GitVcsDriver.GitVcsDriver;
     const fs = yield* FileSystem.FileSystem;
@@ -1851,7 +1853,7 @@ it.live("accepts only the stopped commit and restores position after a reset", (
     yield* git(["add", "a.txt"]);
     yield* git(["commit", "--quiet", "-m", "upstream"]);
     const upstreamSha = yield* git(["rev-parse", "HEAD"]);
-    yield* git(["checkout", "main"]);
+    yield* git(["checkout", "-b", "sync/upstream-v1.2.3", baseSha]);
     yield* git(["merge", "--no-commit", "--no-ff", "upstream"]);
     yield* git(["add", "a.txt"]);
     yield* git(["commit", "--quiet", "-m", "merge"]);
@@ -1878,33 +1880,33 @@ it.live("accepts only the stopped commit and restores position after a reset", (
       } as ProcessRunner.ProcessRunner["Service"]),
     );
     expect(stopped).toMatchObject({ status: "stopped", step: "ai", ai: { state: "stopped" } });
+    yield* git(["checkout", "--quiet", "--detach"]);
     yield* git(["branch", "-f", initial.branch, baseSha]);
-    const rejected = yield* world.ai
-      .resume(stopped)
-      .pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, driver));
+    const rejected = yield* world.ai.resume(stopped);
     expect(rejected).toMatchObject({ step: "ai", status: "stopped" });
     expect(rejected.commit).toBeUndefined();
     yield* git(["branch", "-f", initial.branch, sha]);
-    const accepted = yield* world.ai
-      .resume(stopped)
-      .pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, driver));
+    yield* git(["checkout", "--quiet", initial.branch]);
+    const acceptingWorld = yield* makeWorld(stopped, { driver });
+    const accepted = yield* acceptingWorld.ai.resume(stopped);
     expect(accepted).toMatchObject({ step: "checks", status: "waiting", commit });
 
     yield* fs.writeFileString(path.join(folder, "a.txt"), "second\n");
     yield* git(["add", "a.txt"]);
     yield* git(["commit", "--quiet", "--amend", "-m", "second"]);
-    const secondWorld = yield* makeWorld(initial, { driver });
-    const second = yield* secondWorld.ai
-      .resume(stopped)
-      .pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, driver));
+    const secondSha = yield* git(["rev-parse", initial.branch]);
+    const secondWorld = yield* makeWorld(stopped, { driver });
+    const second = yield* secondWorld.ai.resume(stopped);
     expect(second).toMatchObject({ step: "ai", status: "stopped" });
     expect(second.commit).toBeUndefined();
+    expect(second.stop?.lines[0]).toBe(
+      `The commit ${secondSha} changes files you decided or kept:`,
+    );
 
+    // The commit took MERGE_HEAD with it, and a reset does not bring that back.
     yield* git(["reset", "--keep", baseSha]);
-    const items = yield* secondWorld.ai
-      .resume(second)
-      .pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, driver));
-    expect(items).toMatchObject({
+    const reset = yield* secondWorld.ai.resume(second);
+    expect(reset).toMatchObject({
       step: "ai",
       status: "stopped",
       stop: { action: "rebuild", code: "ai", lines: ["AI ended the merge."] },
@@ -1915,7 +1917,7 @@ it.live("accepts only the stopped commit and restores position after a reset", (
 const lockedStop = (sha: string): Stop => ({
   step: "ai",
   code: "git",
-  lines: [`The commit ${sha} changes files you decided:`],
+  lines: [`The commit ${sha} changes files you decided or kept:`],
   action: "retry",
   hasOutput: false,
 });
@@ -1942,18 +1944,86 @@ it.effect("a click with HEAD at the base after a commit stops on git", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+const CI_FAILED = { stage: "ci-failed", requiredChecks: [] } as const;
+const FAILED_CHECK = {
+  id: "check",
+  label: "Check",
+  state: "failed",
+  findings: [{ path: "a.ts", message: "broke" }],
+} as const;
+const checksAt = (state: Run["checks"]["state"]): Run["checks"] => ({
+  state,
+  results: state === "failed" ? [FAILED_CHECK] : [],
+});
+
 it.effect.each([
-  { purpose: "items" as const, fields: {}, step: "commit" },
-  { purpose: "items" as const, fields: { ship: SHIP }, step: "ship" },
-  { purpose: "ci" as const, fields: {}, step: "commit" },
-  { purpose: "ci" as const, fields: { ship: SHIP }, step: "ship" },
-])("a click with HEAD back at the commit returns $purpose to $step", ({ purpose, fields, step }) =>
+  { purpose: "items", checks: "passed", ship: undefined, step: "commit" },
+  { purpose: "items", checks: "passed", ship: SHIP, step: "ship" },
+  { purpose: "items", checks: "not-run", ship: undefined, step: "checks" },
+  { purpose: "items", checks: "not-run", ship: SHIP, step: "checks" },
+  { purpose: "items", checks: "failed", ship: undefined, step: "checks" },
+  { purpose: "checks", checks: "failed", ship: SHIP, step: "checks" },
+  { purpose: "ci", checks: "passed", ship: undefined, step: "commit" },
+  { purpose: "ci", checks: "passed", ship: SHIP, step: "ship" },
+  { purpose: "ci", checks: "not-run", ship: CI_FAILED, step: "ship" },
+  { purpose: "ci", checks: "passed", ship: CI_FAILED, step: "ship" },
+] as const)(
+  "a click with HEAD back at the commit: $purpose, checks $checks, $ship.stage -> $step",
+  ({ purpose, checks, ship, step }) =>
+    Effect.gen(function* () {
+      const initial = stoppedAfterCommit(purpose, {
+        checks: checksAt(checks),
+        ...(ship === undefined ? {} : { ship }),
+      });
+      const world = yield* makeWorld(initial);
+      yield* world.putShell(shellOf());
+      const resumed = yield* world.ai.resume(initial);
+      expect(resumed).toMatchObject({ step, status: "waiting", ai: { state: "finished" } });
+      expect(yield* Ref.get(world.sent)).toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a checks run without a commit returns to checks and sends AI nothing", () =>
   Effect.gen(function* () {
-    const initial = stoppedAfterCommit(purpose, fields);
+    const initial = Struct.omit(stoppedAfterCommit("checks", { checks: checksAt("failed") }), [
+      "commit",
+    ]);
     const world = yield* makeWorld(initial);
     yield* world.putShell(shellOf());
     const resumed = yield* world.ai.resume(initial);
-    expect(resumed).toMatchObject({ step, status: "waiting", ai: { state: "finished" } });
+    expect(resumed).toMatchObject({ step: "checks", status: "waiting", ai: { state: "finished" } });
+    expect(yield* Ref.get(world.sent)).toEqual([]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("the return does not depend on the text of the stop that is left", () =>
+  Effect.gen(function* () {
+    const initial = stoppedAfterCommit("items", { checks: checksAt("passed") });
+    const pushed = yield* makeWorld(initial, { remoteSha: initial.pins.baseSha });
+    yield* pushed.putShell(shellOf());
+    const onOrigin = yield* pushed.ai.resume(initial);
+    expect(onOrigin).toMatchObject({ step: "ai", status: "stopped" });
+    expect(onOrigin.stop?.lines[0]).toContain("is on origin");
+
+    const deleted = yield* makeWorld(onOrigin);
+    yield* deleted.putShell(shellOf());
+    const resumed = yield* deleted.ai.resume(onOrigin);
+    expect(resumed).toMatchObject({ step: "commit", status: "waiting" });
+    expect(resumed.stop).toBeUndefined();
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  { name: "a checks fix", run: stoppedAfterCommit("checks") },
+  { name: "a CI fix", run: stoppedAfterCommit("ci") },
+  { name: "a run with its commit", run: stoppedAfterCommit("items") },
+])("takeBack is refused for $name", ({ run }) =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld(run);
+    yield* world.putShell(shellOf());
+    const error = yield* Effect.flip(world.ai.takeBack(run));
+    expect(error.message).toContain("no files to hand back");
+    expect(yield* Ref.get(world.saved)).toBe(run);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -2031,7 +2101,7 @@ it.live("resolved accepts a file removed with git rm", () =>
       worktreePath: folder,
       items: [itemOf("deleted.txt", { kind: "upstream-deleted", assigned: "ai" })],
     });
-    const world = yield* makeWorld(initial);
+    const world = yield* makeWorld(initial, { driver });
     yield* Ref.set(world.settleBehavior, (_run) =>
       Ref.updateAndGet(world.saved, (current) => ({
         ...current,
@@ -2045,9 +2115,7 @@ it.live("resolved accepts a file removed with git rm", () =>
         ),
       })),
     );
-    const settled = yield* world.ai.agent
-      .resolved(initial, "deleted.txt")
-      .pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, driver));
+    const settled = yield* world.ai.agent.resolved(initial, "deleted.txt");
     expect(settled.items[0]?.decision).toMatchObject({ by: "ai", result: null });
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(realGitLayer, NodeServices.layer))),
 );

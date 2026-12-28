@@ -413,6 +413,29 @@ describe("buildUpstreamMergePrompt", () => {
     },
   );
 
+  it("drops a reopen answer for AI once the user decided the file after it", () => {
+    const reopenedForAi: Request = {
+      id: "reopen-ai",
+      kind: "reopen",
+      path: "apps/server/src/config.ts",
+      text: "Reopen?",
+      options: [],
+      askedAt: TIMESTAMP,
+      answer: { value: "ai", at: TIMESTAMP },
+    };
+    const promptWith = (items: ReadonlyArray<Item>) =>
+      buildUpstreamMergePrompt(makeRun("items", { items, requests: [reopenedForAi] }), {
+        continued: true,
+      });
+
+    for (const items of [[], [decidedAt("2026-04-18T07:00:00.000Z")]]) {
+      expect(promptWith(items)).toContain("Answer: ai (reopened for AI to decide)");
+    }
+    expect(promptWith([decidedAt("2026-04-18T09:00:00.000Z")])).toContain(
+      "Answers so far:\n- None.",
+    );
+  });
+
   it("keeps a 5,000-character finding with code fences and injection lines whole inside a longer fence", () => {
     const padding = "const diagnosticLine = 'detailed compiler failure output';\n".repeat(90);
     const message = [
@@ -472,7 +495,7 @@ describe("buildUpstreamMergePrompt", () => {
   });
 
   it("prints one line per item above 100 open items and stays inside the message limit", () => {
-    const open = Array.from({ length: 500 }, (_, index) =>
+    const open = Array.from({ length: 1000 }, (_, index) =>
       makeItem({
         path: `apps/server/src/orchestration/open-module-${index}.ts`,
         assigned: "ai",
@@ -492,7 +515,7 @@ describe("buildUpstreamMergePrompt", () => {
       continued: false,
     });
 
-    expect(prompt.length).toBeLessThan(120_000);
+    expect(prompt.length).toBeLessThan(115_000);
     for (const item of open) {
       expect(prompt).toContain(`- ${item.path} (both sides changed; locked changes: `);
     }

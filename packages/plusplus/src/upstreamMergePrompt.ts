@@ -241,22 +241,16 @@ const failedCheckLines = (checks: ReadonlyArray<Check>, room: number): ReadonlyA
   return [...blocks.slice(0, shown).flatMap((block) => block.lines), ...notice];
 };
 
-/** `room` limits the findings only: every open item is listed. */
-const workSectionLines = (run: Run, room: number): ReadonlyArray<string> =>
-  purposeOf(run) === "items"
-    ? ["Open items:", ...openItemLines(itemsForAi(run))]
-    : ["Failed checks:", ...failedCheckLines(checksForAi(run), room)];
-
 const formatLockedItem = (item: Item): ReadonlyArray<string> =>
   item.locked === true && item.decision !== undefined
     ? [`- ${item.path}: ${describeItemChoice(item, item.decision.choice)}`]
     : [];
 
-const lockedSectionLines = (run: Run, purpose: AiPurpose): ReadonlyArray<string> => {
+const lockedSectionLines = (run: Run, room: number): ReadonlyArray<string> => {
   const all = run.items.flatMap(formatLockedItem);
   const shown = countThatFit(
     all.map((entry) => [entry]),
-    LOCKED_LIST_BUDGET,
+    Math.min(LOCKED_LIST_BUDGET, room),
   );
   const entries =
     shown === all.length
@@ -266,7 +260,7 @@ const lockedSectionLines = (run: Run, purpose: AiPurpose): ReadonlyArray<string>
           `- ${all.length - shown} more locked items did not fit in this message; \`t3_upstream_sync_item\` shows the state of any path you touch.`,
         ];
   const note =
-    purpose === "items"
+    purposeOf(run) === "items"
       ? []
       : ["These were decided, and a fix may change them when a check needs it."];
   return ["Locked items:", ...note, ...(entries.length === 0 ? ["- None."] : entries)];
@@ -292,11 +286,15 @@ const formatAnsweredRequest = (request: Request): ReadonlyArray<string> => {
   ];
 };
 
-/** An answer that leaves a path to the user stops counting once that path moved on. */
+/** An answer that says who decides a path stops counting once that path moved on. */
 const stillHolds = (run: Run, request: Request): boolean => {
   const answer = request.answer;
-  if (answer === undefined || (answer.value !== "me" && answer.value !== LEAVE_TO_ME)) return true;
+  if (answer === undefined) return true;
   const item = run.items.find((candidate) => candidate.path === request.path);
+  if (request.kind === "reopen" && answer.value === "ai") {
+    return item?.decision?.by !== "you" || item.decision.at <= answer.at;
+  }
+  if (answer.value !== "me" && answer.value !== LEAVE_TO_ME) return true;
   if (purposeOf(run) === "items") return item?.assigned !== "ai";
   return item?.decision === undefined || item.decision.at <= answer.at;
 };
@@ -364,8 +362,6 @@ export const buildUpstreamMergePrompt = (
   const head = [...openingLines(run, options), "", ...factLines(run), ""];
   const tail = [
     "",
-    ...lockedSectionLines(run, purpose),
-    "",
     ...answersSectionLines(run),
     "",
     ...startSectionLines(purpose),
@@ -375,7 +371,14 @@ export const buildUpstreamMergePrompt = (
     ...toolsSectionLines(run, purpose),
   ];
   const room = PROMPT_BUDGET - lineLength(head) - lineLength(tail);
-  return [...head, ...workSectionLines(run, room), ...tail].join("\n");
+  // Every open item is listed, so the locked list gets what they leave; findings get what it leaves.
+  const openItems = purpose === "items" ? ["Open items:", ...openItemLines(itemsForAi(run))] : [];
+  const locked = ["", ...lockedSectionLines(run, room - lineLength(openItems))];
+  const work =
+    purpose === "items"
+      ? openItems
+      : ["Failed checks:", ...failedCheckLines(checksForAi(run), room - lineLength(locked))];
+  return [...head, ...work, ...locked, ...tail].join("\n");
 };
 
 const describeReopenAction = (path: string, value: string): readonly [string, string] => {

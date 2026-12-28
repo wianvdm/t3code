@@ -883,6 +883,17 @@ it("offers rebuild beside the line when a pushed merge cannot be retried", async
   await expect.element(button("Rebuild the merge")).toBeEnabled();
 });
 
+it("lists a git stop after AI work and offers Try again, not the AI's way on", async () => {
+  const { run } = STOP_STATES.find(({ name }) => name === "stopped-ai-git-retry")!;
+  await using _app = await setup({ ...mergeFixtures.stopped.snapshot, run });
+
+  for (const line of run.stop!.lines) {
+    await expect.element(page.getByText(line, { exact: true })).toBeVisible();
+  }
+  await expect.element(button("Try again")).toBeEnabled();
+  expect(button("Let AI continue").elements()).toHaveLength(0);
+});
+
 it("announces a second question even though the headline is the same", async () => {
   const { snapshot } = mergeFixtures["ai-two-requests"];
   const run = snapshot.run!;

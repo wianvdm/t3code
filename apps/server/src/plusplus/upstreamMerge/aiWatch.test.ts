@@ -21,7 +21,7 @@ import type * as Scope from "effect/Scope";
 import * as ServerConfig from "../../config.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { ProjectionStoreV2 } from "../facade.ts";
-import { GitVcsDriver } from "../facade.server.ts";
+import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import { applyAnswers, isTurnActive, settleAnswers, watch, type WatchMemory } from "./aiWatch.ts";
 import { reopenForAi, reopenForUser } from "./settleFolder.ts";
 import { DecisionsModule, RunStore } from "./modules.ts";
@@ -248,6 +248,7 @@ const makeWorld = Effect.fnUntraced(function* (options: WorldOptions) {
   const memory: WatchMemory = { settledTurns: new Map() };
   const layers = Layer.mergeAll(
     NodeServices.layer,
+    ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)),
     Layer.succeed(RunStore, store),
     Layer.succeed(DecisionsModule, decisions),
     Layer.succeed(ProjectionStoreV2, {
@@ -1288,7 +1289,7 @@ describe("git misuse", () => {
     {
       name: "changes a locked file",
       locked: "what the user chose\n",
-      firstLine: (sha: string) => `The commit ${sha} changes files you decided:`,
+      firstLine: (sha: string) => `The commit ${sha} changes files you decided or kept:`,
     },
   ])("stops once and takes nothing over when an agent merge $name", ({ locked, firstLine }) =>
     inRealGit((fixture) =>
@@ -1317,6 +1318,32 @@ describe("git misuse", () => {
         expect(stopped.commit).toBeUndefined();
         expect(stopped.items).toEqual(run.items);
         expect(stopped.checks).toEqual(run.checks);
+        yield* runWatch(world);
+        expect(yield* Ref.get(world.events)).toEqual(["save"]);
+      }),
+    ),
+  );
+
+  it.live("saves the generic stop when the files of the commit cannot be read", () =>
+    inRealGit((fixture) =>
+      Effect.gen(function* () {
+        // A submodule entry where the merge has a file.
+        const entry = `160000,${fixture.baseSha},module`;
+        yield* fixture.git(fixture.folder, ["update-index", "--add", "--cacheinfo", entry]);
+        yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "agent merge"]);
+        const sha = yield* fixture.git(fixture.folder, ["rev-parse", "HEAD"]);
+        const run: Run = { ...fixture.run, items: [item("module", { assigned: "ai" })] };
+        const world = yield* makeWorld({ run, driver: fixture.driver });
+        const stopped = yield* runWatch(world);
+        expect(stopped).toMatchObject({
+          status: "stopped",
+          stop: { code: "git", action: "retry" },
+        });
+        const lines = stopped.stop?.lines.join("\n") ?? "";
+        expect(lines).toContain("this merge did not make");
+        expect(lines).toContain("module is not a file in commit");
+        expect(lines).toContain(`branch <name> ${sha}`);
+        expect(lines).toContain(`reset --keep ${fixture.baseSha}`);
         yield* runWatch(world);
         expect(yield* Ref.get(world.events)).toEqual(["save"]);
       }),
