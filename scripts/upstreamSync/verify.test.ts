@@ -98,26 +98,31 @@ const makePendingMerge = Effect.fn("verify.test.makePendingMerge")(function* (si
 });
 
 // Stands in for gh, which no test reaches.
-const fakeForge = Effect.fn("verify.test.fakeForge")(function* (listing: string) {
+const fakeGh = Effect.fn("verify.test.fakeGh")(function* (executable: string, script: string) {
   const native = yield* ChildProcessSpawner.ChildProcessSpawner;
   return ChildProcessSpawner.make((command) => {
     if (!ChildProcess.isStandardCommand(command) || command.command !== "gh") {
       return native.spawn(command);
     }
-    return native.spawn(
-      ChildProcess.make(process.execPath, ["-e", "process.stdout.write(process.env.FORGE)"], {
-        env: { FORGE: listing },
-        extendEnv: true,
-      }),
-    );
+    return native.spawn(ChildProcess.make(executable, ["-e", script], { extendEnv: true }));
   });
 });
+
+const fakeForge = (listing: string) =>
+  fakeGh(process.execPath, `process.stdout.write(${JSON.stringify(listing)})`);
+
+const failingForge = (exitCode: number, stderr: string) =>
+  fakeGh(
+    process.execPath,
+    `process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = ${exitCode};`,
+  );
 
 const decodeScriptEvent = Schema.decodeSync(Schema.fromJsonString(ScriptEvent));
 
 const runVerify = Effect.fn("verify.test.runVerify")(function* (
   cwd: string,
   args: ReadonlyArray<string> = [],
+  forge: ReturnType<typeof fakeGh> = fakeForge(""),
 ) {
   const events: Array<ScriptEvent> = [];
   const exit = yield* Command.runWith(upstreamSyncCommand, { version: "0.0.0" })([
@@ -133,7 +138,7 @@ const runVerify = Effect.fn("verify.test.runVerify")(function* (
     Effect.provideService(ScriptOutput, (line) =>
       Effect.sync(() => void events.push(decodeScriptEvent(line))),
     ),
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, yield* fakeForge("")),
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, yield* forge),
     Effect.provideService(Console.Console, { ...globalThis.console, error: () => {} }),
     Effect.exit,
   );
@@ -232,10 +237,11 @@ const PASSED_VERIFY_LINES = [
 const runJsonl = Effect.fn("verify.test.runJsonl")(function* (
   operation: typeof verifyUpstreamSync | typeof finishUpstreamSync,
   cwd: string,
+  forge: ReturnType<typeof fakeGh> = fakeForge(""),
 ) {
   const lines: Array<string> = [];
   yield* operation({ tag: TAG, cwd, events: "jsonl" }).pipe(
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, yield* fakeForge("")),
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, yield* forge),
     Effect.provideService(Console.Console, {
       ...globalThis.console,
       log: (...args: ReadonlyArray<unknown>) => void lines.push(args.join(" ")),
@@ -244,6 +250,83 @@ const runJsonl = Effect.fn("verify.test.runJsonl")(function* (
     Effect.exit,
   );
   return lines;
+});
+
+const SIGN_IN_COMMANDS = ["gh auth login", "gh auth status"];
+const SIGN_IN_ADVICE = /gh auth login|GH_TOKEN/;
+const decodeGateStop = Schema.decodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      detail: Schema.String,
+      action: Schema.Struct({ commands: Schema.Array(Schema.String) }),
+    }),
+  ),
+);
+
+// The finding the page shows and the stop older apps read, for one unreadable GitHub.
+const readForgeFailure = Effect.fn("verify.test.readForgeFailure")(function* (
+  forge: ReturnType<typeof fakeGh>,
+) {
+  const { cwd } = yield* makePendingMerge({});
+  const lines = yield* runJsonl(verifyUpstreamSync, cwd, forge);
+  const run = yield* runVerify(cwd, [], forge);
+  const check = checkOf(run.checks, "workflow-forge");
+  const [finding] = check.findings;
+  assert.ok(finding !== undefined);
+  const stopLine = lines.find((line) => line.includes('"gate":"workflow-forge"'));
+  assert.ok(stopLine !== undefined);
+  return { state: check.state, finding, stop: decodeGateStop(stopLine) };
+});
+
+describe("upstream-sync verify, GitHub unreadable", () => {
+  it.live("does not ask for a sign-in after a network error", () =>
+    Effect.gen(function* () {
+      const detail = "error connecting to api.github.com";
+
+      const { state, finding, stop } = yield* readForgeFailure(failingForge(1, detail));
+
+      assert.strictEqual(state, "failed");
+      assert.notMatch(finding.message, SIGN_IN_ADVICE);
+      assert.notMatch(stop.detail, SIGN_IN_ADVICE);
+      assert.include(finding.message, "Check the connection");
+      assert.include(finding.message, detail);
+      assert.include(stop.detail, detail);
+      assert.strictEqual(finding.commands, undefined);
+      assert.deepStrictEqual(stop.action.commands, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("says that gh could not be started", () =>
+    Effect.gen(function* () {
+      const missing = fakeGh("upstream-sync-no-such-gh", "");
+
+      const { state, finding, stop } = yield* readForgeFailure(missing);
+
+      assert.strictEqual(state, "failed");
+      assert.notMatch(finding.message, SIGN_IN_ADVICE);
+      assert.include(finding.message, "gh could not be started");
+      assert.strictEqual(finding.commands, undefined);
+      assert.deepStrictEqual(stop.action.commands, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.each([
+    {
+      name: "no login",
+      exitCode: 4,
+      stderr: "To get started with GitHub CLI, please run:  gh auth login",
+    },
+    { name: "a rejected token", exitCode: 1, stderr: "gh: Bad credentials (HTTP 401)" },
+  ])("offers the sign-in commands for $name", ({ exitCode, stderr }) =>
+    Effect.gen(function* () {
+      const { state, finding, stop } = yield* readForgeFailure(failingForge(exitCode, stderr));
+
+      assert.strictEqual(state, "failed");
+      assert.deepStrictEqual(finding.commands, SIGN_IN_COMMANDS);
+      assert.deepStrictEqual(stop.action.commands, SIGN_IN_COMMANDS);
+      assert.include(finding.message, stderr);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("upstream-sync --events jsonl", () => {

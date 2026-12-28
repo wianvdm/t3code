@@ -8,7 +8,10 @@ import * as Schema from "effect/Schema";
 import { ChildProcessSpawner, ChildProcess } from "effect/process";
 
 import type { Check, Finding } from "@t3tools/contracts/plusplus/upstreamMerge";
-import type { UpstreamSyncStop } from "@t3tools/contracts/plusplus/upstreamSync";
+import type {
+  UpstreamSyncAction,
+  UpstreamSyncStop,
+} from "@t3tools/contracts/plusplus/upstreamSync";
 
 import {
   type RegistryWorkflows,
@@ -438,14 +441,31 @@ const FORGE_WORKFLOW_STATES_JQ = '.workflows[] | "\\(.path)\\t\\(.state)"';
 const ACTIVE_WORKFLOW_STATE = "active";
 
 const GH_AUTH_COMMANDS = ["gh auth login", "gh auth status"];
+// gh exits 4 without a login; a rejected token exits 1 and only its output tells.
+const GH_NO_LOGIN_EXIT_CODE = 4;
+const GH_SIGN_IN_OUTPUT = /HTTP 401|gh auth login/;
 
-const forgeReadError = (cwd: string, detail: string) => {
-  const message = `Workflow gate (halt ④): cannot read workflow state for ${EXPECTED_REMOTES.origin} from GitHub, so no disabled workflow can be proven off. Authenticate gh (gh auth login, or set GH_TOKEN) and run verify again.\n${detail}`;
-  return new UpstreamSyncError({
-    message,
-    detail: message,
-    action: { kind: "user", commands: GH_AUTH_COMMANDS, cwd },
-  });
+const forgeReadError = (
+  detail: string,
+  advice: string,
+  action: UpstreamSyncAction = USER_ACTION_WITHOUT_COMMANDS,
+) => {
+  const message = `Workflow gate (halt ④): cannot read workflow state for ${EXPECTED_REMOTES.origin} from GitHub, so no disabled workflow can be proven off. ${advice}\n${detail}`;
+  return new UpstreamSyncError({ message, detail: message, action });
+};
+
+const unreachableForgeError = (detail: string) =>
+  forgeReadError(detail, "GitHub could not be read. Check the connection and run verify again.");
+
+const forgeExitError = (cwd: string, exitCode: number, stderr: string) => {
+  const detail = `gh api exited with code ${exitCode}: ${stderr.trim()}`;
+  const needsSignIn = exitCode === GH_NO_LOGIN_EXIT_CODE || GH_SIGN_IN_OUTPUT.test(stderr);
+  if (!needsSignIn) return unreachableForgeError(detail);
+  return forgeReadError(
+    detail,
+    "Authenticate gh (gh auth login, or set GH_TOKEN) and run verify again.",
+    { kind: "user", commands: GH_AUTH_COMMANDS, cwd },
+  );
 };
 
 // The forge read is an external input: any failure halts, it never passes.
@@ -469,7 +489,14 @@ const readForgeWorkflowStates = Effect.fn("upstream-sync.readForgeWorkflowStates
   });
   const child = yield* spawner
     .spawn(command)
-    .pipe(Effect.mapError((cause) => forgeReadError(cwd, `Failed to start gh: ${String(cause)}`)));
+    .pipe(
+      Effect.mapError((cause) =>
+        forgeReadError(
+          `Failed to start gh: ${String(cause)}`,
+          "gh could not be started. Check that it is installed and on PATH, then run verify again.",
+        ),
+      ),
+    );
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [
       collectStreamAsString(child.stdout),
@@ -478,11 +505,9 @@ const readForgeWorkflowStates = Effect.fn("upstream-sync.readForgeWorkflowStates
     ],
     { concurrency: "unbounded" },
   ).pipe(
-    Effect.mapError((cause) => forgeReadError(cwd, `Failed while reading gh: ${String(cause)}`)),
+    Effect.mapError((cause) => unreachableForgeError(`Failed while reading gh: ${String(cause)}`)),
   );
-  if (exitCode !== 0) {
-    return yield* forgeReadError(cwd, `gh api exited with code ${exitCode}: ${stderr.trim()}`);
-  }
+  if (exitCode !== 0) return yield* forgeExitError(cwd, exitCode, stderr);
   return new Map(
     parseLines(stdout).map((line) => {
       const [path = "", state = ""] = line.split("\t");
@@ -560,7 +585,12 @@ export const forgeWorkflowsGate = Effect.fn("upstream-sync.forgeWorkflowsGate")(
   const states = yield* Effect.result(readForgeWorkflowStates(cwd));
   if (states._tag === "Failure") {
     const halt = states.failure;
-    const finding = { message: halt.message, userOnly: true, commands: GH_AUTH_COMMANDS };
+    const commands = halt.action?.commands ?? [];
+    const finding = {
+      message: halt.message,
+      userOnly: true,
+      ...(commands.length === 0 ? {} : { commands }),
+    };
     return { findings: [finding], halt } satisfies GateOutcome;
   }
   const active = findActiveDisabledWorkflows(states.success, workflows.disabled);
