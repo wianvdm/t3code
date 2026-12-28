@@ -201,7 +201,7 @@ function blockerReason(blocker: Blocker, gt: Translate): string {
     return gt`Part of the history you share with upstream is missing here, so git refuses the merge.`;
   }
   if (blocker.kind === "folder") {
-    return gt`The folder of a discarded merge is still here and has to go first.`;
+    return gt`An older merge left its folder or branch here. It has to go first.`;
   }
   return blocker.message;
 }
@@ -262,13 +262,16 @@ function FixProgress({ blocker }: { readonly blocker: Blocker }) {
 
 function FolderConfirmation({
   blocker,
-  filesChanged,
+  contentsChanged,
 }: {
   readonly blocker: Blocker;
-  readonly filesChanged: boolean;
+  readonly contentsChanged: boolean;
 }) {
   const gt = useGT();
+  const { copyToClipboard } = useCopyToClipboard();
   const boxRef = useRef<HTMLDivElement>(null);
+  const fileCount = blocker.fileCount ?? 0;
+  const commits = blocker.commits ?? [];
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus follows the newly mounted destructive confirmation
   useEffect(() => boxRef.current?.focus(), []);
   return (
@@ -278,21 +281,57 @@ function FolderConfirmation({
       tabIndex={-1}
       className="space-y-2 rounded-md border border-warning/50 p-3 text-xs outline-none focus:ring-2 focus:ring-ring focus:ring-inset"
     >
-      <p className="font-medium">
-        {gt`${plural({ fileCount: blocker.fileCount ?? 0 }, { one: part`${{ fileCount: blocker.fileCount ?? 0 }} file is still in the old folder.`, other: part`${{ fileCount: blocker.fileCount ?? 0 }} files are still in the old folder.` })}`}
-      </p>
-      <ul className="max-h-32 space-y-1 overflow-y-auto font-mono break-all text-muted-foreground">
-        {blocker.files?.map((path) => (
-          <li key={path}>{path}</li>
-        ))}
-      </ul>
-      {filesChanged ? (
+      {commits.length > 0 ? (
+        <div className="space-y-2">
+          <p className="font-medium">
+            {gt`${plural({ commitCount: commits.length }, { one: part`${{ commitCount: commits.length }} commit exists only here and would be lost.`, other: part`${{ commitCount: commits.length }} commits exist only here and would be lost.` })}`}
+          </p>
+          <ul className="space-y-2">
+            {commits.map((sha, index) => {
+              const command = `git branch keep-${index + 1} ${sha}`;
+              return (
+                <li key={sha} className="space-y-1 font-mono break-all">
+                  <code>{sha}</code>
+                  <div className="flex items-start gap-2">
+                    <code className="min-w-0 flex-1 break-all">{command}</code>
+                    <Button size="xs" variant="outline" onClick={() => copyToClipboard(command)}>
+                      <T context="verb, copies text">Copy</T>
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <p>
+            <T>Run the command to keep a commit, then try again.</T>
+          </p>
+        </div>
+      ) : null}
+      {fileCount > 0 ? (
+        <>
+          <p className="font-medium">
+            {gt`${plural({ fileCount }, { one: part`${{ fileCount }} file is still in the old folder.`, other: part`${{ fileCount }} files are still in the old folder.` })}`}
+          </p>
+          <ul className="max-h-32 space-y-1 overflow-y-auto font-mono break-all text-muted-foreground">
+            {blocker.files?.map((path) => (
+              <li key={path}>{path}</li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {contentsChanged ? (
         <p>
-          <T>The files changed. Check the new list before confirming again.</T>
+          <T>This changed. Check the new list before confirming again.</T>
         </p>
       ) : null}
       <p>
-        <T>Confirm again to remove the folder and these files.</T>
+        {fileCount > 0 && commits.length > 0 ? (
+          <T>Confirm again to remove the folder with these files and commits.</T>
+        ) : commits.length > 0 ? (
+          <T>Confirm again to remove the folder with these commits.</T>
+        ) : (
+          <T>Confirm again to remove the folder with these files.</T>
+        )}
       </p>
     </div>
   );
@@ -335,6 +374,7 @@ export function ReleaseOffer({
     readonly projectId: string;
     readonly tag: string;
     readonly count: number;
+    readonly commits: ReadonlyArray<string>;
   } | null>(null);
 
   if (merge.source.state !== "ready" || merge.projectRef === null) return null;
@@ -358,11 +398,15 @@ export function ReleaseOffer({
     blocker?.kind === "folder" &&
     blocker.fileCount !== undefined &&
     blocker.files !== undefined;
-  const folderFilesChanged =
+  const confirmedCommits = confirmedFiles?.commits ?? [];
+  const blockerCommits = blocker?.commits ?? [];
+  const folderContentsChanged =
     folderConfirmation &&
     confirmedFiles?.projectId === projectId &&
     confirmedFiles.tag === tag &&
-    confirmedFiles.count !== blocker.fileCount;
+    (confirmedFiles.count !== blocker.fileCount ||
+      confirmedCommits.length !== blockerCommits.length ||
+      confirmedCommits.some((sha, index) => sha !== blockerCommits[index]));
   const fixError =
     fix.error !== null &&
     fixTarget?.projectId === projectId &&
@@ -411,7 +455,14 @@ export function ReleaseOffer({
     }
     setFixTarget({ projectId, tag, kind: blocker.kind });
     const confirmFiles = folderConfirmation ? blocker.fileCount : undefined;
-    if (confirmFiles !== undefined) setConfirmedFiles({ projectId, tag, count: confirmFiles });
+    if (confirmFiles !== undefined) {
+      setConfirmedFiles({
+        projectId,
+        tag,
+        count: confirmFiles,
+        commits: blocker.commits ?? [],
+      });
+    }
     await fix.run({
       projectId,
       kind: blocker.kind,
@@ -429,6 +480,9 @@ export function ReleaseOffer({
       <div className="flex flex-wrap items-center gap-1">
         <Button
           size="xs"
+          variant={
+            folderConfirmation && (blocker.commits?.length ?? 0) > 0 ? "destructive" : "default"
+          }
           disabled={!fixAllowed}
           aria-disabled={!fixAllowed || actionPending}
           onClick={() => {
@@ -480,7 +534,7 @@ export function ReleaseOffer({
       </div>
 
       {folderConfirmation ? (
-        <FolderConfirmation blocker={blocker} filesChanged={folderFilesChanged} />
+        <FolderConfirmation blocker={blocker} contentsChanged={folderContentsChanged} />
       ) : null}
       {fixActions}
       {blocker?.error !== undefined ? (

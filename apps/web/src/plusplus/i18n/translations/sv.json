@@ -606,6 +606,16 @@
     ]
   ],
   "95296b2901f02c03": ["Ytterligare ", ["count"], " av dessa filer ändrades"],
+  "acef778a4121d825": [
+    [
+      "commitCount",
+      "plural",
+      {
+        "one": [["commitCount"], " Git-commit finns endast här och skulle gå förlorad."],
+        "other": [["commitCount"], " Git-commits finns endast här och skulle gå förlorade."]
+      }
+    ]
+  ],
   "8c1f6092f70c187c": [
     [
       "fileCount",
@@ -662,7 +672,7 @@
   "642880ce60fbcc01": ["Steg ", ["number"], " av 7: ", ["name"]],
   "59b59c2eedcad43c": [["tag"], " är också ute. Du kan sammanfoga den efter den här."],
   "12cf5f509ef4466c": "En del av historiken som du delar med upstream saknas här, så Git vägrar sammanfogningen.",
-  "81fb7ef8c8176318": "Mappen för en kastad sammanfogning finns fortfarande kvar och måste tas bort först.",
+  "2483a4182f1385db": "En äldre merge har lämnat kvar sin mapp eller gren här. Den måste tas bort först.",
   "a8352ab558c40a3d": "Hämtar den saknade historiken",
   "2bc5607477e9be51": "Tar bort den gamla mappen",
   "b95e54f164c8e223": "Hämta den saknade historiken",
@@ -684,8 +694,12 @@
   "069e0ccac0aff159": "Ska jag sammanfoga det här nu?",
   "9403b3467f339ca4": "Ja, inget är i vägen",
   "fb04df6d7a221347": "Starten ändrar inget på main.",
-  "193634bb91a8b327": "Filerna har ändrats. Kontrollera den nya listan innan du bekräftar igen.",
-  "91df64e9a35702c5": "Bekräfta igen för att ta bort mappen och dessa filer.",
+  "82396afc477ba521": "Kopiera",
+  "989f38295a512fcb": "Kör kommandot för att behålla en commit och försök sedan igen.",
+  "15197227829be4df": "Innehållet har ändrats. Kontrollera den nya listan innan du bekräftar igen.",
+  "7a528c7b6b3281ce": "Bekräfta igen för att ta bort mappen med dessa filer och commits.",
+  "e9130a9b3ff26baa": "Bekräfta igen för att ta bort mappen med dessa commits.",
+  "2989943cb20df510": "Bekräfta igen för att ta bort mappen med dessa filer.",
   "0bc38a22124851a3": "”Inte nu” behåller allt här. ”Hoppa över” förblir tyst tills en nyare version.",
   "af83fa66360fb673": "”Hoppa över” förblir tyst tills en nyare version.",
   "89852cf4644f31a8": "Merge-commit",
@@ -701,7 +715,6 @@
   "dfb480218048edef": "Behåll den här sammanfogningen",
   "2863d854a35ff41b": "Start är otillgänglig tills mappen är borta.",
   "5ae8880dc984dbb5": "Kasta sammanfogning",
-  "82396afc477ba521": "Kopiera",
   "76c1ac49c69ef7f9": "Öppna AI-tråd",
   "aeaff4a195d3748f": "Öppna sammanfogningssidan",
   "733cd18990f7105e": "Kasta…",

@@ -20,7 +20,12 @@ import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
 import { MergePanel, ReleaseOffer, type OfferCommands } from "./MergePanel";
-import { mergeFixtures, STOP_STATES } from "./mergeFixtures";
+import {
+  folderCommit,
+  folderConfirmationSnapshot,
+  mergeFixtures,
+  STOP_STATES,
+} from "./mergeFixtures";
 import {
   closeReview,
   openReview,
@@ -64,6 +69,20 @@ function fakeCommands(): OfferCommands {
     fix: fakeCommand<"fixBlocker">(),
     cancelFix: fakeCommand<"cancelFix">(),
     checkRelease: fakeCommand<"checkRelease">(),
+  };
+}
+
+function refusedFolderCommands(commands: OfferCommands): OfferCommands {
+  return {
+    ...commands,
+    fix: {
+      ...commands.fix,
+      error: {
+        code: "has_files",
+        message: "The folder has files or commits.",
+        input: { projectId: projectRef.projectId, kind: "folder" as const },
+      },
+    },
   };
 }
 
@@ -273,6 +292,96 @@ it("shows plain blocker reasons and the matching fixes", async () => {
   );
 });
 
+it("names the commits removing the old folder would lose and how to keep them", async () => {
+  const commands = fakeCommands();
+  vi.mocked(commands.fix.run).mockResolvedValue(false);
+  await using screen = await render(
+    offerSnapshot("blocked-folder", commands, folderConfirmationSnapshot),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Remove the old folder" }));
+  await screen.rerender(
+    offerSnapshot("blocked-folder", refusedFolderCommands(commands), folderConfirmationSnapshot),
+  );
+
+  await expect
+    .element(screen.getByText("An older merge left its folder or branch here. It has to go first."))
+    .toBeVisible();
+  await expect.element(screen.getByText(/discarded merge/)).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByText("1 commit exists only here and would be lost."))
+    .toBeVisible();
+  await expect.element(screen.getByText(folderCommit, { exact: true })).toBeVisible();
+  const command = `git branch keep-1 ${folderCommit}`;
+  await expect.element(screen.getByText(command, { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Copy" })).toBeVisible();
+  await expect
+    .element(screen.getByText("Run the command to keep a commit, then try again."))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText("Confirm again to remove the folder with these files and commits."))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Remove the old folder" }))
+    .toHaveClass(/bg-destructive/);
+});
+
+it("confirms commits without files and notices when those commits change", async () => {
+  const commands = fakeCommands();
+  vi.mocked(commands.fix.run).mockResolvedValue(false);
+  const blocker = folderConfirmationSnapshot.release.blocker;
+  if (blocker === undefined) throw new Error("folder fixture needs a blocker");
+  const secondCommit = "fedcba9876543210fedcba9876543210fedcba98";
+  const replacementCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const commitsOnly: Snapshot = {
+    ...folderConfirmationSnapshot,
+    release: {
+      ...folderConfirmationSnapshot.release,
+      blocker: { ...blocker, files: [], fileCount: 0, commits: [folderCommit, secondCommit] },
+    },
+  };
+  await using screen = await render(offerSnapshot("blocked-folder", commands, commitsOnly));
+
+  await userEvent.click(screen.getByRole("button", { name: "Remove the old folder" }));
+  await screen.rerender(
+    offerSnapshot("blocked-folder", refusedFolderCommands(commands), commitsOnly),
+  );
+  await expect
+    .element(screen.getByText("2 commits exist only here and would be lost."))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText(/files are still in the old folder/))
+    .not.toBeInTheDocument();
+  await expect
+    .element(screen.getByText(`git branch keep-2 ${secondCommit}`, { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText("Confirm again to remove the folder with these commits."))
+    .toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Remove the old folder" }));
+  expect(commands.fix.run).toHaveBeenLastCalledWith({
+    projectId: "project-1",
+    kind: "folder",
+    confirmFiles: 0,
+  });
+  const changed: Snapshot = {
+    ...commitsOnly,
+    release: {
+      ...commitsOnly.release,
+      blocker: {
+        ...blocker,
+        files: [],
+        fileCount: 0,
+        commits: [folderCommit, replacementCommit],
+      },
+    },
+  };
+  await screen.rerender(offerSnapshot("blocked-folder", refusedFolderCommands(commands), changed));
+  await expect
+    .element(screen.getByText("This changed. Check the new list before confirming again."))
+    .toBeVisible();
+});
+
 it("asks a second time before confirming real folder files", async () => {
   const commands = fakeCommands();
   vi.mocked(commands.fix.run).mockResolvedValue(false);
@@ -379,7 +488,7 @@ it("asks a second time before confirming real folder files", async () => {
   };
   await screen.rerender(offerSnapshot("blocked-folder", changedCommands, changedSnapshot));
   await expect
-    .element(screen.getByText("The files changed. Check the new list before confirming again."))
+    .element(screen.getByText("This changed. Check the new list before confirming again."))
     .toBeVisible();
   await expect.element(screen.getByText(/3 files are still in the old folder/)).toBeVisible();
   await expect.element(screen.getByText("notes.txt", { exact: true })).toBeVisible();
@@ -433,7 +542,7 @@ it("requires this panel's own refusal for the current tag before confirming file
   await screen.rerender(<div>{offerSnapshot("blocked-folder", refused, snapshot)}</div>);
   await expect.element(screen.getByText("notes.txt", { exact: true })).toBeVisible();
   const confirmation = screen
-    .getByText("Confirm again to remove the folder and these files.")
+    .getByText("Confirm again to remove the folder with these files.")
     .element().parentElement;
   expect(confirmation).toHaveFocus();
   expect(getComputedStyle(confirmation!).boxShadow).not.toBe("none");

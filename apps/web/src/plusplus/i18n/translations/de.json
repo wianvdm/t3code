@@ -606,6 +606,16 @@
     " geändert"
   ],
   "95296b2901f02c03": ["Ebenfalls geändert: ", ["count"], " dieser Dateien"],
+  "acef778a4121d825": [
+    [
+      "commitCount",
+      "plural",
+      {
+        "one": [["commitCount"], " Commit existiert nur hier und würde verloren gehen."],
+        "other": [["commitCount"], " Commits existieren nur hier und würden verloren gehen."]
+      }
+    ]
+  ],
   "8c1f6092f70c187c": [
     [
       "fileCount",
@@ -662,7 +672,7 @@
   "642880ce60fbcc01": ["Schritt ", ["number"], " von 7: ", ["name"]],
   "59b59c2eedcad43c": [["tag"], " ist ebenfalls verfügbar. Du kannst es nach diesem mergen."],
   "12cf5f509ef4466c": "Ein Teil der gemeinsamen Historie mit Upstream fehlt hier, daher verweigert Git den Merge.",
-  "81fb7ef8c8176318": "Der Ordner eines verworfenen Merges ist noch hier und muss zuerst entfernt werden.",
+  "2483a4182f1385db": "Ein älterer Merge hat hier einen Ordner oder Branch hinterlassen. Er muss zuerst entfernt werden.",
   "a8352ab558c40a3d": "Fehlende Historie wird abgerufen",
   "2bc5607477e9be51": "Alter Ordner wird entfernt",
   "b95e54f164c8e223": "Fehlende Historie abrufen",
@@ -684,8 +694,12 @@
   "069e0ccac0aff159": "Soll ich das jetzt mergen?",
   "9403b3467f339ca4": "Ja, nichts steht im Weg",
   "fb04df6d7a221347": "Der Start ändert nichts auf main.",
-  "193634bb91a8b327": "Die Dateien haben sich geändert. Prüfe die neue Liste, bevor du erneut bestätigst.",
-  "91df64e9a35702c5": "Bestätige erneut, um den Ordner und diese Dateien zu entfernen.",
+  "82396afc477ba521": "Kopieren",
+  "989f38295a512fcb": "Führe den Befehl aus, um einen Commit zu behalten, und versuche es dann erneut.",
+  "15197227829be4df": "Der Inhalt hat sich geändert. Prüfe die neue Liste, bevor du erneut bestätigst.",
+  "7a528c7b6b3281ce": "Bestätige erneut, um den Ordner mit diesen Dateien und Commits zu entfernen.",
+  "e9130a9b3ff26baa": "Bestätige erneut, um den Ordner mit diesen Commits zu entfernen.",
+  "2989943cb20df510": "Bestätige erneut, um den Ordner mit diesen Dateien zu entfernen.",
   "0bc38a22124851a3": "„Nicht jetzt“ behält alles hier. „Überspringen“ bleibt bis zu einem neueren Release still.",
   "af83fa66360fb673": "„Überspringen“ bleibt bis zu einem neueren Release still.",
   "89852cf4644f31a8": "Merge-Commit",
@@ -701,7 +715,6 @@
   "dfb480218048edef": "Diesen Merge behalten",
   "2863d854a35ff41b": "Start bleibt nicht verfügbar, bis der Ordner entfernt ist.",
   "5ae8880dc984dbb5": "Merge verwerfen",
-  "82396afc477ba521": "Kopieren",
   "76c1ac49c69ef7f9": "KI-Thread öffnen",
   "aeaff4a195d3748f": "Merge-Seite öffnen",
   "733cd18990f7105e": "Verwerfen…",

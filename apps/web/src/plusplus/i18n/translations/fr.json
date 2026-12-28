@@ -619,6 +619,16 @@
     ]
   ],
   "95296b2901f02c03": ["Également modifiés : ", ["count"], " de ces fichiers"],
+  "acef778a4121d825": [
+    [
+      "commitCount",
+      "plural",
+      {
+        "one": [["commitCount"], " commit n’existe qu’ici et serait perdu."],
+        "other": [["commitCount"], " commits n’existent qu’ici et seraient perdus."]
+      }
+    ]
+  ],
   "8c1f6092f70c187c": [
     [
       "fileCount",
@@ -675,7 +685,7 @@
   "642880ce60fbcc01": ["Étape ", ["number"], " sur 7 : ", ["name"]],
   "59b59c2eedcad43c": [["tag"], " est aussi disponible. Vous pouvez le fusionner après celui-ci."],
   "12cf5f509ef4466c": "Une partie de l’historique commun avec l’upstream manque ici, donc Git refuse la fusion.",
-  "81fb7ef8c8176318": "Le dossier d’une fusion abandonnée est encore là et doit d’abord être supprimé.",
+  "2483a4182f1385db": "Un merge plus ancien a laissé un dossier ou une branche ici. Supprime-le d’abord.",
   "a8352ab558c40a3d": "Récupération de l’historique manquant",
   "2bc5607477e9be51": "Suppression de l’ancien dossier",
   "b95e54f164c8e223": "Récupérer l’historique manquant",
@@ -697,8 +707,12 @@
   "069e0ccac0aff159": "Dois-je fusionner maintenant ?",
   "9403b3467f339ca4": "Oui, rien ne bloque",
   "fb04df6d7a221347": "Le lancement ne change rien sur main.",
-  "193634bb91a8b327": "Les fichiers ont changé. Vérifiez la nouvelle liste avant de confirmer à nouveau.",
-  "91df64e9a35702c5": "Confirmez à nouveau pour supprimer le dossier et ces fichiers.",
+  "82396afc477ba521": "Copier",
+  "989f38295a512fcb": "Exécute la commande pour conserver un commit, puis réessaie.",
+  "15197227829be4df": "Le contenu a changé. Vérifie la nouvelle liste avant de confirmer à nouveau.",
+  "7a528c7b6b3281ce": "Confirme à nouveau pour supprimer le dossier avec ces fichiers et commits.",
+  "e9130a9b3ff26baa": "Confirme à nouveau pour supprimer le dossier avec ces commits.",
+  "2989943cb20df510": "Confirme à nouveau pour supprimer le dossier avec ces fichiers.",
   "0bc38a22124851a3": "« Pas maintenant » conserve tout ici. « Ignorer » reste silencieux jusqu’à une version plus récente.",
   "af83fa66360fb673": "« Ignorer » reste silencieux jusqu’à une version plus récente.",
   "89852cf4644f31a8": "Commit de fusion",
@@ -714,7 +728,6 @@
   "dfb480218048edef": "Conserver cette fusion",
   "2863d854a35ff41b": "Le démarrage reste indisponible jusqu’à la suppression du dossier.",
   "5ae8880dc984dbb5": "Abandonner la fusion",
-  "82396afc477ba521": "Copier",
   "76c1ac49c69ef7f9": "Ouvrir le fil d’IA",
   "aeaff4a195d3748f": "Ouvrir la page de fusion",
   "733cd18990f7105e": "Abandonner…",

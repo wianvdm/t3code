@@ -611,6 +611,16 @@
     " con cambios"
   ],
   "95296b2901f02c03": ["También se modificaron ", ["count"], " de esos archivos"],
+  "acef778a4121d825": [
+    [
+      "commitCount",
+      "plural",
+      {
+        "one": [["commitCount"], " commit solo existe aquí y se perdería."],
+        "other": [["commitCount"], " commits solo existen aquí y se perderían."]
+      }
+    ]
+  ],
   "8c1f6092f70c187c": [
     [
       "fileCount",
@@ -667,7 +677,7 @@
   "642880ce60fbcc01": ["Paso ", ["number"], " de 7: ", ["name"]],
   "59b59c2eedcad43c": [["tag"], " también está disponible. Puedes fusionarlo después de este."],
   "12cf5f509ef4466c": "Falta aquí parte del historial que compartes con upstream, así que Git rechaza la fusión.",
-  "81fb7ef8c8176318": "La carpeta de una fusión descartada sigue aquí y debe eliminarse primero.",
+  "2483a4182f1385db": "Un merge anterior dejó una carpeta o rama aquí. Debes eliminarla primero.",
   "a8352ab558c40a3d": "Obteniendo el historial que falta",
   "2bc5607477e9be51": "Eliminando la carpeta antigua",
   "b95e54f164c8e223": "Obtener el historial que falta",
@@ -689,8 +699,12 @@
   "069e0ccac0aff159": "¿Debo fusionar esto ahora?",
   "9403b3467f339ca4": "Sí, nada lo impide",
   "fb04df6d7a221347": "Empezar no cambia nada en main.",
-  "193634bb91a8b327": "Los archivos han cambiado. Revisa la nueva lista antes de confirmar de nuevo.",
-  "91df64e9a35702c5": "Confirma de nuevo para eliminar la carpeta y estos archivos.",
+  "82396afc477ba521": "Copiar",
+  "989f38295a512fcb": "Ejecuta el comando para conservar un commit y vuelve a intentarlo.",
+  "15197227829be4df": "El contenido cambió. Revisa la nueva lista antes de confirmar de nuevo.",
+  "7a528c7b6b3281ce": "Confirma de nuevo para eliminar la carpeta con estos archivos y commits.",
+  "e9130a9b3ff26baa": "Confirma de nuevo para eliminar la carpeta con estos commits.",
+  "2989943cb20df510": "Confirma de nuevo para eliminar la carpeta con estos archivos.",
   "0bc38a22124851a3": "«Ahora no» lo mantiene aquí. «Omitir» no vuelve a avisar hasta que haya una versión más reciente.",
   "af83fa66360fb673": "«Omitir» no vuelve a avisar hasta que haya una versión más reciente.",
   "89852cf4644f31a8": "Commit de fusión",
@@ -706,7 +720,6 @@
   "dfb480218048edef": "Conservar esta fusión",
   "2863d854a35ff41b": "Iniciar sigue sin estar disponible hasta que la carpeta desaparezca.",
   "5ae8880dc984dbb5": "Descartar la fusión",
-  "82396afc477ba521": "Copiar",
   "76c1ac49c69ef7f9": "Abrir hilo de IA",
   "aeaff4a195d3748f": "Abrir página de fusión",
   "733cd18990f7105e": "Descartar…",

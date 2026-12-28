@@ -365,10 +365,11 @@ Before Start, the app fetches the base and tag and tries the merge without writi
 shared history and an old merge folder block the start: **Get the missing history** repairs the
 history, and **Remove the old folder** clears the leftover folder after confirmation when it holds
 real files. A merge begun before this version cannot continue in the app; it appears only as the old
-merge folder. Continue in that folder from step 2 of the manual fallback. Never run `prepare` there: it
-drops the resolver record, then refuses the pending merge. Removing the folder also deletes its
-`sync/upstream-<tag>` branch with commits you have not pushed, so push those first. Tool and
-app-version blockers offer another release check.
+merge folder. While its merge is pending, continue in that folder from step 2 of the manual fallback.
+Never run `prepare` there: it drops the resolver record, then refuses the pending merge. Once the merge
+is committed, go on from step 4. Removing the folder also deletes its branch and any merge work you
+have not committed; before you confirm, the app names the files and every commit that exists only
+there. Tool and app-version blockers offer another release check.
 
 The page follows seven steps:
 

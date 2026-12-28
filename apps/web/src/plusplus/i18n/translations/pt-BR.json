@@ -610,6 +610,16 @@
     ]
   ],
   "95296b2901f02c03": ["Também alterados: ", ["count"], " desses arquivos"],
+  "acef778a4121d825": [
+    [
+      "commitCount",
+      "plural",
+      {
+        "one": [["commitCount"], " commit existe apenas aqui e será perdido."],
+        "other": [["commitCount"], " commits existem apenas aqui e serão perdidos."]
+      }
+    ]
+  ],
   "8c1f6092f70c187c": [
     [
       "fileCount",
@@ -666,7 +676,7 @@
   "642880ce60fbcc01": ["Etapa ", ["number"], " de 7: ", ["name"]],
   "59b59c2eedcad43c": [["tag"], " também foi lançada. Você pode fazer o merge dela depois desta."],
   "12cf5f509ef4466c": "Parte do histórico que você compartilha com o upstream está ausente aqui, então o Git recusa o merge.",
-  "81fb7ef8c8176318": "A pasta de um merge descartado ainda está aqui e precisa ser removida primeiro.",
+  "2483a4182f1385db": "Um merge anterior deixou uma pasta ou branch aqui. Remova essa pasta ou branch primeiro.",
   "a8352ab558c40a3d": "Obtendo o histórico ausente",
   "2bc5607477e9be51": "Removendo a pasta antiga",
   "b95e54f164c8e223": "Obter o histórico ausente",
@@ -688,8 +698,12 @@
   "069e0ccac0aff159": "Devo fazer o merge agora?",
   "9403b3467f339ca4": "Sim, nada está no caminho",
   "fb04df6d7a221347": "Começar não muda nada em main.",
-  "193634bb91a8b327": "Os arquivos mudaram. Verifique a nova lista antes de confirmar novamente.",
-  "91df64e9a35702c5": "Confirme novamente para remover a pasta e estes arquivos.",
+  "82396afc477ba521": "Copiar",
+  "989f38295a512fcb": "Execute o comando para manter um commit e tente novamente.",
+  "15197227829be4df": "O conteúdo mudou. Confira a nova lista antes de confirmar novamente.",
+  "7a528c7b6b3281ce": "Confirme novamente para remover a pasta com estes arquivos e commits.",
+  "e9130a9b3ff26baa": "Confirme novamente para remover a pasta com estes commits.",
+  "2989943cb20df510": "Confirme novamente para remover a pasta com estes arquivos.",
   "0bc38a22124851a3": "«Agora não» mantém tudo aqui. «Ignorar» não avisa até uma versão mais recente.",
   "af83fa66360fb673": "«Ignorar» não avisa até uma versão mais recente.",
   "89852cf4644f31a8": "Commit de merge",
@@ -705,7 +719,6 @@
   "dfb480218048edef": "Manter este merge",
   "2863d854a35ff41b": "Iniciar continua indisponível até a pasta ser removida.",
   "5ae8880dc984dbb5": "Descartar merge",
-  "82396afc477ba521": "Copiar",
   "76c1ac49c69ef7f9": "Abrir thread de IA",
   "aeaff4a195d3748f": "Abrir página do merge",
   "733cd18990f7105e": "Descartar…",

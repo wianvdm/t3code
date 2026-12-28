@@ -646,6 +646,18 @@
     ]
   ],
   "95296b2901f02c03": ["Zmieniono też ", ["count"], " z tych plików"],
+  "acef778a4121d825": [
+    [
+      "commitCount",
+      "plural",
+      {
+        "one": [["commitCount"], " commit istnieje tylko tutaj i zostałby utracony."],
+        "few": [["commitCount"], " commity istnieją tylko tutaj i zostałyby utracone."],
+        "many": [["commitCount"], " commitów istnieje tylko tutaj i zostałoby utraconych."],
+        "other": [["commitCount"], " commita istnieje tylko tutaj i zostałby utracony."]
+      }
+    ]
+  ],
   "8c1f6092f70c187c": [
     [
       "fileCount",
@@ -708,7 +720,7 @@
   "642880ce60fbcc01": ["Krok ", ["number"], " z 7: ", ["name"]],
   "59b59c2eedcad43c": [["tag"], " też jest dostępny. Możesz go scalić po tym."],
   "12cf5f509ef4466c": "Brakuje tutaj części historii wspólnej z upstream, więc Git odmawia scalenia.",
-  "81fb7ef8c8176318": "Folder odrzuconego scalania nadal tu jest i trzeba go najpierw usunąć.",
+  "2483a4182f1385db": "Starsze scalenie pozostawiło tutaj folder lub gałąź. Najpierw trzeba je usunąć.",
   "a8352ab558c40a3d": "Pobieranie brakującej historii",
   "2bc5607477e9be51": "Usuwanie starego folderu",
   "b95e54f164c8e223": "Pobierz brakującą historię",
@@ -730,8 +742,12 @@
   "069e0ccac0aff159": "Czy scalić teraz?",
   "9403b3467f339ca4": "Tak, nic nie przeszkadza",
   "fb04df6d7a221347": "Rozpoczęcie niczego nie zmienia w main.",
-  "193634bb91a8b327": "Pliki się zmieniły. Sprawdź nową listę przed ponownym potwierdzeniem.",
-  "91df64e9a35702c5": "Potwierdź ponownie, aby usunąć folder i te pliki.",
+  "82396afc477ba521": "Kopiuj",
+  "989f38295a512fcb": "Uruchom polecenie, aby zachować commit, a następnie spróbuj ponownie.",
+  "15197227829be4df": "Zawartość się zmieniła. Sprawdź nową listę przed ponownym potwierdzeniem.",
+  "7a528c7b6b3281ce": "Potwierdź ponownie, aby usunąć folder z tymi plikami i commitami.",
+  "e9130a9b3ff26baa": "Potwierdź ponownie, aby usunąć folder z tymi commitami.",
+  "2989943cb20df510": "Potwierdź ponownie, aby usunąć folder z tymi plikami.",
   "0bc38a22124851a3": "„Nie teraz” zostawia wszystko tutaj. „Pomiń” nie przypomina do nowszego wydania.",
   "af83fa66360fb673": "„Pomiń” nie przypomina do nowszego wydania.",
   "89852cf4644f31a8": "Commit scalający",
@@ -747,7 +763,6 @@
   "dfb480218048edef": "Zachowaj to scalanie",
   "2863d854a35ff41b": "Start pozostaje niedostępny, dopóki folder nie zniknie.",
   "5ae8880dc984dbb5": "Odrzuć scalanie",
-  "82396afc477ba521": "Kopiuj",
   "76c1ac49c69ef7f9": "Otwórz wątek AI",
   "aeaff4a195d3748f": "Otwórz stronę scalania",
   "733cd18990f7105e": "Odrzuć…",

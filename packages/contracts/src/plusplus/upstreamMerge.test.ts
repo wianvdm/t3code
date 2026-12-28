@@ -248,6 +248,13 @@ describe("literals other builds and issues rely on", () => {
     );
   });
 
+  it("accepts a blocker with or without the commits its removal would lose", () => {
+    const blocker = { kind: "folder", message: "Remove it", fix: "idle" } as const;
+    const decode = Schema.decodeUnknownSync(Contract.Blocker);
+    expect(decode({ ...blocker, commits: ["abc"] })).toEqual({ ...blocker, commits: ["abc"] });
+    expect(decode(blocker)).toEqual(blocker);
+  });
+
   it("gives every method exactly one scope", () => {
     const scoped = [
       ...Object.keys(UPSTREAM_MERGE_SERVER_RPC_SCOPES),

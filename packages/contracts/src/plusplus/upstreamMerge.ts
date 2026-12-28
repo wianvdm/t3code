@@ -365,6 +365,8 @@ export const Blocker = Schema.Struct({
     Schema.Array(Schema.String).check(Schema.isMaxLength(LISTED_FILES_LIMIT)),
   ),
   fileCount: Schema.optionalKey(Schema.Int),
+  /** Commits that no other ref holds, so removing the folder and its branch would lose them. */
+  commits: Schema.optionalKey(Schema.Array(Sha)),
   fix: Schema.Literals(["idle", "running", "failed"]),
   progress: Schema.optionalKey(Progress),
   error: Schema.optionalKey(Schema.String),

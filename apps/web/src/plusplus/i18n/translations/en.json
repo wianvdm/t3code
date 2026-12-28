@@ -601,6 +601,16 @@
     ["previousTag"]
   ],
   "95296b2901f02c03": ["Also changed ", ["count"], " of those files"],
+  "acef778a4121d825": [
+    [
+      "commitCount",
+      "plural",
+      {
+        "one": [["commitCount"], " commit exists only here and would be lost."],
+        "other": [["commitCount"], " commits exist only here and would be lost."]
+      }
+    ]
+  ],
   "8c1f6092f70c187c": [
     [
       "fileCount",
@@ -657,7 +667,7 @@
   "642880ce60fbcc01": ["Step ", ["number"], " of 7: ", ["name"]],
   "59b59c2eedcad43c": [["tag"], " is also out. You can merge it after this one."],
   "12cf5f509ef4466c": "Part of the history you share with upstream is missing here, so git refuses the merge.",
-  "81fb7ef8c8176318": "The folder of a discarded merge is still here and has to go first.",
+  "2483a4182f1385db": "An older merge left its folder or branch here. It has to go first.",
   "a8352ab558c40a3d": "Getting the missing history",
   "2bc5607477e9be51": "Removing the old folder",
   "b95e54f164c8e223": "Get the missing history",
@@ -679,8 +689,12 @@
   "069e0ccac0aff159": "Should I merge this now?",
   "9403b3467f339ca4": "Yes, nothing is in the way",
   "fb04df6d7a221347": "Starting changes nothing on main.",
-  "193634bb91a8b327": "The files changed. Check the new list before confirming again.",
-  "91df64e9a35702c5": "Confirm again to remove the folder and these files.",
+  "82396afc477ba521": "Copy",
+  "989f38295a512fcb": "Run the command to keep a commit, then try again.",
+  "15197227829be4df": "This changed. Check the new list before confirming again.",
+  "7a528c7b6b3281ce": "Confirm again to remove the folder with these files and commits.",
+  "e9130a9b3ff26baa": "Confirm again to remove the folder with these commits.",
+  "2989943cb20df510": "Confirm again to remove the folder with these files.",
   "0bc38a22124851a3": "Not now keeps it here. Skip stays quiet until a newer release.",
   "af83fa66360fb673": "Skip stays quiet until a newer release.",
   "89852cf4644f31a8": "Merge commit",
@@ -696,7 +710,6 @@
   "dfb480218048edef": "Keep this merge",
   "2863d854a35ff41b": "Start stays unavailable until the folder is gone.",
   "5ae8880dc984dbb5": "Discard merge",
-  "82396afc477ba521": "Copy",
   "76c1ac49c69ef7f9": "Open AI thread",
   "aeaff4a195d3748f": "Open merge page",
   "733cd18990f7105e": "Discard…",

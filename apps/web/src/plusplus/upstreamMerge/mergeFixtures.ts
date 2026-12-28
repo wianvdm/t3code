@@ -253,7 +253,7 @@ function blockedRelease(kind: "history" | "folder" | "tools" | "app-outdated"): 
   const messages = {
     history:
       "Part of the history you share with upstream is missing here, so git refuses the merge.",
-    folder: "The folder of a discarded merge is still here and has to go first.",
+    folder: "An older merge left its folder or branch here. It has to go first.",
     tools: "Install the missing merge tools.",
     "app-outdated": "Update the app before starting this merge.",
   };
@@ -890,6 +890,25 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     release: makeRelease({ tag: "v9.10.0", previousTag: TAG }),
   }),
 };
+
+export const folderCommit = "0123456789abcdef0123456789abcdef01234567";
+export const folderConfirmationSnapshot: Snapshot = (() => {
+  const original = mergeFixtures["blocked-folder"].snapshot;
+  const blocker = original.release.blocker;
+  if (blocker === undefined) throw new Error("folder fixture needs a blocker");
+  return {
+    ...original,
+    release: {
+      ...original.release,
+      blocker: {
+        ...blocker,
+        files: ["package.json", "src/local.ts"],
+        fileCount: 2,
+        commits: [folderCommit],
+      },
+    },
+  };
+})();
 
 /** A state only a command can end, with the commands the server accepts there. */
 interface StopState {
