@@ -363,6 +363,7 @@ it("confirms commits without files and notices when those commits change", async
     projectId: "project-1",
     kind: "folder",
     confirmFiles: 0,
+    confirmed: { files: [], commits: [folderCommit, secondCommit] },
   });
   const changed: Snapshot = {
     ...commitsOnly,
@@ -380,6 +381,13 @@ it("confirms commits without files and notices when those commits change", async
   await expect
     .element(screen.getByText("This changed. Check the new list before confirming again."))
     .toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Remove the old folder" }));
+  expect(commands.fix.run).toHaveBeenLastCalledWith({
+    projectId: "project-1",
+    kind: "folder",
+    confirmFiles: 0,
+    confirmed: { files: [], commits: [folderCommit, replacementCommit] },
+  });
 });
 
 it("asks a second time before confirming real folder files", async () => {
@@ -429,6 +437,7 @@ it("asks a second time before confirming real folder files", async () => {
     projectId: "project-1",
     kind: "folder",
     confirmFiles: 2,
+    confirmed: { files: ["package.json", "src/local.ts"], commits: [] },
   });
 
   const fixButton = screen.getByRole("button", { name: "Remove the old folder" }).element();
@@ -498,6 +507,7 @@ it("asks a second time before confirming real folder files", async () => {
     projectId: "project-1",
     kind: "folder",
     confirmFiles: 3,
+    confirmed: { files: ["package.json", "src/local.ts", "notes.txt"], commits: [] },
   });
 
   await screen.rerender(

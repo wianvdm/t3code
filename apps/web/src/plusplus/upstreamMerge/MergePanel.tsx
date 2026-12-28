@@ -218,6 +218,9 @@ function fixingLabel(blocker: Blocker, gt: Translate): string {
   return gt`Checking…`;
 }
 
+const sameStrings = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+  left.length === right.length && left.every((value, index) => value === right[index]);
+
 function OfferVerdict({ blocker }: { readonly blocker: Blocker | undefined }) {
   const gt = useGT();
   return (
@@ -260,18 +263,24 @@ function FixProgress({ blocker }: { readonly blocker: Blocker }) {
   );
 }
 
+interface FolderConfirmationValue {
+  readonly fileCount: number;
+  readonly files: ReadonlyArray<string>;
+  readonly commits: ReadonlyArray<string>;
+}
+
 function FolderConfirmation({
-  blocker,
+  confirmation,
   contentsChanged,
 }: {
-  readonly blocker: Blocker;
+  readonly confirmation: FolderConfirmationValue;
   readonly contentsChanged: boolean;
 }) {
   const gt = useGT();
   const { copyToClipboard } = useCopyToClipboard();
   const boxRef = useRef<HTMLDivElement>(null);
-  const fileCount = blocker.fileCount ?? 0;
-  const commits = blocker.commits ?? [];
+  const fileCount = confirmation.fileCount;
+  const commits = confirmation.commits;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus follows the newly mounted destructive confirmation
   useEffect(() => boxRef.current?.focus(), []);
   return (
@@ -313,7 +322,7 @@ function FolderConfirmation({
             {gt`${plural({ fileCount }, { one: part`${{ fileCount }} file is still in the old folder.`, other: part`${{ fileCount }} files are still in the old folder.` })}`}
           </p>
           <ul className="max-h-32 space-y-1 overflow-y-auto font-mono break-all text-muted-foreground">
-            {blocker.files?.map((path) => (
+            {confirmation.files.map((path) => (
               <li key={path}>{path}</li>
             ))}
           </ul>
@@ -374,6 +383,7 @@ export function ReleaseOffer({
     readonly projectId: string;
     readonly tag: string;
     readonly count: number;
+    readonly files: ReadonlyArray<string>;
     readonly commits: ReadonlyArray<string>;
   } | null>(null);
 
@@ -392,21 +402,25 @@ export function ReleaseOffer({
     fixTarget.kind === "folder" &&
     fix.error.input.kind === "folder" &&
     fix.error.input.projectId === projectId;
-  const folderConfirmation =
+  const folderConfirmation: FolderConfirmationValue | null =
     filesRefused &&
     !fixing &&
     blocker?.kind === "folder" &&
     blocker.fileCount !== undefined &&
-    blocker.files !== undefined;
-  const confirmedCommits = confirmedFiles?.commits ?? [];
-  const blockerCommits = blocker?.commits ?? [];
+    blocker.files !== undefined
+      ? {
+          fileCount: blocker.fileCount,
+          files: blocker.files,
+          commits: blocker.commits ?? [],
+        }
+      : null;
   const folderContentsChanged =
-    folderConfirmation &&
+    folderConfirmation !== null &&
     confirmedFiles?.projectId === projectId &&
     confirmedFiles.tag === tag &&
-    (confirmedFiles.count !== blocker.fileCount ||
-      confirmedCommits.length !== blockerCommits.length ||
-      confirmedCommits.some((sha, index) => sha !== blockerCommits[index]));
+    (confirmedFiles.count !== folderConfirmation.fileCount ||
+      !sameStrings(confirmedFiles.files, folderConfirmation.files) ||
+      !sameStrings(confirmedFiles.commits, folderConfirmation.commits));
   const fixError =
     fix.error !== null &&
     fixTarget?.projectId === projectId &&
@@ -454,19 +468,27 @@ export function ReleaseOffer({
       return;
     }
     setFixTarget({ projectId, tag, kind: blocker.kind });
-    const confirmFiles = folderConfirmation ? blocker.fileCount : undefined;
-    if (confirmFiles !== undefined) {
+    if (folderConfirmation !== null) {
       setConfirmedFiles({
         projectId,
         tag,
-        count: confirmFiles,
-        commits: blocker.commits ?? [],
+        count: folderConfirmation.fileCount,
+        files: folderConfirmation.files,
+        commits: folderConfirmation.commits,
       });
     }
     await fix.run({
       projectId,
       kind: blocker.kind,
-      ...(confirmFiles === undefined ? {} : { confirmFiles }),
+      ...(folderConfirmation === null
+        ? {}
+        : {
+            confirmFiles: folderConfirmation.fileCount,
+            confirmed: {
+              files: folderConfirmation.files,
+              commits: folderConfirmation.commits,
+            },
+          }),
     });
   };
 
@@ -481,7 +503,9 @@ export function ReleaseOffer({
         <Button
           size="xs"
           variant={
-            folderConfirmation && (blocker.commits?.length ?? 0) > 0 ? "destructive" : "default"
+            folderConfirmation !== null && folderConfirmation.commits.length > 0
+              ? "destructive"
+              : "default"
           }
           disabled={!fixAllowed}
           aria-disabled={!fixAllowed || actionPending}
@@ -533,8 +557,11 @@ export function ReleaseOffer({
         ) : null}
       </div>
 
-      {folderConfirmation ? (
-        <FolderConfirmation blocker={blocker} contentsChanged={folderContentsChanged} />
+      {folderConfirmation !== null ? (
+        <FolderConfirmation
+          confirmation={folderConfirmation}
+          contentsChanged={folderContentsChanged}
+        />
       ) : null}
       {fixActions}
       {blocker?.error !== undefined ? (

@@ -675,17 +675,15 @@ const make = Effect.gen(function* () {
     answers.flatMap(({ result }) => (Result.isFailure(result) ? [result.failure] : []));
 
   const isConfirmed = (
-    shown: Blocker,
     losses: ReadonlyArray<FolderLoss>,
-    confirmFiles: number | undefined,
+    confirmation: Parameters<ReleaseModule["Service"]["fixBlocker"]>[2],
   ) => {
+    if (confirmation === undefined) return false;
     const leftovers = lossLeftovers(losses);
-    const count = countFiles(leftovers);
     return (
-      confirmFiles === count &&
-      shown.fileCount === count &&
-      sameStrings(shown.files ?? [], listedFiles(leftovers)) &&
-      sameStrings(shown.commits ?? [], lossCommits(losses))
+      confirmation.fileCount === countFiles(leftovers) &&
+      sameStrings(confirmation.files, listedFiles(leftovers)) &&
+      sameStrings(confirmation.commits, lossCommits(losses))
     );
   };
 
@@ -722,7 +720,7 @@ const make = Effect.gen(function* () {
   const fixFolder = Effect.fn("ReleaseModule.fixFolder")(function* (
     project: ReleaseProject,
     blocker: Blocker,
-    confirmFiles: number | undefined,
+    confirmation: Parameters<ReleaseModule["Service"]["fixBlocker"]>[2],
   ) {
     const findOwned = findLeftovers(project.forkCheckoutPath).pipe(
       Effect.map((leftovers) => leftovers.filter(isOwned)),
@@ -731,7 +729,7 @@ const make = Effect.gen(function* () {
     if (Result.isFailure(found)) return failedFix(project, blocker, found.failure.message);
     const answers = yield* clearAll(found.success);
     const losses = lossesOf(answers);
-    if (errorsOf(answers).length > 0 || !isConfirmed(blocker, losses, confirmFiles)) {
+    if (errorsOf(answers).length > 0 || !isConfirmed(losses, confirmation)) {
       return yield* answerFolder(project, answers);
     }
 
@@ -757,11 +755,11 @@ const make = Effect.gen(function* () {
   });
 
   const fixBlocker: ReleaseModule["Service"]["fixBlocker"] = Effect.fn("ReleaseModule.fixBlocker")(
-    function* (project, kind, confirmFiles) {
+    function* (project, kind, confirmation) {
       const { blocker } = project.release;
       if (blocker?.kind !== kind) return yield* checkFirst;
       if (kind === "history") return yield* fixHistory(project, blocker);
-      if (kind === "folder") return yield* fixFolder(project, blocker, confirmFiles);
+      if (kind === "folder") return yield* fixFolder(project, blocker, confirmation);
       return yield* failure("invalid_state", "T3 Code cannot fix this itself.");
     },
   );

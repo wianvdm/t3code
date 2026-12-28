@@ -495,6 +495,12 @@ const blockedFolderRelease = (): Release => ({
   blocker: { kind: "folder", message: "An older merge left this behind.", fix: "idle" },
 });
 
+const confirmationOf = (blocker: NonNullable<Release["blocker"]>) => ({
+  fileCount: blocker.fileCount ?? 0,
+  files: blocker.files ?? [],
+  commits: blocker.commits ?? [],
+});
+
 const holdReleaseElsewhere = (store: RunStore["Service"], fixture: Fixture) =>
   store.create({
     ...createRun({
@@ -535,7 +541,7 @@ it.live("fixBlocker loss confirmation names an unpushed branch commit beside fil
         const confirmed = yield* release.fixBlocker(
           releaseProject(fixture, { ...initial, blocker: first! }, shown),
           "folder",
-          first?.fileCount,
+          confirmationOf(first!),
         );
         expect(first).toMatchObject({ fileCount: 4, commits: [loose] });
         expect(first?.message).toContain(
@@ -569,7 +575,7 @@ it.live("fixBlocker loss confirmation names an unpushed detached HEAD beside fil
         const confirmed = yield* release.fixBlocker(
           releaseProject(fixture, { ...initial, blocker: first! }, shown),
           "folder",
-          first?.fileCount,
+          confirmationOf(first!),
         );
         expect(first).toMatchObject({ fileCount: 4, commits: [loose] });
         expect(first?.message).toContain(`Commit '${loose}' would be lost.`);
@@ -609,7 +615,7 @@ it.live.each(["commit", "file"] as const)(
             release.fixBlocker(
               releaseProject(fixture, { ...initial, blocker: first! }, shown),
               "folder",
-              first?.fileCount,
+              confirmationOf(first!),
             ),
           );
           const fresh = shown.at(-1)?.blocker;
@@ -629,6 +635,53 @@ it.live.each(["commit", "file"] as const)(
       );
       assertSentinel(fixture);
     }),
+);
+
+it.live("fixBlocker refuses an older screen after another client reveals a commit", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    addMergeFolder(fixture);
+    configureReleaseCheck(fixture);
+    const shown: Array<Release> = [];
+    yield* inReleaseServer(fixture, harness, ({ release, store }) =>
+      Effect.gen(function* () {
+        yield* holdReleaseElsewhere(store, fixture);
+        const initial = blockedFolderRelease();
+        yield* Effect.flip(
+          release.fixBlocker(releaseProject(fixture, initial, shown), "folder", undefined),
+        );
+        const clientA = shown.at(-1)!;
+        const fileCount = clientA.blocker?.fileCount;
+        git(fixture.folder, "add", "untracked.txt");
+        git(fixture.folder, "commit", "-m", "later work");
+        const loose = git(fixture.folder, "rev-parse", "HEAD");
+
+        yield* Effect.flip(
+          release.fixBlocker(
+            releaseProject(fixture, clientA, shown),
+            "folder",
+            confirmationOf(clientA.blocker!),
+          ),
+        );
+        const stored = shown.at(-1)!;
+        expect(stored.blocker).toMatchObject({ fileCount, commits: [loose] });
+
+        const refusal = yield* Effect.flip(
+          release.fixBlocker(
+            releaseProject(fixture, stored, shown),
+            "folder",
+            confirmationOf(clientA.blocker!),
+          ),
+        );
+        expect(refusal.code).toBe("has_files");
+        expect(refusal.message).toContain(loose);
+        expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+        expect(git(fixture.checkout, "rev-parse", BRANCH)).toBe(loose);
+      }),
+    );
+    assertSentinel(fixture);
+  }),
 );
 
 const removeAndSave = Effect.fnUntraced(function* (

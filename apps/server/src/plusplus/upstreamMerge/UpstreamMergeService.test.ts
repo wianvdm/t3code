@@ -156,7 +156,10 @@ interface Behaviour {
   readonly facts?: Effect.Effect<Run["facts"], MergeFailure>;
   readonly endChildren?: Effect.Effect<void, MergeFailure>;
   readonly releaseCheck?: (project: ReleaseProject) => Effect.Effect<Release, MergeFailure>;
-  readonly fixBlocker?: (project: ReleaseProject) => Effect.Effect<Release, MergeFailure>;
+  readonly fixBlocker?: (
+    project: ReleaseProject,
+    confirmation: unknown,
+  ) => Effect.Effect<Release, MergeFailure>;
 }
 
 interface WorldOptions {
@@ -291,8 +294,11 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
           ...(to !== "later" && { skipped: to === "skip" ? [...others, tag] : others }),
         });
       },
-      fixBlocker: (project) =>
-        record("release.fixBlocker", behaviour.fixBlocker?.(project) ?? Effect.succeed(READY)),
+      fixBlocker: (project, _kind, confirmation) =>
+        record(
+          "release.fixBlocker",
+          behaviour.fixBlocker?.(project, confirmation) ?? Effect.succeed(READY),
+        ),
       cancelFix: (project) => record("release.cancelFix", Effect.succeed(project.release)),
     }),
     Layer.succeed(FolderModule, {
@@ -1530,6 +1536,26 @@ const BLOCKED: Release = {
   blocker: { kind: "folder", message: "old folder", fileCount: 1, files: ["a"], fix: "idle" },
 };
 const FIX = { projectId: PROJECT_ID, kind: "folder" } as const;
+
+it.effect("passes the exact shown losses only with a complete confirmation", () =>
+  Effect.gen(function* () {
+    const confirmations: Array<unknown> = [];
+    const world = yield* makeWorld({
+      release: BLOCKED,
+      behaviour: {
+        fixBlocker: (_project, confirmation) =>
+          Effect.sync(() => {
+            confirmations.push(confirmation);
+            return BLOCKED;
+          }),
+      },
+    });
+    const confirmed = { files: ["a"], commits: [SHA] };
+    yield* world.service.fixBlocker({ ...FIX, confirmFiles: 1, confirmed });
+    yield* world.service.fixBlocker({ ...FIX, confirmFiles: 1 });
+    expect(confirmations).toEqual([{ fileCount: 1, ...confirmed }, undefined]);
+  }),
+);
 
 it.effect("a cancelled repair ends, and an offer set meanwhile is kept", () =>
   Effect.gen(function* () {

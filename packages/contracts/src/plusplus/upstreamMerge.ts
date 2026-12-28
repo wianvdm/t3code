@@ -514,6 +514,13 @@ export const FixBlockerInput = Schema.Struct({
   kind: BlockerKind,
   /** The `blocker.fileCount` the user was shown. */
   confirmFiles: Schema.optionalKey(Schema.Int),
+  /** The blocker.files and blocker.commits the user was shown. */
+  confirmed: Schema.optionalKey(
+    Schema.Struct({
+      files: Schema.Array(Schema.String).check(Schema.isMaxLength(LISTED_FILES_LIMIT)),
+      commits: Schema.Array(Sha).check(Schema.isMaxLength(LISTED_FILES_LIMIT)),
+    }),
+  ),
 });
 export type FixBlockerInput = typeof FixBlockerInput.Type;
 

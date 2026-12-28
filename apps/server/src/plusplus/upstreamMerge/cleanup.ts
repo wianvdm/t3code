@@ -1063,13 +1063,37 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError((cause) => causedFailure(cause, stageFailure("git", errorLines(cause)))),
       );
-    if (worktreeHead === null || /^0+$/u.test(worktreeHead)) {
-      if (
-        unreadable === "fail" &&
-        ((yield* pathExists(folder.path)) || (yield* currentRegistration(folder)) !== "none")
-      ) {
-        return yield* stageFailure("git", [`Could not read HEAD for '${folder.path}'.`]);
+    if (unreadable === "fail") {
+      if ((yield* currentRegistration(folder)) === "none") {
+        return { branch, tip, head: null };
       }
+      const unreadableHead = () =>
+        stageFailure("git", [
+          `HEAD of '${folder.path}' cannot be read, so commits only it holds cannot be listed. Run git worktree repair "${folder.path}". If that does not help, delete the folder yourself and run git worktree prune; deleting it gives up what only its HEAD held. Then try again.`,
+        ]);
+      if (branch === null) {
+        const symbolic = yield* git
+          .execute({
+            operation: "CleanupModule.worktreeHead",
+            cwd: folder.path,
+            args: ["symbolic-ref", "-q", "HEAD"],
+            allowNonZeroExit: true,
+          })
+          .pipe(Effect.mapError((cause) => causedFailure(cause, unreadableHead())));
+        if (symbolic.exitCode !== 0 && symbolic.exitCode !== 1) {
+          return yield* unreadableHead();
+        }
+        if (symbolic.exitCode === 0) {
+          const ref = symbolic.stdout.trim();
+          if (ref === "") return yield* unreadableHead();
+          if (!(yield* refExists(folder, ref))) return { branch, tip, head: null };
+        }
+      }
+      if (worktreeHead === null || /^0+$/u.test(worktreeHead)) {
+        return yield* unreadableHead();
+      }
+    }
+    if (worktreeHead === null || /^0+$/u.test(worktreeHead)) {
       return { branch, tip, head: null };
     }
     if (

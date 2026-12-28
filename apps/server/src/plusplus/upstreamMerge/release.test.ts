@@ -133,6 +133,11 @@ interface WorldOptions {
   readonly probe?: (tool: string) => Effect.Effect<void>;
 }
 
+const shownLosses = (release: Release) => ({
+  files: release.blocker?.files ?? [],
+  commits: release.blocker?.commits ?? [],
+});
+
 const makeWorld = Effect.fn("release.test.makeWorld")(function* (options: WorldOptions = {}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -337,8 +342,16 @@ const makeWorld = Effect.fn("release.test.makeWorld")(function* (options: WorldO
       store.change(RUN_ID, {}, (run) => ({ ...run, status })),
     moveFork: (stream: string) => importInto(fork, stream),
     check: (release: Release = FRESH) => module.check(projectWith(release)),
-    fix: (release: Release, confirmFiles?: number) =>
-      module.fixBlocker(projectWith(release), release.blocker!.kind, confirmFiles),
+    fix: (
+      release: Release,
+      confirmFiles?: number,
+      shown: ReturnType<typeof shownLosses> = shownLosses(release),
+    ) =>
+      module.fixBlocker(
+        projectWith(release),
+        release.blocker!.kind,
+        confirmFiles === undefined ? undefined : { fileCount: confirmFiles, ...shown },
+      ),
     removeUpstream: fs.rename(upstream, `${upstream}-gone`),
     addFolder: Effect.fn("release.test.addFolder")(function* (
       version: string,
@@ -369,12 +382,13 @@ const makeWorld = Effect.fn("release.test.makeWorld")(function* (options: WorldO
       yield* git(checkout, ["update-ref", `refs/heads/sync/upstream-${version}`, commit]);
       const folder = `${checkout}-upstream-sync-${version}`;
       branchTips.set(`t3code-upstream-sync-${version}`, commit);
+      const existing = leftovers.get(folder);
       leftovers.set(folder, {
         path: folder,
-        exists: false,
-        registered: false,
+        exists: existing?.exists ?? false,
+        registered: existing?.registered ?? false,
         ownedBy: "pattern",
-        realFiles: { paths: [], count: 0 },
+        realFiles: existing?.realFiles ?? { paths: [], count: 0 },
       });
     }),
   };
@@ -692,10 +706,14 @@ it.layer(layerGit)("ReleaseModule", (it) => {
       const world = yield* makeWorld();
       const others = names("b", count - 1);
       yield* world.addFolder("v0.8.0", ["a-seen.txt", ...others]);
-      const blocked = yield* world.check();
+      const clientA = yield* world.check();
       yield* world.addFolder("v0.8.0", ["a-new-work.txt", ...others]);
-      expect((yield* Effect.flip(world.fix(blocked, count))).code).toBe("has_files");
-      expect(world.cleared.map(({ confirmed }) => confirmed)).toEqual([undefined]);
+      expect((yield* Effect.flip(world.fix(clientA))).code).toBe("has_files");
+      const stored = world.shown.at(-1)!;
+      const refusal = yield* Effect.flip(world.fix(stored, count, shownLosses(clientA)));
+      expect(refusal.code).toBe("has_files");
+      expect(refusal.message).toContain("a-new-work.txt");
+      expect(world.cleared.map(({ confirmed }) => confirmed)).toEqual([undefined, undefined]);
     }),
   );
 
@@ -725,6 +743,25 @@ it.layer(layerGit)("ReleaseModule", (it) => {
         { confirmed: { realFiles: { count: 1 }, commits: [] } },
         { confirmed: { realFiles: { count: 0 }, commits: [loose] } },
       ]);
+    }),
+  );
+
+  it.effect("a client cannot confirm a commit another client revealed after its screen", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld();
+      yield* world.addFolder("v0.8.0", ["work.txt"]);
+      const clientA = yield* world.check();
+      yield* world.addBranch("v0.8.0");
+      world.unreachable.add("t3code-upstream-sync-v0.8.0");
+
+      expect((yield* Effect.flip(world.fix(clientA))).code).toBe("has_files");
+      const stored = world.shown.at(-1)!;
+      const commit = stored.blocker?.commits?.[0];
+      expect(commit).toBeDefined();
+      const refusal = yield* Effect.flip(world.fix(stored, 1, shownLosses(clientA)));
+      expect(refusal.code).toBe("has_files");
+      expect(refusal.message).toContain(commit);
+      expect(world.cleared.map(({ confirmed }) => confirmed)).toEqual([undefined, undefined]);
     }),
   );
 

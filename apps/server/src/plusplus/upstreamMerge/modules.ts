@@ -189,7 +189,13 @@ export class ReleaseModule extends Context.Service<
     readonly fixBlocker: (
       project: ReleaseProject,
       kind: BlockerKind,
-      confirmFiles: number | undefined,
+      confirmation:
+        | {
+            readonly fileCount: number;
+            readonly files: ReadonlyArray<string>;
+            readonly commits: ReadonlyArray<string>;
+          }
+        | undefined,
     ) => Effect.Effect<Release, MergeFailure>;
     readonly cancelFix: (project: ReleaseProject) => Effect.Effect<Release, MergeFailure>;
   }
