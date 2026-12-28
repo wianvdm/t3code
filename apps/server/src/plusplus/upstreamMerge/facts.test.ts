@@ -579,6 +579,131 @@ it("each failed lookup stays unknown with its reason", () => {
   }
 });
 
+const outsideRun = (run: Run): Run => ({
+  ...run,
+  step: "land",
+  status: "done",
+  outside: true,
+});
+
+const folderCommitObservation = (run: Run, commit: MergeCommit): Observation => ({
+  ...knownObservation(run),
+  localCommit: { known: true, value: commit },
+  remoteSha: { known: true, value: commit.sha },
+  checks: {
+    known: true,
+    value: {
+      headSha: commit.sha,
+      required: REQUIRED_CHECKS.map((name) => ({
+        id: name,
+        label: name,
+        state: "passed",
+        findings: [],
+      })),
+      otherFailed: [],
+    },
+  },
+});
+
+it("an outside landed run compares branch and CI with the folder's merge commit", () => {
+  const run = outsideRun(
+    createRun({
+      runId: "run-1",
+      projectId: PROJECT_ID,
+      forkCheckoutPath: "/fork",
+      tag: TAG,
+      release: { state: "none", attention: "new", skipped: [] },
+      pins: { baseSha: "base", upstreamSha: "upstream", mergeBaseSha: "base" },
+      now: AT,
+    }),
+  );
+  const commit: MergeCommit = {
+    sha: "merge",
+    parents: [run.pins.baseSha, run.pins.upstreamSha],
+    tree: "tree",
+  };
+  const observation = folderCommitObservation(run, commit);
+  const greenChecks = observation.checks.known ? observation.checks.value : null;
+  if (greenChecks === null) throw new Error("Expected green checks.");
+  const facts = factsOf(run, observation, AT);
+  expect(facts["branch-pushed"]).toMatchObject({ state: "yes", evidence: commit.sha });
+  expect(facts["ci-green"]).toMatchObject({ state: "yes", evidence: commit.sha });
+
+  const moved = factsOf(
+    run,
+    {
+      ...observation,
+      remoteSha: { known: true, value: "other" },
+      checks: { known: true, value: { ...greenChecks, headSha: "other" } },
+    },
+    AT,
+  );
+  expect(moved["branch-pushed"].state).toBe("no");
+  expect(moved["ci-green"].state).toBe("no");
+});
+
+it("a foreign folder commit does not push or green-light a running merge", () => {
+  const run = createRun({
+    runId: "run-1",
+    projectId: PROJECT_ID,
+    forkCheckoutPath: "/fork",
+    tag: TAG,
+    release: { state: "none", attention: "new", skipped: [] },
+    pins: { baseSha: "base", upstreamSha: "upstream", mergeBaseSha: "base" },
+    now: AT,
+  });
+  const commit: MergeCommit = {
+    sha: "foreign",
+    parents: [run.pins.baseSha, run.pins.upstreamSha],
+    tree: "tree",
+  };
+  const facts = factsOf(run, folderCommitObservation(run, commit), AT);
+  expect(facts["branch-pushed"].state).toBe("no");
+  expect(facts["ci-green"].state).toBe("no");
+});
+
+it("an unknown folder commit keeps outside branch and CI unknown", () => {
+  const run = createRun({
+    runId: "run-1",
+    projectId: PROJECT_ID,
+    forkCheckoutPath: "/fork",
+    tag: TAG,
+    release: { state: "none", attention: "new", skipped: [] },
+    pins: { baseSha: "base", upstreamSha: "upstream", mergeBaseSha: "base" },
+    now: AT,
+  });
+  const commit: MergeCommit = {
+    sha: "merge",
+    parents: [run.pins.baseSha, run.pins.upstreamSha],
+    tree: "tree",
+  };
+  const facts = factsOf(
+    outsideRun(run),
+    {
+      ...folderCommitObservation(run, commit),
+      localCommit: { known: false, reason: "folder unreadable" },
+    },
+    AT,
+  );
+  expect(facts["branch-pushed"]).toMatchObject({ state: "unknown", evidence: "folder unreadable" });
+  expect(facts["ci-green"]).toMatchObject({ state: "unknown", evidence: "folder unreadable" });
+});
+
+it("an outside run without a folder commit keeps branch and CI unmet", () => {
+  const run = createRun({
+    runId: "run-1",
+    projectId: PROJECT_ID,
+    forkCheckoutPath: "/fork",
+    tag: TAG,
+    release: { state: "none", attention: "new", skipped: [] },
+    pins: { baseSha: "base", upstreamSha: "upstream", mergeBaseSha: "base" },
+    now: AT,
+  });
+  const facts = factsOf(outsideRun(run), knownObservation(run), AT);
+  expect(facts["branch-pushed"].state).toBe("no");
+  expect(facts["ci-green"].state).toBe("no");
+});
+
 it.live("GitHub lookup and check failures remain unknown", () =>
   Effect.gen(function* () {
     const world = yield* makeWorld();

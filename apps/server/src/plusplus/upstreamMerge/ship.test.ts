@@ -507,6 +507,29 @@ describe("refresh", () => {
     }),
   );
 
+  it.effect("lands from any waiting step with facts computed from the finished run", () =>
+    Effect.gen(function* () {
+      const pending = runAt({ stage: "push" });
+      const { commit: _commit, ...withoutCommit } = pending;
+      const world = worldOf(
+        { ...withoutCommit, step: "checks", status: "waiting" },
+        {
+          localSha: COMMIT,
+          remote: COMMIT,
+          pullRequest: pullRequest(),
+          checks: checksOf(),
+          upstreamInBase: true,
+        },
+      );
+      yield* refresh(world);
+      expect(world.run).toMatchObject({ step: "land", status: "done", outside: true });
+      expect(Object.values(world.run.facts).map((fact) => fact.state)).toEqual(
+        Array(7).fill("yes"),
+      );
+      expect(world.writes).toEqual([]);
+    }),
+  );
+
   it.effect("is ready only with every required check passed on the pushed head", () =>
     Effect.gen(function* () {
       const stageFor = (checks: ChecksReading | null, stage: Ship["stage"] = "ci") =>

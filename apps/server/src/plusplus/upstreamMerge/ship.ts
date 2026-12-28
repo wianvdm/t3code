@@ -33,7 +33,7 @@ import {
   REQUIRED_CHECKS,
 } from "./facts.ts";
 import { MergeConfig } from "./mergeConfig.ts";
-import { RunStore, ShipModule } from "./modules.ts";
+import { type Allowed, RunStore, ShipModule } from "./modules.ts";
 import { adopt, adoptable, landedPatch, outsideNotes } from "./outsideMerge.ts";
 import { pullRequestBody, pullRequestTitle, replaceMergeRecord } from "./pullRequestBody.ts";
 
@@ -388,15 +388,20 @@ const finishPush = Effect.fn("upstreamMerge.ship.finishPush")(function* (
   });
 });
 
+interface LandedSave {
+  readonly patch: NonNullable<ReturnType<typeof landedPatch>>;
+  readonly allowed: Allowed;
+}
+
 const finishLanded = Effect.fn("upstreamMerge.ship.finishLanded")(function* (
   run: Run,
   observation: Observation,
-  patch: NonNullable<ReturnType<typeof landedPatch>>,
+  save: LandedSave,
 ) {
   const store = yield* RunStore;
   const now = yield* currentTime;
-  return yield* store.change(run.runId, COMMAND_STATE, (current) => {
-    const next = patch(current, now);
+  return yield* store.change(run.runId, save.allowed, (current) => {
+    const next = save.patch(current, now);
     return { ...next, facts: factsOf(next, observation, now) };
   });
 });
@@ -410,7 +415,9 @@ const settleMerged = Effect.fn("upstreamMerge.ship.settleMerged")(function* (
   observation: Observation,
 ) {
   const patch = isKnown(observation.upstreamInBase, true) ? landedPatch(run, observation) : null;
-  if (patch !== null) return yield* finishLanded(run, observation, patch);
+  if (patch !== null) {
+    return yield* finishLanded(run, observation, { patch, allowed: COMMAND_STATE });
+  }
   const derived = isShipping(run) ? yield* deriveShip(run, observation) : undefined;
   const texts = ownTexts(run, observation, derived?.note);
   yield* record(run, observation, derived === undefined ? {} : { ship: derived.ship, texts });
@@ -966,7 +973,9 @@ const readMergeBack = Effect.fn("upstreamMerge.ship.readMergeBack")(function* (
     }),
   );
   const patch = isKnown(after.upstreamInBase, true) ? landedPatch(run, after) : null;
-  if (patch !== null) return yield* finishLanded(run, after, patch);
+  if (patch !== null) {
+    return yield* finishLanded(run, after, { patch, allowed: COMMAND_STATE });
+  }
   if (isMerged(after)) return yield* recordDerived(run, after);
   return yield* failMerge(run, after, problem ?? "GitHub does not show the merge yet.");
 });
@@ -1059,14 +1068,12 @@ const saveRefresh = Effect.fn("upstreamMerge.ship.saveRefresh")(function* (
 
 /** Writes nothing to a remote: it runs on a timer, without anybody's click. */
 const refresh = Effect.fn("upstreamMerge.ship.refresh")(function* (run: Run) {
-  const store = yield* RunStore;
   const observation = yield* observeRun(run, "recent");
 
   const patch = landedPatch(run, observation);
   if (patch !== null) {
-    const now = yield* currentTime;
     const allowed = { step: [run.step], status: [run.status] };
-    return yield* store.change(run.runId, allowed, (current) => patch(current, now));
+    return yield* finishLanded(run, observation, { patch, allowed });
   }
   const commit = adoptable(run, observation);
   if (commit !== null) return yield* adopt(run, commit);
