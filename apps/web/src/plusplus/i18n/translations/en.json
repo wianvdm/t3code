@@ -251,7 +251,6 @@
   "f9de8e64a0fa601d": "Will read the pull request list.",
   "5cddcf82c169e6e5": "Will read the pull request checks.",
   "bede2c6a0ad1153a": ["Will read whether origin/main reaches ", ["tag"], "."],
-  "a2ddee5fbc8a79a6": ["All ", ["total"], " have a recorded result."],
   "76022d064da7e7d3": "The full check list passes.",
   "5a07bbe12745bf08": [["sha"], " has parents ", ["forkSha"], " and ", ["upSha"], "."],
   "e451dea33d9a76ba": "The merge branch is on origin.",
@@ -259,6 +258,16 @@
   "1429c98c2ef6af77": ["PR #", ["pr"], " is open."],
   "980d5a64b8a3d250": "Required checks pass on the pull request.",
   "239ac9e769d16a1d": ["Git reaches ", ["tag"], " from origin/main."],
+  "82b2e67bfc0a5494": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item has a recorded result."],
+        "other": ["All ", ["count"], " items have a recorded result."]
+      }
+    ]
+  ],
   "6488a89429ce671f": "Yes",
   "1168d0b54232a485": "Failed",
   "216cb13e51775c2c": "Not yet",
@@ -340,6 +349,7 @@
   "bdeda96a11a3c51a": "Closing the merge…",
   "8af93916990d4716": "Discard merge work",
   "9a55179b52dd022d": "Discarding…",
+  "3f26df4c4183171b": "Trying again…",
   "8c3ef1166ef00d87": "Copy the message",
   "5463f4111daacdc0": "The pull request is merged. Origin/main is read next.",
   "fb47920767b7e236": "Merge is offered only once CI is green.",
@@ -350,6 +360,8 @@
   "4559cdcafac8e5c8": ["The check ", ["name"], " has not reported."],
   "f0760b48743394eb": ["The check ", ["name"], " was skipped."],
   "0474eb6b3d2a9055": ["The check ", ["name"], " failed."],
+  "39cef111bbe3df23": "This cannot be retried. Discard the merge to start over.",
+  "2a0c89a59c6e3ac5": "This cannot be retried. Finish the merge outside the app; the result is read from the repository.",
   "247163f1533c6e71": "The branch moved. This page shows the new state.",
   "a03e9995af0c2907": ["Open upstream merge: ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "New",
@@ -481,8 +493,6 @@
   "b768a9f1b70f4b0c": [["path"], ": ", ["reason"]],
   "304575dd541c1184": ["AI is fixing ", ["checks"]],
   "7be0698f538bc669": "Checks are running",
-  "f79d21d0e4104fa0": [["checks"], " failed"],
-  "2b9bb9a723bf910c": [["checks"], " failed."],
   "e27c4baab63adf88": "Fix them here or let AI do it.",
   "a85437ff6c2e58fc": "All checks pass.",
   "6c7884150669510b": "Finish the merge on this machine.",
@@ -500,9 +510,10 @@
   "e810fb96903b03be": "Open the pull request.",
   "ffdc1868bb39d5a3": "CI is running",
   "0be560a21cf6e7bf": ["PR #", ["pr"], " is open and CI is running."],
-  "ec9b49c41c9bff62": [["checks"], " failed on the pull request"],
   "06003ceeae37ef89": "PR closed",
   "d0a32d69a4ab2d68": ["PR #", ["pr"], " was closed."],
+  "b96aa076206e5a41": "Reading origin/main",
+  "04c86cb8227556be": ["PR #", ["pr"], " is merged. Reading origin/main."],
   "cd5ecc149906cb2e": "Ready to merge",
   "da89af6db10591a3": "CI is green.",
   "bb95c058b29db124": ["Merge PR #", ["pr"], " into main."],
@@ -535,6 +546,36 @@
   "c4b6635d4d971f45": "New release",
   "b6d1f21e8c31a5fc": "Main moved, so the pull request cannot be merged.",
   "4d78eea9d826c759": "The step stopped.",
+  "c5ed4ba1a8bc3db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " check failed"],
+        "other": [["count"], " checks failed"]
+      }
+    ]
+  ],
+  "98d0b0a455891b76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " check failed."],
+        "other": [["count"], " checks failed."]
+      }
+    ]
+  ],
+  "ca917a6951423f35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " check failed on the pull request"],
+        "other": [["count"], " checks failed on the pull request"]
+      }
+    ]
+  ],
   "cd139c8134b949ce": ["AI fixed ", ["checks"]],
   "a300fe0940348c04": "AI is fixing them",
   "ccf31c2f20a8563e": [
@@ -641,7 +682,6 @@
     ]
   ],
   "af02b694bded82de": "Let AI continue",
-  "3f26df4c4183171b": "Trying again…",
   "9e4dae5b67d34307": "Run the checks again",
   "6bc60f6b338b150f": "Ask AI to fix them",
   "530dcd9fdda2cbe3": "You lose your choices, AI's work and the merge folder. main is not touched.",
@@ -703,6 +743,7 @@
   "446d681828f8ad80": [["tag"], " is merged. Your fork is up to date."],
   "e5b6cc4e3b95ea69": ["Your fork is up to date with ", ["tag"], "."],
   "9cef90786d42419b": "The server sent no merge after reconnecting.",
+  "091da23daeee5193": "The answer was lost with the connection. The state is read again.",
   "176fe5038ccf3bd1": "Open upstream merge",
   "33f8ae6ae924b037": "AI has a question",
   "afa3cc749d897a20": "AI asks to reopen one of your choices",
@@ -966,6 +1007,7 @@
   "9134a0c4957d9d5d": "Could not read full output.",
   "987ba459c4ef0af3": "Show full output",
   "ec76d4ea1679d1db": "All checks run in one pass and every failure shows at once.",
+  "2e2ade647c160af9": [["path"], " has text that is not saved. It is kept here."],
   "a6fda38751532229": "What runs",
   "cec4ec7d0875a970": "Types and lint",
   "6bf9e5baf12bbf57": "Every changed package.",
@@ -998,24 +1040,16 @@
       }
     ]
   ],
-  "aa2880292c8f8b7d": ["Fixing ", ["files"], " runs the checks again."],
-  "0a54dec7deb98e83": ["Fix ", ["files"], " here"],
   "e9a2697d396f29ca": "Saving the fix…",
   "1b2be4857dbbc06a": "All checks pass",
-  "1365432e82daa9fb": [
-    [
-      "count",
-      "plural",
-      {
-        "=2": "both",
-        "one": "it",
-        "other": ["all ", ["count"]]
-      }
-    ]
-  ],
+  "ae28469f1e753161": "Fixing it runs the checks again.",
+  "e1093a7c7f8df88d": "Fixing both runs the checks again.",
+  "980eb039bea16c87": ["Fixing all ", ["count"], " runs the checks again."],
   "6c3f22169015485c": ["AI fixed ", ["checks"], "."],
   "a3508a921b251522": ["You fixed ", ["checks"], "."],
   "cd24dc0dbcdd9bba": "Nothing needed fixing.",
+  "78d4078ba47664a2": "You can decide this when AI's turn ends.",
+  "0730e04a778b09b5": "The merge is past the AI step, so this cannot be decided here.",
   "0d8179d1cdcf78cc": ["Full commit ", ["sha"], " with parents ", ["forkSha"], " and ", ["upSha"]],
   "49e40152392351ad": [
     "Parents: ",
@@ -1233,16 +1267,18 @@
   "6335536b19b2e555": "Loading the models…",
   "bb169627f95180dd": "Not every choice is saved. Keep deciding to send it again.",
   "db06b642b96e3965": "Keep deciding",
+  "9724a0cacb1d57e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " decision is yours."],
+        "other": ["All ", ["count"], " decisions are yours."]
+      }
+    ]
+  ],
   "02ea9bb5de959fe6": "Completion tests",
   "ef7afce4d81e2a70": "You decided everything yourself",
-  "0dcde54c0d00f971": [
-    "All ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " decisions are yours."
-  ],
   "1ceabf27fd160e00": "Merged into main",
   "497c71c3d46c2dee": "Found in the repository. The same seven tests apply to a merge finished elsewhere.",
   "4a05ab3c59ea2c23": [
@@ -1274,6 +1310,7 @@
   "07c4cb884e0a3aba": "Before shipping continues",
   "b140b1fdb27dad2f": "Continuing this merge…",
   "ed78aff46f60fb4e": "Merge paused",
+  "6f14c493c64e8041": "The app restarted during AI work.",
   "ff5132ab4a9161de": "The app restarted during AI work. Nothing is lost.",
   "663f7c6660c29ca5": ["The app restarted during ", ["step"], ". Nothing is lost."],
   "942ebadd213a1dd1": "Origin and GitHub are read again first.",
@@ -1291,6 +1328,7 @@
   "80ac6c53dfa75b1f": "Set up the merge folder",
   "45397d1d786b5fed": "Check files with rules",
   "2b9843b0a636d593": "Progress is saved as it goes.",
+  "025495e2f7728329": ["Read from origin and GitHub at ", ["time"], " SAST."],
   "0acf0405b4b0d472": "Saving the fixes…",
   "6e5e4290f758924d": [["branch"], " goes to origin."],
   "bddc52c2282c9e4d": "The pull request is open.",
@@ -1312,8 +1350,6 @@
     },
     "."
   ],
-  "39cef111bbe3df23": "This cannot be retried. Discard the merge to start over.",
-  "2a0c89a59c6e3ac5": "This cannot be retried. Finish the merge outside the app; the result is read from the repository.",
   "9be6ac8de6cf111b": "CI results",
   "93651d9d4d899c80": "Saving a fix runs the checks again.",
   "4922e4aadd57f471": [

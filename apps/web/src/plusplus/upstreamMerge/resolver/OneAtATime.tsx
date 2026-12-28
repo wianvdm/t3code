@@ -4,7 +4,7 @@ import { useEffect } from "react";
 
 import { Button } from "../../facade";
 import { ItemChoices, ItemHeader } from "./ItemHeader";
-import { HandEditors, ResultPane } from "./ResultPane";
+import { FileText, HandEditors, ResultPane } from "./ResultPane";
 import {
   ALL_ITEMS,
   bulkPaths,
@@ -148,6 +148,7 @@ export function OneAtATime(props: OneAtATimeProps) {
         <ResultPane run={run} resolved={resolved} change={null} resolver={resolver} />
       ) : null}
       <HandEditors run={run} resolved={resolved} resolver={resolver} />
+      <FileText run={run} resolved={resolved} resolver={resolver} />
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"

@@ -2,6 +2,7 @@ import type { Item, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { part, plural, T, useGT, useLocale, Var } from "gt-react";
 
 import { Button } from "../../facade";
+import { useGuardedCommand } from "../MergeActions";
 import { closeReview, openReview, useMergeCommand } from "../mergeState";
 import {
   mergeCounts,
@@ -221,6 +222,7 @@ function ContinueToChecks({
 }) {
   const gt = useGT();
   const command = useMergeCommand("continueToChecks");
+  const guard = useGuardedCommand("continueToChecks", run);
   // A save refused on a locked item cannot be retried into place, so it does not hold the run.
   const unsaved = run.items.find(
     (item) => resolver.failureOf(item.path) !== null && isEditable(run, item),
@@ -243,9 +245,9 @@ function ContinueToChecks({
       )}
       <Button
         disabled={
-          blocked || !command.allowed || command.pending || resolver.saving || unsaved !== undefined
+          blocked || !guard.allowed || guard.busy || resolver.saving || unsaved !== undefined
         }
-        onClick={() => void command.run({ runId: run.runId })}
+        onClick={() => void guard.send({ runId: run.runId })}
       >
         <T>Continue to checks</T>
       </Button>

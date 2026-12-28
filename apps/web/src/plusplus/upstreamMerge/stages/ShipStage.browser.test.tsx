@@ -715,3 +715,48 @@ it("says what a finished merge does not have, with Close at the top", async () =
   const commit = page.getByText("Merge commit", { exact: true }).element();
   expect(close.bottom).toBeLessThan(commit.getBoundingClientRect().top);
 });
+
+it("says when origin and GitHub were last read beside the push", async () => {
+  const facts = mergeFixtures["ship-push"].snapshot.run!.facts;
+  await using _app = await setup("ship-push", {
+    facts: {
+      ...facts,
+      "branch-pushed": { state: "no", checkedAt: "2026-12-27T08:00:00.000Z" },
+      "tag-in-main": { state: "no", checkedAt: "2026-12-27T09:30:00.000Z" },
+    },
+  });
+
+  await expect.element(page.getByText("Read from origin and GitHub at 11:30 SAST.")).toBeVisible();
+});
+
+it("shows and sends no old draft when CI fails again after a saved fix", async () => {
+  const requiredAfter = requiredChecks("failed").map((check, index) => ({
+    ...check,
+    findings: index === 0 ? [{ path: "src/file-1.ts", line: 4, message: "A fake failure." }] : [],
+  }));
+  const ciFailed = {
+    stage: "ci-failed" as const,
+    pushedSha: SHA,
+    prNumber: 17,
+    requiredChecks: requiredAfter,
+  };
+  await using app = await setup("ci-failed", {
+    commit: mergeCommit,
+    items: mergeFixtures.complete.snapshot.run!.items,
+    ship: ciFailed,
+  });
+  app.advance(UPSTREAM_MERGE_WS_METHODS.saveFix, (run) => ({
+    ...run,
+    ship: { stage: "push-fix", pushedSha: SHA, prNumber: 17, requiredChecks: [] },
+  }));
+  const editor = page.getByRole("textbox");
+  await editor.fill("const typed = 1;\n");
+  await button("Fix it here").click();
+  await expect.element(button("Push the fix")).toBeVisible();
+
+  app.publish((run) => ({ ...run, revision: run.revision + 1, ship: ciFailed }));
+
+  await expect.element(editor).toHaveValue("const fixed = true;\n");
+  await expect.element(button("Fix it here")).toBeDisabled();
+  expect(app.sent).toHaveLength(1);
+});

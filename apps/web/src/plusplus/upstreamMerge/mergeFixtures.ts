@@ -12,9 +12,12 @@ import type {
   Run,
   Ship,
   Snapshot,
+  Step,
+  Stop,
   UnreadableFile,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 
+import type { MergeCommandName } from "./mergeState";
 import type { Review, ScreenName } from "./mergeView.logic";
 
 const TAG = "v9.9.0";
@@ -887,3 +890,109 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     release: makeRelease({ tag: "v9.10.0", previousTag: TAG }),
   }),
 };
+
+/** A state only a command can end, with the commands the server accepts there. */
+interface StopState {
+  readonly name: string;
+  readonly run: Run;
+  readonly accepts: ReadonlyArray<MergeCommandName>;
+}
+
+const STOP_ACTIONS: ReadonlyArray<Stop["action"]> = ["retry", "rebuild", "none"];
+const WORK_STEPS: ReadonlyArray<Step> = ["rules", "decide", "ai", "checks", "commit"];
+const SHIP_STAGES: ReadonlyArray<Ship["stage"]> = [
+  "push",
+  "push-fix",
+  "open-pr",
+  "ci",
+  "ci-failed",
+  "pr-closed",
+  "ready",
+  "main-moved",
+];
+const REMOVAL_STAGES = ["stop-work", "folder", "branch", "verify"] as const;
+
+/** What a run holds once it has reached a step before shipping. */
+function reached(step: Step): Partial<Run> {
+  if (step === "rules" || step === "decide") return { step };
+  if (step === "ai") {
+    return {
+      step,
+      items: makeItems(["you", "ai", "for-ai", "for-ai", "you"]),
+      ai: makeAi("items", "stopped"),
+    };
+  }
+  if (step === "checks") return { step, items: mergedItems, checks: makeChecks("failed") };
+  return { step, items: mergedItems, checks: makeChecks("passed"), commit: mergeCommit };
+}
+
+function shipped(stage: Ship["stage"]): Partial<Run> {
+  return { ...reached("commit"), step: "ship", ship: makeShip(stage) };
+}
+
+/** A rebuild after a push keeps the branch on origin. */
+function rebuiltAfterPush(step: Step): Partial<Run> {
+  return { ...reached(step), ship: { ...makeShip("push-fix"), requiredChecks: [] } };
+}
+
+function withDiscard(run: Run, accepts: ReadonlyArray<MergeCommandName>): MergeCommandName[] {
+  const onOrigin = run.ship?.pushedSha !== undefined && run.ship.stage !== "pr-closed";
+  return onOrigin ? [...accepts] : [...accepts, "discard"];
+}
+
+function stoppedState(name: string, overrides: Partial<Run>, action: Stop["action"]): StopState {
+  const step = overrides.step ?? "rules";
+  const stop: Stop = {
+    step,
+    code: "tool",
+    lines: ["error: example failure"],
+    action,
+    hasOutput: false,
+  };
+  const run = makeRun({ ...overrides, status: "stopped", stop });
+  const accepts: MergeCommandName[] = [
+    "rebuild",
+    ...(action === "retry" ? (["continueRun"] as const) : []),
+    ...(step === "ai" ? (["takeBack"] as const) : []),
+  ];
+  return { name: `stopped-${name}-${action}`, run, accepts: withDiscard(run, accepts) };
+}
+
+function interruptedState(name: string, overrides: Partial<Run>): StopState {
+  const run = makeRun({ ...overrides, status: "interrupted" });
+  return { name: `interrupted-${name}`, run, accepts: withDiscard(run, ["continueRun"]) };
+}
+
+function failedRemovalStates(stage: (typeof REMOVAL_STAGES)[number]): StopState[] {
+  return (["discard", "close"] as const).map((reason) => ({
+    name: `removal-failed-${reason}-${stage}`,
+    run: makeRun({
+      status: "removing",
+      removal: { reason, stage, from: removalFrom, error: "The folder is locked." },
+    }),
+    accepts: ["continueRun"],
+  }));
+}
+
+const checksFix: Partial<Run> = { ...reached("checks"), ai: makeAi("checks", "stopped") };
+const ciFix: Partial<Run> = { ...shipped("ci-failed"), ai: makeAi("ci", "stopped") };
+/** The folder can turn out broken while the thread still works. */
+const aiStillWorking: Partial<Run> = { ...reached("ai"), ai: makeAi() };
+
+export const STOP_STATES: ReadonlyArray<StopState> = [
+  ...STOP_ACTIONS.flatMap((action) => [
+    ...WORK_STEPS.map((step) => stoppedState(step, reached(step), action)),
+    ...SHIP_STAGES.map((stage) => stoppedState(`ship-${stage}`, shipped(stage), action)),
+    stoppedState("rules-after-push", rebuiltAfterPush("rules"), action),
+    stoppedState("checks-after-push", rebuiltAfterPush("checks"), action),
+    stoppedState("checks-fix", checksFix, action),
+    stoppedState("ci-fix", ciFix, action),
+    stoppedState("ai-working", aiStillWorking, action),
+  ]),
+  ...WORK_STEPS.map((step) => interruptedState(step, reached(step))),
+  ...SHIP_STAGES.map((stage) => interruptedState(`ship-${stage}`, shipped(stage))),
+  interruptedState("checks-fix", checksFix),
+  interruptedState("ci-fix", ciFix),
+  ...REMOVAL_STAGES.flatMap(failedRemovalStates),
+  { name: "waiting-main-moved", run: makeRun(shipped("main-moved")), accepts: ["rebuild"] },
+];

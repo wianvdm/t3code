@@ -13,6 +13,7 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   environmentConnectionAtom,
   environmentSessionGenerationAtom,
+  isAtomCommandOutcomeUnknown,
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -42,6 +43,7 @@ import { useContext, useSyncExternalStore } from "react";
 import { appAtomRegistry, connectionAtomRuntime, useProjects } from "../facade";
 import { pickForkProject } from "../upstreamRelease.logic";
 import {
+  canDiscardRun,
   mergeRunView,
   mergeView,
   type MergeSource,
@@ -53,6 +55,8 @@ const PREVIEW_STORAGE_KEY = "t3code:upstream-merge-preview";
 const LABEL = "environment-data:plusplus:upstream-merge";
 const SNAPSHOT_DEADLINE = "30 seconds";
 const NO_SNAPSHOT = "The server sent no merge after reconnecting.";
+/** The reply was lost with the socket, so the server may have done it. */
+export const OUTCOME_UNKNOWN = "outcome_unknown";
 
 export type MergeCommandName = Exclude<
   keyof typeof UPSTREAM_MERGE_WS_METHODS,
@@ -125,8 +129,9 @@ function commandError(
 ): CommandState["error"] {
   if (!AsyncResult.isFailure(result)) return null;
   const error = squashAtomCommandFailure(result);
+  const code = isMergeFailure(error) ? error.code : "operation_failed";
   return {
-    code: isMergeFailure(error) ? error.code : "operation_failed",
+    code: isAtomCommandOutcomeUnknown(result) ? OUTCOME_UNKNOWN : code,
     message: errorMessage(result),
     input,
   };
@@ -273,9 +278,13 @@ export function createUpstreamMergeAtoms<R, E>(
       const requested = get(review);
       if (requested === null || key === "") return null;
       const current = get(sources(key));
-      return current.state === "ready" && current.snapshot.run?.runId === requested.runId
-        ? requested.review
-        : null;
+      if (current.state !== "ready" || current.snapshot.run?.runId !== requested.runId) return null;
+      // Kept, the question would come back by itself once the run can be discarded again.
+      if (requested.review === "discard" && !canDiscardRun(current.snapshot.run)) {
+        get.set(review, null);
+        return null;
+      }
+      return requested.review;
     }),
   );
 
@@ -418,6 +427,7 @@ export function closeReview(): void {
 }
 
 export function useMergeCommand<Name extends MergeCommandName>(name: Name): MergeCommand<Name> {
+  const gt = useGT();
   const registry = useContext(RegistryContext);
   const environmentId = useMergeProject()?.environmentId ?? null;
   const allowed = useAtomValue(mergeAtoms.allowed(name, environmentId));
@@ -430,7 +440,16 @@ export function useMergeCommand<Name extends MergeCommandName>(name: Name): Merg
     allowed,
     pending: state.pending,
     error:
-      state.error === null ? null : { ...state.error, input: state.error.input as PayloadOf<Name> },
+      state.error === null
+        ? null
+        : {
+            ...state.error,
+            message:
+              state.error.code === OUTCOME_UNKNOWN
+                ? gt`The answer was lost with the connection. The state is read again.`
+                : state.error.message,
+            input: state.error.input as PayloadOf<Name>,
+          },
     run,
   };
 }

@@ -531,3 +531,97 @@ it("does not overflow at 420 px with a long path", async () => {
   const root = app.screen.container;
   expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth);
 });
+
+const isFocused = (element: () => Element | null) =>
+  expect.poll(() => element() !== null && document.activeElement === element()).toBe(true);
+
+it("moves the focus to the next request's heading when the focused card is replaced", async () => {
+  const first = question("request-1", "First question?");
+  await using app = await setup({ ai: ai("waiting", [first]) });
+  app.sent(UPSTREAM_MERGE_WS_METHODS.answerRequest);
+
+  await button("Use upstream's").click();
+  app.server.push({ ai: ai("waiting", [answered(first, "Use upstream's"), reopen]) });
+
+  const heading = page.getByRole("heading", { name: "AI asks to reopen one of your choices" });
+  await expect.element(heading).toBeVisible();
+  await isFocused(() => heading.element());
+});
+
+it("leaves the focus where the user put it when a request is replaced", async () => {
+  const first = question("request-1", "First question?");
+  await using app = await setup({ ai: ai("waiting", [first]) });
+  await expect.element(button("Use upstream's")).toBeVisible();
+  const elsewhere = button("Leave");
+  elsewhere.element().focus();
+
+  app.server.push({ ai: ai("waiting", [answered(first, "Use upstream's"), reopen]) });
+
+  await expect.element(button("Let AI decide it")).toBeVisible();
+  await isFocused(() => elsewhere.element());
+});
+
+it("moves the focus to the next item's heading once Done removes the focused one", async () => {
+  const next: Item = { ...yoursPlaced, path: "src/next.ts", title: "The next item" };
+  await using app = await setup({ items: [yoursPlaced, next] });
+  app.sent(UPSTREAM_MERGE_WS_METHODS.finishItem);
+
+  await button("Done with rewritten.ts").click();
+  app.server.push({ items: [{ ...yoursPlaced, locked: true }, next] });
+
+  const heading = page.getByRole("heading", { name: next.title, exact: true });
+  await expect.element(heading).toBeVisible();
+  await isFocused(() => heading.element());
+});
+
+it("lets an item taken back during a check fix be decided", async () => {
+  await using _app = await setup({
+    items: [yoursUndecided],
+    ai: { ...ai("working", [answered(reopen, "me")]), purpose: "checks" },
+  });
+
+  await expect.element(text("Yours to decide")).toBeVisible();
+  await expect.element(button(`Open ${yoursUndecided.path}`)).toBeVisible();
+});
+
+it("lists at most five last decided items, AI's first, with who decided and the lock", async () => {
+  const decided = (index: number, by: "ai" | "you"): Item => ({
+    ...yoursPlaced,
+    path: `src/done-${index}.ts`,
+    title: `Decided ${index}`,
+    decision: { by, choice: "custom", result: "sha", at: `2026-12-27T0${index}:00:00.000Z` },
+    locked: true,
+  });
+  await using _app = await setup({
+    items: [
+      decided(1, "you"),
+      decided(2, "you"),
+      decided(3, "you"),
+      decided(4, "ai"),
+      decided(5, "ai"),
+      decided(6, "you"),
+      forAi,
+    ],
+    ai: ai("working"),
+  });
+
+  const rows = () =>
+    Array.from(
+      page
+        .getByText("Last decided", { exact: true })
+        .element()
+        .closest("section")!
+        .querySelectorAll("li"),
+    );
+  await expect.poll(() => rows().length).toBe(5);
+  expect(rows().map((row) => row.querySelector("p")?.textContent)).toEqual([
+    "Decided 5",
+    "Decided 4",
+    "Decided 6",
+    "Decided 3",
+    "Decided 2",
+  ]);
+  expect(rows()[0]?.textContent).toContain("AI");
+  expect(rows()[0]?.textContent).toContain("Locked");
+  expect(rows()[2]?.textContent).toContain("You");
+});

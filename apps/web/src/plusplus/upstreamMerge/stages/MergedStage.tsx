@@ -1,4 +1,4 @@
-import { T, useGT, Var } from "gt-react";
+import { part, plural, T, useGT, Var } from "gt-react";
 
 import { FactsCard } from "../FactsCard";
 import { mergeCounts } from "../mergeView.logic";
@@ -9,13 +9,18 @@ import { CommitBlock } from "./CommitStage";
 import { StageAlert, StageBanner, StageTitle } from "./StageParts";
 
 function SelfMerged({ run, view }: StageProps) {
+  const gt = useGT();
   if (view.screen !== "self-merged") return null;
   const total = mergeCounts(run).total;
   return (
     <StageAlert tone="done" heading={<T>You decided everything yourself</T>}>
-      <T>
-        All <Var>{total}</Var> decisions are yours.
-      </T>
+      {gt`${plural(
+        { count: total },
+        {
+          one: part`${{ count: total }} decision is yours.`,
+          other: part`All ${{ count: total }} decisions are yours.`,
+        },
+      )}`}
     </StageAlert>
   );
 }

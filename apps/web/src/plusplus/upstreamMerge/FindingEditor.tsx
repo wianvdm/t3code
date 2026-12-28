@@ -9,12 +9,13 @@ import type {
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useState, type ComponentProps } from "react";
 
 import { Button, Textarea } from "../facade";
 import { mergeDuration } from "./mergeCopy";
+import { useGuardedCommand } from "./MergeActions";
 import { useItemContent, useItemContentRetry, useMergeCommand } from "./mergeState";
-import type { Translate } from "./mergeView.logic";
+import type { MergeView, Translate } from "./mergeView.logic";
 import { CommandList, StageRow, StageRows } from "./stages/StageParts";
 
 const SECOND_MS = 1000;
@@ -86,6 +87,89 @@ export function useFixDrafts(run: Run): FixDrafts {
         text: base.includes("\r\n") ? text.replaceAll("\n", "\r\n") : text,
       })),
   };
+}
+
+/** A warning the user has to act on is not a problem; a failed check without findings is one. */
+export function problemCount(failed: ReadonlyArray<Check>): number {
+  return failed.reduce((total, check) => {
+    if (check.findings.length === 0) return total + 1;
+    return total + check.findings.filter((finding) => finding.userOnly !== true).length;
+  }, 0);
+}
+
+/** The files to fix, from the findings and from typed text, split by whether they can be edited. */
+export function useFixPaths(run: Run, failed: ReadonlyArray<Check>) {
+  const drafts = useFixDrafts(run);
+  const named = failed
+    .flatMap((check) => check.findings)
+    .flatMap((finding) =>
+      finding.userOnly === true || finding.path === undefined ? [] : [finding.path],
+    );
+  const paths = [...new Set([...named, ...drafts.paths])];
+  const isItem = (path: string) => run.items.some((item) => item.path === path);
+  return {
+    items: paths.filter(isItem),
+    others: paths.filter((path) => !isItem(path)),
+    files: drafts.files,
+  };
+}
+
+/** Drops what an accepted save sent. Text typed after the press stays, on top of what was sent. */
+function withoutSent(drafts: DraftsByPath, sent: ReadonlyArray<FixedFile>): DraftsByPath {
+  return sent.reduce(withoutSentFile, drafts);
+}
+
+function withoutSentFile(drafts: DraftsByPath, file: FixedFile): DraftsByPath {
+  const draft = drafts[file.path];
+  if (draft === undefined) return drafts;
+  if (toLineFeeds(file.text) === draft.text) return withoutPath(drafts, file.path);
+  return { ...drafts, [file.path]: { ...draft, base: file.text } };
+}
+
+interface SaveFixButtonProps {
+  readonly run: Run;
+  readonly view: MergeView;
+  readonly label: string;
+  readonly pendingLabel: string;
+  readonly variant?: ComponentProps<typeof Button>["variant"];
+}
+
+/**
+ * Sends the typed files and forgets them once the server has them, also when this button is gone
+ * by then: a later failure must not offer the old text over what was written since.
+ */
+export function SaveFixButton({
+  run,
+  view,
+  label,
+  pendingLabel,
+  variant = "default",
+}: SaveFixButtonProps) {
+  const { allowed, busy, send } = useGuardedCommand("saveFix", run);
+  const { files } = useFixDrafts(run);
+  const update = useAtomSet(draftsByRun(run.runId));
+
+  const save = async () => {
+    const sent = [...files];
+    const accepted = await send({ runId: run.runId, files: sent });
+    if (accepted) update((drafts) => withoutSent(drafts, sent));
+  };
+
+  return (
+    <Button
+      variant={variant}
+      disabled={files.length === 0 || busy || !allowed || view.reconnecting}
+      onClick={(event) => {
+        if (event.detail > 1) return;
+        void save();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+      }}
+    >
+      {busy ? pendingLabel : label}
+    </Button>
+  );
 }
 
 function FindingList({ findings }: { readonly findings: ReadonlyArray<Finding> }) {

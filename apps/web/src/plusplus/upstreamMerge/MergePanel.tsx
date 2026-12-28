@@ -38,11 +38,13 @@ import {
   PushButton,
   RebuildButton,
   RunChecksButton,
+  StoppedActions as StopExit,
   TakeBackButton,
 } from "./MergeActions";
 import type { MergeCommand, MergeHandle } from "./mergeState";
 import { closeReview, openReview, useMergeCommand, useMergeRetry } from "./mergeState";
-import { mergeDuration, mergeSastDate, toneDotClass } from "./mergeCopy";
+import { problemCount, useFixPaths } from "./FindingEditor";
+import { mergeDuration, mergeFixHereLabel, mergeSastDate, toneDotClass } from "./mergeCopy";
 import {
   mergeCounts,
   type MergeSource,
@@ -737,27 +739,32 @@ function StopLines({ run, view }: ActionsProps) {
   );
 }
 
-function StoppedActions(props: ActionsProps) {
+function AiStopButtons({ run, view }: ActionsProps) {
   const gt = useGT();
+  return (
+    <ButtonRow>
+      {run.stop?.action === "retry" ? (
+        <ContinueRunButton
+          run={run}
+          view={view}
+          size="sm"
+          label={gt`Let AI continue`}
+          pendingLabel={gt`Continuing…`}
+        />
+      ) : null}
+      {run.stop?.action === "rebuild" ? <RebuildButton run={run} view={view} size="sm" /> : null}
+      <TakeBackButton run={run} view={view} size="sm" variant="outline" />
+    </ButtonRow>
+  );
+}
+
+function StoppedActions(props: ActionsProps) {
   const { run, view } = props;
   const ai = view.screen === "ai-stopped";
-  if (ai && run.ai?.state === "working") return null;
   return (
     <>
       <StopLines {...props} />
-      <ButtonRow>
-        {run.stop?.action === "retry" ? (
-          <ContinueRunButton
-            run={run}
-            view={view}
-            size="sm"
-            label={ai ? gt`Let AI continue` : gt`Try again`}
-            pendingLabel={ai ? gt`Continuing…` : gt`Trying again…`}
-          />
-        ) : null}
-        {run.stop?.action === "rebuild" ? <RebuildButton run={run} view={view} size="sm" /> : null}
-        {ai ? <TakeBackButton run={run} view={view} size="sm" variant="outline" /> : null}
-      </ButtonRow>
+      {ai ? <AiStopButtons {...props} /> : <StopExit run={run} view={view} size="sm" />}
       <ActionErrors names={["continueRun", "takeBack", "rebuild"]} run={run} />
     </>
   );
@@ -785,34 +792,30 @@ function RunningChecksActions({ run, view }: ActionsProps) {
   );
 }
 
-function fixHereLabel(count: number, gt: Translate): string {
-  if (count <= 1) return gt`Fix it here`;
-  if (count === 2) return gt`Fix both here`;
-  return gt`Fix all ${{ count }} here`;
-}
-
 function FailedChecksActions({ run, view, openPage }: ActionsProps) {
   const gt = useGT();
-  const findings = run.checks.results
-    .filter((check) => check.state === "failed")
-    .flatMap((check) => check.findings);
-  const onlyYours = findings.filter((finding) => finding.userOnly === true).length;
-  const count = findings.length - onlyYours;
+  const failed = run.checks.results.filter((check) => check.state === "failed");
+  const onlyYours = failed
+    .flatMap((check) => check.findings)
+    .filter((finding) => finding.userOnly === true).length;
+  const count = problemCount(failed);
+  const editable = useFixPaths(run, failed).items.length;
   // With nothing but the user's own steps left, neither an editor nor AI can help.
   const fixable = count > 0 || onlyYours === 0;
   const self = view.screen === "self-checks";
-  const here = (
-    <Button key="here" size="sm" variant={self ? "default" : "outline"} onClick={openPage}>
-      {fixHereLabel(count, gt)}
-    </Button>
-  );
+  const here =
+    editable === 0 ? null : (
+      <Button key="here" size="sm" variant={self ? "default" : "outline"} onClick={openPage}>
+        {mergeFixHereLabel(editable, gt)}
+      </Button>
+    );
   const askAi = (
     <AskAiToFixButton
       key="ai"
       run={run}
       view={view}
       size="sm"
-      variant={self ? "outline" : "default"}
+      variant={self && editable > 0 ? "outline" : "default"}
       count={count}
     />
   );
@@ -894,6 +897,8 @@ function OpenPullRequestActions({ run, view }: ActionsProps) {
 
 function MergeIntoMainActions({ run, view }: ActionsProps) {
   const gt = useGT();
+  // Merged already: the headline says origin/main is being read, and nothing is left to press.
+  if (run.ship?.mergedAt !== undefined) return null;
   const reason = mergeBlockReason(run, gt);
   const sha = run.ship?.pushedSha;
   return (
@@ -929,16 +934,14 @@ function FailedCiCheck({ check }: { readonly check: Check }) {
   );
 }
 
-function CiFailedActions({ run, view, openPage }: ActionsProps) {
+/** Checks that only carry commands for the user leave nothing to edit or to hand to AI. */
+const onlyForUser = (check: Check) =>
+  check.findings.length > 0 && check.findings.every((finding) => finding.userOnly === true);
+
+function CiFixActions({ run, view, openPage }: ActionsProps) {
   const gt = useGT();
-  const failed = run.ship?.requiredChecks.filter((check) => check.state === "failed") ?? [];
   return (
     <>
-      <ul className="space-y-1 text-sm">
-        {failed.map((check) => (
-          <FailedCiCheck key={check.id} check={check} />
-        ))}
-      </ul>
       <ButtonRow>
         <Button size="sm" onClick={openPage}>
           <T>Fix it here</T>
@@ -955,6 +958,25 @@ function CiFailedActions({ run, view, openPage }: ActionsProps) {
         />
       </ButtonRow>
       <ActionErrors names={["askAiToFix"]} run={run} />
+    </>
+  );
+}
+
+function CiFailedActions(props: ActionsProps) {
+  const { run } = props;
+  const failed = run.ship?.requiredChecks.filter((check) => check.state === "failed") ?? [];
+  // A stopped run takes no fix; it is retried or rebuilt.
+  const stopped = run.status === "stopped";
+  const nothingToFix = failed.length > 0 && failed.every(onlyForUser);
+  return (
+    <>
+      <ul className="space-y-1 text-sm">
+        {failed.map((check) => (
+          <FailedCiCheck key={check.id} check={check} />
+        ))}
+      </ul>
+      {stopped ? <StoppedActions {...props} /> : null}
+      {stopped || nothingToFix ? null : <CiFixActions {...props} />}
     </>
   );
 }

@@ -7,7 +7,14 @@ import type {
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { getLocale, part, plural, type useGT } from "gt-react";
 
-import { mergeCheckCount, mergeItemCount, mergeStepName } from "./mergeCopy";
+import {
+  mergeCheckCount,
+  mergeChecksFailed,
+  mergeChecksFailedOnPr,
+  mergeChecksFailedSentence,
+  mergeItemCount,
+  mergeStepName,
+} from "./mergeCopy";
 
 export type Translate = ReturnType<typeof useGT>;
 export type Review = "handoff" | "discard" | null;
@@ -225,9 +232,9 @@ function currentRunStep(run: Run): Step {
     : run.step;
 }
 
-function canDiscardRun(run: Run): boolean {
+export function canDiscardRun(run: Run): boolean {
   // An interrupted removal has another status, and it can only be continued.
-  if (run.removal !== undefined) return false;
+  if (run.removal !== undefined || run.ship?.mergedAt !== undefined) return false;
   if (["done", "removing", "discarded", "closed"].includes(run.status)) return false;
   if (run.ship?.stage === "pr-closed") return true;
   return run.facts["branch-pushed"].state !== "yes" && run.ship?.pushedSha === undefined;
@@ -431,13 +438,12 @@ function checksMapping(input: RunMappingInput, gt: Translate): RunMapping {
     };
   }
   if (run.checks.state === "failed") {
-    const checks = mergeCheckCount(failed, gt);
-    const detail = gt`${{ checks }} failed`;
+    const detail = mergeChecksFailed(failed, gt);
     return {
       screen: userDecidedEverything(counts) ? "self-checks" : "checks-failed",
       tone: "failed",
       detail,
-      headline: gt`${{ checks }} failed.`,
+      headline: mergeChecksFailedSentence(failed, gt),
       need: gt`Fix them here or let AI do it.`,
     };
   }
@@ -492,8 +498,7 @@ function shipMapping(input: RunMappingInput, gt: Translate): RunMapping {
     };
   }
   if (stage === "ci-failed") {
-    const checks = mergeCheckCount(failedCiCheckCount(run), gt);
-    const detail = gt`${{ checks }} failed on the pull request`;
+    const detail = mergeChecksFailedOnPr(failedCiCheckCount(run), gt);
     return { screen: "ci-failed", tone: "failed", detail, headline: detail, need: null };
   }
   if (stage === "pr-closed") {
@@ -511,6 +516,15 @@ function shipMapping(input: RunMappingInput, gt: Translate): RunMapping {
       tone: "failed",
       detail: gt`Stopped: ${{ step: mergeStepName(currentRunStep(run), gt) }}`,
       headline: mainMovedReason(run, gt),
+      need: null,
+    };
+  }
+  if (stage === "ready" && run.ship?.mergedAt !== undefined) {
+    return {
+      screen: "ship-merge",
+      tone: "working",
+      detail: gt`Reading origin/main`,
+      headline: gt`PR #${{ pr: run.ship.prNumber ?? 0 }} is merged. Reading origin/main.`,
       need: null,
     };
   }

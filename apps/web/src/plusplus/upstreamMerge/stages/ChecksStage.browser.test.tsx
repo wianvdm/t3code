@@ -21,6 +21,7 @@ import "~/index.css";
 
 import { newProjectId } from "~/lib/utils";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { ThreadId } from "@t3tools/contracts";
 import {
   answerRpc,
   installFakeEnvironment,
@@ -29,6 +30,7 @@ import {
 import { render } from "../../../../test/render";
 import { mergeFixtures } from "../mergeFixtures";
 import { useMerge } from "../mergeState";
+import { useResolver } from "../resolver/useResolver";
 import { ChecksStage } from "./ChecksStage";
 
 vi.mock(
@@ -64,12 +66,23 @@ const twoFailures = [
   failedCheck("tests", "Tests", ADAPTER),
 ];
 
+/** Stands for the decide view, which leaves a failed write behind in the resolver. */
+function FailAChoice({ run }: { readonly run: Run }) {
+  const resolver = useResolver(run);
+  return (
+    <button type="button" onClick={() => resolver.finish(run.items[0]!)}>
+      Fail a choice
+    </button>
+  );
+}
+
 function Stage() {
   const merge = useMerge();
   const run = merge.source.state === "ready" ? merge.source.snapshot.run : null;
   if (run === null) return null;
   return (
     <div className="@container/merge">
+      <FailAChoice run={run} />
       <ChecksStage run={run} view={merge.view} selectedPath={null} onSelectPath={() => {}} />
     </div>
   );
@@ -136,7 +149,10 @@ function checksServer(first: Run) {
   return server;
 }
 
-async function setup(overrides: Partial<Run> = {}) {
+async function setup(
+  overrides: Partial<Run> = {},
+  unreadable: Readonly<Record<string, Partial<ItemContent>>> = {},
+) {
   runs += 1;
   const project = {
     id: newProjectId(),
@@ -166,7 +182,7 @@ async function setup(overrides: Partial<Run> = {}) {
   stack.use(answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, server.subscribe));
   stack.use(
     answerRpc(UPSTREAM_MERGE_WS_METHODS.itemContent, ({ path }: { readonly path: string }) =>
-      Effect.succeed(server.content(path)),
+      Effect.succeed({ ...server.content(path), ...unreadable[path] }),
     ),
   );
   stack.use(
@@ -174,6 +190,11 @@ async function setup(overrides: Partial<Run> = {}) {
       server.writes.push(input);
       return server.answerSave();
     }),
+  );
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.finishItem, () =>
+      Effect.fail(new MergeFailure({ code: "operation_failed", message: "Not saved." })),
+    ),
   );
   const commits: unknown[] = [];
   stack.use(
@@ -291,7 +312,7 @@ it("sends both files and keeps the text when the save is refused", async () => {
   ]);
 });
 
-it("keeps typed text through a late answer, a rerun and changed findings", async () => {
+it("keeps text typed after the press through a late answer, a rerun and changed findings", async () => {
   await using app = await setup();
   const answer = Deferred.makeUnsafe<void>();
   app.server.answerSave = () =>
@@ -303,11 +324,109 @@ it("keeps typed text through a late answer, a rerun and changed findings", async
   const finishChecks = app.server.runChecksAgain([failedCheck("tests", "Tests", ADAPTER)]);
   await expect.element(button("Cancel")).toBeVisible();
   finishChecks();
+  await editor(PACKAGE).fill("package typed more");
   Deferred.doneUnsafe(answer, Effect.void);
 
   // No check names the file now, but its text would be sent, so it stays on screen.
-  await expect.element(editor(PACKAGE)).toHaveValue("package typed");
+  await expect.element(editor(PACKAGE)).toHaveValue("package typed more");
   await expect.element(text("No check names this file now. Your text is kept.")).toBeVisible();
+});
+
+it("forgets sent text once the server has it, so a later failure offers none of it", async () => {
+  await using app = await setup();
+
+  await editor(PACKAGE).fill("package typed");
+  await button("Fix both here").click();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
+  app.server.publish({ status: "waiting", checks: { state: "passed", results: [] } });
+  await expect.element(text("All checks pass")).toBeVisible();
+
+  app.server.files.set(PACKAGE, "package from AI");
+  app.server.publish({ checks: { state: "failed", results: twoFailures } });
+  await expect.element(editor(PACKAGE)).toHaveValue("package from AI");
+  await expect.element(button("Fix both here")).toBeDisabled();
+  expect(page.getByText(/This file changed after you started typing/).query()).toBeNull();
+});
+
+it("names what runs before the first run", async () => {
+  await using _app = await setup({ checks: { state: "not-run", results: [] } });
+
+  for (const name of ["Types and lint", "Tests", "Lockfile and generated files"]) {
+    await expect.element(row(name)).toBeVisible();
+  }
+  await expect.element(button("Run the checks")).toBeEnabled();
+});
+
+it("offers Cancel only while the checks themselves run", async () => {
+  await using app = await setup({ status: "running" });
+
+  await expect.element(text("2 new findings from the checks")).toBeVisible();
+  app.server.publish({
+    status: "running",
+    ai: {
+      threadId: ThreadId.make("thread-checks"),
+      purpose: "checks",
+      state: "working",
+      requests: [],
+    },
+  });
+
+  await expect.element(row("Types and lint").first()).toBeVisible();
+  await expect.element(editor(PACKAGE)).not.toBeInTheDocument();
+  expect(button("Cancel").query()).toBeNull();
+});
+
+it.each([
+  ["working", "You can decide this when AI's turn ends."],
+  ["finished", "The merge is past the AI step, so this cannot be decided here."],
+] as const)("says why a waiting item cannot be decided while AI is %s", async (state, line) => {
+  const base = mergeFixtures["checks-failed"].snapshot.run as Run;
+  const [first, ...others] = base.items;
+  const { decision: _decision, ...waiting } = first!;
+  await using _app = await setup({
+    items: [{ ...waiting, assigned: "you" }, ...others],
+    ai: { threadId: ThreadId.make("thread-checks"), purpose: "checks", state, requests: [] },
+  });
+
+  await expect.element(text("Yours to decide")).toBeVisible();
+  await expect.element(text(line)).toBeVisible();
+});
+
+it.each([
+  [{ binary: true }, "This is a binary file, so it cannot be edited here. Ask AI to fix it."],
+  [{ tooLarge: true }, "This file is too large to edit here. Ask AI to fix it."],
+  [{ result: null }, "There is no file text to edit here. Ask AI to fix it."],
+])("shows no editor for a file that cannot be edited: %o", async (content, reason) => {
+  await using _app = await setup(
+    { checks: { state: "failed", results: [twoFailures[0]!] } },
+    { [PACKAGE]: content },
+  );
+
+  await expect.element(page.getByText(reason)).toBeVisible();
+  expect(page.getByRole("textbox").query()).toBeNull();
+  await expect.element(button("Fix it here")).toBeDisabled();
+});
+
+it("counts one file and two files in their own sentences", async () => {
+  await using app = await setup();
+
+  await expect.element(text("Fixing both runs the checks again.")).toBeVisible();
+  app.server.publish({ checks: { state: "failed", results: [twoFailures[0]!] } });
+  await expect.element(text("Fixing it runs the checks again.")).toBeVisible();
+  await expect.element(button("Fix it here")).toBeVisible();
+});
+
+it("names an item whose choice the server never got", async () => {
+  await using app = await setup();
+
+  await button("Fail a choice").click();
+  await expect
+    .element(text("src/file-1.ts has text that is not saved. It is kept here."))
+    .toBeVisible();
+  app.server.publish({ checks: { state: "passed", results: [] } });
+  await expect
+    .element(text("src/file-1.ts has text that is not saved. It is kept here."))
+    .toBeVisible();
 });
 
 it("drops typed text only once the file holds it", async () => {

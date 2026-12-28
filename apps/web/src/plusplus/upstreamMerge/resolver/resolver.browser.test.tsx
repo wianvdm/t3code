@@ -437,6 +437,7 @@ it.each(WHOLE_FILE_CASES)("decides the whole file of $path", async ({ path, choi
 });
 
 type ChangeContent = ItemContent["changes"][number];
+type AppliedChange = ChangeContent & Pick<Item["changes"][number], "choice" | "locked">;
 
 function changeContent(
   id: string,
@@ -489,16 +490,22 @@ function decisionsAfter(
 
 type AppliedItem = {
   readonly item: Partial<Item> & Pick<Item, "kind">;
-  readonly changes: ReadonlyArray<ChangeContent>;
+  readonly changes: ReadonlyArray<AppliedChange>;
   /** Content the server does not serve line by line. */
   readonly limits?: Partial<Pick<ItemContent, "binary" | "tooLarge">>;
+  /** An earlier whole-file text the server kept on the item. */
+  readonly kept?: string;
+  readonly step?: Run["step"];
 };
 
 // Each applying server needs a run of its own: the resolver keeps drafts per run.
 let appliedRuns = 0;
 
 /** A server that applies what was sent, pushes the new revision and serves the saved picks. */
-async function setupApplying({ item: kind, changes, limits }: AppliedItem, view: ViewMode) {
+async function setupApplying(
+  { item: kind, changes, limits, kept, step = "decide" }: AppliedItem,
+  view: ViewMode,
+) {
   const project = fakeProject();
   const path = `src/applied/${kind.kind}-${changes.length}.ts`;
   const title = "Applied item";
@@ -507,12 +514,21 @@ async function setupApplying({ item: kind, changes, limits }: AppliedItem, view:
     ...kind,
     path,
     title,
-    changes: changes.map(({ id, label, line }) => ({ id, label, line })),
+    changes: changes.map(({ id, label, line, choice, locked }) => ({
+      id,
+      label,
+      line,
+      ...(choice === undefined ? {} : { choice }),
+      ...(locked === undefined ? {} : { locked }),
+    })),
+    ...(kept === undefined ? {} : { draft: "sha-kept" }),
   };
+  let text = kept ?? null;
+  let refusal: MergeFailure | null = null;
   let saved = new Map<string, ChangeDecision>();
   appliedRuns += 1;
   const runId = `run-applied-${appliedRuns}`;
-  let run = makeDecideRun({ runId, projectId: project.id, items: [item] });
+  let run = makeDecideRun({ runId, projectId: project.id, items: [item], step });
   const queues = new Set<Queue.Queue<ReturnType<typeof decideSnapshot>>>();
   const decisions: Decision[] = [];
   const stack = new AsyncDisposableStack();
@@ -534,7 +550,7 @@ async function setupApplying({ item: kind, changes, limits }: AppliedItem, view:
   );
   const content = (): ItemContent => ({
     path,
-    result: null,
+    result: text,
     binary: false,
     tooLarge: false,
     ...limits,
@@ -548,11 +564,12 @@ async function setupApplying({ item: kind, changes, limits }: AppliedItem, view:
   stack.use(answerRpc(UPSTREAM_MERGE_WS_METHODS.itemContent, () => Effect.sync(() => content())));
   const apply = (decision: Decision) => {
     saved = decisionsAfter(saved, changes, decision);
-    const { decision: _old, assigned: _assigned, ...rest } = item;
+    const { decision: _old, assigned: _assigned, draft: _draft, ...rest } = item;
+    text = "text" in decision ? decision.text : null;
     const chosen =
       "choice" in decision
         ? decision.choice
-        : saved.size === changes.length
+        : ("text" in decision ? decision.complete : saved.size === changes.length)
           ? ("custom" as const)
           : null;
     item = {
@@ -564,6 +581,7 @@ async function setupApplying({ item: kind, changes, limits }: AppliedItem, view:
         return { id, label, line, ...(choice === undefined ? {} : { choice }) };
       }),
       ...("leaveForAi" in decision ? { assigned: "ai" as const } : {}),
+      ...("text" in decision && !decision.complete ? { draft: "sha-kept" } : {}),
       ...(chosen === null
         ? {}
         : {
@@ -580,10 +598,11 @@ async function setupApplying({ item: kind, changes, limits }: AppliedItem, view:
   };
   stack.use(
     answerRpc(UPSTREAM_MERGE_WS_METHODS.decide, (input: DecideInput) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         decisions.push(input.decision);
+        if (refusal !== null) return Effect.fail(refusal);
         apply(input.decision);
-        return { runId, revision: run.revision };
+        return Effect.succeed({ runId, revision: run.revision });
       }),
     ),
   );
@@ -597,6 +616,9 @@ async function setupApplying({ item: kind, changes, limits }: AppliedItem, view:
   return {
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
     decisions,
+    refuseFrom: (failure: MergeFailure) => {
+      refusal = failure;
+    },
     title: () => item.title,
     /** The lines the contract saves for each change, from what was sent; null while undecided. */
     expected: () =>
@@ -832,6 +854,85 @@ it("warns over deleted lines while partly ticked or typed fork lines stay", asyn
   await sent(app, 2);
   await showsWhatWasSaved(app);
   await expect.element(warning).toBeVisible();
+});
+
+const KEPT = "kept one\nkept two";
+const KEPT_ITEM: AppliedItem = { item: { kind: "both-changed" }, changes: TWO_CHANGES, kept: KEPT };
+const keptText = () => page.getByRole("textbox", { name: "Started, not finished", exact: true });
+
+const KEPT_CASES = views.flatMap((view) =>
+  (["decide", "ai"] as const).map((step) => ({ view, step })),
+);
+
+it.each(KEPT_CASES)("uses the kept whole-file text in $view in the $step step", async (row) => {
+  await using app = await setupApplying({ ...KEPT_ITEM, step: row.step }, row.view);
+  await expect.element(keptText()).toHaveValue(KEPT);
+  expect(app.decisions).toEqual([]);
+
+  await button("Use these lines").click();
+
+  await sent(app, 1);
+  expect(app.decisions).toEqual([{ text: KEPT, complete: true }]);
+  await expect
+    .element(page.getByRole("textbox", { name: "Lines that will be saved" }))
+    .toHaveValue(KEPT);
+  await expect.element(keptText()).not.toBeInTheDocument();
+  await expect.element(page.getByText("Nothing chosen yet")).not.toBeInTheDocument();
+});
+
+const CHANGE_PICKS = {
+  "side-by-side": () =>
+    page.getByRole("checkbox", { name: "Choose Upstream line 1 of Second change", exact: true }),
+  "in-place": () =>
+    page
+      .getByRole("region", { name: "Second change", exact: true })
+      .getByRole("checkbox", { name: "Choose this change: Upstream", exact: true }),
+  "one-at-a-time": () => button("Take upstream"),
+};
+
+it.each(views)("replaces the kept text only on a choice in %s", async (view) => {
+  await using app = await setupApplying(KEPT_ITEM, view);
+  await expect.element(keptText()).toHaveValue(KEPT);
+  expect(app.decisions).toEqual([]);
+
+  // The click leaves the editor, so the save lands during it: the control must not move away.
+  await keptText().fill("typed over");
+  await CHANGE_PICKS[view]().click();
+
+  await sent(app, 2);
+  expect(app.decisions[0]).toEqual({ text: "typed over", complete: false });
+  expect(app.decisions[1]).not.toHaveProperty("text");
+  await expect.element(keptText()).not.toBeInTheDocument();
+  await showsWhatWasSaved(app);
+  await expect.element(page.getByText("This was not saved. Try again.")).not.toBeInTheDocument();
+  expect(app.decisions).toHaveLength(2);
+});
+
+it("keeps typed text over the kept one when its save is refused", async () => {
+  await using app = await setupApplying(KEPT_ITEM, "side-by-side");
+  await expect.element(keptText()).toHaveValue(KEPT);
+  app.refuseFrom(new MergeFailure({ code: "operation_failed", message: "The disk is full." }));
+
+  await keptText().fill("typed over");
+  await userEvent.tab();
+
+  await expect.element(page.getByText("The disk is full.", { exact: true })).toBeVisible();
+  await expect.element(keptText()).toHaveValue("typed over");
+});
+
+it("shows the kept text read only beside a locked change", async () => {
+  const [first, second] = TWO_CHANGES;
+  const changes = [{ ...first!, choice: "upstream" as const, locked: true as const }, second!];
+  await using app = await setupApplying({ ...KEPT_ITEM, changes }, "side-by-side");
+
+  const block = page.getByRole("group", { name: "Started, not finished" });
+  await expect.element(block).toBeVisible();
+  const lines = block.element().querySelectorAll("code");
+  expect(Array.from(lines, (line) => line.textContent)).toEqual(["kept one", "kept two"]);
+  await expect.element(button("Copy")).toBeVisible();
+  await expect.element(button("Use these lines")).not.toBeInTheDocument();
+  await expect.element(keptText()).not.toBeInTheDocument();
+  expect(app.decisions).toEqual([]);
 });
 
 it.each([

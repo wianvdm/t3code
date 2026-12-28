@@ -255,7 +255,6 @@
   "f9de8e64a0fa601d": "Listan över pull requests läses.",
   "5cddcf82c169e6e5": "Kontrollerna i pull requesten läses.",
   "bede2c6a0ad1153a": ["Det kontrolleras om origin/main når ", ["tag"], "."],
-  "a2ddee5fbc8a79a6": ["Alla ", ["total"], " har ett registrerat resultat."],
   "76022d064da7e7d3": "Hela kontrollistan passerar.",
   "5a07bbe12745bf08": [["sha"], " har föräldrarna ", ["forkSha"], " och ", ["upSha"], "."],
   "e451dea33d9a76ba": "Sammanfogningsgrenen finns på origin.",
@@ -263,6 +262,16 @@
   "1429c98c2ef6af77": ["PR #", ["pr"], " är öppen."],
   "980d5a64b8a3d250": "Obligatoriska kontroller passerar i pull requesten.",
   "239ac9e769d16a1d": ["Git når ", ["tag"], " från origin/main."],
+  "82b2e67bfc0a5494": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " objekt har ett registrerat resultat."],
+        "other": ["Alla ", ["count"], " objekt har ett registrerat resultat."]
+      }
+    ]
+  ],
   "6488a89429ce671f": "Ja",
   "1168d0b54232a485": "Misslyckades",
   "216cb13e51775c2c": "Inte än",
@@ -344,6 +353,7 @@
   "bdeda96a11a3c51a": "Stänger sammanfogningen…",
   "8af93916990d4716": "Kasta sammanfogningsarbetet",
   "9a55179b52dd022d": "Kastar…",
+  "3f26df4c4183171b": "Försöker igen…",
   "8c3ef1166ef00d87": "Kopiera meddelandet",
   "5463f4111daacdc0": "Pull requesten är sammanfogad. Härnäst läses origin/main.",
   "fb47920767b7e236": "Sammanfogning erbjuds först när CI är grönt.",
@@ -354,6 +364,8 @@
   "4559cdcafac8e5c8": ["Kontrollen ", ["name"], " har inte rapporterat."],
   "f0760b48743394eb": ["Kontrollen ", ["name"], " hoppades över."],
   "0474eb6b3d2a9055": ["Kontrollen ", ["name"], " misslyckades."],
+  "39cef111bbe3df23": "Det går inte att försöka igen. Kasta sammanfogningen för att börja om.",
+  "2a0c89a59c6e3ac5": "Det går inte att försöka igen. Slutför sammanfogningen utanför appen; resultatet läses från repot.",
   "247163f1533c6e71": "Grenen har ändrats. Sidan visar det nya tillståndet.",
   "a03e9995af0c2907": ["Öppna upstream-sammanfogning: ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "Ny",
@@ -485,8 +497,6 @@
   "b768a9f1b70f4b0c": [["reason"], " (", ["path"], ")"],
   "304575dd541c1184": ["AI rättar ", ["checks"]],
   "7be0698f538bc669": "Kontroller körs",
-  "f79d21d0e4104fa0": ["Fel: ", ["checks"]],
-  "2b9bb9a723bf910c": ["Fel: ", ["checks"], "."],
   "e27c4baab63adf88": "Rätta dem här eller låt AI göra det.",
   "a85437ff6c2e58fc": "Alla kontroller passerar.",
   "6c7884150669510b": "Slutför sammanfogningen på den här datorn.",
@@ -504,9 +514,10 @@
   "e810fb96903b03be": "Öppna pull requesten.",
   "ffdc1868bb39d5a3": "CI körs",
   "0be560a21cf6e7bf": ["PR #", ["pr"], " är öppen och CI körs."],
-  "ec9b49c41c9bff62": ["Fel i pull requesten: ", ["checks"]],
   "06003ceeae37ef89": "PR stängd",
   "d0a32d69a4ab2d68": ["PR #", ["pr"], " stängdes."],
+  "b96aa076206e5a41": "Läser origin/main",
+  "04c86cb8227556be": ["PR #", ["pr"], " är sammanfogad. Läser origin/main."],
   "cd5ecc149906cb2e": "Redo att sammanfogas",
   "da89af6db10591a3": "CI är grön.",
   "bb95c058b29db124": ["Sammanfoga PR #", ["pr"], " till main."],
@@ -539,6 +550,36 @@
   "c4b6635d4d971f45": "Ny version",
   "b6d1f21e8c31a5fc": "Main har ändrats, så pull requesten kan inte sammanfogas.",
   "4d78eea9d826c759": "Steget stoppades.",
+  "c5ed4ba1a8bc3db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kontroll misslyckades"],
+        "other": [["count"], " kontroller misslyckades"]
+      }
+    ]
+  ],
+  "98d0b0a455891b76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kontroll misslyckades."],
+        "other": [["count"], " kontroller misslyckades."]
+      }
+    ]
+  ],
+  "ca917a6951423f35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kontroll misslyckades i pull requesten"],
+        "other": [["count"], " kontroller misslyckades i pull requesten"]
+      }
+    ]
+  ],
   "cd139c8134b949ce": ["AI rättade ", ["checks"]],
   "a300fe0940348c04": "AI rättar dem",
   "ccf31c2f20a8563e": [
@@ -646,7 +687,6 @@
     ]
   ],
   "af02b694bded82de": "Låt AI fortsätta",
-  "3f26df4c4183171b": "Försöker igen…",
   "9e4dae5b67d34307": "Kör kontrollerna igen",
   "6bc60f6b338b150f": "Be AI fixa dem",
   "530dcd9fdda2cbe3": "Du förlorar dina val, AI:s arbete och sammanfogningsmappen. main rörs inte.",
@@ -708,6 +748,7 @@
   "446d681828f8ad80": [["tag"], " är sammanfogad. Din fork är uppdaterad."],
   "e5b6cc4e3b95ea69": ["Din fork är uppdaterad med ", ["tag"], "."],
   "9cef90786d42419b": "Servern skickade ingen sammanfogning efter återanslutningen.",
+  "091da23daeee5193": "Svaret gick förlorat när anslutningen bröts. Statusen läses igen.",
   "176fe5038ccf3bd1": "Öppna upstream-sammanfogning",
   "33f8ae6ae924b037": "AI har en fråga",
   "afa3cc749d897a20": "AI ber om att öppna ett av dina val igen",
@@ -978,6 +1019,7 @@
   "9134a0c4957d9d5d": "Det gick inte att läsa hela utdata.",
   "987ba459c4ef0af3": "Visa all utdata",
   "ec76d4ea1679d1db": "Alla kontroller körs i ett pass och varje fel visas samtidigt.",
+  "2e2ade647c160af9": [["path"], " har text som inte är sparad. Den behålls här."],
   "a6fda38751532229": "Vad som körs",
   "cec4ec7d0875a970": "Typer och lint",
   "6bf9e5baf12bbf57": "Varje ändrat paket.",
@@ -1013,24 +1055,16 @@
       }
     ]
   ],
-  "aa2880292c8f8b7d": ["Fixa ", ["files"], " så körs kontrollerna igen."],
-  "0a54dec7deb98e83": ["Fixa ", ["files"], " här"],
   "e9a2697d396f29ca": "Sparar fixen…",
   "1b2be4857dbbc06a": "Alla kontroller passerar",
-  "1365432e82daa9fb": [
-    [
-      "count",
-      "plural",
-      {
-        "=2": "båda",
-        "one": "det",
-        "other": ["alla ", ["count"]]
-      }
-    ]
-  ],
+  "ae28469f1e753161": "Om du fixar det körs kontrollerna igen.",
+  "e1093a7c7f8df88d": "Om du fixar båda körs kontrollerna igen.",
+  "980eb039bea16c87": ["Om du fixar alla ", ["count"], " körs kontrollerna igen."],
   "6c3f22169015485c": ["AI fixade ", ["checks"], "."],
   "a3508a921b251522": ["Du fixade ", ["checks"], "."],
   "cd24dc0dbcdd9bba": "Inget behövde fixas.",
+  "78d4078ba47664a2": "Du kan besluta detta när AI:s tur är slut.",
+  "0730e04a778b09b5": "Sammanfogningen har passerat AI-steget, så detta kan inte beslutas här.",
   "0d8179d1cdcf78cc": [
     "Fullständig commit ",
     ["sha"],
@@ -1257,16 +1291,18 @@
   "6335536b19b2e555": "Läser in modellerna…",
   "bb169627f95180dd": "Alla val är inte sparade. Fortsätt avgöra för att skicka igen.",
   "db06b642b96e3965": "Fortsätt avgöra",
+  "9724a0cacb1d57e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " beslut är ditt."],
+        "other": ["Alla ", ["count"], " beslut är dina."]
+      }
+    ]
+  ],
   "02ea9bb5de959fe6": "Slutförandekontroller",
   "ef7afce4d81e2a70": "Du bestämde allt själv",
-  "0dcde54c0d00f971": [
-    "Alla ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " beslut är dina."
-  ],
   "1ceabf27fd160e00": "Sammanfogad till main",
   "497c71c3d46c2dee": "Hittades i repot. Samma sju kontroller gäller för en sammanfogning som slutförts någon annanstans.",
   "4a05ab3c59ea2c23": [
@@ -1298,6 +1334,7 @@
   "07c4cb884e0a3aba": "Innan publiceringen fortsätter",
   "b140b1fdb27dad2f": "Fortsätter sammanfogningen…",
   "ed78aff46f60fb4e": "Sammanfogning pausad",
+  "6f14c493c64e8041": "Appen startades om under AI-arbetet.",
   "ff5132ab4a9161de": "Appen startade om under AI-arbetet. Inget har gått förlorat.",
   "663f7c6660c29ca5": ["Appen startade om under ", ["step"], ". Inget har gått förlorat."],
   "942ebadd213a1dd1": "origin och GitHub läses först igen.",
@@ -1315,6 +1352,7 @@
   "80ac6c53dfa75b1f": "Skapa sammanfogningsmappen",
   "45397d1d786b5fed": "Kontrollera filer med regler",
   "2b9843b0a636d593": "Förloppet sparas allt eftersom.",
+  "025495e2f7728329": ["Läst från origin och GitHub kl. ", ["time"], " SAST."],
   "0acf0405b4b0d472": "Sparar fixarna…",
   "6e5e4290f758924d": [["branch"], " pushas till origin."],
   "bddc52c2282c9e4d": "Pull requesten är öppen.",
@@ -1342,8 +1380,6 @@
     },
     "."
   ],
-  "39cef111bbe3df23": "Det går inte att försöka igen. Kasta sammanfogningen för att börja om.",
-  "2a0c89a59c6e3ac5": "Det går inte att försöka igen. Slutför sammanfogningen utanför appen; resultatet läses från repot.",
   "9be6ac8de6cf111b": "CI-resultat",
   "93651d9d4d899c80": "När en fix sparas körs kontrollerna igen.",
   "4922e4aadd57f471": [

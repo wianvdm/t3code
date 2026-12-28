@@ -1,16 +1,21 @@
 import type { Check, Finding, Item, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { part, plural, T, useGT } from "gt-react";
 
-import { CheckRows, FindingEditor, useFixDrafts } from "../FindingEditor";
 import {
-  ActionButton,
+  CheckRows,
+  FindingEditor,
+  problemCount,
+  SaveFixButton,
+  useFixPaths,
+} from "../FindingEditor";
+import {
   ActionErrors,
   AskAiToFixButton,
   CancelButton,
   CommitButton,
   RunChecksButton,
 } from "../MergeActions";
-import { mergeCheckCount, mergeCountWord } from "../mergeCopy";
+import { mergeCheckCount, mergeFixHereLabel, mergeFixRunsChecks } from "../mergeCopy";
 import {
   mergeCounts,
   type ConflictSelection,
@@ -19,6 +24,7 @@ import {
   type Translate,
 } from "../mergeView.logic";
 import { AnsweredRequests } from "../RequestCard";
+import { useResolver } from "../resolver/useResolver";
 import { StageAlert, StageCard, StageRow, StageRows, StageTitle } from "./StageParts";
 
 function ChecksTitle() {
@@ -31,8 +37,35 @@ function ChecksTitle() {
   );
 }
 
+/** Only the AI step takes a decision, so later steps say why the item cannot be decided yet. */
+function DecideLater({ run }: { readonly run: Run }) {
+  const aiOnTurn = run.ai?.state === "working" || run.ai?.state === "waiting";
+  return (
+    <p className="text-sm text-muted-foreground">
+      {aiOnTurn ? (
+        <T>You can decide this when AI's turn ends.</T>
+      ) : (
+        <T>The merge is past the AI step, so this cannot be decided here.</T>
+      )}
+    </p>
+  );
+}
+
+/** A choice the server never got is named here, where its editor is not shown. */
+function UnsavedText({ run }: { readonly run: Run }) {
+  const gt = useGT();
+  const resolver = useResolver(run);
+  const unsaved = run.items.find((item) => resolver.failureOf(item.path) !== null);
+  if (unsaved === undefined) return null;
+  return (
+    <p role="status" className="rounded-lg border border-warning/32 p-3 text-sm break-words">
+      {gt`${{ path: unsaved.path }} has text that is not saved. It is kept here.`}
+    </p>
+  );
+}
+
 /** The items the user still owes a decision, which hold the checks back. */
-function WaitingItems({ items }: { readonly items: ReadonlyArray<Item> }) {
+function WaitingItems({ run, items }: { readonly run: Run; readonly items: ReadonlyArray<Item> }) {
   const gt = useGT();
   return (
     <StageRows>
@@ -44,6 +77,7 @@ function WaitingItems({ items }: { readonly items: ReadonlyArray<Item> }) {
           detail={<span className="font-mono text-xs break-all">{item.path}</span>}
         >
           <p className="text-muted-foreground">{gt`Yours to decide`}</p>
+          {run.step === "ai" ? null : <DecideLater run={run} />}
         </StageRow>
       ))}
     </StageRows>
@@ -90,21 +124,13 @@ function Running({ run, view }: StageProps) {
         <CheckRows checks={shownChecks(run)} run={run} />
       </StageCard>
       <ActionErrors names={["cancel", "askAiToFix", "saveFix", "runChecks"]} run={run} />
-      {run.status === "running" ? (
+      {run.checks.state === "running" ? (
         <div className="flex flex-wrap gap-2">
           <CancelButton run={run} view={view} />
         </div>
       ) : null}
     </>
   );
-}
-
-/** A warning the user has to act on is not a failure. */
-function problemCount(failed: ReadonlyArray<Check>): number {
-  return failed.reduce((total, check) => {
-    if (check.findings.length === 0) return total + 1;
-    return total + check.findings.filter((finding) => finding.userOnly !== true).length;
-  }, 0);
 }
 
 const hasUserOnly = (checks: ReadonlyArray<Check>) =>
@@ -137,22 +163,15 @@ function FailureAlert({ run, problems }: { readonly run: Run; readonly problems:
 }
 
 interface FixProps extends StageProps {
-  readonly findings: ReadonlyArray<Finding>;
-  readonly problems: number;
+  readonly failed: ReadonlyArray<Check>;
 }
 
 /** The editors, both ways to fix, and which of the two leads. */
-function Fixes({ run, view, findings, problems }: FixProps) {
+function Fixes({ run, view, failed }: FixProps) {
   const gt = useGT();
-  const drafts = useFixDrafts(run);
-  const named = findings.flatMap((finding) =>
-    finding.userOnly === true || finding.path === undefined ? [] : [finding.path],
-  );
-  const paths = [...new Set([...named, ...drafts.paths])];
-  const isItem = (path: string) => run.items.some((item) => item.path === path);
-  const itemPaths = paths.filter(isItem);
-  const otherPaths = paths.filter((path) => !isItem(path));
-  const files = mergeCountWord(itemPaths.length, gt);
+  const { items: itemPaths, others: otherPaths } = useFixPaths(run, failed);
+  const findings: ReadonlyArray<Finding> = failed.flatMap((check) => check.findings);
+  const problems = problemCount(failed);
   const fixesByHand = view.screen === "self-checks" && itemPaths.length > 0;
   const editor = (path: string) => (
     <FindingEditor key={path} run={run} path={path} findings={findings} />
@@ -164,18 +183,15 @@ function Fixes({ run, view, findings, problems }: FixProps) {
         <section className="min-w-0 space-y-3">
           <h3 className="text-sm font-medium">{gt`Fix it here`}</h3>
           <p className="text-sm text-muted-foreground">
-            {gt`Fixing ${{ files }} runs the checks again.`}
+            {mergeFixRunsChecks(itemPaths.length, gt)}
           </p>
           {itemPaths.map(editor)}
           <div className="flex flex-wrap gap-2">
-            <ActionButton
-              name="saveFix"
-              input={{ runId: run.runId, files: drafts.files }}
+            <SaveFixButton
               run={run}
               view={view}
               variant={fixesByHand ? "default" : "outline"}
-              disabled={drafts.files.length === 0}
-              label={gt`Fix ${{ files }} here`}
+              label={mergeFixHereLabel(itemPaths.length, gt)}
               pendingLabel={gt`Saving the fix…`}
             />
           </div>
@@ -217,19 +233,13 @@ function Failed({ run, view }: StageProps) {
   const gt = useGT();
   const checks = run.checks.results;
   const failed = checks.filter((check) => check.state === "failed");
-  const problems = problemCount(failed);
   return (
     <>
-      <FailureAlert run={run} problems={problems} />
+      <FailureAlert run={run} problems={problemCount(failed)} />
       <StageCard title={gt`Check results`}>
         <CheckRows checks={checks} run={run} />
       </StageCard>
-      <Fixes
-        run={run}
-        view={view}
-        findings={failed.flatMap((check) => check.findings)}
-        problems={problems}
-      />
+      <Fixes run={run} view={view} failed={failed} />
       {hasUserOnly(checks) ? <RunAgain run={run} view={view} /> : null}
     </>
   );
@@ -293,7 +303,12 @@ export function ChecksStage({ run, view }: StageProps & ConflictSelection) {
   return (
     <section className="min-w-0 space-y-4">
       <ChecksTitle />
-      {waiting.length > 0 ? <WaitingItems items={waiting} /> : <ChecksBody run={run} view={view} />}
+      <UnsavedText run={run} />
+      {waiting.length > 0 ? (
+        <WaitingItems run={run} items={waiting} />
+      ) : (
+        <ChecksBody run={run} view={view} />
+      )}
       <AnsweredRequests run={run} />
     </section>
   );

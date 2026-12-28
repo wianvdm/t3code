@@ -164,7 +164,10 @@ function RunPage({
   const pushed = run.facts["branch-pushed"].state === "yes" || run.ship?.pushedSha !== undefined;
   const showPushedDiscardNote =
     pushed && !view.canDiscard && !["done", "removing", "discarded", "closed"].includes(run.status);
-  const announcement = ["waiting", "failed", "done"].includes(view.tone) ? view.headline : "";
+  // Two questions in a row share a headline, so what is asked is part of what is announced.
+  const spoken =
+    view.tone === "waiting" && view.need !== null ? `${view.headline} ${view.need}` : view.headline;
+  const announcement = ["waiting", "failed", "done"].includes(view.tone) ? spoken : "";
   const rememberFocus = useEffectEvent((element: HTMLElement) => {
     previousFocus.current = {
       screen: view.screen,
@@ -186,6 +189,8 @@ function RunPage({
   useEffect(() => {
     const previous = previousFocus.current;
     if (previous === null || previous.screen === view.screen) return;
+    // What the user is still typing into keeps the focus.
+    if (previous.element?.isConnected && previous.element === document.activeElement) return;
     const vanished = previous.element !== null && !previous.element.isConnected;
     if (!previous.insideStage && !vanished) return;
     const heading = stageContainer.current?.querySelector<HTMLElement>(

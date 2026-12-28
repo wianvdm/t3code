@@ -4,17 +4,17 @@ import type { ReactNode } from "react";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../facade";
 import { FactsCard } from "../FactsCard";
-import { CheckRows, FindingEditor, useFixDrafts } from "../FindingEditor";
-import { mergeCheckCount, mergeDuration, mergeSastTime } from "../mergeCopy";
+import { CheckRows, FindingEditor, SaveFixButton, useFixDrafts } from "../FindingEditor";
+import { mergeChecksFailedOnPr, mergeDuration, mergeSastTime } from "../mergeCopy";
 import {
   ActionButton,
   ActionErrors,
-  ContinueRunButton,
   mergeBlockReason,
   MergeIntoMainButton,
   OpenPullRequestButton,
   PushButton,
   RebuildButton,
+  StoppedActions,
 } from "../MergeActions";
 import type { StageProps, Translate } from "../mergeView.logic";
 import { AnsweredRequests } from "../RequestCard";
@@ -190,30 +190,29 @@ function ShaAction({
   );
 }
 
-function RetryStopped({ run, view }: StageProps) {
+function newestRead(run: Run): string | undefined {
+  return Object.values(run.facts)
+    .flatMap((fact) => (fact.checkedAt === undefined ? [] : [fact.checkedAt]))
+    .toSorted()
+    .at(-1);
+}
+
+/** Right after a Continue the facts can be older than it, so the user sees their age. */
+function PushAction({ run, view }: StageProps) {
   const gt = useGT();
-  if (run.stop?.action === "rebuild") return <RebuildButton run={run} view={view} />;
-  if (run.stop?.action === "retry") {
-    return (
-      <ContinueRunButton
-        run={run}
-        view={view}
-        label={gt`Try again`}
-        pendingLabel={gt`Trying again…`}
-      />
-    );
-  }
+  const locale = useLocale();
+  const readAt = newestRead(run);
   return (
-    <p className="text-sm text-muted-foreground">
-      {view.canDiscard ? (
-        <T>This cannot be retried. Discard the merge to start over.</T>
-      ) : (
-        <T>
-          This cannot be retried. Finish the merge outside the app; the result is read from the
-          repository.
-        </T>
+    <div className="space-y-2">
+      <ShaAction sha={run.commit?.sha}>
+        <PushButton run={run} view={view} />
+      </ShaAction>
+      {readAt === undefined ? null : (
+        <p className="text-sm text-muted-foreground">
+          {gt`Read from origin and GitHub at ${{ time: mergeSastTime(readAt, locale) }} SAST.`}
+        </p>
       )}
-    </p>
+    </div>
   );
 }
 
@@ -234,16 +233,10 @@ function MergeAction({ run, view }: StageProps) {
 function PrimaryAction({ run, view }: StageProps) {
   const stage = run.ship?.stage ?? "push";
   if (["push-refused", "pr-refused", "merge-refused"].includes(view.screen)) {
-    return <RetryStopped run={run} view={view} />;
+    return <StoppedActions run={run} view={view} />;
   }
   if (view.screen === "main-moved") return <RebuildButton run={run} view={view} />;
-  if (stage === "push" || stage === "push-fix") {
-    return (
-      <ShaAction sha={run.commit?.sha}>
-        <PushButton run={run} view={view} />
-      </ShaAction>
-    );
-  }
+  if (stage === "push" || stage === "push-fix") return <PushAction run={run} view={view} />;
   if (stage === "open-pr" || stage === "pr-closed") {
     return (
       <ShaAction sha={run.ship?.pushedSha ?? run.commit?.sha}>
@@ -308,41 +301,44 @@ function CiFixes({ run, view }: StageProps) {
   ];
   const count = failed.length;
   const nothingForAi = count > 0 && failed.every(onlyForUser);
+  // A stopped run refuses both fixes until it goes on.
+  const stopped = run.status === "stopped";
+  const askAi = nothingForAi ? null : <AskAiToFixChecks run={run} view={view} />;
   return (
     <>
-      <StageAlert
-        tone="failed"
-        heading={gt`${{ checks: mergeCheckCount(count, gt) }} failed on the pull request`}
-      />
+      <StageAlert tone="failed" heading={mergeChecksFailedOnPr(count, gt)} />
       <StageCard title={<T>CI results</T>}>
         <CheckRows checks={shownChecks} run={run} />
       </StageCard>
       {paths.length === 0 ? (
         <div className="space-y-2">
-          {nothingForAi ? null : <AskAiToFixChecks run={run} view={view} />}
+          {stopped ? <StoppedActions run={run} view={view} /> : askAi}
           <ActionErrors names={FIX_COMMANDS} run={run} />
         </div>
       ) : (
         <StageCard title={<T>Fix it here</T>}>
           <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              <T>Saving a fix runs the checks again.</T>
-            </p>
+            {stopped ? null : (
+              <p className="text-sm text-muted-foreground">
+                <T>Saving a fix runs the checks again.</T>
+              </p>
+            )}
             {paths.map((path) => (
               <FindingEditor key={path} run={run} path={path} findings={findings} />
             ))}
-            <div className="flex flex-wrap gap-2">
-              <ActionButton
-                name="saveFix"
-                input={{ runId: run.runId, files: [...drafts.files] }}
-                run={run}
-                view={view}
-                disabled={drafts.files.length === 0}
-                label={gt`Fix it here`}
-                pendingLabel={gt`Saving the fixes…`}
-              />
-              <AskAiToFixChecks run={run} view={view} />
-            </div>
+            {stopped ? (
+              <StoppedActions run={run} view={view} />
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <SaveFixButton
+                  run={run}
+                  view={view}
+                  label={gt`Fix it here`}
+                  pendingLabel={gt`Saving the fixes…`}
+                />
+                <AskAiToFixChecks run={run} view={view} />
+              </div>
+            )}
             <ActionErrors names={FIX_COMMANDS} run={run} />
           </div>
         </StageCard>

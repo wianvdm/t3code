@@ -6,7 +6,7 @@ import {
   type Run,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { T, useGT } from "gt-react";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 
 import { buildThreadRouteParams, cn } from "../facade";
 import { Badge } from "../facade.upstreamMerge";
@@ -111,6 +111,54 @@ function RequestSubject({ run, request, compact }: OpenRequestProps) {
   );
 }
 
+function focusFirst(container: HTMLElement, selector: string): boolean {
+  const heading = container.querySelector<HTMLElement>(selector);
+  if (heading === null) return false;
+  if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+  heading.focus();
+  return true;
+}
+
+/** True once focus is nowhere, as it is after the focused control was removed. */
+const isFocusLost = () =>
+  document.activeElement === null || document.activeElement === document.body;
+
+/**
+ * For content that is replaced in place: when the old content held the focus, the heading of the
+ * new content takes it, once that heading is there.
+ */
+export function useFocusFollows(shown: string | undefined, headingSelector: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  const held = useRef(false);
+  const previous = useRef(shown);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores keyboard focus after the server replaced the focused content
+  useLayoutEffect(() => {
+    if (previous.current === shown) return;
+    previous.current = shown;
+    const container = ref.current;
+    if (container === null || !held.current || !isFocusLost()) return;
+    if (focusFirst(container, headingSelector)) return;
+    const observer = new MutationObserver(() => {
+      if (!isFocusLost() || focusFirst(container, headingSelector)) observer.disconnect();
+    });
+    observer.observe(container, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [shown, headingSelector]);
+
+  return {
+    ref,
+    onFocus: () => {
+      held.current = true;
+    },
+    // A control that goes away or is disabled names no next target; a move elsewhere does.
+    onBlur: ({ currentTarget, relatedTarget }: FocusEvent) => {
+      if (relatedTarget === null || currentTarget.contains(relatedTarget)) return;
+      held.current = false;
+    },
+  };
+}
+
 /** In the panel the card itself says the merge waits for the user. */
 function WaitingCard({
   title,
@@ -173,18 +221,21 @@ function Refusal({ run, shown }: { readonly run: Run; readonly shown: Request | 
 export function RequestCard({ run, view, compact }: RequestCardProps) {
   const open = run.ai?.requests.filter((request) => request.answer === undefined) ?? [];
   const [request] = open;
+  const follow = useFocusFollows(request?.id, "h3");
   return (
     <>
       <Refusal run={run} shown={request} />
       {request === undefined ? null : (
-        <OpenRequest
-          key={request.id}
-          run={run}
-          view={view}
-          compact={compact}
-          request={request}
-          waiting={open.length}
-        />
+        <div {...follow} className="min-w-0">
+          <OpenRequest
+            key={request.id}
+            run={run}
+            view={view}
+            compact={compact}
+            request={request}
+            waiting={open.length}
+          />
+        </div>
       )}
     </>
   );

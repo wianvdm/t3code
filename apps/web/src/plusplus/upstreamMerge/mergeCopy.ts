@@ -56,6 +56,36 @@ export function mergeCheckCount(count: number, gt: Translate): string {
   )}`;
 }
 
+export function mergeChecksFailed(count: number, gt: Translate): string {
+  return gt`${plural(
+    { count },
+    {
+      one: part`${{ count }} check failed`,
+      other: part`${{ count }} checks failed`,
+    },
+  )}`;
+}
+
+export function mergeChecksFailedSentence(count: number, gt: Translate): string {
+  return gt`${plural(
+    { count },
+    {
+      one: part`${{ count }} check failed.`,
+      other: part`${{ count }} checks failed.`,
+    },
+  )}`;
+}
+
+export function mergeChecksFailedOnPr(count: number, gt: Translate): string {
+  return gt`${plural(
+    { count },
+    {
+      one: part`${{ count }} check failed on the pull request`,
+      other: part`${{ count }} checks failed on the pull request`,
+    },
+  )}`;
+}
+
 export function mergeDuration(durationMs: number, gt: Translate): string {
   const elapsed = Math.max(0, durationMs);
   if (elapsed < MINUTE_MS) {
@@ -97,13 +127,15 @@ export function mergeSastTime(value: string, locale: string): string {
   }).format(new Date(value));
 }
 
-export function mergeCountWord(count: number, gt: Translate): string {
-  return gt`${plural(
-    { count },
-    {
-      one: "it",
-      "=2": "both",
-      other: part`all ${{ count }}`,
-    },
-  )}`;
+// Whole sentences per count: a count word placed into a sentence breaks case endings.
+export function mergeFixHereLabel(count: number, gt: Translate): string {
+  if (count <= 1) return gt`Fix it here`;
+  if (count === 2) return gt`Fix both here`;
+  return gt`Fix all ${{ count }} here`;
+}
+
+export function mergeFixRunsChecks(count: number, gt: Translate): string {
+  if (count <= 1) return gt`Fixing it runs the checks again.`;
+  if (count === 2) return gt`Fixing both runs the checks again.`;
+  return gt`Fixing all ${{ count }} runs the checks again.`;
 }

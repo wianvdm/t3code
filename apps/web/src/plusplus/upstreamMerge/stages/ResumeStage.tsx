@@ -1,4 +1,4 @@
-import type { Removal } from "@t3tools/contracts/plusplus/upstreamMerge";
+import type { Removal, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { T, useGT, useLocale } from "gt-react";
 
 import { Button } from "../../facade";
@@ -8,6 +8,7 @@ import { mergeStepName } from "../mergeCopy";
 import { openReview } from "../mergeState";
 import { mergeCounts, type ConflictSelection, type StageProps } from "../mergeView.logic";
 import { AnsweredRequests } from "../RequestCard";
+import { useResolver } from "../resolver/useResolver";
 import { StageBanner, StageCard, StageRow, StageRows, StageStats, StageTitle } from "./StageParts";
 
 type ResumeProps = StageProps & ConflictSelection;
@@ -23,6 +24,18 @@ function interruptedRemovalLabel(stage: Removal["stage"], gt: ReturnType<typeof 
     case "verify":
       return gt`Check both are gone`;
   }
+}
+
+/** The first item whose typed text or refused save only this client holds. */
+function useUnsavedPath(run: Run): string | undefined {
+  const resolver = useResolver(run);
+  const isUnsaved = (path: string) => {
+    if (resolver.failureOf(path) !== null) return true;
+    const draft = resolver.drafts[path];
+    if (draft === undefined) return false;
+    return draft.text !== null || Object.values(draft.changes).some((edit) => edit.text !== null);
+  };
+  return run.items.find((item) => item.locked !== true && isUnsaved(item.path))?.path;
 }
 
 function InterruptedRemoval({ run, view, removal }: StageProps & { readonly removal: Removal }) {
@@ -66,6 +79,7 @@ function InterruptedStep({ run, view }: StageProps) {
   const readsRemotes = run.step === "ship" || run.step === "land";
   const aiWork = run.step === "ai" || run.ai?.state === "working";
   const step = mergeStepName(run.step, gt);
+  const unsavedPath = useUnsavedPath(run);
   const stats = [
     { value: numberFormat.format(counts.you), label: gt`your choices kept` },
     {
@@ -81,6 +95,11 @@ function InterruptedStep({ run, view }: StageProps) {
   return (
     <section className="min-w-0 space-y-4">
       <StageTitle heading={gt`Ready to resume`} text={gt`Your merge is saved on this page.`} />
+      {unsavedPath === undefined ? null : (
+        <p role="status" className="rounded-lg border border-warning/32 p-3 text-sm break-words">
+          {gt`${{ path: unsavedPath }} has text that is not saved. It is kept here.`}
+        </p>
+      )}
       <StageStats entries={stats} />
       <StageCard title={gt`Interrupted step`}>
         <StageRows>
@@ -149,6 +168,7 @@ export function ResumeStage({ run, view }: ResumeProps) {
 
 export function Banner({ run, view }: ResumeProps) {
   const gt = useGT();
+  const unsaved = useUnsavedPath(run) !== undefined;
   if (run.removal !== undefined) {
     return <StageBanner heading={gt`Merge paused`} text={view.headline} />;
   }
@@ -156,7 +176,11 @@ export function Banner({ run, view }: ResumeProps) {
     return (
       <StageBanner
         heading={gt`Merge paused`}
-        text={gt`The app restarted during AI work. Nothing is lost.`}
+        text={
+          unsaved
+            ? gt`The app restarted during AI work.`
+            : gt`The app restarted during AI work. Nothing is lost.`
+        }
       />
     );
   }
@@ -164,7 +188,11 @@ export function Banner({ run, view }: ResumeProps) {
   return (
     <StageBanner
       heading={gt`Merge paused`}
-      text={gt`The app restarted during ${{ step }}. Nothing is lost.`}
+      text={
+        unsaved
+          ? gt`The app restarted during ${{ step }}.`
+          : gt`The app restarted during ${{ step }}. Nothing is lost.`
+      }
     />
   );
 }

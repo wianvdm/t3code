@@ -17,7 +17,7 @@ import {
 import { mergeItemCount } from "../mergeCopy";
 import { useMerge, useStopOutput, useStopOutputRetry } from "../mergeState";
 import { mergeCounts, type ConflictSelection, type StageProps } from "../mergeView.logic";
-import { AnsweredRequests, RequestCard } from "../RequestCard";
+import { AnsweredRequests, RequestCard, useFocusFollows } from "../RequestCard";
 import { ItemBadge } from "../resolver/ItemHeader";
 import { Resolver } from "../resolver/Resolver";
 import { ALL_ITEMS, choiceLabel, kindLabel, unconfirmedItems } from "../resolver/resolver.logic";
@@ -212,6 +212,7 @@ function Yours({ run, view, items, resolver, selectedPath, onSelectPath }: Yours
   const { view: mode } = useDecideView(run);
   const region = useRef<HTMLDivElement>(null);
   const open = items.find((item) => item.path === selectedPath) ?? items[0];
+  const follow = useFocusFollows(open?.path, "[data-item-heading]");
   if (open === undefined) return null;
   const counts = mergeCounts(run);
   const aiHasWork = counts.left > counts.waiting;
@@ -238,7 +239,7 @@ function Yours({ run, view, items, resolver, selectedPath, onSelectPath }: Yours
     );
   };
   return (
-    <>
+    <div {...follow} className="min-w-0 space-y-4">
       {primary()}
       <StageCard title={gt`Yours to decide`}>
         <div className="min-w-0 space-y-3">
@@ -279,7 +280,7 @@ function Yours({ run, view, items, resolver, selectedPath, onSelectPath }: Yours
           </div>
         </div>
       </StageCard>
-    </>
+    </div>
   );
 }
 
@@ -357,7 +358,6 @@ function StopLines({ lines }: { readonly lines: ReadonlyArray<string> }) {
 function StopActions(props: ActionProps) {
   const gt = useGT();
   const { run } = props;
-  if (run.ai?.state === "working") return null;
   return (
     <div className="flex min-w-0 flex-wrap gap-2">
       {run.stop?.action === "retry" ? (
@@ -434,7 +434,10 @@ export function AiStage(props: AiStageProps) {
       )}
       <RequestCard run={run} view={view} />
       {onItems ? <ProgressCard run={run} view={view} /> : null}
-      {onItems ? <Yours {...props} items={yours} resolver={resolver} /> : null}
+      {/* A choice taken back during a check or CI fix is decided here too. */}
+      {onItems || view.screen === "yours-to-decide" ? (
+        <Yours {...props} items={yours} resolver={resolver} />
+      ) : null}
       <AnsweredRequests run={run} />
       <LastDecided run={run} />
       {onItems ? <ComesNext run={run} /> : null}

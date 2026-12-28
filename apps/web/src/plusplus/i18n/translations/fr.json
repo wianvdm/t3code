@@ -263,7 +263,6 @@
   "f9de8e64a0fa601d": "La liste des pull requests sera lue.",
   "5cddcf82c169e6e5": "Les vérifications de la pull request seront lues.",
   "bede2c6a0ad1153a": ["Il sera vérifié si origin/main atteint ", ["tag"], "."],
-  "a2ddee5fbc8a79a6": ["Les ", ["total"], " ont un résultat enregistré."],
   "76022d064da7e7d3": "Toute la liste de vérifications réussit.",
   "5a07bbe12745bf08": [["sha"], " a pour parents ", ["forkSha"], " et ", ["upSha"], "."],
   "e451dea33d9a76ba": "La branche de fusion est sur origin.",
@@ -271,6 +270,16 @@
   "1429c98c2ef6af77": ["La PR #", ["pr"], " est ouverte."],
   "980d5a64b8a3d250": "Les vérifications obligatoires réussissent sur la pull request.",
   "239ac9e769d16a1d": ["Git atteint ", ["tag"], " depuis origin/main."],
+  "82b2e67bfc0a5494": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " élément a un résultat enregistré."],
+        "other": ["Les ", ["count"], " éléments ont tous un résultat enregistré."]
+      }
+    ]
+  ],
   "6488a89429ce671f": "Oui",
   "1168d0b54232a485": "Échec",
   "216cb13e51775c2c": "Pas encore",
@@ -352,6 +361,7 @@
   "bdeda96a11a3c51a": "Fermeture de la fusion…",
   "8af93916990d4716": "Abandonner le travail de fusion",
   "9a55179b52dd022d": "Abandon en cours…",
+  "3f26df4c4183171b": "Nouvelle tentative…",
   "8c3ef1166ef00d87": "Copier le message",
   "5463f4111daacdc0": "La pull request est fusionnée. origin/main est lu ensuite.",
   "fb47920767b7e236": "La fusion n’est proposée que lorsque la CI est au vert.",
@@ -362,6 +372,8 @@
   "4559cdcafac8e5c8": ["La vérification ", ["name"], " n’a pas envoyé de résultat."],
   "f0760b48743394eb": ["La vérification ", ["name"], " a été ignorée."],
   "0474eb6b3d2a9055": ["La vérification ", ["name"], " a échoué."],
+  "39cef111bbe3df23": "Cette action ne peut pas être relancée. Abandonnez la fusion pour recommencer.",
+  "2a0c89a59c6e3ac5": "Cette action ne peut pas être relancée. Terminez la fusion hors de l’application ; le résultat est lu depuis le dépôt.",
   "247163f1533c6e71": "La branche a changé. Cette page affiche le nouvel état.",
   "a03e9995af0c2907": ["Ouvrir la fusion de l’upstream : ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "Nouveau",
@@ -498,8 +510,6 @@
   "b768a9f1b70f4b0c": [["reason"], " (", ["path"], ")"],
   "304575dd541c1184": ["L’IA corrige ", ["checks"]],
   "7be0698f538bc669": "Vérifications en cours",
-  "f79d21d0e4104fa0": [["checks"], " en échec"],
-  "2b9bb9a723bf910c": [["checks"], " en échec."],
   "e27c4baab63adf88": "Corrigez-les ici ou laissez l’IA le faire.",
   "a85437ff6c2e58fc": "Toutes les vérifications réussissent.",
   "6c7884150669510b": "Terminez la fusion sur cette machine.",
@@ -517,9 +527,10 @@
   "e810fb96903b03be": "Ouvrez la pull request.",
   "ffdc1868bb39d5a3": "CI en cours",
   "0be560a21cf6e7bf": ["La PR #", ["pr"], " est ouverte et la CI est en cours."],
-  "ec9b49c41c9bff62": [["checks"], " en échec sur la pull request"],
   "06003ceeae37ef89": "PR fermée",
   "d0a32d69a4ab2d68": ["La PR #", ["pr"], " a été fermée."],
+  "b96aa076206e5a41": "Lecture d’origin/main",
+  "04c86cb8227556be": ["La PR #", ["pr"], " est fusionnée. Lecture d’origin/main."],
   "cd5ecc149906cb2e": "Prêt à fusionner",
   "da89af6db10591a3": "La CI est verte.",
   "bb95c058b29db124": ["Fusionnez la PR #", ["pr"], " dans main."],
@@ -552,6 +563,36 @@
   "c4b6635d4d971f45": "Nouvelle version",
   "b6d1f21e8c31a5fc": "Main a changé, donc la pull request ne peut pas être fusionnée.",
   "4d78eea9d826c759": "L’étape s’est arrêtée.",
+  "c5ed4ba1a8bc3db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vérification a échoué"],
+        "other": [["count"], " vérifications ont échoué"]
+      }
+    ]
+  ],
+  "98d0b0a455891b76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vérification a échoué."],
+        "other": [["count"], " vérifications ont échoué."]
+      }
+    ]
+  ],
+  "ca917a6951423f35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vérification a échoué sur la pull request"],
+        "other": [["count"], " vérifications ont échoué sur la pull request"]
+      }
+    ]
+  ],
   "cd139c8134b949ce": ["L’IA a corrigé ", ["checks"]],
   "a300fe0940348c04": "L’IA les corrige",
   "ccf31c2f20a8563e": [
@@ -659,7 +700,6 @@
     ]
   ],
   "af02b694bded82de": "Laisser l’IA continuer",
-  "3f26df4c4183171b": "Nouvelle tentative…",
   "9e4dae5b67d34307": "Exécuter de nouveau les vérifications",
   "6bc60f6b338b150f": "Demander à l’IA de les corriger",
   "530dcd9fdda2cbe3": "Vous perdez vos choix, le travail de l’IA et le dossier de fusion. main n’est pas modifiée.",
@@ -721,6 +761,7 @@
   "446d681828f8ad80": [["tag"], " est fusionné. Votre fork est à jour."],
   "e5b6cc4e3b95ea69": ["Votre fork est à jour avec ", ["tag"], "."],
   "9cef90786d42419b": "Le serveur n’a envoyé aucune fusion après la reconnexion.",
+  "091da23daeee5193": "La réponse a été perdue avec la connexion. L’état est lu à nouveau.",
   "176fe5038ccf3bd1": "Ouvrir la fusion de l’upstream",
   "33f8ae6ae924b037": "L’IA a une question",
   "afa3cc749d897a20": "L’IA demande à rouvrir l’un de vos choix",
@@ -992,6 +1033,7 @@
   "9134a0c4957d9d5d": "Impossible de lire toute la sortie.",
   "987ba459c4ef0af3": "Afficher toute la sortie",
   "ec76d4ea1679d1db": "Toutes les vérifications s’exécutent en une seule passe et tous les échecs s’affichent en même temps.",
+  "2e2ade647c160af9": [["path"], " contient du texte non enregistré. Il est conservé ici."],
   "a6fda38751532229": "Ce qui s’exécute",
   "cec4ec7d0875a970": "Types et lint",
   "6bf9e5baf12bbf57": "Chaque paquet modifié.",
@@ -1022,29 +1064,21 @@
         "other": [
           "Les ",
           ["count"],
-          " éléments sont tous décidés. Ils ont été détectés par les vérifications et ne restaient pas en suspens."
+          " éléments sont tous décidés. Ces résultats ont été détectés par les vérifications et ne restaient pas en suspens."
         ]
       }
     ]
   ],
-  "aa2880292c8f8b7d": ["Corriger ", ["files"], " exécute de nouveau les vérifications."],
-  "0a54dec7deb98e83": ["Corriger ", ["files"], " ici"],
   "e9a2697d396f29ca": "Enregistrement de la correction…",
   "1b2be4857dbbc06a": "Toutes les vérifications réussissent",
-  "1365432e82daa9fb": [
-    [
-      "count",
-      "plural",
-      {
-        "=2": "les deux",
-        "one": "celui-ci",
-        "other": ["tous les ", ["count"]]
-      }
-    ]
-  ],
+  "ae28469f1e753161": "Corriger cet élément relance les vérifications.",
+  "e1093a7c7f8df88d": "Corriger les deux relance les vérifications.",
+  "980eb039bea16c87": ["Corriger les ", ["count"], " éléments relance les vérifications."],
   "6c3f22169015485c": ["L’IA a corrigé ", ["checks"], "."],
   "a3508a921b251522": ["Vous avez corrigé ", ["checks"], "."],
   "cd24dc0dbcdd9bba": "Rien n’avait besoin d’être corrigé.",
+  "78d4078ba47664a2": "Vous pouvez décider cela lorsque le tour de l’IA se termine.",
+  "0730e04a778b09b5": "La fusion a dépassé l’étape de l’IA, cela ne peut donc pas être décidé ici.",
   "0d8179d1cdcf78cc": [
     "Commit complet ",
     ["sha"],
@@ -1278,16 +1312,18 @@
   "6335536b19b2e555": "Chargement des modèles…",
   "bb169627f95180dd": "Tous les choix ne sont pas enregistrés. Continuez à décider pour les renvoyer.",
   "db06b642b96e3965": "Continuer à décider",
+  "9724a0cacb1d57e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " décision vous revient."],
+        "other": ["Les ", ["count"], " décisions vous reviennent toutes."]
+      }
+    ]
+  ],
   "02ea9bb5de959fe6": "Tests de finalisation",
   "ef7afce4d81e2a70": "Vous avez tout décidé vous-même",
-  "0dcde54c0d00f971": [
-    "Les ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " décisions sont les vôtres."
-  ],
   "1ceabf27fd160e00": "Fusionnée dans main",
   "497c71c3d46c2dee": "Trouvé dans le dépôt. Les mêmes sept tests s’appliquent à une fusion terminée ailleurs.",
   "4a05ab3c59ea2c23": [
@@ -1319,6 +1355,7 @@
   "07c4cb884e0a3aba": "Avant que la publication ne reprenne",
   "b140b1fdb27dad2f": "Poursuite de cette fusion…",
   "ed78aff46f60fb4e": "Fusion en pause",
+  "6f14c493c64e8041": "L’application a redémarré pendant le travail de l’IA.",
   "ff5132ab4a9161de": "L’application a redémarré pendant le travail de l’IA. Rien n’est perdu.",
   "663f7c6660c29ca5": ["L’application a redémarré pendant ", ["step"], ". Rien n’est perdu."],
   "942ebadd213a1dd1": "Origin et GitHub sont d’abord relus.",
@@ -1336,6 +1373,7 @@
   "80ac6c53dfa75b1f": "Préparer le dossier de fusion",
   "45397d1d786b5fed": "Vérifier les fichiers avec les règles",
   "2b9843b0a636d593": "La progression est enregistrée au fur et à mesure.",
+  "025495e2f7728329": ["Lecture depuis origin et GitHub à ", ["time"], " SAST."],
   "0acf0405b4b0d472": "Enregistrement des corrections…",
   "6e5e4290f758924d": [["branch"], " est poussée vers origin."],
   "bddc52c2282c9e4d": "La pull request est ouverte.",
@@ -1357,8 +1395,6 @@
     },
     "."
   ],
-  "39cef111bbe3df23": "Cette action ne peut pas être relancée. Abandonnez la fusion pour recommencer.",
-  "2a0c89a59c6e3ac5": "Cette action ne peut pas être relancée. Terminez la fusion hors de l’application ; le résultat est lu depuis le dépôt.",
   "9be6ac8de6cf111b": "Résultats de la CI",
   "93651d9d4d899c80": "Enregistrer une correction exécute de nouveau les vérifications.",
   "4922e4aadd57f471": [

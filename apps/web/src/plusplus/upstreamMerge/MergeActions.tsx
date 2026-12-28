@@ -6,7 +6,12 @@ import { useContext, type ComponentProps } from "react";
 
 import { Button } from "../facade";
 import { useCopyToClipboard } from "../facade.upstreamMerge";
-import { useMergeCommand, type MergeCommand, type MergeCommandName } from "./mergeState";
+import {
+  OUTCOME_UNKNOWN,
+  useMergeCommand,
+  type MergeCommand,
+  type MergeCommandName,
+} from "./mergeState";
 import type { MergeView, Translate } from "./mergeView.logic";
 
 /** The names GitHub gives the checks a merge into main waits for. */
@@ -18,6 +23,8 @@ const WORTH_COPYING = /\n|`|\bgit [a-z]/;
 interface Press {
   /** Where the run was, so a refusal is not shown for another step. */
   readonly stage: string;
+  /** The stop it was pressed at, or empty. A newer stop makes the refusal old. */
+  readonly stop: string;
   /** The button stays shut while the run is below this revision. */
   readonly until: number;
 }
@@ -34,6 +41,9 @@ const pressAtom = (run: Run, name: MergeCommandName) =>
 
 // The step's start tells a later hand-off apart from the stop that was continued.
 const stageOf = (run: Run) => `${run.step}:${run.ship?.stage ?? ""}:${run.stepStartedAt}`;
+
+const stopOf = ({ stop }: Run) =>
+  stop === undefined ? "" : JSON.stringify([stop.step, stop.code, stop.lines]);
 
 /** Still on its way, or accepted and the run has not reached the answered revision. */
 const isSpent = (press: Press | null, run: Run) => press !== null && run.revision < press.until;
@@ -60,6 +70,27 @@ interface ActionButtonProps<Name extends MergeCommandName> extends ActionProps {
   readonly disabled?: boolean;
 }
 
+/** The press record behind every command of a run, so it goes out once from wherever it is sent. */
+export function useGuardedCommand<Name extends MergeCommandName>(name: Name, run: Run) {
+  const registry = useContext(RegistryContext);
+  const command = useMergeCommand(name);
+  const atom = pressAtom(run, name);
+  const busy = isSpent(useAtomValue(atom), run) || command.pending;
+
+  /** True once the server accepted it. */
+  const send = async (input: Parameters<MergeCommand<Name>["run"]>[0]) => {
+    // Read here and not from the render: a second press can arrive before React redraws.
+    if (isSpent(registry.get(atom), run)) return false;
+    const press = { stage: stageOf(run), stop: stopOf(run) };
+    registry.set(atom, { ...press, until: UNANSWERED });
+    const accepted = await command.run(input, (until) => registry.set(atom, { ...press, until }));
+    if (!accepted) registry.set(atom, { ...press, until: REFUSED });
+    return accepted;
+  };
+
+  return { allowed: command.allowed, busy, send };
+}
+
 export function ActionButton<Name extends MergeCommandName>({
   name,
   input,
@@ -71,20 +102,7 @@ export function ActionButton<Name extends MergeCommandName>({
   variant = "default",
   size,
 }: ActionButtonProps<Name>) {
-  const registry = useContext(RegistryContext);
-  const command = useMergeCommand(name);
-  const atom = pressAtom(run, name);
-  const busy = isSpent(useAtomValue(atom), run) || command.pending;
-
-  const send = async () => {
-    // Read here and not from the render: a second press can arrive before React redraws.
-    if (isSpent(registry.get(atom), run)) return;
-    const stage = stageOf(run);
-    registry.set(atom, { stage, until: UNANSWERED });
-    const accepted = await command.run(input, (until) => registry.set(atom, { stage, until }));
-    if (accepted) return;
-    registry.set(atom, { stage, until: REFUSED });
-  };
+  const { allowed, busy, send } = useGuardedCommand(name, run);
 
   return (
     <Button
@@ -92,11 +110,11 @@ export function ActionButton<Name extends MergeCommandName>({
       key={name}
       variant={variant}
       size={size ?? "default"}
-      disabled={disabled || busy || !command.allowed || view.reconnecting}
+      disabled={disabled || busy || !allowed || view.reconnecting}
       onClick={(event) => {
         // The second click of a double click may land on the button that replaced the first one.
         if (event.detail > 1) return;
-        void send();
+        void send(input);
       }}
       onKeyDown={(event) => {
         if (event.key === "Enter" && event.repeat) event.preventDefault();
@@ -116,7 +134,7 @@ export function PushButton(props: ActionProps) {
       {...props}
       name="push"
       input={{ runId: run.runId, sha: run.commit?.sha ?? "" }}
-      disabled={run.commit === undefined}
+      disabled={run.commit === undefined || props.view.accessUnknown}
       label={fix ? gt`Push the fix` : gt`Push the branch`}
       pendingLabel={fix ? gt`Pushing the fix…` : gt`Pushing the branch…`}
     />
@@ -130,6 +148,7 @@ export function OpenPullRequestButton(props: ActionProps) {
       {...props}
       name="openPullRequest"
       input={{ runId: props.run.runId }}
+      disabled={props.view.accessUnknown}
       label={gt`Open the pull request`}
       pendingLabel={gt`Opening the pull request…`}
     />
@@ -144,7 +163,7 @@ export function MergeIntoMainButton(props: ActionProps) {
       {...props}
       name="mergeIntoMain"
       input={{ runId: run.runId, sha: run.ship?.pushedSha ?? "" }}
-      disabled={mergeBlockReason(run, gt) !== null}
+      disabled={props.view.accessUnknown || mergeBlockReason(run, gt) !== null}
       label={gt`Merge into main`}
       pendingLabel={gt`Merging into main…`}
     />
@@ -282,6 +301,38 @@ export function DiscardButton(props: ActionProps) {
   );
 }
 
+/** The one way out a stop offers. */
+export function StoppedActions({ run, view }: ActionProps) {
+  const gt = useGT();
+  if (run.stop?.action === "rebuild") return <RebuildButton run={run} view={view} />;
+  if (run.stop?.action === "retry") {
+    return (
+      <ContinueRunButton
+        run={run}
+        view={view}
+        label={gt`Try again`}
+        pendingLabel={gt`Trying again…`}
+      />
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        {view.canDiscard ? (
+          <T>This cannot be retried. Discard the merge to start over.</T>
+        ) : (
+          <T>
+            This cannot be retried. Finish the merge outside the app; the result is read from the
+            repository.
+          </T>
+        )}
+      </p>
+      {/* A pushed merge cannot be discarded, and the server still takes a rebuild. */}
+      {view.canDiscard ? null : <RebuildButton run={run} view={view} />}
+    </div>
+  );
+}
+
 function ActionError({ name, run }: { readonly name: MergeCommandName; readonly run: Run }) {
   const gt = useGT();
   const { error } = useMergeCommand(name);
@@ -289,8 +340,13 @@ function ActionError({ name, run }: { readonly name: MergeCommandName; readonly 
   const { copyToClipboard } = useCopyToClipboard();
   if (error === null || !("runId" in error.input) || error.input.runId !== run.runId) return null;
   const stale = error.code === "stale";
-  // A stale refusal is about the state the run has just left, so it stays readable after it.
-  if (!stale && press !== null && press.stage !== stageOf(run)) return null;
+  // A stale refusal is about the state the run has just left, and after a lost answer the user
+  // has to read what the run did before pressing again.
+  const lasts = stale || error.code === OUTCOME_UNKNOWN;
+  const moved =
+    press !== null &&
+    (press.stage !== stageOf(run) || (press.stop !== "" && press.stop !== stopOf(run)));
+  if (!lasts && moved) return null;
   return (
     <div role="alert" className="min-w-0 space-y-1 text-sm break-words text-destructive-foreground">
       {stale ? (

@@ -251,7 +251,6 @@
   "f9de8e64a0fa601d": "Die Pull-Request-Liste wird gelesen.",
   "5cddcf82c169e6e5": "Die Prüfungen des Pull Requests werden gelesen.",
   "bede2c6a0ad1153a": ["Es wird gelesen, ob origin/main ", ["tag"], " erreicht."],
-  "a2ddee5fbc8a79a6": ["Alle ", ["total"], " haben ein erfasstes Ergebnis."],
   "76022d064da7e7d3": "Die vollständige Prüfliste ist erfolgreich.",
   "5a07bbe12745bf08": [["sha"], " hat die Eltern ", ["forkSha"], " und ", ["upSha"], "."],
   "e451dea33d9a76ba": "Der Merge-Branch ist auf origin.",
@@ -259,6 +258,16 @@
   "1429c98c2ef6af77": ["PR #", ["pr"], " ist offen."],
   "980d5a64b8a3d250": "Die erforderlichen Prüfungen des Pull Requests sind erfolgreich.",
   "239ac9e769d16a1d": ["Git erreicht ", ["tag"], " von origin/main."],
+  "82b2e67bfc0a5494": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Element hat ein erfasstes Ergebnis."],
+        "other": ["Für alle ", ["count"], " Elemente ist ein Ergebnis erfasst."]
+      }
+    ]
+  ],
   "6488a89429ce671f": "Ja",
   "1168d0b54232a485": "Fehlgeschlagen",
   "216cb13e51775c2c": "Noch nicht",
@@ -340,6 +349,7 @@
   "bdeda96a11a3c51a": "Merge wird geschlossen…",
   "8af93916990d4716": "Merge-Arbeit verwerfen",
   "9a55179b52dd022d": "Wird verworfen…",
+  "3f26df4c4183171b": "Neuer Versuch…",
   "8c3ef1166ef00d87": "Nachricht kopieren",
   "5463f4111daacdc0": "Der Pull Request ist gemergt. origin/main wird als Nächstes gelesen.",
   "fb47920767b7e236": "Merge wird erst angeboten, wenn CI grün ist.",
@@ -350,6 +360,8 @@
   "4559cdcafac8e5c8": ["Die Prüfung ", ["name"], " hat nichts gemeldet."],
   "f0760b48743394eb": ["Die Prüfung ", ["name"], " wurde übersprungen."],
   "0474eb6b3d2a9055": ["Die Prüfung ", ["name"], " ist fehlgeschlagen."],
+  "39cef111bbe3df23": "Dies kann nicht erneut versucht werden. Verwirf den Merge, um von vorn zu beginnen.",
+  "2a0c89a59c6e3ac5": "Dies kann nicht erneut versucht werden. Schließe den Merge außerhalb der App ab; das Ergebnis wird aus dem Repository gelesen.",
   "247163f1533c6e71": "Der Branch hat sich verändert. Diese Seite zeigt den neuen Zustand.",
   "a03e9995af0c2907": ["Upstream-Merge öffnen: ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "Neu",
@@ -484,8 +496,6 @@
   "b768a9f1b70f4b0c": [["reason"], " (", ["path"], ")"],
   "304575dd541c1184": ["KI behebt ", ["checks"]],
   "7be0698f538bc669": "Prüfungen werden ausgeführt",
-  "f79d21d0e4104fa0": [["checks"], " fehlgeschlagen"],
-  "2b9bb9a723bf910c": [["checks"], " fehlgeschlagen."],
   "e27c4baab63adf88": "Behebe sie hier oder überlasse es der KI.",
   "a85437ff6c2e58fc": "Alle Prüfungen bestanden.",
   "6c7884150669510b": "Schließe den Merge auf diesem Rechner ab.",
@@ -503,9 +513,10 @@
   "e810fb96903b03be": "Öffne den Pull Request.",
   "ffdc1868bb39d5a3": "CI läuft",
   "0be560a21cf6e7bf": ["PR #", ["pr"], " ist offen und CI läuft."],
-  "ec9b49c41c9bff62": [["checks"], " im Pull Request fehlgeschlagen"],
   "06003ceeae37ef89": "PR geschlossen",
   "d0a32d69a4ab2d68": ["PR #", ["pr"], " wurde geschlossen."],
+  "b96aa076206e5a41": "origin/main wird gelesen",
+  "04c86cb8227556be": ["PR #", ["pr"], " ist gemergt. origin/main wird gelesen."],
   "cd5ecc149906cb2e": "Bereit zum Mergen",
   "da89af6db10591a3": "CI ist grün.",
   "bb95c058b29db124": ["Merge PR #", ["pr"], " in main."],
@@ -538,6 +549,36 @@
   "c4b6635d4d971f45": "Neues Release",
   "b6d1f21e8c31a5fc": "Main hat sich geändert, daher kann der Pull Request nicht gemergt werden.",
   "4d78eea9d826c759": "Der Schritt wurde gestoppt.",
+  "c5ed4ba1a8bc3db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Prüfung ist fehlgeschlagen"],
+        "other": [["count"], " Prüfungen sind fehlgeschlagen"]
+      }
+    ]
+  ],
+  "98d0b0a455891b76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Prüfung ist fehlgeschlagen."],
+        "other": [["count"], " Prüfungen sind fehlgeschlagen."]
+      }
+    ]
+  ],
+  "ca917a6951423f35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Prüfung ist im Pull Request fehlgeschlagen"],
+        "other": [["count"], " Prüfungen sind im Pull Request fehlgeschlagen"]
+      }
+    ]
+  ],
   "cd139c8134b949ce": ["KI hat ", ["checks"], " korrigiert"],
   "a300fe0940348c04": "KI behebt sie",
   "ccf31c2f20a8563e": [
@@ -646,7 +687,6 @@
     ]
   ],
   "af02b694bded82de": "KI fortfahren lassen",
-  "3f26df4c4183171b": "Neuer Versuch…",
   "9e4dae5b67d34307": "Prüfungen erneut ausführen",
   "6bc60f6b338b150f": "KI bitten, sie zu beheben",
   "530dcd9fdda2cbe3": "Deine Entscheidungen, die Arbeit der KI und der Merge-Ordner gehen verloren. main bleibt unverändert.",
@@ -708,6 +748,7 @@
   "446d681828f8ad80": [["tag"], " ist gemergt. Dein Fork ist auf dem neuesten Stand."],
   "e5b6cc4e3b95ea69": ["Dein Fork ist auf dem Stand von ", ["tag"], "."],
   "9cef90786d42419b": "Der Server hat nach der Wiederverbindung keinen Merge gesendet.",
+  "091da23daeee5193": "Die Antwort ging mit der Verbindung verloren. Der Status wird erneut gelesen.",
   "176fe5038ccf3bd1": "Upstream-Merge öffnen",
   "33f8ae6ae924b037": "Die KI hat eine Frage",
   "afa3cc749d897a20": "Die KI bittet darum, eine deiner Entscheidungen erneut zu öffnen",
@@ -983,6 +1024,7 @@
   "9134a0c4957d9d5d": "Vollständige Ausgabe konnte nicht gelesen werden.",
   "987ba459c4ef0af3": "Vollständige Ausgabe anzeigen",
   "ec76d4ea1679d1db": "Alle Prüfungen laufen in einem Durchgang und alle Fehler werden gleichzeitig angezeigt.",
+  "2e2ade647c160af9": [["path"], " enthält nicht gespeicherten Text. Er bleibt hier erhalten."],
   "a6fda38751532229": "Was ausgeführt wird",
   "cec4ec7d0875a970": "Typen und Lint",
   "6bf9e5baf12bbf57": "Jedes geänderte Paket.",
@@ -1018,24 +1060,16 @@
       }
     ]
   ],
-  "aa2880292c8f8b7d": ["Das Beheben von ", ["files"], " führt die Prüfungen erneut aus."],
-  "0a54dec7deb98e83": ["Hier ", ["files"], " beheben"],
   "e9a2697d396f29ca": "Fix wird gespeichert…",
   "1b2be4857dbbc06a": "Alle Prüfungen bestehen",
-  "1365432e82daa9fb": [
-    [
-      "count",
-      "plural",
-      {
-        "=2": "beide",
-        "one": "dieses",
-        "other": ["alle ", ["count"]]
-      }
-    ]
-  ],
+  "ae28469f1e753161": "Behebst du es, werden die Prüfungen erneut ausgeführt.",
+  "e1093a7c7f8df88d": "Behebst du beide, werden die Prüfungen erneut ausgeführt.",
+  "980eb039bea16c87": ["Behebst du alle ", ["count"], ", werden die Prüfungen erneut ausgeführt."],
   "6c3f22169015485c": ["Die KI hat ", ["checks"], " behoben."],
   "a3508a921b251522": ["Du hast ", ["checks"], " behoben."],
   "cd24dc0dbcdd9bba": "Es gab nichts zu beheben.",
+  "78d4078ba47664a2": "Du kannst dies entscheiden, wenn der Turn der KI endet.",
+  "0730e04a778b09b5": "Der Merge hat den KI-Schritt bereits hinter sich, daher kann dies hier nicht entschieden werden.",
   "0d8179d1cdcf78cc": [
     "Vollständiger Commit ",
     ["sha"],
@@ -1266,16 +1300,18 @@
   "6335536b19b2e555": "Modelle werden geladen…",
   "bb169627f95180dd": "Nicht jede Auswahl ist gespeichert. Entscheide weiter, um sie erneut zu senden.",
   "db06b642b96e3965": "Weiter entscheiden",
+  "9724a0cacb1d57e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Entscheidung liegt bei dir."],
+        "other": ["Alle ", ["count"], " Entscheidungen liegen bei dir."]
+      }
+    ]
+  ],
   "02ea9bb5de959fe6": "Abschlussprüfungen",
   "ef7afce4d81e2a70": "Du hast alles selbst entschieden",
-  "0dcde54c0d00f971": [
-    "Alle ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " Entscheidungen stammen von dir."
-  ],
   "1ceabf27fd160e00": "In main gemergt",
   "497c71c3d46c2dee": "Im Repository gefunden. Dieselben sieben Prüfungen gelten für einen anderswo abgeschlossenen Merge.",
   "4a05ab3c59ea2c23": [
@@ -1307,6 +1343,7 @@
   "07c4cb884e0a3aba": "Bevor das Veröffentlichen fortgesetzt wird",
   "b140b1fdb27dad2f": "Dieser Merge wird fortgesetzt…",
   "ed78aff46f60fb4e": "Merge pausiert",
+  "6f14c493c64e8041": "Die App wurde während der KI-Arbeit neu gestartet.",
   "ff5132ab4a9161de": "Die App wurde während der KI-Arbeit neu gestartet. Nichts geht verloren.",
   "663f7c6660c29ca5": [
     "Die App wurde während des Schritts ",
@@ -1328,6 +1365,7 @@
   "80ac6c53dfa75b1f": "Merge-Ordner einrichten",
   "45397d1d786b5fed": "Dateien mit Regeln prüfen",
   "2b9843b0a636d593": "Fortschritt wird fortlaufend gespeichert.",
+  "025495e2f7728329": ["Von origin und GitHub um ", ["time"], " SAST gelesen."],
   "0acf0405b4b0d472": "Fixes werden gespeichert…",
   "6e5e4290f758924d": [["branch"], " wird zu origin gepusht."],
   "bddc52c2282c9e4d": "Der Pull Request ist offen.",
@@ -1349,8 +1387,6 @@
     },
     " gelesen."
   ],
-  "39cef111bbe3df23": "Dies kann nicht erneut versucht werden. Verwirf den Merge, um von vorn zu beginnen.",
-  "2a0c89a59c6e3ac5": "Dies kann nicht erneut versucht werden. Schließe den Merge außerhalb der App ab; das Ergebnis wird aus dem Repository gelesen.",
   "9be6ac8de6cf111b": "CI-Ergebnisse",
   "93651d9d4d899c80": "Das Speichern eines Fixes führt die Prüfungen erneut aus.",
   "4922e4aadd57f471": [

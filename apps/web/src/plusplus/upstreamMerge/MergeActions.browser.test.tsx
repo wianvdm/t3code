@@ -511,3 +511,55 @@ it("is shut without the permission to operate", async () => {
   await expect.element(button("Close this merge")).toBeDisabled();
   expect(app.sent).toStrictEqual([]);
 });
+
+it("says an answer lost with the connection is unknown and waits for a fresh snapshot", async () => {
+  await using app = await setup(shipping({ stage: "push" }));
+  const reply = Deferred.makeUnsafe<unknown>();
+  app.answer(UPSTREAM_MERGE_WS_METHODS.push, () => Deferred.await(reply) as never);
+  await button("Push the branch").click();
+  await vi.waitFor(() => expect(app.sent).toHaveLength(1));
+
+  app.server.fallSilent();
+  socket.drop();
+  Deferred.doneUnsafe(reply, Effect.interrupt);
+
+  await expect
+    .element(alertIn())
+    .toHaveTextContent("The answer was lost with the connection. The state is read again.");
+  await expect.element(button("Push the branch")).toBeDisabled();
+  app.server.publish(shipping({ stage: "push" }));
+  await expect.element(button("Push the branch"), { timeout: 10_000 }).toBeEnabled();
+  await expect
+    .element(alertIn())
+    .toHaveTextContent("The answer was lost with the connection. The state is read again.");
+});
+
+it("keeps the lost-answer note when the reconnect shows the push happened", async () => {
+  await using app = await setup(shipping({ stage: "push" }));
+  const reply = Deferred.makeUnsafe<unknown>();
+  app.answer(UPSTREAM_MERGE_WS_METHODS.push, () => Deferred.await(reply) as never);
+  await button("Push the branch").click();
+  await vi.waitFor(() => expect(app.sent).toHaveLength(1));
+
+  app.server.fallSilent();
+  socket.drop();
+  Deferred.doneUnsafe(reply, Effect.interrupt);
+  app.server.publish(shipping({ stage: "open-pr", revision: 2 }));
+
+  await expect.element(button("Open the pull request"), { timeout: 10_000 }).toBeEnabled();
+  await expect
+    .element(alertIn())
+    .toHaveTextContent("The answer was lost with the connection. The state is read again.");
+});
+
+it("shuts what needs GitHub while the access could not be checked", async () => {
+  const snapshot = shipping({ stage: "push" });
+  await using app = await setup({ ...snapshot, access: "unknown" });
+
+  await expect.element(button("Close this merge")).toBeEnabled();
+  await expect.element(button("Push the branch")).toBeDisabled();
+  app.server.publish({ ...shipping({ stage: "open-pr", revision: 2 }), access: "unknown" });
+  await expect.element(button("Open the pull request")).toBeDisabled();
+  app.server.publish({ ...shipping({ stage: "ready", revision: 3 }), access: "unknown" });
+  await expect.element(button("Merge into main")).toBeDisabled();
+});

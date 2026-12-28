@@ -319,7 +319,20 @@ function isDrained(state: PathState): boolean {
   );
 }
 
-/** The newest write for this part that still stands: a whole-item write after it voids it. */
+const isChangeWrite = (write: Write) => changeOf(write.decision) !== undefined;
+const isTextWrite = (write: Write) => targetOf(write) === FILE_TARGET;
+
+/** The server keeps either a file's whole text or its changes' choices, never both. */
+function replacesTarget(write: Write, target: string): boolean {
+  if (isTextWrite(write)) return target.startsWith("change:");
+  return isChangeWrite(write) && target === FILE_TARGET;
+}
+
+/** Whether this write takes the place of an earlier one. */
+const replaces = (next: Write, earlier: Write) =>
+  targetOf(earlier) === targetOf(next) || replacesTarget(next, targetOf(earlier));
+
+/** The newest write for this part that still stands: one that replaces the part voids it. */
 function latestFor(state: PathState, target: string): Write | null {
   const writes = [
     ...state.settling.map((sent) => sent.write),
@@ -328,7 +341,7 @@ function latestFor(state: PathState, target: string): Write | null {
   ];
   let latest: Write | null = null;
   for (const write of writes) {
-    if (isWhole(write)) latest = null;
+    if (isWhole(write) || replacesTarget(write, target)) latest = null;
     if (targetOf(write) === target) latest = write;
   }
   return latest;
@@ -361,7 +374,7 @@ const basedOn = (state: PathState, item: Item) => state.base ?? item.revision;
 function queueWith(queue: ReadonlyArray<Write>, next: Write): ReadonlyArray<Write> {
   const kept = isWhole(next)
     ? queue.filter((write) => write.decision === null || isWhole(write))
-    : queue.filter((write) => targetOf(write) !== targetOf(next));
+    : queue.filter((write) => !replaces(next, write));
   return [...kept, next];
 }
 
@@ -377,7 +390,7 @@ function enqueue(store: Store, path: string, write: Write): void {
     queue: queueWith(current.queue, write),
     failure: isWhole(write)
       ? null
-      : withoutRefused(current.failure, (refused) => targetOf(refused) === targetOf(write)),
+      : withoutRefused(current.failure, (refused) => replaces(write, refused)),
   }));
   pump(store, path);
 }
@@ -428,6 +441,24 @@ async function send(store: Store, write: Write, target: Target): Promise<void> {
   stopWhenDrained(store);
 }
 
+/**
+ * The draft without what a saved write replaced on the server: a change takes the whole-file text's
+ * place, and a text the changes' place. Work still on its way keeps its draft.
+ */
+function withoutReplaced(state: PathState, write: Write): ItemDraft {
+  const { draft, typing, picks, queue } = state;
+  if (isChangeWrite(write)) {
+    const textPending = typing.includes(FILE_TARGET) || queue.some(isTextWrite);
+    return draft.text === null || textPending ? draft : { ...draft, text: null };
+  }
+  if (!isTextWrite(write) || Object.keys(draft.changes).length === 0) return draft;
+  const changePending =
+    picks.length > 0 ||
+    typing.some((target) => target !== FILE_TARGET) ||
+    queue.some(isChangeWrite);
+  return changePending ? draft : { ...draft, changes: {} };
+}
+
 function confirm(store: Store, attempt: Attempt, answered: number): void {
   const { write, path, revision, at, epoch } = attempt;
   // The run was replaced since this was sent, so the state that answered it is gone.
@@ -442,6 +473,7 @@ function confirm(store: Store, attempt: Attempt, answered: number): void {
     return {
       ...state,
       inFlight: null,
+      draft: withoutReplaced(state, write),
       awaiting: { write, revision, answered },
       // A replaced write is never judged: the server no longer holds it, and should not.
       settling: settling.filter((older) => !isSuperseded(saved, older.write)),

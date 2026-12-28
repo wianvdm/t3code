@@ -643,14 +643,12 @@ function isMarkedForAi(item: Item, draft: ItemDraft): boolean {
 function pickedForItem(item: Item, draft: ItemDraft, byHand: boolean): ResolvedItem["picked"] {
   if (isMarkedForAi(item, draft)) return "ai";
   if (byHand) return "ours";
-  if (draft.picked !== null) {
-    if (Object.keys(draft.changes).length > 0 || draft.text !== null) return "custom";
-    return draft.picked;
-  }
-  if (draft.cleared) {
-    return Object.keys(draft.changes).length > 0 || draft.text !== null ? "custom" : null;
-  }
-  if (Object.keys(draft.changes).length > 0 || draft.text !== null) return "custom";
+  // Whole text beside changes is no line selection, and saying so would move the changes on save.
+  const wholeFile = item.changes.length === 0 && draft.text !== null;
+  const edited = wholeFile || Object.keys(draft.changes).length > 0;
+  if (draft.picked !== null) return edited ? "custom" : draft.picked;
+  if (draft.cleared) return edited ? "custom" : null;
+  if (edited) return "custom";
   switch (item.decision?.choice) {
     case "upstream":
     case "rebuild":
@@ -758,6 +756,34 @@ export function resolveItem(input: {
     decidedBy,
     locked: item.locked === true,
   };
+}
+
+/** The user decided an item with changes through its whole text, so no change holds a choice. */
+export function isDecidedByText(item: Item): boolean {
+  if (item.decision?.by !== "you" || item.decision.choice !== "custom") return false;
+  return item.changes.length > 0 && item.changes.every((change) => change.choice === undefined);
+}
+
+/**
+ * The whole-file text of an item with changes: what the user typed, else what the server keeps.
+ * Null once another choice has taken its place. Items without changes have their own file editor.
+ */
+export function wholeText(resolved: ResolvedItem, draft: ItemDraft): string | null {
+  const { item } = resolved;
+  if (item.changes.length === 0) return null;
+  if (draft.text !== null) return draft.text;
+  // Opening the hand editors picks nothing until they are used.
+  const picked = draft.picked !== null && !resolved.byHand;
+  if (picked || draft.cleared || Object.keys(draft.changes).length > 0) return null;
+  const kept = item.decision === undefined ? item.draft !== undefined : isDecidedByText(item);
+  // With nothing typed, the resolved text is the loaded content's.
+  return kept ? resolved.text : null;
+}
+
+/** The server refuses a whole-file text over a locked change, a removed file or a rebuilt one. */
+export function takesWholeText(item: Item): boolean {
+  if (isDeleted(item) || item.canRebuild === true) return false;
+  return item.locked !== true && item.changes.every((change) => change.locked !== true);
 }
 
 export function itemStatus(item: Item, draft: ItemDraft): ItemStatus {

@@ -1,5 +1,5 @@
 import type { Fact, FactName, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
-import { plural, T, useGT } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
 import { CheckIcon, Clock3Icon, XIcon } from "lucide-react";
 
 import { Badge } from "../facade.upstreamMerge";
@@ -71,11 +71,21 @@ function waitingEvidence(name: FactName, run: Run, gt: Translate): string {
   }
 }
 
+function recordedResults(count: number, gt: Translate): string {
+  return gt`${plural(
+    { count },
+    {
+      one: part`${{ count }} item has a recorded result.`,
+      other: part`All ${{ count }} items have a recorded result.`,
+    },
+  )}`;
+}
+
 /** Null when the text names something the run does not hold, as after a merge made elsewhere. */
 function passedEvidence(name: FactName, run: Run, gt: Translate): string | null {
   switch (name) {
     case "no-conflicts":
-      return gt`All ${{ total: mergeItemCount(mergeCounts(run).total, gt) }} have a recorded result.`;
+      return recordedResults(mergeCounts(run).total, gt);
     case "checks-pass":
       return gt`The full check list passes.`;
     case "merge-commit": {

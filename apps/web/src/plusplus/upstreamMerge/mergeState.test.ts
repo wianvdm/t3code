@@ -616,3 +616,32 @@ it.effect("re-keys the source when the project changes", () =>
     yield* until(server.registry, second, mergedTag("v9.9.0"));
   }),
 );
+
+it.effect("drops a discard question for good once the run cannot be discarded", () =>
+  Effect.gen(function* () {
+    const server = yield* makeServer();
+    const source = server.atoms.source(PROJECT_REF);
+    const review = server.atoms.reviewFor(PROJECT_REF);
+    server.registry.mount(source);
+    server.registry.mount(review);
+    const events = yield* Queue.take(server.subscriptions);
+    const { decide } = mergeFixtures;
+    yield* Queue.offer(events, decide.snapshot);
+    yield* until(server.registry, source, (value) => value.state === "ready");
+    server.registry.set(server.atoms.review, { review: "discard", runId: "run-1" });
+    expect(server.registry.get(review)).toBe("discard");
+
+    // Another client pushed, and later the pull request was closed.
+    for (const fixtureName of ["ship-pr", "pr-closed"] as const) {
+      const next = mergeFixtures[fixtureName].snapshot;
+      yield* Queue.offer(events, next);
+      yield* until(
+        server.registry,
+        source,
+        (value) =>
+          value.state === "ready" && value.snapshot.run?.ship?.stage === next.run?.ship?.stage,
+      );
+      expect(server.registry.get(review)).toBeNull();
+    }
+  }),
+);

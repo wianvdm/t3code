@@ -1452,3 +1452,27 @@ describe("shared copy", () => {
     );
   });
 });
+
+it("reads a merged pull request on its way into main, with nothing left to do or discard", () => {
+  const { snapshot, review } = mergeFixtures["ship-merge"];
+  const run = snapshot.run!;
+  const merged = { ...run, ship: { ...run.ship!, mergedAt: "2026-12-27T09:08:00.000Z" } };
+  const view = mergeRunView(
+    {
+      state: "ready",
+      snapshot: {
+        ...snapshot,
+        run: { ...merged, facts: mergeFixtures.discard.snapshot.run!.facts },
+      },
+      reconnecting: false,
+    },
+    review,
+    gt,
+  )!;
+
+  expect(view.headline).toBe("PR #42 is merged. Reading origin/main.");
+  expect(view.button?.detail).toBe("Reading origin/main");
+  expect(view.tone).toBe("working");
+  expect(view.need).toBeNull();
+  expect(view.canDiscard).toBe(false);
+});

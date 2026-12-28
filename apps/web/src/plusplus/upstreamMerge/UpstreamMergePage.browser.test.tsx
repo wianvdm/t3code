@@ -2,6 +2,7 @@
 import {
   MergeFailure,
   UPSTREAM_MERGE_WS_METHODS,
+  type Item,
   type Snapshot,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type * as Context from "effect/Context";
@@ -11,16 +12,22 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
 import { newProjectId } from "~/lib/utils";
-import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
-import { mergeFixtures } from "./mergeFixtures";
+import { mergeFixtures, STOP_STATES } from "./mergeFixtures";
 import { closeReview, openReview } from "./mergeState";
+import {
+  contentFor,
+  decideItems,
+  decideSnapshot,
+  makeDecideRun,
+} from "./resolver/resolverFixtures";
 import { UpstreamMergePage } from "./UpstreamMergePage";
 
 const socket = vi.hoisted(() => ({ drop: () => {} }));
@@ -96,6 +103,8 @@ async function setup(
   subscription?: Subscription,
   options: { readonly preview?: boolean; readonly strictMode?: boolean } = {},
 ) {
+  // Press records outlive a page, and the fixtures share their run id.
+  appAtomRegistry.reset();
   closeReview();
   const stack = new AsyncDisposableStack();
   await page.viewport(1200, 900);
@@ -313,7 +322,8 @@ it("retains stopped errors after an exit line, loads full output and returns fro
   await button("Keep this merge").click();
   await expect.element(page.getByRole("heading", { name: /stopped\.$/ })).toHaveFocus();
   await expect.element(page.getByText("FATAL: before exit", { exact: true })).toBeVisible();
-  await expect.element(button("Try again")).toBeVisible();
+  // Accepted, and the run has not moved yet.
+  await expect.element(button("Trying again…")).toBeDisabled();
 });
 
 it("shows a discard failure on its confirmation without removing the way back", async () => {
@@ -614,7 +624,9 @@ it("politely announces waiting, failed and done headlines", async () => {
   await expect.element(announcement).toHaveTextContent("Rules stopped.");
 
   server.push(mergeFixtures["ai-question"].snapshot);
-  await expect.element(announcement).toHaveTextContent("AI has a question.");
+  await expect
+    .element(announcement)
+    .toHaveTextContent("AI has a question. Which result should I keep?");
   server.push(mergeFixtures.merged.snapshot);
   await expect.element(announcement).toHaveTextContent("v9.9.0 is merged into main.");
 });
@@ -804,3 +816,248 @@ it.each(["light", "dark"])(
     expect(contrast(banner.element())).toBeGreaterThanOrEqual(4.5);
   },
 );
+
+/** The command each button label of the frame and the stages sends. */
+const COMMAND_LABELS: Readonly<Record<string, string>> = {
+  "Try again": "continueRun",
+  "Let AI continue": "continueRun",
+  "Continue this merge": "continueRun",
+  "Continue removing": "continueRun",
+  "Continue closing": "continueRun",
+  "Rebuild the merge": "rebuild",
+  "Decide the rest yourself": "takeBack",
+  Discard: "discard",
+  "Discard merge": "discard",
+  "Ask AI to fix it": "askAiToFix",
+  "Ask AI to fix them": "askAiToFix",
+  "Fix it here": "saveFix",
+  "Push the branch": "push",
+  "Push the fix": "push",
+  "Open the pull request": "openPullRequest",
+  "Merge into main": "mergeIntoMain",
+  "Finish the merge locally": "commit",
+  "Continue to push and PR": "continueToShip",
+  "Run the checks": "runChecks",
+  "Run the checks again": "runChecks",
+};
+
+function enabledCommands(): string[] {
+  return [...document.querySelectorAll("button")].flatMap((element) => {
+    const command = COMMAND_LABELS[element.textContent?.trim() ?? ""];
+    return command === undefined || element.disabled ? [] : [command];
+  });
+}
+
+it("offers only commands the server accepts in every stop state, and always one", async () => {
+  const { snapshot } = mergeFixtures.stopped;
+  const server = movingSubscription(snapshot);
+  await using _app = await setup(snapshot, server.subscription);
+  const dead: string[] = [];
+  // A push before the page subscribed would be lost.
+  await expect.element(button("Try again")).toBeVisible();
+
+  for (const { name, run, accepts } of STOP_STATES) {
+    const worktreePath = `/work/${name}`;
+    server.push({ ...snapshot, run: { ...run, runId: name, worktreePath } });
+    await expect.element(page.getByText(worktreePath, { exact: true }).first()).toBeInTheDocument();
+    const offered = enabledCommands();
+    const refused = offered.filter((command) => !accepts.some((accepted) => accepted === command));
+    if (refused.length > 0) dead.push(`${name}: refused ${refused.join()}`);
+    if (offered.length === refused.length) dead.push(`${name}: no way out`);
+  }
+
+  expect(dead).toEqual([]);
+});
+
+it("offers rebuild beside the line when a pushed merge cannot be retried", async () => {
+  const state = STOP_STATES.find(({ name }) => name === "stopped-ship-ready-none");
+  await using _app = await setup({ ...mergeFixtures.stopped.snapshot, run: state!.run });
+
+  await expect.element(page.getByText(/This cannot be retried/)).toBeVisible();
+  await expect.element(button("Rebuild the merge")).toBeEnabled();
+});
+
+it("announces a second question even though the headline is the same", async () => {
+  const { snapshot } = mergeFixtures["ai-two-requests"];
+  const run = snapshot.run!;
+  const [first, second] = run.ai!.requests;
+  const server = movingSubscription(snapshot);
+  await using _app = await setup(snapshot, server.subscription);
+  const announcement = page.getByRole("status", { name: "Merge status" });
+  await expect.element(announcement).toHaveTextContent(`AI has a question. ${first!.text}`);
+
+  const answered = { ...first!, answer: { value: "Yes, use upstream's", at: run.updatedAt } };
+  server.push({ ...snapshot, run: { ...run, ai: { ...run.ai!, requests: [answered, second!] } } });
+
+  await expect.element(announcement).toHaveTextContent(`AI has a question. ${second!.text}`);
+});
+
+it("says who decided a merge of one item in the singular", async () => {
+  const { snapshot } = mergeFixtures["self-merged"];
+  const run = snapshot.run!;
+  await using _app = await setup({ ...snapshot, run: { ...run, items: run.items.slice(0, 1) } });
+
+  await expect.element(page.getByText("You decided everything yourself")).toBeVisible();
+  await expect.element(page.getByText("1 decision is yours.")).toBeVisible();
+  await expect.element(page.getByText("1 item has a recorded result.")).toBeVisible();
+});
+
+it("says every decision is yours on a self-decided merge", async () => {
+  await using _app = await setup(mergeFixtures["self-merged"].snapshot);
+
+  await expect.element(page.getByText("You decided everything yourself")).toBeVisible();
+  await expect.element(page.getByText("All 5 decisions are yours.")).toBeVisible();
+});
+
+const EDITOR = "Your change: Place the retry guard";
+
+/** The AI step with one item the user kept and still writes. */
+function yoursToWrite() {
+  const item = decideItems.find((candidate) => candidate.path === "src/rewritten.ts")!;
+  const placed: Item = {
+    ...item,
+    changes: item.changes.map((change) => ({ ...change, choice: "custom" })),
+    decision: { by: "you", choice: "custom", result: "sha", at: "2026-12-27T08:00:00.000Z" },
+  };
+  return makeDecideRun({
+    step: "ai",
+    items: [placed],
+    ai: { ...mergeFixtures["ai-working"].snapshot.run!.ai!, requests: [] },
+  });
+}
+
+async function setupWriting() {
+  const run = yoursToWrite();
+  const project = forkProject();
+  const first = decideSnapshot({ ...run, projectId: project.id, runId: `write-${project.id}` });
+  const server = movingSubscription(first);
+  const app = await setup(first, server.subscription);
+  app.stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.itemContent, () =>
+      Effect.sync(() => contentFor("src/rewritten.ts")),
+    ),
+  );
+  return { app, server, first, run: first.run! };
+}
+
+it("leaves the focus in the text being typed when a question arrives", async () => {
+  const { app, server, first, run } = await setupWriting();
+  await using _app = app;
+  successfulCommand(app.stack, UPSTREAM_MERGE_WS_METHODS.decide);
+  const editor = page.getByRole("textbox", { name: EDITOR });
+  await editor.fill("const kept = 1;");
+  await expect.element(editor).toHaveFocus();
+
+  const ai = mergeFixtures["ai-question"].snapshot.run!.ai!;
+  server.push({ ...first, run: { ...run, revision: 2, ai } });
+  await expect.element(page.getByText("AI has a question.").first()).toBeInTheDocument();
+
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("2");
+  await expect.element(editor).toHaveValue("const kept = 1;2");
+});
+
+it("does not claim nothing is lost while a choice is not saved", async () => {
+  const { app, server, first, run } = await setupWriting();
+  await using _app = app;
+  app.stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.decide, () =>
+      Effect.fail(new MergeFailure({ code: "invalid_state", message: "The item moved on." })),
+    ),
+  );
+  await page.getByRole("textbox", { name: EDITOR }).fill("const kept = 1;");
+  await userEvent.tab();
+  await expect.element(page.getByText("The item moved on.").first()).toBeInTheDocument();
+
+  server.push({ ...first, run: { ...run, revision: 2, status: "interrupted" } });
+
+  await expect
+    .element(page.getByText(/src\/rewritten.ts has text that is not saved/))
+    .toBeVisible();
+  await expect.element(page.getByText(/Nothing is lost/)).not.toBeInTheDocument();
+});
+
+/** Labels that send a command and are not stop exits. */
+const OTHER_COMMAND_LABELS: ReadonlySet<string> = new Set([
+  "Continue to checks",
+  "Discard merge work",
+  "Close this merge",
+  "Cancel",
+  "Ask AI to fix both",
+  "Ask AI to fix all 3",
+]);
+/** These open the discard question and send nothing. */
+const REVIEW_LABELS: ReadonlySet<string> = new Set(["Discard", "Discard merge"]);
+
+function commandButtons(): HTMLButtonElement[] {
+  return [...document.querySelectorAll("button")].filter((element) => {
+    const label = element.textContent?.trim() ?? "";
+    if (element.disabled || REVIEW_LABELS.has(label)) return false;
+    // The decide screen has a button of the same name that only opens the handoff review.
+    if (/^Hand \d+ items? to AI$/.test(label)) {
+      return document.body.textContent?.includes("hand the rest to AI") === true;
+    }
+    return label in COMMAND_LABELS || OTHER_COMMAND_LABELS.has(label);
+  });
+}
+
+it("sends each command button of every screen once and keeps it shut until the run moves", async () => {
+  const { snapshot } = mergeFixtures.stopped;
+  const server = movingSubscription(snapshot);
+  await using app = await setup(snapshot, server.subscription);
+  const sent: string[] = [];
+  for (const [name, method] of Object.entries(UPSTREAM_MERGE_WS_METHODS)) {
+    if (["subscribe", "itemContent", "stopOutput", "markSeen"].includes(name)) continue;
+    app.stack.use(
+      answerRpc(method, () => {
+        sent.push(name);
+        return Effect.succeed({ runId: "run-1", revision: 2 });
+      }),
+    );
+  }
+  const reopened: string[] = [];
+  const pressed: string[] = [];
+  // A push before the page subscribed would be lost.
+  await expect.element(button("Try again")).toBeVisible();
+
+  for (const [name, { snapshot: screen, review }] of Object.entries(mergeFixtures)) {
+    if (screen.run === null || screen.run.status === "closed") continue;
+    closeReview();
+    const worktreePath = `/work/${name}`;
+    server.push({ ...screen, run: { ...screen.run, runId: name, worktreePath } });
+    if (review !== null) openReview(review, name);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        name === "discard-gone" ? "The merge is gone" : worktreePath,
+      ),
+    );
+    const pressedHere: HTMLButtonElement[] = [];
+    for (const element of commandButtons()) {
+      if (!element.isConnected || element.disabled) continue;
+      const before = sent.length;
+      const label = element.textContent?.trim() ?? "";
+      element.click();
+      element.click();
+      await vi.waitFor(() => expect(sent.length, `${name}: ${label}`).toBeGreaterThan(before));
+      pressed.push(`${name}: ${label}`);
+      pressedHere.push(element);
+    }
+    // An unrelated save: the answers have landed and the run has not moved.
+    const saved = `/saved/${name}`;
+    server.push({ ...screen, run: { ...screen.run, runId: name, worktreePath: saved } });
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        name === "discard-gone" ? "The merge is gone" : saved,
+      ),
+    );
+    for (const element of pressedHere) {
+      if (element.isConnected && !element.disabled)
+        reopened.push(`${name}: ${element.textContent}`);
+    }
+  }
+
+  expect(reopened).toEqual([]);
+  expect(sent).toHaveLength(pressed.length);
+  expect(new Set(sent)).toContain("continueToChecks");
+  expect(new Set(sent)).toContain("continueRun");
+});
