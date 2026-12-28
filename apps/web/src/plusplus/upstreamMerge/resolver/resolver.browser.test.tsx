@@ -32,7 +32,13 @@ import {
 import { render } from "../../../../test/render";
 import { useMerge } from "../mergeState";
 import { ALL_ITEMS, changeResult, openPath, visibleItems, type ViewMode } from "./resolver.logic";
-import { contentFor, decideItems, decideSnapshot, makeDecideRun } from "./resolverFixtures";
+import {
+  contentFor,
+  decideItems,
+  decideSnapshot,
+  makeDecideRun,
+  WHOLE_CHOICE_CASES,
+} from "./resolverFixtures";
 import { Resolver } from "./Resolver";
 
 vi.mock(
@@ -463,10 +469,14 @@ const PER_CHANGE = {
   upstream: "upstream",
   ours: "ours",
   both: "both",
-  reapply: "ours",
   rebuild: "upstream",
   custom: "custom",
 } as const;
+
+/** Re-applying keeps the fork's lines only where the fork changed them. */
+function reappliedChoice({ ours, base }: ChangeContent) {
+  return ours.join("\n") === base.join("\n") ? ("upstream" as const) : ("ours" as const);
+}
 
 function decisionsAfter(
   saved: ReadonlyMap<string, ChangeDecision>,
@@ -474,8 +484,13 @@ function decisionsAfter(
   decision: Decision,
 ): Map<string, ChangeDecision> {
   if ("choice" in decision) {
-    const choice = PER_CHANGE[decision.choice];
-    return new Map(changes.map(({ id }) => [id, { id, choice }]));
+    const { choice } = decision;
+    return new Map(
+      changes.map((change) => {
+        const applied = choice === "reapply" ? reappliedChoice(change) : PER_CHANGE[choice];
+        return [change.id, { id: change.id, choice: applied }];
+      }),
+    );
   }
   if (!("changes" in decision)) return new Map();
   const next = new Map(saved);
@@ -577,7 +592,8 @@ async function setupApplying(
       revision: item.revision + 1,
       title: `${title} (saved ${item.revision + 1})`,
       changes: item.changes.map(({ id, label, line }) => {
-        const choice = saved.get(id)?.choice;
+        // The server records no change's choice for a whole choice: the page works it out.
+        const choice = "choice" in decision ? undefined : saved.get(id)?.choice;
         return { id, label, line, ...(choice === undefined ? {} : { choice }) };
       }),
       ...("leaveForAi" in decision ? { assigned: "ai" as const } : {}),
@@ -970,6 +986,34 @@ it("shows the kept text read only beside a locked change", async () => {
   await expect.element(button("Use these lines")).not.toBeInTheDocument();
   await expect.element(keptText()).not.toBeInTheDocument();
   expect(app.decisions).toEqual([]);
+});
+
+function wholeChoiceLabel(item: Partial<Item> & Pick<Item, "kind">, choice: string): string {
+  if (item.kind === "upstream-deleted" || item.upstreamDeleted === true) {
+    return choice === "ours" ? "Keep my file" : "Delete it too, drop my changes";
+  }
+  if (item.kind === "fork-test") {
+    return choice === "reapply" ? "Re-apply my edit" : "Use upstream's file, drop my edit";
+  }
+  if (item.kind === "needs-place") return "Drop my change, use upstream's code";
+  if (item.kind === "generated") return "Keep my file as it is";
+  return { upstream: "Take upstream", ours: "Keep ours", both: "Keep both" }[choice] ?? choice;
+}
+
+const SAVED_BY_SERVER = views.flatMap((view) =>
+  WHOLE_CHOICE_CASES.filter((row) => row.saves.length > 0).map((row) => ({ ...row, view })),
+);
+
+it.each(SAVED_BY_SERVER)("shows what the server saves for $name in $view", async (row) => {
+  await using app = await setupApplying(row, row.view);
+  for (const { choice, lines } of row.saves) {
+    const count = app.decisions.length;
+    await button(wholeChoiceLabel(row.item, choice)).click();
+    await sent(app, count + 1);
+    expect(app.decisions.at(-1)).toEqual({ choice });
+    await expect.element(page.getByRole("heading", { name: app.title() })).toBeVisible();
+    await expect.poll(() => app.shown()).toEqual(lines);
+  }
 });
 
 it.each([

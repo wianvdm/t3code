@@ -524,13 +524,29 @@ function savedDecision(change: ChangeContent, choice: ChangeDecision["choice"]):
   return choice === "custom" ? savedCustomDecision(change) : { id: change.id, choice };
 }
 
+/** Whether "Re-apply my edit", which shares the fork's slot, is the pick or else the saved choice. */
+function isReapplied(item: Item, draft: ItemDraft): boolean {
+  if (item.kind !== "fork-test" || isDeleted(item)) return false;
+  if (draft.picked !== null) return draft.picked === "ours";
+  return item.decision?.choice === "reapply";
+}
+
+/** As the server re-applies: the fork's lines only where the fork changed them, else upstream's. */
+function reappliedChoice({ ours, base }: ChangeShape): WholeChoice {
+  const untouched =
+    ours.length === base.length && ours.every((line, index) => line === base[index]);
+  return untouched ? "upstream" : "ours";
+}
+
 function decisionForChange(input: {
   readonly item: Item;
   readonly change: ChangeContent;
   readonly draft: ItemDraft;
   readonly whole: WholeChoice | null;
 }): ChangeDecision | null {
-  const { item, change, draft, whole } = input;
+  const { item, change, draft } = input;
+  const reapplied = input.whole !== null && isReapplied(item, draft);
+  const whole = reapplied ? reappliedChoice(change) : input.whole;
   const saved = item.changes.find((candidate) => candidate.id === change.id);
   if (saved?.locked === true && saved.choice !== undefined) {
     return savedDecision(change, saved.choice);

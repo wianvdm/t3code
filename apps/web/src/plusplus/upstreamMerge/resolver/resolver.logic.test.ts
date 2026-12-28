@@ -25,6 +25,7 @@ import {
   queueItems,
   refusalText,
   resolveItem,
+  textLines,
   resolveItem as resolve,
   skipWarning,
   skippedBreakdown,
@@ -47,6 +48,8 @@ import {
   RESULT_CASES,
   TAKE_BACK_CASES,
   DECISION_CASES,
+  UNREADABLE_CHOICE_CASES,
+  WHOLE_CHOICE_CASES,
 } from "./resolverFixtures";
 
 const PLACEHOLDER = Symbol.for("gt-i18n.placeholder");
@@ -316,7 +319,99 @@ describe("result construction", () => {
   });
 });
 
+describe("whole choices against what the server saves", () => {
+  const offeredFor = (item: Item, limits: { binary: boolean; tooLarge: boolean }) =>
+    choiceOptions(item, limits, gt).filter(({ choice }) => choice !== "ai" && choice !== "by-hand");
+  const itemFor = (kind: Partial<Item>, changes: Item["changes"]): Item => ({
+    ...itemAt("src/feature.ts"),
+    ...kind,
+    changes,
+  });
+
+  it.each(WHOLE_CHOICE_CASES)("shows what is saved for $name", (row) => {
+    const item = itemFor(
+      row.item,
+      row.changes.map(({ id, label, line }) => ({ id, label, line })),
+    );
+    const content = {
+      path: item.path,
+      result: null,
+      binary: false,
+      tooLarge: false,
+      changes: row.changes,
+    };
+    const offered = offeredFor(item, content);
+    expect(offered.map(({ choice }) => choice).toSorted()).toEqual(row.allowed.toSorted());
+
+    for (const { choice, file, lines } of row.saves) {
+      const slot = offered.find((option) => option.choice === choice)!.slot;
+      const decision = {
+        by: "you",
+        choice,
+        result: "sha",
+        at: "2026-12-27T08:00:00.000Z",
+      } as const;
+      const justPicked = resolveItem({ item, content, draft: { ...EMPTY_DRAFT, picked: slot } });
+      const saved = resolveItem({ item: { ...item, decision }, content, draft: EMPTY_DRAFT });
+      for (const resolved of [justPicked, saved]) {
+        const shown = resolved.changes.map((change) => change.result);
+        expect(shown, choice).toEqual(lines);
+        if (shown.length === 0) continue;
+        let next = 0;
+        const whole = row.context.flatMap((between) => between ?? shown[next++]);
+        expect(whole, choice).toEqual(textLines(file ?? ""));
+      }
+    }
+  });
+
+  it.each(UNREADABLE_CHOICE_CASES)(
+    "offers only what is accepted for an unreadable file: $item",
+    ({ item: kind, allowed }) => {
+      const offered = offeredFor(itemFor(kind, []), { binary: true, tooLarge: false });
+      expect(allowed).toEqual(expect.arrayContaining(offered.map(({ choice }) => choice)));
+    },
+  );
+});
+
 describe("resolved items and statuses", () => {
+  it.each([
+    { state: "just picked", choice: null, draft: { ...EMPTY_DRAFT, picked: "ours" as const } },
+    { state: "saved", choice: "reapply" as const, draft: EMPTY_DRAFT },
+  ])("re-applies an own test edit change by change, as the server does: $state", (row) => {
+    const change = (id: string, ours: string[]) => ({
+      id,
+      label: id,
+      line: 1,
+      before: [],
+      base: [`base ${id}`],
+      upstream: [`up ${id}`],
+      ours,
+      after: [],
+    });
+    const changes = [change("edited", ["fork"]), change("untouched", ["base untouched"])];
+    const forkTest = itemAt("test/feature.test.ts");
+    const item: Item = {
+      ...forkTest,
+      changes: changes.map(({ id, label, line }) => ({ id, label, line })),
+      ...(row.choice === null
+        ? {}
+        : {
+            decision: {
+              by: "you",
+              choice: row.choice,
+              result: "sha",
+              at: "2026-12-27T08:00:00.000Z",
+            },
+          }),
+    };
+    const content = { path: item.path, result: null, binary: false, tooLarge: false, changes };
+
+    const resolved = resolveItem({ item, content, draft: row.draft });
+
+    // The server takes upstream's lines where the fork's equal the base, else the fork's.
+    expect(resolved.changes.map(({ result }) => result)).toEqual([["fork"], ["up untouched"]]);
+  });
+
   it("applies a whole choice with a change edit winning over it", () => {
     const item = itemAt("src/feature.ts");
     const resolved = resolve({

@@ -652,3 +652,525 @@ export const RESULT_CASES: ReadonlyArray<{
     expected: "",
   },
 ];
+
+type WholeChoiceName = "upstream" | "ours" | "both" | "reapply" | "rebuild";
+
+/**
+ * What the server saves for every whole choice, computed with its own functions (decisions.ts and
+ * mergeResult.ts), so the page is held to them without importing server code.
+ */
+export const WHOLE_CHOICE_CASES: ReadonlyArray<{
+  readonly name: string;
+  readonly item: Partial<Item> & Pick<Item, "kind">;
+  readonly changes: ReadonlyArray<ItemContent["changes"][number]>;
+  /** The server's merged file: its lines between the changes, null where a change goes. */
+  readonly context: ReadonlyArray<ReadonlyArray<string> | null>;
+  readonly allowed: ReadonlyArray<WholeChoiceName>;
+  readonly saves: ReadonlyArray<{
+    readonly choice: Exclude<WholeChoiceName, "rebuild">;
+    /** Null where the file is removed. */
+    readonly file: string | null;
+    readonly lines: ReadonlyArray<ReadonlyArray<string>>;
+  }>;
+}> = [
+  {
+    name: "both sides changed one line",
+    item: {
+      kind: "both-changed",
+    },
+    changes: [
+      {
+        id: "d70b52e0e3ee6b12",
+        label: "up",
+        line: 2,
+        before: ["keep"],
+        base: ["base"],
+        upstream: ["up"],
+        ours: ["fork"],
+        after: [],
+      },
+    ],
+    context: [["keep"], null],
+    allowed: ["upstream", "ours", "both"],
+    saves: [
+      {
+        choice: "upstream",
+        file: "keep\nup\n",
+        lines: [["up"]],
+      },
+      {
+        choice: "ours",
+        file: "keep\nfork\n",
+        lines: [["fork"]],
+      },
+      {
+        choice: "both",
+        file: "keep\nup\nfork\n",
+        lines: [["up", "fork"]],
+      },
+    ],
+  },
+  {
+    name: "changes on separate lines",
+    item: {
+      kind: "both-changed",
+    },
+    changes: [
+      {
+        id: "ad88ce11ae1c3dd5",
+        label: "fork one",
+        line: 2,
+        before: ["head"],
+        base: ["one"],
+        upstream: ["one"],
+        ours: ["fork one"],
+        after: ["mid"],
+      },
+      {
+        id: "581ec606abe11782",
+        label: "up two",
+        line: 4,
+        before: ["mid"],
+        base: ["two"],
+        upstream: ["up two"],
+        ours: ["two"],
+        after: ["tail"],
+      },
+    ],
+    context: [["head"], null, ["mid"], null, ["tail"]],
+    allowed: ["upstream", "ours", "both"],
+    saves: [
+      {
+        choice: "upstream",
+        file: "head\none\nmid\nup two\ntail\n",
+        lines: [["one"], ["up two"]],
+      },
+      {
+        choice: "ours",
+        file: "head\nfork one\nmid\ntwo\ntail\n",
+        lines: [["fork one"], ["two"]],
+      },
+      {
+        choice: "both",
+        file: "head\none\nfork one\nmid\nup two\ntwo\ntail\n",
+        lines: [
+          ["one", "fork one"],
+          ["up two", "two"],
+        ],
+      },
+    ],
+  },
+  {
+    name: "a file your fork removed",
+    item: {
+      kind: "both-changed",
+    },
+    changes: [
+      {
+        id: "29e2282cf587fa2f",
+        label: "Your fork removed this file",
+        line: 1,
+        before: [],
+        base: ["old"],
+        upstream: ["new"],
+        ours: [],
+        after: [],
+      },
+    ],
+    context: [null],
+    allowed: ["upstream", "ours", "both"],
+    saves: [
+      {
+        choice: "upstream",
+        file: "new\n",
+        lines: [["new"]],
+      },
+      {
+        choice: "ours",
+        file: null,
+        lines: [[]],
+      },
+      {
+        choice: "both",
+        file: "new\n",
+        lines: [["new"]],
+      },
+    ],
+  },
+  {
+    name: "a file upstream added",
+    item: {
+      kind: "both-changed",
+    },
+    changes: [
+      {
+        id: "5cfdf9866e8300ac",
+        label: "Upstream added this file",
+        line: 1,
+        before: [],
+        base: [],
+        upstream: ["new"],
+        ours: [],
+        after: [],
+      },
+    ],
+    context: [null],
+    allowed: ["upstream", "ours", "both"],
+    saves: [
+      {
+        choice: "upstream",
+        file: "new\n",
+        lines: [["new"]],
+      },
+      {
+        choice: "ours",
+        file: null,
+        lines: [[]],
+      },
+      {
+        choice: "both",
+        file: "new\n",
+        lines: [["new"]],
+      },
+    ],
+  },
+  {
+    name: "a fork test with a clash",
+    item: {
+      kind: "fork-test",
+    },
+    changes: [
+      {
+        id: "d70b52e0e3ee6b12",
+        label: "up",
+        line: 2,
+        before: ["keep"],
+        base: ["base"],
+        upstream: ["up"],
+        ours: ["fork"],
+        after: [],
+      },
+    ],
+    context: [["keep"], null],
+    allowed: ["reapply", "upstream"],
+    saves: [
+      {
+        choice: "reapply",
+        file: "keep\nfork\n",
+        lines: [["fork"]],
+      },
+      {
+        choice: "upstream",
+        file: "keep\nup\n",
+        lines: [["up"]],
+      },
+    ],
+  },
+  {
+    name: "a fork test partly yours",
+    item: {
+      kind: "fork-test",
+    },
+    changes: [
+      {
+        id: "ad88ce11ae1c3dd5",
+        label: "fork one",
+        line: 2,
+        before: ["head"],
+        base: ["one"],
+        upstream: ["one"],
+        ours: ["fork one"],
+        after: ["mid"],
+      },
+      {
+        id: "581ec606abe11782",
+        label: "up two",
+        line: 4,
+        before: ["mid"],
+        base: ["two"],
+        upstream: ["up two"],
+        ours: ["two"],
+        after: ["tail"],
+      },
+    ],
+    context: [["head"], null, ["mid"], null, ["tail"]],
+    allowed: ["reapply", "upstream"],
+    saves: [
+      {
+        choice: "reapply",
+        file: "head\nfork one\nmid\nup two\ntail\n",
+        lines: [["fork one"], ["up two"]],
+      },
+      {
+        choice: "upstream",
+        file: "head\none\nmid\nup two\ntail\n",
+        lines: [["one"], ["up two"]],
+      },
+    ],
+  },
+  {
+    name: "a fork test you removed",
+    item: {
+      kind: "fork-test",
+    },
+    changes: [
+      {
+        id: "29e2282cf587fa2f",
+        label: "Your fork removed this file",
+        line: 1,
+        before: [],
+        base: ["old"],
+        upstream: ["new"],
+        ours: [],
+        after: [],
+      },
+    ],
+    context: [null],
+    allowed: ["reapply", "upstream"],
+    saves: [
+      {
+        choice: "reapply",
+        file: null,
+        lines: [[]],
+      },
+      {
+        choice: "upstream",
+        file: "new\n",
+        lines: [["new"]],
+      },
+    ],
+  },
+  {
+    name: "a change needing a place",
+    item: {
+      kind: "needs-place",
+    },
+    changes: [
+      {
+        id: "ad88ce11ae1c3dd5",
+        label: "fork one",
+        line: 2,
+        before: ["head"],
+        base: ["one"],
+        upstream: ["one"],
+        ours: ["fork one"],
+        after: ["mid"],
+      },
+      {
+        id: "581ec606abe11782",
+        label: "up two",
+        line: 4,
+        before: ["mid"],
+        base: ["two"],
+        upstream: ["up two"],
+        ours: ["two"],
+        after: ["tail"],
+      },
+    ],
+    context: [["head"], null, ["mid"], null, ["tail"]],
+    allowed: ["upstream"],
+    saves: [
+      {
+        choice: "upstream",
+        file: "head\none\nmid\nup two\ntail\n",
+        lines: [["one"], ["up two"]],
+      },
+    ],
+  },
+  {
+    name: "a file upstream deleted",
+    item: {
+      kind: "upstream-deleted",
+    },
+    changes: [
+      {
+        id: "7c3e906c9dfc7143",
+        label: "Upstream removed this file",
+        line: 1,
+        before: [],
+        base: ["old"],
+        upstream: [],
+        ours: ["old", "fork"],
+        after: [],
+      },
+    ],
+    context: [null],
+    allowed: ["ours", "upstream"],
+    saves: [
+      {
+        choice: "ours",
+        file: "old\nfork\n",
+        lines: [["old", "fork"]],
+      },
+      {
+        choice: "upstream",
+        file: null,
+        lines: [[]],
+      },
+    ],
+  },
+  {
+    name: "a fork test upstream deleted",
+    item: {
+      kind: "fork-test",
+      upstreamDeleted: true,
+    },
+    changes: [
+      {
+        id: "7c3e906c9dfc7143",
+        label: "Upstream removed this file",
+        line: 1,
+        before: [],
+        base: ["old"],
+        upstream: [],
+        ours: ["old", "fork"],
+        after: [],
+      },
+    ],
+    context: [null],
+    allowed: ["ours", "upstream"],
+    saves: [
+      {
+        choice: "ours",
+        file: "old\nfork\n",
+        lines: [["old", "fork"]],
+      },
+      {
+        choice: "upstream",
+        file: null,
+        lines: [[]],
+      },
+    ],
+  },
+  {
+    name: "a rebuildable file",
+    item: {
+      kind: "generated",
+      canRebuild: true,
+    },
+    changes: [
+      {
+        id: "ad88ce11ae1c3dd5",
+        label: "fork one",
+        line: 2,
+        before: ["head"],
+        base: ["one"],
+        upstream: ["one"],
+        ours: ["fork one"],
+        after: ["mid"],
+      },
+      {
+        id: "581ec606abe11782",
+        label: "up two",
+        line: 4,
+        before: ["mid"],
+        base: ["two"],
+        upstream: ["up two"],
+        ours: ["two"],
+        after: ["tail"],
+      },
+    ],
+    context: [["head"], null, ["mid"], null, ["tail"]],
+    allowed: ["rebuild", "ours"],
+    saves: [
+      {
+        choice: "ours",
+        file: "head\nfork one\nmid\ntwo\ntail\n",
+        lines: [["fork one"], ["two"]],
+      },
+    ],
+  },
+  {
+    name: "a file with no rebuild step",
+    item: {
+      kind: "generated",
+      canRebuild: false,
+    },
+    changes: [
+      {
+        id: "d70b52e0e3ee6b12",
+        label: "up",
+        line: 2,
+        before: ["keep"],
+        base: ["base"],
+        upstream: ["up"],
+        ours: ["fork"],
+        after: [],
+      },
+    ],
+    context: [["keep"], null],
+    allowed: [],
+    saves: [],
+  },
+  {
+    name: "a file without changes",
+    item: {
+      kind: "both-changed",
+    },
+    changes: [],
+    context: [["same"]],
+    allowed: ["upstream", "ours", "both"],
+    saves: [
+      {
+        choice: "upstream",
+        file: "same\n",
+        lines: [],
+      },
+      {
+        choice: "ours",
+        file: "same\n",
+        lines: [],
+      },
+      {
+        choice: "both",
+        file: "same\n",
+        lines: [],
+      },
+    ],
+  },
+];
+
+/** The whole choices the server accepts for a binary or oversized file. */
+export const UNREADABLE_CHOICE_CASES: ReadonlyArray<{
+  readonly item: Partial<Item> & Pick<Item, "kind">;
+  readonly allowed: ReadonlyArray<WholeChoiceName>;
+}> = [
+  {
+    item: {
+      kind: "both-changed",
+    },
+    allowed: ["upstream", "ours"],
+  },
+  {
+    item: {
+      kind: "fork-test",
+    },
+    allowed: ["upstream", "ours"],
+  },
+  {
+    item: {
+      kind: "needs-place",
+    },
+    allowed: ["upstream", "ours"],
+  },
+  {
+    item: {
+      kind: "upstream-deleted",
+    },
+    allowed: ["upstream", "ours"],
+  },
+  {
+    item: {
+      kind: "generated",
+      canRebuild: true,
+    },
+    allowed: ["upstream", "ours", "rebuild"],
+  },
+  {
+    item: {
+      kind: "generated",
+      canRebuild: false,
+    },
+    allowed: ["upstream", "ours"],
+  },
+];
