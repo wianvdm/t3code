@@ -1525,7 +1525,7 @@ const stageCutOffRestore = (fixture: Fixture, aside: string) => {
 const writeIdentityRecord = (
   fixture: Fixture,
   stats: NodeFS.BigIntStats,
-  overrides: Partial<Record<"device" | "fileId" | "createdAtMs" | "createdAtNs", string>> = {},
+  overrides: Partial<Record<"device" | "fileId" | "createdAtNs", string>> = {},
 ) => {
   const admin = NodePath.join(fixture.checkout, ".git", "worktrees", "repo");
   NodeFS.writeFileSync(
@@ -1533,7 +1533,6 @@ const writeIdentityRecord = (
     JSON.stringify({
       device: stats.dev.toString(),
       fileId: stats.ino.toString(),
-      createdAtMs: stats.birthtimeMs.toString(),
       createdAtNs: stats.birthtimeNs.toString(),
       ...overrides,
     }),
@@ -2217,6 +2216,41 @@ it.live("close rechecks HEAD after the rename and before deregistration", () =>
             status: "closed",
           });
           expect(realGit(fixture.checkout, "rev-parse", "keep")).toBe(later);
+        }),
+      { realDriver: true, onRename: () => moveCommit() },
+    );
+  }),
+);
+
+it.live("rebuild rechecks HEAD after the rename and before deregistration", () =>
+  Effect.gen(function* () {
+    let later = "";
+    let moveCommit = () => {};
+    yield* withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          const history = addRealMergedWorktree(fixture);
+          yield* makeRebuildRun(harness, history.merged);
+          moveBaseAfterMerge(fixture);
+          moveCommit = () => {
+            if (later !== "") return;
+            realGit(fixture.folder, "checkout", "--detach");
+            later = commitInMerge(fixture, "during-rebuild-rename.txt");
+          };
+          const cleanup = yield* CleanupModule;
+          const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild");
+          expect("stopped" in refused ? refused.stopped.lines.join("\n") : "").toContain(later);
+          expect(realGit(fixture.checkout, "worktree", "list", "--porcelain")).toContain(
+            fixture.folder.replaceAll("\\", "/"),
+          );
+          expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(history.merged);
+
+          realGit(fixture.checkout, "branch", "keep-rebuild-rename", later);
+          expect(yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild")).toMatchObject({
+            next: "rules",
+            status: "removing",
+          });
+          expect(realGit(fixture.checkout, "rev-parse", "keep-rebuild-rename")).toBe(later);
         }),
       { realDriver: true, onRename: () => moveCommit() },
     );
@@ -2992,10 +3026,64 @@ it.effect.each(["zero", "failed-read"] as const)(
     }),
 );
 
+it.effect("an interrupted git read failure stops before anything is removed", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      harness.addFolder(["work.txt"]);
+      const aside = `${fixture.folder}.removing-abc123`;
+      stageCutOffRestore(fixture, aside);
+      const record = NodePath.join(fixture.checkout, ".git", "worktrees", "repo", IDENTITY_FILE);
+      NodeFS.mkdirSync(record);
+      const cleanup = yield* CleanupModule;
+
+      const outcome = yield* cleanup.remove(yield* Ref.get(harness.current), "discard");
+
+      expect(outcome).toMatchObject({ stopped: { code: "folder", action: "retry" } });
+      expect("stopped" in outcome ? outcome.stopped.lines.join("\n") : "").toContain(
+        "Could not inspect the interrupted merge state",
+      );
+      expect(NodeFS.existsSync(NodePath.join(fixture.folder, ".git"))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(aside, ".git"))).toBe(true);
+      expect(yield* Ref.get(harness.workerCalls)).toBe(0);
+      expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+    }),
+  ),
+);
+
+it.effect("a foreign run mark puts a restored git file back in its aside", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      harness.addFolder(["work.txt"]);
+      const stats = NodeFS.statSync(fixture.folder, { bigint: true });
+      const aside = `${fixture.folder}.removing-abc123`;
+      stageCutOffRestore(fixture, aside);
+      writeIdentityRecord(fixture, stats);
+      const mark = NodePath.join(
+        fixture.checkout,
+        ".git",
+        "worktrees",
+        "repo",
+        "upstream-merge-run",
+      );
+      NodeFS.renameSync(mark, `${mark}.saved`);
+      const cleanup = yield* CleanupModule;
+
+      expect(yield* cleanup.remove(yield* Ref.get(harness.current), "discard")).toMatchObject({
+        status: "discarded",
+      });
+      expect(NodeFS.existsSync(NodePath.join(fixture.folder, ".git"))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(aside, ".git"))).toBe(true);
+      expect(yield* Ref.get(harness.workerCalls)).toBe(0);
+      expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+    }),
+  ),
+);
+
 it.effect.each([
   "no-record",
   "two-asides",
   "recreated",
+  "different-file-id",
   "different-creation",
   "different-device",
   "linked-folder",
@@ -3010,12 +3098,11 @@ it.effect.each([
       stageCutOffRestore(fixture, aside);
       if (kind !== "no-record") {
         writeIdentityRecord(fixture, original, {
-          ...(kind === "recreated" ? { fileId: (original.ino + 1n).toString() } : {}),
+          ...(kind === "recreated" || kind === "different-file-id"
+            ? { fileId: (original.ino + 1n).toString() }
+            : {}),
           ...(kind === "different-creation"
-            ? {
-                createdAtMs: (original.birthtimeMs + 1n).toString(),
-                createdAtNs: (original.birthtimeNs + 1n).toString(),
-              }
+            ? { createdAtNs: (original.birthtimeNs + 1n).toString() }
             : {}),
           ...(kind === "different-device" ? { device: (original.dev + 1n).toString() } : {}),
         });
@@ -3065,6 +3152,30 @@ it.effect.each([
       }
       expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
     }),
+  ),
+);
+
+it.live("close accepts a user commit held by its own pushed branch", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        const history = addRealMergedWorktree(fixture);
+        NodeFS.writeFileSync(NodePath.join(fixture.folder, "pushed.txt"), "pushed\n");
+        realGit(fixture.folder, "add", "pushed.txt");
+        realGit(fixture.folder, "commit", "--amend", "--no-edit");
+        const pushed = realGit(fixture.folder, "rev-parse", "HEAD");
+        realGit(fixture.checkout, "update-ref", `refs/remotes/origin/${BRANCH}`, pushed);
+        yield* makeCloseRun(harness, history.merged);
+        const cleanup = yield* CleanupModule;
+
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
+          status: "closed",
+        });
+        expect(realGit(fixture.checkout, "rev-parse", `refs/remotes/origin/${BRANCH}`)).toBe(
+          pushed,
+        );
+      }),
+    { realDriver: true },
   ),
 );
 

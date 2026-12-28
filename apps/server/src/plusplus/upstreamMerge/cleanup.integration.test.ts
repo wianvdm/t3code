@@ -855,6 +855,7 @@ const committedRebuild = (fixture: Fixture) => {
   git(fixture.checkout, "update-ref", TAG_REF, upstreamSha);
   git(fixture.folder, "merge", "--no-ff", "--no-edit", upstreamSha);
   const oldCommit = git(fixture.folder, "rev-parse", "HEAD");
+  git(fixture.checkout, "update-ref", `refs/remotes/origin/${BRANCH}`, oldCommit);
   const tree = git(fixture.folder, "rev-parse", "HEAD^{tree}");
   NodeFS.writeFileSync(NodePath.join(fixture.checkout, "main-moved.txt"), "moved\n");
   git(fixture.checkout, "add", "main-moved.txt");
@@ -950,6 +951,7 @@ const amendedRebuild = (fixture: Fixture) => {
   git(fixture.folder, "add", "by-user.txt");
   git(fixture.folder, "commit", "--amend", "--no-edit");
   const sha = git(fixture.folder, "rev-parse", "HEAD");
+  git(fixture.checkout, "update-ref", `refs/remotes/origin/${BRANCH}`, sha);
   const tree = git(fixture.folder, "rev-parse", "HEAD^{tree}");
   return {
     ...current,
@@ -962,84 +964,108 @@ const amendedRebuild = (fixture: Fixture) => {
   };
 };
 
-it.live("an adopted amend survives a restart and rebuild refuses it until it is rescued", () =>
-  Effect.gen(function* () {
-    const exercise = (mode: "discard" | "retry") =>
-      Effect.gen(function* () {
-        const fixture = yield* makeFixture;
-        const harness = yield* makeHarness(fixture);
-        const { previous, commit, baseSha, upstreamSha } = amendedRebuild(fixture);
-        const userSha = commit.sha;
-        yield* seed(harness, previous);
-        yield* Effect.gen(function* () {
-          const adopted = yield* adopt(previous, commit);
-          expect(adopted.commit?.byUser).toBe(true);
-          const store = yield* RunStore;
-          yield* store.change(RUN_ID, {}, (current) => ({
-            ...current,
-            status: "stopped",
-            ship: { stage: "main-moved", requiredChecks: [] },
-            stop: {
-              step: "checks",
-              code: "git",
-              lines: [],
-              action: "rebuild",
-              hasOutput: false,
-            },
-          }));
-        }).pipe(Effect.provide(harness.layerFor(harness.defaults)));
-        yield* serve(fixture, harness, {
-          realRules: true,
-          body: ({ service, store }) =>
-            Effect.gen(function* () {
-              yield* service.rebuild({ runId: RUN_ID }, unchanged);
-              const result = yield* Effect.raceFirst(
-                harness
-                  .reached(
-                    (current) =>
-                      current.status === "stopped" &&
-                      current.stop?.lines.join("\n").includes(userSha) === true,
-                  )
-                  .pipe(Effect.as("refused" as const)),
-                harness
-                  .reached((current) => current.step === "decide" && current.status === "waiting")
-                  .pipe(Effect.as("removed" as const)),
-              );
-              expect(result).toBe("refused");
-              const refused = yield* store.get(RUN_ID);
-              expect(refused.stop?.lines.join("\n")).toContain(`git branch keep-1 ${userSha}`);
-              expect(git(fixture.folder, "rev-parse", "HEAD")).toBe(userSha);
-              expect(git(fixture.checkout, "rev-parse", BRANCH)).toBe(userSha);
-            }),
+it.live(
+  "a pushed adopted amend survives a restart and rebuild refuses it until it is rescued",
+  () =>
+    Effect.gen(function* () {
+      const exercise = (mode: "discard" | "retry") =>
+        Effect.gen(function* () {
+          const fixture = yield* makeFixture;
+          const harness = yield* makeHarness(fixture);
+          const { previous, commit, baseSha, upstreamSha } = amendedRebuild(fixture);
+          const userSha = commit.sha;
+          yield* seed(harness, previous);
+          yield* Effect.gen(function* () {
+            const adopted = yield* adopt(previous, commit);
+            expect(adopted.commit?.byUser).toBe(true);
+            const store = yield* RunStore;
+            yield* store.change(RUN_ID, {}, (current) => ({
+              ...current,
+              status: "stopped",
+              ship: { stage: "main-moved", requiredChecks: [], pushedSha: userSha },
+              stop: {
+                step: "checks",
+                code: "git",
+                lines: [],
+                action: "rebuild",
+                hasOutput: false,
+              },
+            }));
+          }).pipe(Effect.provide(harness.layerFor(harness.defaults)));
+          yield* serve(fixture, harness, {
+            realRules: true,
+            body: ({ service, store }) =>
+              Effect.gen(function* () {
+                yield* service.rebuild({ runId: RUN_ID }, unchanged);
+                const result = yield* Effect.raceFirst(
+                  harness
+                    .reached(
+                      (current) =>
+                        current.status === "stopped" &&
+                        current.stop?.lines.join("\n").includes(userSha) === true,
+                    )
+                    .pipe(Effect.as("refused" as const)),
+                  harness
+                    .reached((current) => current.step === "decide" && current.status === "waiting")
+                    .pipe(Effect.as("removed" as const)),
+                );
+                expect(result).toBe("refused");
+                const refused = yield* store.get(RUN_ID);
+                expect(refused.stop?.lines.join("\n")).toContain(`git branch keep-1 ${userSha}`);
+                expect(git(fixture.folder, "rev-parse", "HEAD")).toBe(userSha);
+                expect(git(fixture.checkout, "rev-parse", BRANCH)).toBe(userSha);
+              }),
+          });
+
+          if (mode === "retry") git(fixture.checkout, "branch", "keep-adopted", userSha);
+          yield* serve(fixture, harness, {
+            realRules: true,
+            body: ({ service, store }) =>
+              Effect.gen(function* () {
+                if (mode === "discard") {
+                  yield* store.change(RUN_ID, {}, (current) => ({
+                    ...current,
+                    ship: { ...current.ship!, stage: "pr-closed" },
+                  }));
+                  yield* service.discard({ runId: RUN_ID }, unchanged);
+                  yield* harness.reached(isDiscarded);
+                  expectGone(fixture);
+                  return;
+                }
+                yield* service.rebuild({ runId: RUN_ID }, unchanged);
+                yield* harness.reached(
+                  (current) => current.step === "decide" && current.status === "waiting",
+                );
+                expect(git(fixture.checkout, "rev-parse", "keep-adopted")).toBe(userSha);
+                expect(git(fixture.folder, "rev-parse", "HEAD")).toBe(baseSha);
+                expect(git(fixture.folder, "rev-parse", "MERGE_HEAD")).toBe(upstreamSha);
+
+                yield* store.change(RUN_ID, {}, (current) => ({
+                  ...current,
+                  step: "checks",
+                  status: "waiting",
+                  checks: { state: "passed", results: [] },
+                }));
+                yield* service.commit({ runId: RUN_ID });
+                yield* harness.reached(
+                  (current) =>
+                    current.step === "commit" &&
+                    current.status === "waiting" &&
+                    current.commit !== undefined,
+                );
+                const newCommit = (yield* store.get(RUN_ID)).commit!.sha;
+                yield* service.continueToShip({ runId: RUN_ID });
+                yield* service.push({ runId: RUN_ID, sha: newCommit });
+                expect(git(fixture.checkout, "rev-parse", "keep-adopted")).toBe(userSha);
+              }),
+          });
+          yield* harness.asidesGone;
+          assertSentinel(fixture);
         });
 
-        if (mode === "retry") git(fixture.checkout, "branch", "keep-adopted", userSha);
-        yield* serve(fixture, harness, {
-          realRules: true,
-          body: ({ service }) =>
-            Effect.gen(function* () {
-              if (mode === "discard") {
-                yield* service.discard({ runId: RUN_ID }, unchanged);
-                yield* harness.reached(isDiscarded);
-                expectGone(fixture);
-                return;
-              }
-              yield* service.rebuild({ runId: RUN_ID }, unchanged);
-              yield* harness.reached(
-                (current) => current.step === "decide" && current.status === "waiting",
-              );
-              expect(git(fixture.checkout, "rev-parse", "keep-adopted")).toBe(userSha);
-              expect(git(fixture.folder, "rev-parse", "HEAD")).toBe(baseSha);
-              expect(git(fixture.folder, "rev-parse", "MERGE_HEAD")).toBe(upstreamSha);
-            }),
-        });
-        yield* harness.asidesGone;
-        assertSentinel(fixture);
-      });
-
-    yield* exercise("discard");
-    yield* exercise("retry");
-  }),
+      yield* exercise("discard");
+      yield* exercise("retry");
+    }),
 );
 
 it.live("a rebuild cut off while moving back continues through the real rules", () =>
@@ -1059,7 +1085,6 @@ it.live("a rebuild cut off while moving back continues through the real rules", 
       JSON.stringify({
         device: stats.dev.toString(),
         fileId: stats.ino.toString(),
-        createdAtMs: stats.birthtimeMs.toString(),
         createdAtNs: stats.birthtimeNs.toString(),
       }),
     );

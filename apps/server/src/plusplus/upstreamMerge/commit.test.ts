@@ -358,6 +358,23 @@ describe("commitMerge", () => {
     ),
   );
 
+  it.live("repeats the app's own recorded commit without marking it as the user's", () =>
+    withMerge(
+      Effect.fnUntraced(function* (test) {
+        yield* test.git("commit", "--quiet", "--no-edit");
+        const commit = yield* committedPatch(test);
+        yield* test.script.verify;
+
+        expect(yield* commitMerge(makeRun(test, { commit }))).toEqual({
+          next: "commit",
+          status: "waiting",
+          patch: { commit },
+        });
+        expect(test.script.calls.map((args) => args.includes("--amend"))).toEqual([false]);
+      }),
+    ),
+  );
+
   it.live("keeps a commit made outside the app and sends another tree back to the checks", () =>
     withMerge(
       Effect.fnUntraced(function* (test) {

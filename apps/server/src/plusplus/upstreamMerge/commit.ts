@@ -202,7 +202,7 @@ const foundCommit = (run: Run, commit: MergeCommit): RunCommit => {
 
 const amendedCommit = (run: Run, commit: MergeCommit): RunCommit => ({
   ...commit,
-  ...(run.commit === undefined || run.commit.byUser === true ? { byUser: true as const } : {}),
+  ...(run.commit?.byUser === true ? { byUser: true as const } : {}),
 });
 
 /** A merge commit made or amended outside the app stays, and the checks judge it again. */

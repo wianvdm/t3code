@@ -650,6 +650,7 @@ const make = Effect.gen(function* () {
   const containedElsewhere = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
     sha: string,
+    excludedRef?: string,
   ): Effect.fn.Return<boolean, StageFailure> {
     const result = yield* execute(folder, [
       "for-each-ref",
@@ -662,6 +663,7 @@ const make = Effect.gen(function* () {
     ]);
     if (result.exitCode !== 0) return yield* stageFailure("git", outputLines(result));
     const excluded = new Set([`refs/heads/${folder.branch}`, folder.tagRef]);
+    if (excludedRef !== undefined) excluded.add(excludedRef);
     return result.stdout
       .split(/\r?\n/u)
       .some((ref) => ref.trim() !== "" && !excluded.has(ref.trim()));
@@ -1050,11 +1052,16 @@ const make = Effect.gen(function* () {
   const closeLooseCommits = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
     expendable: ReadonlySet<string> = new Set(),
+    excludedRef?: string,
   ) {
     const loose = yield* looseCommits(folder);
     const commits: string[] = [];
     for (const sha of [loose.tip, loose.head]) {
-      if (sha !== null && !expendable.has(sha) && !(yield* containedElsewhere(folder, sha))) {
+      if (
+        sha !== null &&
+        !expendable.has(sha) &&
+        !(yield* containedElsewhere(folder, sha, excludedRef))
+      ) {
         commits.push(sha);
       }
     }
@@ -1064,8 +1071,9 @@ const make = Effect.gen(function* () {
   const requireCloseCommits = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
     expendable: ReadonlySet<string> = new Set(),
+    excludedRef?: string,
   ): Effect.fn.Return<string | null, StageFailure> {
-    const { commits, branch } = yield* closeLooseCommits(folder, expendable);
+    const { commits, branch } = yield* closeLooseCommits(folder, expendable, excludedRef);
     if (commits.length === 0) return branch;
     return yield* stageFailure(
       "git",
@@ -1087,7 +1095,7 @@ const make = Effect.gen(function* () {
         run.pins.upstreamSha,
       ].filter((sha): sha is string => sha !== undefined),
     );
-    return yield* requireCloseCommits(folder, expendable);
+    return yield* requireCloseCommits(folder, expendable, `refs/remotes/origin/${folder.branch}`);
   });
 
   const clearWork = Effect.fnUntraced(function* (
