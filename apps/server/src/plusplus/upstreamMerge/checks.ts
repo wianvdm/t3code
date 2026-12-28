@@ -33,7 +33,7 @@ import {
   runGit,
   type Subject,
 } from "./checkList.ts";
-import { commitMerge, readSubject } from "./commit.ts";
+import { commitMerge, readSubject, readUserCommit } from "./commit.ts";
 import { ensureInstalled, isInstallSettled } from "./install.ts";
 import { isManifest, withDueLockfile } from "./applyDecisions.ts";
 import { loadItems, skippedIn } from "./itemContent.ts";
@@ -393,6 +393,8 @@ const runChecks = Effect.fn("ChecksModule.run")(function* (
 ) {
   const store = yield* RunStore;
   const decisions = yield* DecisionsModule;
+  const refusal = yield* readUserCommit(run);
+  if (refusal !== null) return refusal;
   const settled = yield* decisions.settleFromFolder(run);
   const locked = yield* decisions.lock(settled, "all");
   const subject = yield* readSubject(locked);
@@ -593,6 +595,11 @@ const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
   files: ReadonlyArray<FixedFile>,
 ) {
   if (files.length === 0) return run;
+  const refusal = yield* readUserCommit(run);
+  if (refusal !== null) {
+    const message = refusal.stopped.lines.join(" ");
+    return yield* new MergeFailure({ code: "stale", message });
+  }
   for (const file of files) yield* requireWritable(run, file.path);
   const results = yield* storeResults(run, files);
   const at = yield* currentTime;

@@ -384,7 +384,9 @@ describe("commitMerge", () => {
         yield* test.script.verify;
 
         const ship = pushedShip(pushed);
-        const outcome = yield* commitMerge(makeRun(test, { ship }));
+        const made = { sha: pushed, parents: [test.pins.baseSha, test.pins.upstreamSha] as const };
+        const tree = yield* test.git("rev-parse", "HEAD^{tree}");
+        const outcome = yield* commitMerge(makeRun(test, { ship, commit: { ...made, tree } }));
         const commit = yield* committedPatch(test);
         expect(commit.sha).not.toBe(pushed);
         expect(test.script.calls[0]).toContain("--amend");
@@ -396,7 +398,7 @@ describe("commitMerge", () => {
 
         yield* test.stage("fork.txt", "fixed again\n");
         yield* test.script.verify;
-        const unpushed = yield* commitMerge(makeRun(test));
+        const unpushed = yield* commitMerge(makeRun(test, { commit }));
         expect(unpushed).toEqual({
           next: "commit",
           status: "waiting",
@@ -404,6 +406,29 @@ describe("commitMerge", () => {
         });
       }),
     ),
+  );
+
+  it.live.each(["recorded", "unrecorded"] as const)(
+    "replaces no commit the user made, with the merge commit %s",
+    (record) =>
+      withMerge(
+        Effect.fnUntraced(function* (test) {
+          yield* test.git("commit", "--quiet", "--no-edit");
+          const commit = yield* committedPatch(test);
+          yield* test.git("commit", "--quiet", "--amend", "-m", "by hand");
+          const own = yield* test.git("rev-parse", "HEAD");
+          yield* test.stage("fork.txt", "staged after it\n");
+          yield* test.script.verify;
+          const run = makeRun(test, record === "recorded" ? { commit } : {});
+
+          const outcome = yield* commitMerge(run);
+
+          expect(outcome).toMatchObject({ stopped: { code: "git", action: "retry" } });
+          expect(yield* test.git("rev-parse", "HEAD")).toBe(own);
+          expect(yield* test.git("diff", "--cached", "--name-only")).toBe("fork.txt");
+          expect(test.script.calls).toEqual([]);
+        }),
+      ),
   );
 
   it.live("stops for a rebuild, changing nothing, when the folder holds something else", () =>

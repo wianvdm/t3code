@@ -24,8 +24,10 @@ import { ProcessRunner } from "../facade.server.ts";
 import { MAX_FINDINGS, queuedChecks } from "./checkList.ts";
 import { applyResults, lockItems } from "./applyDecisions.ts";
 import * as Checks from "./checks.ts";
+import * as Decisions from "./decisions.ts";
 import { contentOf, savePicks } from "./itemContent.ts";
 import { layerChildProcesses } from "./layers.ts";
+import { adopt } from "./outsideMerge.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
 import {
   ChecksModule,
@@ -182,7 +184,10 @@ afterAll(() => {
   if (template !== undefined) NodeFS.rmSync(template.folder, { recursive: true, force: true });
 });
 
-const withChecks = <A, E, R>(body: (fixture: Fixture) => Effect.Effect<A, E, R>) =>
+const withChecks = <A, E, R>(
+  body: (fixture: Fixture) => Effect.Effect<A, E, R>,
+  options: { readonly realDecisions?: boolean } = {},
+) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -221,6 +226,14 @@ const withChecks = <A, E, R>(body: (fixture: Fixture) => Effect.Effect<A, E, R>)
             const stage = args.at(-1)!;
             calls.push(`${command} ${stage}`);
             yield* behaviour.stage?.(stage) ?? Effect.void;
+            if (command === "finish") {
+              if (args.includes("--amend")) yield* git("commit", "--quiet", "--amend", "--no-edit");
+              const sha = yield* git("rev-parse", "HEAD");
+              const tree = yield* git("rev-parse", "HEAD^{tree}");
+              const parents = [pins.baseSha, pins.upstreamSha] as const;
+              yield* onEvent({ _tag: "committed", sha, parents, tree });
+              return {};
+            }
             const ids = stage === "state" ? STATE_IDS : GATE_IDS;
             for (const { id, label } of queuedChecks().filter((check) => ids.includes(check.id))) {
               yield* behaviour.beforeCheck?.(id) ?? Effect.void;
@@ -274,6 +287,7 @@ const withChecks = <A, E, R>(body: (fixture: Fixture) => Effect.Effect<A, E, R>)
       }),
     ).pipe(Layer.provide(layerStore(root)));
     const layerChecks = Checks.layer.pipe(
+      Layer.provide(options.realDecisions ? Decisions.layer : Layer.empty),
       Layer.provide(layerFakes),
       Layer.provideMerge(layerRecording),
       Layer.provideMerge(ProcessRunner.layer),
@@ -1020,6 +1034,169 @@ describe("saveFix", () => {
         expect(yield* read("fork.txt")).toBe("fork.txt\n");
         expect(yield* fileSystem.readDirectory(outside)).toEqual(["store.txt"]);
         expect(yield* fileSystem.readFileString(path.join(outside, "store.txt"))).toBe("store\n");
+      }),
+    ),
+  );
+});
+
+const DECIDED = "decided\n";
+const OWN = "the user's own\n";
+
+/** What the service does before a pass. Nothing here rebuilds, so no script runs. */
+const lockAll = (run: Run) =>
+  lockItems(run, "all").pipe(
+    Effect.provideService(Script, { run: () => Effect.die("a lock ran a script") }),
+  );
+
+/** The merge commit, made by the run after a real lock of the user's decision on `fork.txt`. */
+const commitDecided = Effect.fnUntraced(function* (fixture: Fixture) {
+  const { git, write, store } = fixture;
+  const ours = yield* git("rev-parse", "HEAD:fork.txt");
+  yield* write("fork.txt", DECIDED);
+  yield* git("add", "fork.txt");
+  yield* fixture.create({ status: "waiting", checks: { state: "passed", results: [] } });
+  const result = yield* store.putBlob(RUN_ID, new TextEncoder().encode(DECIDED));
+  const decided = yield* store.change(RUN_ID, {}, (current) => ({
+    ...current,
+    items: [
+      {
+        ...Struct.omit(lockedItem, ["locked"]),
+        path: "fork.txt",
+        inputs: { base: null, ours, theirs: null },
+        decision: { by: "you" as const, choice: "custom" as const, result, at: AT },
+      },
+    ],
+  }));
+  const locked = yield* lockAll(decided);
+  yield* git("commit", "--quiet", "--no-edit");
+  const commit = yield* readCommit(fixture);
+  return yield* store.change(locked.runId, {}, (current) => ({ ...current, commit }));
+});
+
+const readCommit = Effect.fnUntraced(function* ({ git }: Fixture) {
+  const sha = yield* git("rev-parse", "HEAD");
+  const parents = (yield* git("rev-list", "--parents", "-n", "1", "HEAD")).split(" ").slice(1);
+  const tree = yield* git("rev-parse", "HEAD^{tree}");
+  return { sha, parents: [parents[0]!, parents[1]!] as const, tree };
+});
+
+/** As the service saves a run before it starts a pass. */
+const startPass = ({ store }: Fixture) =>
+  store.change(RUN_ID, {}, (current) => ({ ...current, status: "running" }));
+
+const amendByHand = ({ git, write }: Fixture) =>
+  write("fork.txt", OWN).pipe(
+    Effect.andThen(git("commit", "--quiet", "--all", "--amend", "--no-edit")),
+    Effect.andThen(git("rev-parse", "HEAD")),
+  );
+
+const commitOnTop = ({ git, write }: Fixture) =>
+  write("fork.txt", OWN).pipe(
+    Effect.andThen(git("commit", "--quiet", "--all", "-m", "mine")),
+    Effect.andThen(git("rev-parse", "HEAD")),
+  );
+
+/** HEAD, the branch, the index and the folder are what the user left. */
+const expectUntouched = Effect.fnUntraced(function* (fixture: Fixture, sha: string) {
+  expect(yield* fixture.git("rev-parse", "HEAD")).toBe(sha);
+  expect(yield* fixture.git("rev-parse", "refs/heads/main")).toBe(sha);
+  expect(yield* fixture.git("status", "--porcelain")).toBe("");
+  expect(yield* fixture.read("fork.txt")).toBe(OWN);
+});
+
+const withDecisions = <A, E, R>(body: (fixture: Fixture) => Effect.Effect<A, E, R>) =>
+  withChecks(body, { realDecisions: true });
+
+describe("a commit the user made in the merge folder", () => {
+  it.live("is not undone by running the checks, and is adopted and committed afterwards", () =>
+    withDecisions(
+      Effect.fnUntraced(function* (fixture) {
+        const { checks, store } = fixture;
+        const run = yield* commitDecided(fixture);
+        const own = yield* amendByHand(fixture);
+
+        // As the service does: it locks, saves the run, then runs the checks.
+        yield* lockAll(run);
+        const outcome = yield* checks.run(yield* startPass(fixture));
+
+        expect(outcome).toMatchObject({
+          stopped: { step: "checks", code: "git", action: "retry" },
+        });
+        yield* expectUntouched(fixture, own);
+        expect(fixture.calls).toEqual([]);
+
+        const idle = yield* store.change(RUN_ID, {}, (current) => ({
+          ...current,
+          status: "stopped",
+        }));
+        yield* adopt(idle, yield* readCommit(fixture));
+        const passed = yield* checks.run(yield* startPass(fixture));
+        expect(passed).toMatchObject({ patch: { checks: { state: "passed" } } });
+        const committed = yield* checks.commit(yield* fixture.settle(passed));
+        expect(committed).toMatchObject({ next: "commit", patch: { commit: { sha: own } } });
+        yield* expectUntouched(fixture, own);
+      }),
+    ),
+  );
+
+  it.live("is not undone when it is a commit on top, and the run says how to go on", () =>
+    withDecisions(
+      Effect.fnUntraced(function* (fixture) {
+        const run = yield* commitDecided(fixture);
+        const own = yield* commitOnTop(fixture);
+
+        yield* lockAll(run);
+        const outcome = yield* fixture.checks.run(yield* startPass(fixture));
+
+        expect(outcome).toMatchObject({ stopped: { code: "git", action: "retry" } });
+        const text = "stopped" in outcome ? outcome.stopped.lines.join("\n") : "";
+        expect(text).toContain(`branch <name> ${own}`);
+        expect(text).toContain(`reset --keep ${run.commit!.sha}`);
+        yield* expectUntouched(fixture, own);
+      }),
+    ),
+  );
+
+  it.live("is not replaced when it is made while a pass runs", () =>
+    withDecisions(
+      Effect.fnUntraced(function* (fixture) {
+        const { checks, git, write } = fixture;
+        yield* commitDecided(fixture);
+        let own = "";
+        // The pass stages a file it regenerated, after the user amended.
+        fixture.behave({
+          afterStage: (stage) =>
+            stage !== "gates"
+              ? Effect.void
+              : Effect.gen(function* () {
+                  own = yield* amendByHand(fixture);
+                  yield* write("regenerated.txt", "regenerated\n");
+                  yield* git("add", "regenerated.txt");
+                }),
+        });
+        const passed = yield* checks.run(yield* startPass(fixture));
+
+        const outcome = yield* checks.commit(yield* fixture.settle(passed));
+
+        expect(outcome).toMatchObject({ stopped: { code: "git", action: "retry" } });
+        expect(yield* git("rev-parse", "HEAD")).toBe(own);
+        expect(yield* fixture.read("fork.txt")).toBe(OWN);
+      }),
+    ),
+  );
+
+  it.live("is not written over by a saved fix", () =>
+    withDecisions(
+      Effect.fnUntraced(function* (fixture) {
+        const run = yield* commitDecided(fixture);
+        const own = yield* amendByHand(fixture);
+
+        const failure = yield* Effect.flip(
+          fixture.checks.saveFix(run, [{ path: "fork.txt", text: "a fix\n" }]),
+        );
+
+        expect(failure.code).toBe("stale");
+        yield* expectUntouched(fixture, own);
       }),
     ),
   );

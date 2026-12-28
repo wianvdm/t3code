@@ -37,6 +37,43 @@ const readHead = Effect.fn("upstreamMerge.commit.readHead")(function* (cwd: stri
   return { sha, parents };
 });
 
+const userCommitLines = (run: Run, head: string, isTakenOver: boolean) => {
+  if (isTakenOver) {
+    return [
+      `The merge commit changed outside the app: the merge folder is at ${head}.`,
+      "The app takes that commit over by itself within a minute, then asks for the checks again.",
+    ];
+  }
+  const expected = run.commit?.sha ?? run.pins.baseSha;
+  return [
+    `The merge folder is at commit ${head}, not at ${expected} where this merge left it.`,
+    `Keep it on another branch: \`git -C "${run.worktreePath}" branch <name> ${head}\`.`,
+    `Then point the branch back: \`git -C "${run.worktreePath}" reset --keep ${expected}\`.`,
+  ];
+};
+
+/**
+ * The stop for a HEAD that this merge did not leave there, or null. Such a commit is the user's:
+ * nothing may write over it, and no rebuild may remove its folder.
+ */
+export const readUserCommit: (
+  run: Run,
+) => Effect.Effect<{ readonly stopped: Stop } | null, MergeFailure, GitServices> = Effect.fn(
+  "upstreamMerge.readUserCommit",
+)(function* (run: Run) {
+  const head = yield* readHead(run.worktreePath);
+  if (head.sha === (run.commit?.sha ?? run.pins.baseSha)) return null;
+  const ref = `refs/heads/${run.branch}`;
+  const args = [REAL_OBJECTS, "rev-parse", "--verify", "--quiet", ref];
+  const tip = yield* runGit({ cwd: run.worktreePath, args, answer: 1 });
+  // The app takes over only what the run's branch points at.
+  const isTakenOver = tip.stdout.trim() === head.sha && isMergeOfPins(run.pins, head.parents);
+  const lines = userCommitLines(run, head.sha, isTakenOver);
+  return {
+    stopped: { step: run.step, code: "git", lines, action: "retry", hasOutput: false },
+  };
+});
+
 const gitFile = (cwd: string, name: string) =>
   git(cwd, ["rev-parse", "--path-format=absolute", "--git-path", name]);
 
@@ -257,6 +294,11 @@ const finishMerge = Effect.fn("upstreamMerge.commit.finishMerge")(function* (
     const { sha } = yield* readHead(run.worktreePath);
     return yield* clearMergeState(run, yield* readMergeCommit(run, sha));
   }
+  // Read again: an amend may replace only the commit this run recorded.
+  if (amend) {
+    const refused = yield* readUserCommit(run);
+    if (refused !== null) return refused;
+  }
   const args = [...finishArguments(run), ...(amend ? ["--amend"] : [])];
   const { commit, refused } = yield* runFinish(run, args);
   if (refused !== undefined) return yield* backToChecks(run, refused);
@@ -270,6 +312,10 @@ const finishMerge = Effect.fn("upstreamMerge.commit.finishMerge")(function* (
 /** Makes, adopts or amends the merge commit. Safe to repeat. */
 export const commitMerge: (run: Run) => Effect.Effect<Outcome, MergeFailure, CommitServices> =
   Effect.fn("upstreamMerge.commitMerge")(function* (run: Run) {
+    if (run.commit !== undefined) {
+      const refused = yield* readUserCommit(run);
+      if (refused !== null) return refused;
+    }
     const subject = yield* readSubject(run);
     if (typeof subject !== "string") return subject;
     return yield* finishMerge(run, subject).pipe(
