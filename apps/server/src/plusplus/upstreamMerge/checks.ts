@@ -37,6 +37,7 @@ import {
 } from "./checkList.ts";
 import { commitMerge, readSubject, readUserCommit } from "./commit.ts";
 import { ensureInstalled, isInstallSettled } from "./install.ts";
+import { headChangesStop } from "./outsideMerge.ts";
 import { isManifest, withDueLockfile } from "./applyDecisions.ts";
 import { loadItems, skippedIn } from "./itemContent.ts";
 import {
@@ -657,13 +658,20 @@ const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
   return saved;
 });
 
+const commit = Effect.fn("ChecksModule.commit")(function* (run: Run) {
+  // `commitMerge` guards a recorded commit. One it has yet to record may be AI's.
+  const stopped = run.commit === undefined ? yield* headChangesStop(run) : null;
+  if (stopped !== null) return { stopped } satisfies Outcome;
+  return yield* commitMerge(run);
+});
+
 const make = Effect.gen(function* () {
   const services = yield* Effect.context<ChecksServices>();
   return ChecksModule.of({
     install: flow(install, Effect.provideContext(services)),
     run: flow(runChecks, Effect.provideContext(services)),
     saveFix: flow(saveFix, Effect.provideContext(services)),
-    commit: flow(commitMerge, Effect.provideContext(services)),
+    commit: flow(commit, Effect.provideContext(services)),
   });
 });
 

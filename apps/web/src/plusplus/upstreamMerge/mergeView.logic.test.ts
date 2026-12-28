@@ -1377,6 +1377,27 @@ describe("counts and steps", () => {
     });
   });
 
+  it("shows a git stop after AI work on the shared screen, also when main moved", () => {
+    const ship = mergeFixtures["main-moved"].snapshot.run?.ship;
+    if (ship === undefined) throw new Error("Main-moved fixture needs shipping state");
+    const stoppedIn = (code: "git" | "ai", shipping?: typeof ship) =>
+      updatedRunFixture(mergeFixtures["ai-stopped"], (run) => ({
+        ...run,
+        ...(shipping === undefined ? {} : { ship: shipping }),
+        stop: { step: "ai", code, lines: ["The branch moved."], action: "retry", hasOutput: false },
+      }));
+
+    for (const fixture of [stoppedIn("git"), stoppedIn("git", ship)]) {
+      expect(mergeView(source(fixture), null, gt)).toMatchObject({
+        screen: "stopped",
+        tone: "failed",
+        headline: "AI stopped.",
+        currentStep: { number: 3 },
+      });
+    }
+    expect(mergeView(source(stoppedIn("ai")), null, gt).screen).toBe("ai-stopped");
+  });
+
   it("removes the step list only after a discard is verified", () => {
     expect(view("discard-gone")).toMatchObject({ steps: [], currentStep: null, countsLine: null });
     expect(view("discard-removing").steps).toHaveLength(7);

@@ -257,10 +257,12 @@ function stoppedMapping(input: RunMappingInput, gt: Translate): RunMapping {
     detail: gt`Stopped: ${{ step: name }}`,
     need: null,
   };
-  if (run.ship?.stage === "main-moved") {
+  // A git stop in the AI step is about the branch: there is no AI work to continue or take back.
+  const branchStopped = step === "ai" && run.stop?.code === "git";
+  if (run.ship?.stage === "main-moved" && !branchStopped) {
     return { ...base, screen: "main-moved", headline: mainMovedReason(run, gt) };
   }
-  if (step === "ai") {
+  if (step === "ai" && !branchStopped) {
     const count = counts.left - counts.waiting;
     return {
       ...base,

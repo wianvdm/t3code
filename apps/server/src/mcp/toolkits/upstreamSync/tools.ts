@@ -1,40 +1,37 @@
 import { OrchestratorMcpFailure, ProjectId } from "@t3tools/contracts";
-import {
-  UpstreamSyncFailure,
-  UpstreamSyncRun,
-  UpstreamSyncRunId,
-} from "@t3tools/contracts/plusplus/upstreamSync";
+import { Item, ItemContent, MergeFailure, RunId } from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import { McpInvocationContext, ThreadManagementService } from "../../../plusplus/facade.ts";
-import * as UpstreamSyncService from "../../../plusplus/upstreamSync/UpstreamSyncService.ts";
+import { AgentStatus } from "../../../plusplus/upstreamMerge/modules.ts";
+import * as UpstreamMergeService from "../../../plusplus/upstreamMerge/UpstreamMergeService.ts";
 
 const shared = {
-  failure: Schema.Union([UpstreamSyncFailure, OrchestratorMcpFailure]),
+  failure: Schema.Union([MergeFailure, OrchestratorMcpFailure]),
   failureMode: "return" as const,
   dependencies: [
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
-    UpstreamSyncService.UpstreamSyncService,
+    UpstreamMergeService.UpstreamMergeService,
   ],
 };
 
-const runIdParameters = Schema.Struct({
-  runId: UpstreamSyncRunId.annotate({
-    description: "From `t3_upstream_sync_current`/`t3_upstream_sync_start`.",
-  }),
+const AgentItemSchema = Schema.Struct({
+  item: Item,
+  content: ItemContent,
 });
 
 const UpstreamSyncStartTool = Tool.make("t3_upstream_sync_start", {
   ...shared,
   description:
-    "Start the fork's merge of an upstream release tag in a project, in its own worktree. Use when the user asks to sync or merge upstream. Runs in the background: follow it with `t3_upstream_sync_status`. Fork maintainers only. Never finishes the sync.",
+    "Start a project's upstream merge on the page for a release tag; never finishes it. Follow with t3_upstream_sync_status.",
   parameters: Schema.Struct({
-    projectId: ProjectId.annotate({ description: "The project that is the fork checkout." }),
-    tag: Schema.String.annotate({ description: "Release tag, e.g. `v0.1.13`." }),
+    projectId: ProjectId,
+    tag: Schema.String,
   }),
-  success: UpstreamSyncRun,
+  success: AgentStatus,
 })
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
@@ -43,60 +40,66 @@ const UpstreamSyncStartTool = Tool.make("t3_upstream_sync_start", {
 const UpstreamSyncCurrentTool = Tool.make("t3_upstream_sync_current", {
   ...shared,
   description:
-    "Find the project's active upstream sync run, or null when there is none. Use to get a `runId` before checking status.",
+    "Get the project's active merge run status, or null when none exists. Use to find runId.",
   parameters: Schema.Struct({ projectId: ProjectId }),
-  success: Schema.NullOr(UpstreamSyncRun),
+  success: Schema.NullOr(AgentStatus),
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
 const UpstreamSyncStatusTool = Tool.make("t3_upstream_sync_status", {
   ...shared,
-  description:
-    "Report phase/status/events, numbered stops/gate results with current `action`. User-action: run commands on server host in cwd, then `next` (resume/rerun/discard). Agent-action: hand off.",
-  parameters: runIdParameters,
-  success: UpstreamSyncRun,
+  description: "Small run summary: counts, unresolved items, and unanswered requests.",
+  parameters: Schema.Struct({ runId: RunId }),
+  success: AgentStatus,
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
-const UpstreamSyncResumeTool = Tool.make("t3_upstream_sync_resume", {
+const UpstreamSyncItemTool = Tool.make("t3_upstream_sync_item", {
   ...shared,
-  description:
-    "Continue an interrupted, cancelled, failed or halted run after fixing its cause. After prepare: resolve then verify.",
-  parameters: runIdParameters,
-  success: UpstreamSyncRun,
-})
-  .annotate(Tool.Readonly, false)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, false);
-
-const UpstreamSyncRerunTool = Tool.make("t3_upstream_sync_rerun", {
-  ...shared,
-  description:
-    "Rerun resolve then verify for a halted or ready run with a prepared merge after fixing stops in its worktree.",
-  parameters: runIdParameters,
-  success: UpstreamSyncRun,
-})
-  .annotate(Tool.Readonly, false)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, false);
-
-const UpstreamSyncHandoffPromptTool = Tool.make("t3_upstream_sync_handoff_prompt", {
-  ...shared,
-  description:
-    "Return the prompt that hands a halted run's agent-action stops to an agent, to resolve conflicted paths in the run's worktree. Fails when no agent stop remains: never hand off a user-only halt.",
-  parameters: runIdParameters,
-  success: Schema.Struct({ prompt: Schema.String }),
+  description: "Read one item's merge state, conflict hunks, and current result.",
+  parameters: Schema.Struct({ runId: RunId, path: Schema.String }),
+  success: AgentItemSchema,
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+
+const UpstreamSyncResolvedTool = Tool.make("t3_upstream_sync_resolved", {
+  ...shared,
+  description:
+    "Record a worktree file as resolved when you could not stage or accept it unedited. The app reads the file from the folder itself; your word is not taken.",
+  parameters: Schema.Struct({ runId: RunId, path: Schema.String }),
+  success: AgentStatus,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const UpstreamSyncAskTool = Tool.make("t3_upstream_sync_ask", {
+  ...shared,
+  description:
+    "Record a question or a reopen request and return at once. Go on with other items or end the turn; the answer arrives as a message. Use reopen only for a locked item.",
+  parameters: Schema.Struct({
+    runId: RunId,
+    kind: Schema.Literals(["question", "reopen"]),
+    path: Schema.String,
+    text: Schema.String,
+    options: Schema.Array(Schema.String)
+      .check(Schema.isMaxLength(4))
+      .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  }),
+  success: AgentStatus,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const UpstreamSyncToolkit = Toolkit.make(
   UpstreamSyncStartTool,
   UpstreamSyncCurrentTool,
   UpstreamSyncStatusTool,
-  UpstreamSyncResumeTool,
-  UpstreamSyncRerunTool,
-  UpstreamSyncHandoffPromptTool,
+  UpstreamSyncItemTool,
+  UpstreamSyncResolvedTool,
+  UpstreamSyncAskTool,
 );

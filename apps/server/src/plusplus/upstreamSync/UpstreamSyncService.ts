@@ -245,7 +245,7 @@ const currentEvents = (
   });
 };
 
-export const projectUpstreamSyncRun = (run: UpstreamSyncRun): UpstreamSyncRun => {
+const projectUpstreamSyncRun = (run: UpstreamSyncRun): UpstreamSyncRun => {
   const events = currentEvents(run.events);
   return events.length === run.events.length ? run : { ...run, events };
 };

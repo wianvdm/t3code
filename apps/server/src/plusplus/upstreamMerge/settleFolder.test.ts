@@ -2501,6 +2501,62 @@ it.live.each([
   ),
 );
 
+it.live("refuses every user commit before changing the index, files, or run", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        for (const kind of ["ai-merge", "plain-on-top", "amended"] as const) {
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: `t3-settle-${kind}-` });
+          const world = yield* makeWorld(
+            root,
+            { "a.txt": "base\n" },
+            { "a.txt": "ours\n" },
+            { "a.txt": "upstream\n" },
+            (fork) => [itemAt(fork, "a.txt")],
+          );
+          writeFiles(world.folder, { "a.txt": "merged\n" });
+          git(world.folder, "commit", "-q", "-m", "agent merge");
+          const sha = git(world.folder, "rev-parse", "HEAD");
+          const tree = git(world.folder, "rev-parse", "HEAD^{tree}");
+          const run: Run = {
+            ...world.run,
+            ai: { threadId: "thread-1" as never, purpose: "items", state: "working", requests: [] },
+            ...(kind === "amended"
+              ? {
+                  commit: {
+                    sha,
+                    tree,
+                    parents: [world.run.pins.baseSha, world.run.pins.upstreamSha] as const,
+                  },
+                }
+              : {}),
+          };
+          if (kind === "plain-on-top") {
+            writeFiles(world.folder, { "a.txt": "plain commit\n" });
+            git(world.folder, "commit", "-q", "-m", "plain commit");
+          }
+          if (kind === "amended") git(world.folder, "commit", "-q", "--amend", "-m", "amended");
+          writeFiles(world.folder, { "a.txt": "AI result\n" });
+          const status = git(world.folder, "status", "--porcelain=v1");
+          const index = indexState(world.folder, "a.txt");
+          yield* Ref.set(world.current, run);
+          const before = yield* Ref.get(world.current);
+          const error = yield* provide(world, settleFromFolder(run)).pipe(Effect.flip);
+          expect(error.code).toBe("invalid_state");
+          expect(yield* Ref.get(world.saves)).toBe(0);
+          expect(yield* Ref.get(world.current)).toEqual(before);
+          expect(git(world.folder, "status", "--porcelain=v1")).toBe(status);
+          expect(indexState(world.folder, "a.txt")).toBe(index);
+          expect(NodeFS.readFileSync(NodePath.join(world.folder, "a.txt"), "utf8")).toBe(
+            "AI result\n",
+          );
+        }
+      }),
+    ),
+  ),
+);
+
 it.live("decided / saved by the user's fix", () =>
   live(
     Effect.scoped(

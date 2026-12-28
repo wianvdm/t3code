@@ -29,7 +29,6 @@ import * as TestClock from "effect/testing/TestClock";
 import { ProjectService } from "../facade.ts";
 import { GitVcsDriver } from "../facade.server.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
-import * as Ai from "./ai.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
   AiModule,
@@ -389,7 +388,16 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
       saveFix: notBuilt,
       commit: notBuilt,
     }),
-    Ai.layer,
+    Layer.succeed(AiModule, {
+      start: notBuilt,
+      resume: notBuilt,
+      answer: notBuilt,
+      takeBack: notBuilt,
+      stop: notBuilt,
+      archive: notBuilt,
+      watch: notBuilt,
+      agent: { item: notBuilt, resolved: notBuilt, ask: notBuilt },
+    }),
     Layer.succeed(FactsModule, { read: notBuilt }),
     Layer.succeed(ShipModule, {
       push: notBuilt,
@@ -1612,5 +1620,54 @@ it.effect("a repair refused for real files keeps the fresh list to confirm", () 
     });
     expect((yield* Effect.flip(world.service.fixBlocker(FIX))).code).toBe("has_files");
     expect((yield* world.release).blocker).toEqual(blocker);
+  }),
+);
+
+it.effect("denied access refuses agent ask and resolved without calling the AI module", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({
+      run: runOf({ step: "ai", status: "waiting", ai: aiOf() }),
+      access: "denied",
+    });
+
+    const asked = yield* Effect.flip(
+      world.service.agent.ask({
+        ...INPUT,
+        kind: "question",
+        path: "a.ts",
+        text: "Which one?",
+        options: ["first"],
+      }),
+    );
+    const resolved = yield* Effect.flip(world.service.agent.resolved({ ...INPUT, path: "a.ts" }));
+
+    expect(asked.code).toBe("access_denied");
+    expect(resolved.code).toBe("access_denied");
+    expect(yield* world.calls).toEqual(["resumeDeletes"]);
+  }),
+);
+
+it.effect("a watch tick after runChecks keeps the check outcome", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({
+      run: runOf({
+        step: "ai",
+        status: "waiting",
+        items: [itemOf("a.ts", DECIDED)],
+        ai: aiOf({ state: "waiting" }),
+      }),
+      behaviour: { watch: (run) => run },
+    });
+
+    yield* world.service.runChecks(INPUT);
+    yield* world.reached((run) => run.step === "checks" && run.checks.state === "passed");
+    yield* TestClock.adjust("10 seconds");
+
+    expect(yield* world.count("ai.watch")).toBe(1);
+    expect(yield* world.run).toMatchObject({
+      step: "checks",
+      status: "waiting",
+      checks: { state: "passed" },
+    });
   }),
 );

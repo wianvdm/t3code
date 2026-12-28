@@ -62,7 +62,7 @@ import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.t
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { UpstreamSyncService } from "../plusplus/upstreamSync/UpstreamSyncService.ts";
+import { UpstreamMergeService } from "../plusplus/upstreamMerge/UpstreamMergeService.ts";
 import * as DesktopBrowserChannel from "../preview/DesktopBrowserChannel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
@@ -164,9 +164,9 @@ const layerCloudManagedEndpointRuntime = Layer.succeed(
 const layerRoot = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ MCP toolkit construction requires UpstreamSyncService and ThreadHandoverService and this test never invokes them.
-  Layer.mock(UpstreamSyncService)({}),
-  // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ MCP toolkit construction requires UpstreamSyncService and ThreadHandoverService and this test never invokes them.
+  // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ MCP toolkit construction requires UpstreamMergeService and ThreadHandoverService and this test never invokes them.
+  Layer.mock(UpstreamMergeService)({ agent: {} as UpstreamMergeService["Service"]["agent"] }),
+  // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ MCP toolkit construction requires UpstreamMergeService and ThreadHandoverService and this test never invokes them.
   Layer.mock(ThreadHandoverService)({}),
   layerOfflineHttpClient,
   FeatureFlags.layer,
