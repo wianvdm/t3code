@@ -296,10 +296,11 @@ it("keeps the same focused line checkbox while picked content refetches", async 
     name: "Choose Upstream line 1 of Change the retry default",
     exact: true,
   });
-  const original = line.element();
   await line.click();
   await vi.waitFor(() => expect(app.reloads()).toBe(1));
   await expect.element(line).toHaveFocus();
+  // Only now: the first highlighted rows replace the plain ones.
+  const original = line.element();
   const content = contentFor(twoSided.path);
   app.finishRefetch({
     ...content,
