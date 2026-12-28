@@ -31,6 +31,7 @@ import {
   mergeBlockReason,
   OpenPullRequestButton,
   PushButton,
+  useGuardedCommand,
 } from "./MergeActions";
 import { mergeFixtures } from "./mergeFixtures";
 import { useMerge, useMergeCommand } from "./mergeState";
@@ -128,12 +129,14 @@ function shipping({
 function mergeServer(first: Snapshot) {
   let current: Snapshot | null = first;
   const queues = new Set<Queue.Queue<Snapshot>>();
+  let subscriptions = 0;
   const rpc = answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () =>
     Stream.unwrap(
       Effect.gen(function* () {
         const queue = yield* Queue.unbounded<Snapshot>();
         if (current !== null) yield* Queue.offer(queue, current);
         queues.add(queue);
+        subscriptions += 1;
         yield* Effect.addFinalizer(() => Effect.sync(() => queues.delete(queue)));
         return Stream.fromQueue(queue);
       }),
@@ -144,6 +147,7 @@ function mergeServer(first: Snapshot) {
       current = next;
       for (const queue of queues) Queue.offerUnsafe(queue, next);
     },
+    subscriptions: () => subscriptions,
     /** A new subscription hears nothing until the next `publish`. */
     fallSilent: () => {
       current = null;
@@ -177,6 +181,19 @@ function ShipControls({ run, view }: ControlProps) {
   );
 }
 
+/** A caller of the guard with no disabled rule of its own. */
+function UnshutControls({ run, view }: ControlProps) {
+  const { send } = useGuardedCommand("push", run);
+  return (
+    <>
+      <button type="button" onClick={() => void send({ runId: run.runId, sha: SHA })}>
+        Send anyway
+      </button>
+      <output aria-label="connection">{view.reconnecting ? "reconnecting" : "connected"}</output>
+    </>
+  );
+}
+
 function Client({
   name,
   controls: Controls,
@@ -206,9 +223,13 @@ function answerWithReadOnlySession() {
 interface Setup {
   readonly clients?: ReadonlyArray<string>;
   readonly readOnly?: boolean;
+  readonly controls?: ComponentType<ControlProps>;
 }
 
-async function setup(first: Snapshot, { clients = ["page"], readOnly = false }: Setup = {}) {
+async function setup(
+  first: Snapshot,
+  { clients = ["page"], readOnly = false, controls = ShipControls }: Setup = {},
+) {
   const stack = new AsyncDisposableStack();
   await page.viewport(1000, 900);
   localStorage.setItem("t3code:upstream-merge-preview", "1");
@@ -239,7 +260,7 @@ async function setup(first: Snapshot, { clients = ["page"], readOnly = false }: 
     await render(
       <RegistryContext.Provider value={registry}>
         {clients.map((name) => (
-          <Client key={name} name={name} controls={ShipControls} />
+          <Client key={name} name={name} controls={controls} />
         ))}
       </RegistryContext.Provider>,
     ),
@@ -550,6 +571,28 @@ it("keeps the lost-answer note when the reconnect shows the push happened", asyn
   await expect
     .element(alertIn())
     .toHaveTextContent("The answer was lost with the connection. The state is read again.");
+
+  app.server.publish(shipping({ stage: "ci", revision: 3 }));
+  await expect.element(button("Merge into main")).toBeDisabled();
+  await expect.element(alertIn()).not.toBeInTheDocument();
+});
+
+it("sends nothing from a caller that forgot to shut its button while reconnecting", async () => {
+  await using app = await setup(shipping({ stage: "push" }), { controls: UnshutControls });
+  await expect.element(button("Send anyway")).toBeVisible();
+
+  app.server.fallSilent();
+  socket.drop();
+  // Connected again and not yet heard from: a command would reach the server now.
+  await vi.waitFor(() => expect(app.server.subscriptions()).toBe(2), { timeout: 10_000 });
+  await expect.element(output("connection")).toHaveTextContent("reconnecting");
+  press("Send anyway", "page");
+
+  app.server.publish(shipping({ stage: "push" }));
+  await expect.element(output("connection"), { timeout: 10_000 }).toHaveTextContent("connected");
+  expect(app.sent).toStrictEqual([]);
+  press("Send anyway", "page");
+  await vi.waitFor(() => expect(app.sent).toHaveLength(1));
 });
 
 it("shuts what needs GitHub while the access could not be checked", async () => {

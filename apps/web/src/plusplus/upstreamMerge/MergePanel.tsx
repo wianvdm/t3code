@@ -27,6 +27,7 @@ import {
   ActionErrors,
   AskAiToFixButton,
   CancelButton,
+  CannotRetryNote,
   CloseMergeButton,
   CommitButton,
   ContinueRunButton,
@@ -37,6 +38,7 @@ import {
   OpenPullRequestButton,
   PushButton,
   RebuildButton,
+  RemoteReadAt,
   RunChecksButton,
   StoppedActions as StopExit,
   TakeBackButton,
@@ -741,20 +743,27 @@ function StopLines({ run, view }: ActionsProps) {
 
 function AiStopButtons({ run, view }: ActionsProps) {
   const gt = useGT();
+  const action = run.stop?.action;
   return (
-    <ButtonRow>
-      {run.stop?.action === "retry" ? (
-        <ContinueRunButton
-          run={run}
-          view={view}
-          size="sm"
-          label={gt`Let AI continue`}
-          pendingLabel={gt`Continuing…`}
-        />
-      ) : null}
-      {run.stop?.action === "rebuild" ? <RebuildButton run={run} view={view} size="sm" /> : null}
-      <TakeBackButton run={run} view={view} size="sm" variant="outline" />
-    </ButtonRow>
+    <>
+      {action === "none" ? <CannotRetryNote view={view} /> : null}
+      <ButtonRow>
+        {action === "retry" ? (
+          <ContinueRunButton
+            run={run}
+            view={view}
+            size="sm"
+            label={gt`Let AI continue`}
+            pendingLabel={gt`Continuing…`}
+          />
+        ) : null}
+        {action === "rebuild" ? <RebuildButton run={run} view={view} size="sm" /> : null}
+        {action === "none" ? (
+          <RebuildButton run={run} view={view} size="sm" variant="outline" />
+        ) : null}
+        <TakeBackButton run={run} view={view} size="sm" variant="outline" />
+      </ButtonRow>
+    </>
   );
 }
 
@@ -823,7 +832,8 @@ function FailedChecksActions({ run, view, openPage }: ActionsProps) {
     <>
       <ButtonRow>
         {fixable ? (self ? [here, askAi] : [askAi, here]) : null}
-        {onlyYours > 0 ? (
+        {/* With no file to edit here, the other way is the merge folder and a new run. */}
+        {onlyYours > 0 || editable === 0 ? (
           <RunChecksButton
             run={run}
             view={view}
@@ -844,14 +854,27 @@ function FailedChecksActions({ run, view, openPage }: ActionsProps) {
 }
 
 function ChecksPassActions({ run, view }: ActionsProps) {
+  const gt = useGT();
   // The same screen while the commit is being made, which has nothing left to press.
   if (view.tone === "working") return null;
+  const hasUserOnly = run.checks.results.some((check) =>
+    check.findings.some((finding) => finding.userOnly === true),
+  );
   return (
     <>
       <ButtonRow>
         <CommitButton run={run} view={view} size="sm" />
+        {hasUserOnly ? (
+          <RunChecksButton
+            run={run}
+            view={view}
+            size="sm"
+            variant="outline"
+            label={gt`Run the checks again`}
+          />
+        ) : null}
       </ButtonRow>
-      <ActionErrors names={["commit"]} run={run} />
+      <ActionErrors names={["commit", "runChecks"]} run={run} />
     </>
   );
 }
@@ -874,6 +897,7 @@ function PushActions({ run, view }: ActionsProps) {
       <ButtonRow>
         <PushButton run={run} view={view} size="sm" />
       </ButtonRow>
+      <RemoteReadAt run={run} command="push" className="text-xs" />
       <ActionErrors names={["push"]} run={run} />
     </>
   );
@@ -885,6 +909,7 @@ function OpenPullRequestActions({ run, view }: ActionsProps) {
       <ButtonRow>
         <OpenPullRequestButton run={run} view={view} size="sm" />
       </ButtonRow>
+      <RemoteReadAt run={run} command="openPullRequest" className="text-xs" />
       {view.screen === "ship-pr" ? (
         <Note>
           <T>To stop now, delete the branch on GitHub.</T>
@@ -908,6 +933,7 @@ function MergeIntoMainActions({ run, view }: ActionsProps) {
         <MergeIntoMainButton run={run} view={view} size="sm" />
       </ButtonRow>
       {reason === null ? null : <Note>{reason}</Note>}
+      <RemoteReadAt run={run} command="mergeIntoMain" className="text-xs" />
       {view.screen === "ship-ci" ? (
         <Note>
           <T>To stop now, close the pull request on GitHub.</T>
@@ -940,19 +966,23 @@ const onlyForUser = (check: Check) =>
 
 function CiFixActions({ run, view, openPage }: ActionsProps) {
   const gt = useGT();
+  const failed = run.ship?.requiredChecks.filter((check) => check.state === "failed") ?? [];
+  const editable = useFixPaths(run, failed).items.length;
   return (
     <>
       <ButtonRow>
-        <Button size="sm" onClick={openPage}>
-          <T>Fix it here</T>
-        </Button>
+        {editable === 0 ? null : (
+          <Button size="sm" onClick={openPage}>
+            <T>Fix it here</T>
+          </Button>
+        )}
         <ActionButton
           name="askAiToFix"
           input={{ runId: run.runId }}
           run={run}
           view={view}
           size="sm"
-          variant="outline"
+          variant={editable === 0 ? "default" : "outline"}
           label={gt`Ask AI to fix them`}
           pendingLabel={gt`Asking AI…`}
         />

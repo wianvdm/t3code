@@ -1,5 +1,5 @@
-import type { Run } from "@t3tools/contracts/plusplus/upstreamMerge";
-import { useGT } from "gt-react";
+import type { Item, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { T, useGT } from "gt-react";
 import { Fragment, useId } from "react";
 
 import { Button, Label, Textarea } from "../../facade";
@@ -380,6 +380,12 @@ function FixedText({ resolved, text }: { readonly resolved: ResolvedItem; readon
   );
 }
 
+/** Whether a choice is left that would take the text's place. A locked change takes none. */
+function canBeReplaced(run: Run, item: Item): boolean {
+  if (!isEditable(run, item)) return false;
+  return item.changes.length === 0 || item.changes.some((change) => change.locked !== true);
+}
+
 /**
  * The whole-file text of an item with changes, below them. An earlier text the server kept, after a
  * moved main or a choice taken back, stays in reach here.
@@ -413,6 +419,7 @@ export function FileText({ run, resolved, resolver }: ResultProps) {
       ) : (
         <FixedText resolved={resolved} text={text} />
       )}
+      {resolver.allowed && canBeReplaced(run, item) ? <ReplaceNotice /> : null}
       {draft.text === null ? null : (
         <SaveFailure run={run} resolved={resolved} resolver={resolver} />
       )}
@@ -432,6 +439,14 @@ type HandEditorProps = {
   onBlur(): void;
   onUse(): void;
 };
+
+function ReplaceNotice() {
+  return (
+    <p className={HELP_CLASS}>
+      <T>Choosing a change replaces this text.</T>
+    </p>
+  );
+}
 
 function HandEditor(props: HandEditorProps) {
   const gt = useGT();
@@ -497,21 +512,29 @@ function WholeFileEditor({ run, resolved, resolver }: ResultProps) {
   const text = typed ?? (dropped ? null : resolved.text);
   const value = text ?? "";
   const blank = value.trim() === "";
+  // The merged file as git left it is not yet the user's text, so no choice can lose it.
+  const own = typed !== undefined && typed !== null;
+  const kept = item.draft !== undefined || item.decision?.choice === "custom";
   return (
-    <HandEditor
-      label={
-        item.kind === "needs-place"
-          ? gt`Your fork's lines in the rewritten code`
-          : gt`The merged lines`
-      }
-      value={value}
-      disabled={!resolver.allowed || !isEditable(run, item)}
-      confirmed={resolved.decidedBy !== null}
-      usable={!blank || (text !== null && !blankIsUndecided(item))}
-      onChange={(text) => resolver.editFile(item, text)}
-      onBlur={() => resolver.flush(item)}
-      onUse={() => sendLines(resolver, item, { id: null, text: value })}
-    />
+    <>
+      <HandEditor
+        label={
+          item.kind === "needs-place"
+            ? gt`Your fork's lines in the rewritten code`
+            : gt`The merged lines`
+        }
+        value={value}
+        disabled={!resolver.allowed || !isEditable(run, item)}
+        confirmed={resolved.decidedBy !== null}
+        usable={!blank || (text !== null && !blankIsUndecided(item))}
+        onChange={(text) => resolver.editFile(item, text)}
+        onBlur={() => resolver.flush(item)}
+        onUse={() => sendLines(resolver, item, { id: null, text: value })}
+      />
+      {(own || (kept && !dropped)) && resolver.allowed && canBeReplaced(run, item) ? (
+        <ReplaceNotice />
+      ) : null}
+    </>
   );
 }
 

@@ -908,6 +908,22 @@ it.each(views)("replaces the kept text only on a choice in %s", async (view) => 
   expect(app.decisions).toHaveLength(2);
 });
 
+it.each(views)("says before a choice that it replaces the kept text in %s", async (view) => {
+  await using _app = await setupApplying(KEPT_ITEM, view);
+
+  await expect.element(page.getByText("Choosing a change replaces this text.")).toBeVisible();
+});
+
+it("says nothing about replacing a locked item's text", async () => {
+  const item = { kind: "both-changed", locked: true } as const;
+  await using _app = await setupApplying({ ...KEPT_ITEM, item }, "side-by-side");
+
+  await expect.element(page.getByRole("group", { name: "Started, not finished" })).toBeVisible();
+  await expect
+    .element(page.getByText("Choosing a change replaces this text."))
+    .not.toBeInTheDocument();
+});
+
 it("keeps typed text over the kept one when its save is refused", async () => {
   await using app = await setupApplying(KEPT_ITEM, "side-by-side");
   await expect.element(keptText()).toHaveValue(KEPT);

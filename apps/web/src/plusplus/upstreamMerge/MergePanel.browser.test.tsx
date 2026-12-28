@@ -892,8 +892,14 @@ const PANEL_ACTIONS: Readonly<Record<RunScreen, PanelExpectation>> = {
   checks: { buttons: ["Run the checks"], primary: ["runChecks", {}] },
   "checks-running": { buttons: ["Cancel"], primary: ["cancel", {}] },
   // These two fixtures' findings name no file, so there is nothing to fix here.
-  "checks-failed": { buttons: ["Ask AI to fix both"], primary: ["askAiToFix", {}] },
-  "self-checks": { buttons: ["Ask AI to fix both"], primary: ["askAiToFix", {}] },
+  "checks-failed": {
+    buttons: ["Ask AI to fix both", "Run the checks again"],
+    primary: ["askAiToFix", {}],
+  },
+  "self-checks": {
+    buttons: ["Ask AI to fix both", "Run the checks again"],
+    primary: ["askAiToFix", {}],
+  },
   "ai-fixing-checks": NOTHING,
   "checks-pass": { buttons: ["Finish the merge locally"], primary: ["commit", {}] },
   complete: CONTINUE_TO_SHIP,
@@ -905,7 +911,8 @@ const PANEL_ACTIONS: Readonly<Record<RunScreen, PanelExpectation>> = {
   "pr-refused": TRY_AGAIN,
   "pr-closed": OPEN_PR,
   "ship-ci": { buttons: ["Merge into main"], primary: "shut" },
-  "ci-failed": { buttons: ["Fix it here", "Ask AI to fix them"], primary: "page" },
+  // Its findings name no file, so there is nothing to fix here.
+  "ci-failed": { buttons: ["Ask AI to fix them"], primary: ["askAiToFix", {}] },
   "ship-merge": {
     buttons: ["Merge into main"],
     primary: ["mergeIntoMain", { sha: "sha-merge" }],
@@ -1098,6 +1105,43 @@ it.each(STOP_STATES)("offers only what the server accepts for $name", async (sta
 
   await expect.poll(accepted).not.toStrictEqual([]);
   expect(commands()).toStrictEqual(accepted());
+  // Rebuilding keeps the choices, so a stop that cannot be retried must not leave only discard.
+  if (state.run.stop?.action === "none") expect(commands()).toContain("rebuild");
+});
+
+it("sizes the way out of a stop like the other panel buttons", async () => {
+  await using _panel = await livePanel(snapshotOf("stopped", "run-stop-size"));
+  const height = (name: string) => button(name).element().getBoundingClientRect().height;
+
+  await expect.element(button("Try again")).toBeVisible();
+  expect(height("Try again")).toBe(height("Open merge page"));
+});
+
+it("offers the editor on the page when CI names a merged item", async () => {
+  await using panel = await livePanel(
+    snapshotOf("ci-failed", "run-ci-item", (run) => ({
+      ship: {
+        ...run.ship!,
+        requiredChecks: run.ship!.requiredChecks.map((check) => ({
+          ...check,
+          findings:
+            check.state === "failed" ? [{ path: run.items[0]!.path, message: "Fake." }] : [],
+        })),
+      },
+    })),
+  );
+
+  await expect.poll(panel.actions).toStrictEqual(["Fix it here", "Ask AI to fix them"]);
+});
+
+it("runs the checks again for a warning only the user can clear on a passed check", async () => {
+  await using panel = await livePanel(snapshotOf("checks-pass-warning", "run-pass-warning"));
+
+  await expect
+    .poll(panel.actions)
+    .toStrictEqual(["Finish the merge locally", "Run the checks again"]);
+  await button("Run the checks again").click();
+  await expect.poll(() => panel.sent).toStrictEqual([["runChecks", { runId: "run-pass-warning" }]]);
 });
 
 const stoppedAtCi = (run: Run): Partial<Run> => ({
@@ -1151,7 +1195,7 @@ it("counts problems for AI and editable files for the user", async () => {
       revision: 2,
     })),
   );
-  await expect.poll(panel.actions).toStrictEqual(["Ask AI to fix it"]);
+  await expect.poll(panel.actions).toStrictEqual(["Ask AI to fix it", "Run the checks again"]);
 });
 
 it("leads with the editable files when the user decided everything", async () => {

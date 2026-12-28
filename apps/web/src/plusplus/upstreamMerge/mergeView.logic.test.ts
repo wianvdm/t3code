@@ -1421,6 +1421,39 @@ describe("counts and steps", () => {
     expect(steps[2]?.detail).not.toBe("Not needed, you decided everything");
   });
 
+  it("offers fixing here only when a finding names a merged item", () => {
+    const named = updatedRunFixture(mergeFixtures["checks-failed"], (run) => ({
+      ...run,
+      checks: {
+        ...run.checks,
+        results: run.checks.results.map((check) => ({
+          ...check,
+          findings: [{ path: run.items[0]!.path, message: "Fake." }],
+        })),
+      },
+    }));
+    expect(mergeView(source(named), null, gt).need).toBe("Fix them here or let AI do it.");
+    expect(view("checks-failed").need).toBe(
+      "Let AI fix them, or fix them in the merge folder and run the checks again.",
+    );
+  });
+
+  it("asks only for the user's own steps when no finding is AI's to fix", () => {
+    const yours = updatedRunFixture(mergeFixtures["checks-failed"], (run) => ({
+      ...run,
+      checks: {
+        ...run.checks,
+        results: run.checks.results.map((check) => ({
+          ...check,
+          findings: [{ message: "Fake.", userOnly: true }],
+        })),
+      },
+    }));
+    expect(mergeView(source(yours), null, gt).need).toBe(
+      "Only you can do these steps. Then run the checks again.",
+    );
+  });
+
   it("maps need cards and release errors without losing server copy", () => {
     expect(view("decide").need).toBe("2 items are undecided.");
     expect(view("self-decide").need).toBe(

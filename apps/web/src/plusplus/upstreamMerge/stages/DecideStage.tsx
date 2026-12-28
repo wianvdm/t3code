@@ -213,10 +213,12 @@ function HandOver({
 
 function ContinueToChecks({
   run,
+  view,
   resolver,
   blocked,
 }: {
   readonly run: Run;
+  readonly view: StageProps["view"];
   readonly resolver: ResolverHandle;
   readonly blocked: boolean;
 }) {
@@ -245,7 +247,12 @@ function ContinueToChecks({
       )}
       <Button
         disabled={
-          blocked || !guard.allowed || guard.busy || resolver.saving || unsaved !== undefined
+          blocked ||
+          view.reconnecting ||
+          !guard.allowed ||
+          guard.busy ||
+          resolver.saving ||
+          unsaved !== undefined
         }
         onClick={() => void guard.send({ runId: run.runId })}
       >
@@ -334,7 +341,12 @@ export function DecideStage({
             onOpen={openItem}
           />
           {view.screen === "self-decide" ? (
-            <ContinueToChecks run={run} resolver={resolver} blocked={unconfirmed.length > 0} />
+            <ContinueToChecks
+              run={run}
+              view={view}
+              resolver={resolver}
+              blocked={unconfirmed.length > 0}
+            />
           ) : (
             <HandOver
               run={run}
@@ -345,7 +357,6 @@ export function DecideStage({
         </div>
       </div>
       <DecidedProgress counts={counts} />
-      <UnfinishedNote count={goingToAi(items, resolver.drafts).length} />
       {path === null ? (
         <p className="text-sm text-muted-foreground">
           <T>Nothing matches these filters.</T>
@@ -355,6 +366,8 @@ export function DecideStage({
           <Resolver run={run} path={path} view={mode} filter={filter} onSelectPath={onSelectPath} />
         </div>
       )}
+      {/* Below the resolver, so coming and going it moves no button under the pointer. */}
+      <UnfinishedNote count={goingToAi(items, resolver.drafts).length} />
     </section>
   );
 }

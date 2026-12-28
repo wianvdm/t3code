@@ -24,7 +24,7 @@ import {
   type Translate,
 } from "../mergeView.logic";
 import { AnsweredRequests } from "../RequestCard";
-import { useResolver } from "../resolver/useResolver";
+import { holdsText, useResolver } from "../resolver/useResolver";
 import { StageAlert, StageCard, StageRow, StageRows, StageTitle } from "./StageParts";
 
 function ChecksTitle() {
@@ -57,9 +57,12 @@ function UnsavedText({ run }: { readonly run: Run }) {
   const resolver = useResolver(run);
   const unsaved = run.items.find((item) => resolver.failureOf(item.path) !== null);
   if (unsaved === undefined) return null;
+  const { path } = unsaved;
   return (
     <p role="status" className="rounded-lg border border-warning/32 p-3 text-sm break-words">
-      {gt`${{ path: unsaved.path }} has text that is not saved. It is kept here.`}
+      {holdsText(resolver.drafts[path])
+        ? gt`${{ path }} has text that is not saved. It is kept here.`
+        : gt`${{ path }} has a choice that is not saved.`}
     </p>
   );
 }
@@ -233,6 +236,8 @@ function Failed({ run, view }: StageProps) {
   const gt = useGT();
   const checks = run.checks.results;
   const failed = checks.filter((check) => check.state === "failed");
+  // With no file to edit here, the other way is the merge folder and a new run.
+  const nothingToEdit = useFixPaths(run, failed).items.length === 0;
   return (
     <>
       <FailureAlert run={run} problems={problemCount(failed)} />
@@ -240,7 +245,7 @@ function Failed({ run, view }: StageProps) {
         <CheckRows checks={checks} run={run} />
       </StageCard>
       <Fixes run={run} view={view} failed={failed} />
-      {hasUserOnly(checks) ? <RunAgain run={run} view={view} /> : null}
+      {nothingToEdit || hasUserOnly(checks) ? <RunAgain run={run} view={view} /> : null}
     </>
   );
 }

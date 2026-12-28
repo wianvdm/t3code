@@ -595,8 +595,10 @@ it("moves focus to a stage heading that is not focusable on its own", async () =
   const { snapshot } = mergeFixtures.checks;
   const server = movingSubscription(snapshot);
   await using _app = await setup(snapshot, server.subscription);
-  await expect.element(button("Run the checks")).toBeVisible();
+  // A button still waiting for the permission is disabled and takes no focus.
+  await expect.element(button("Run the checks")).toBeEnabled();
   button("Run the checks").element().focus();
+  await expect.element(button("Run the checks")).toHaveFocus();
 
   server.push(mergeFixtures.stopped.snapshot);
 
@@ -864,6 +866,10 @@ it("offers only commands the server accepts in every stop state, and always one"
     const refused = offered.filter((command) => !accepts.some((accepted) => accepted === command));
     if (refused.length > 0) dead.push(`${name}: refused ${refused.join()}`);
     if (offered.length === refused.length) dead.push(`${name}: no way out`);
+    // Rebuilding keeps the choices, so a stop that cannot be retried must not leave only discard.
+    if (run.stop?.action === "none" && !offered.includes("rebuild")) {
+      dead.push(`${name}: no rebuild`);
+    }
   }
 
   expect(dead).toEqual([]);
@@ -873,7 +879,7 @@ it("offers rebuild beside the line when a pushed merge cannot be retried", async
   const state = STOP_STATES.find(({ name }) => name === "stopped-ship-ready-none");
   await using _app = await setup({ ...mergeFixtures.stopped.snapshot, run: state!.run });
 
-  await expect.element(page.getByText(/This cannot be retried/)).toBeVisible();
+  await expect.element(page.getByText(/Trying again does not help here/)).toBeVisible();
   await expect.element(button("Rebuild the merge")).toBeEnabled();
 });
 

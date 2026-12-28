@@ -306,9 +306,11 @@ function Unfinished({ items }: { readonly items: ReadonlyArray<Item> }) {
 
 function HandoffReview({
   run,
+  view,
   environmentId,
 }: {
   readonly run: Run;
+  readonly view: StageProps["view"];
   readonly environmentId: EnvironmentId;
 }) {
   const gt = useGT();
@@ -327,6 +329,7 @@ function HandoffReview({
   const loadFailed = model.projectCause !== null || model.catalogCause !== null;
   const count = mergeCounts(run).left;
   const canHandOver =
+    !view.reconnecting &&
     guard.allowed &&
     !guard.busy &&
     model.ready &&
@@ -399,10 +402,10 @@ function HandoffReview({
   );
 }
 
-export function HandoffStage({ run }: StageProps & ConflictSelection) {
+export function HandoffStage({ run, view }: StageProps & ConflictSelection) {
   const environmentId = useMerge().projectRef?.environmentId;
   if (environmentId === undefined) return null;
-  return <HandoffReview run={run} environmentId={environmentId} />;
+  return <HandoffReview run={run} view={view} environmentId={environmentId} />;
 }
 
 export function Banner(_props: StageProps & ConflictSelection) {

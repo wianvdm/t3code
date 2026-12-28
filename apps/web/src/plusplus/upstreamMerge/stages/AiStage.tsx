@@ -8,6 +8,7 @@ import { buildThreadRouteParams, Button } from "../../facade";
 import { Badge } from "../../facade.upstreamMerge";
 import {
   ActionErrors,
+  CannotRetryNote,
   ContinueRunButton,
   RebuildButton,
   TakeBackButton,
@@ -357,14 +358,22 @@ function StopLines({ lines }: { readonly lines: ReadonlyArray<string> }) {
 /** What can be done once the turn has ended with items left. */
 function StopActions(props: ActionProps) {
   const gt = useGT();
-  const { run } = props;
+  const action = props.run.stop?.action;
   return (
-    <div className="flex min-w-0 flex-wrap gap-2">
-      {run.stop?.action === "retry" ? (
-        <ContinueRunButton {...props} label={gt`Let AI continue`} pendingLabel={gt`Continuing…`} />
-      ) : null}
-      {run.stop?.action === "rebuild" ? <RebuildButton {...props} /> : null}
-      <TakeBackButton {...props} variant="outline" />
+    <div className="min-w-0 space-y-2">
+      {action === "none" ? <CannotRetryNote view={props.view} /> : null}
+      <div className="flex min-w-0 flex-wrap gap-2">
+        {action === "retry" ? (
+          <ContinueRunButton
+            {...props}
+            label={gt`Let AI continue`}
+            pendingLabel={gt`Continuing…`}
+          />
+        ) : null}
+        {action === "rebuild" ? <RebuildButton {...props} /> : null}
+        {action === "none" ? <RebuildButton {...props} variant="outline" /> : null}
+        <TakeBackButton {...props} variant="outline" />
+      </div>
     </div>
   );
 }

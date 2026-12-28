@@ -645,3 +645,30 @@ it.effect("drops a discard question for good once the run cannot be discarded", 
     }
   }),
 );
+
+it.effect("drops a handoff review for good once the run has left the decide step", () =>
+  Effect.gen(function* () {
+    const server = yield* makeServer();
+    const source = server.atoms.source(PROJECT_REF);
+    const review = server.atoms.reviewFor(PROJECT_REF);
+    server.registry.mount(source);
+    server.registry.mount(review);
+    const events = yield* Queue.take(server.subscriptions);
+    const { decide } = mergeFixtures;
+    yield* Queue.offer(events, decide.snapshot);
+    yield* until(server.registry, source, (value) => value.state === "ready");
+    server.registry.set(server.atoms.review, { review: "handoff", runId: "run-1" });
+    expect(server.registry.get(review)).toBe("handoff");
+
+    // Another client handed over.
+    yield* Queue.offer(events, mergeFixtures["ai-working"].snapshot);
+    yield* until(
+      server.registry,
+      source,
+      (value) => value.state === "ready" && value.snapshot.run?.step === "ai",
+    );
+
+    expect(server.registry.get(review)).toBeNull();
+    expect(server.registry.get(server.atoms.review)).toBeNull();
+  }),
+);

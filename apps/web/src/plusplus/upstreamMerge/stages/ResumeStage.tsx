@@ -8,7 +8,7 @@ import { mergeStepName } from "../mergeCopy";
 import { openReview } from "../mergeState";
 import { mergeCounts, type ConflictSelection, type StageProps } from "../mergeView.logic";
 import { AnsweredRequests } from "../RequestCard";
-import { useResolver } from "../resolver/useResolver";
+import { holdsText, useResolver } from "../resolver/useResolver";
 import { StageBanner, StageCard, StageRow, StageRows, StageStats, StageTitle } from "./StageParts";
 
 type ResumeProps = StageProps & ConflictSelection;
@@ -29,12 +29,8 @@ function interruptedRemovalLabel(stage: Removal["stage"], gt: ReturnType<typeof 
 /** The first item whose typed text or refused save only this client holds. */
 function useUnsavedPath(run: Run): string | undefined {
   const resolver = useResolver(run);
-  const isUnsaved = (path: string) => {
-    if (resolver.failureOf(path) !== null) return true;
-    const draft = resolver.drafts[path];
-    if (draft === undefined) return false;
-    return draft.text !== null || Object.values(draft.changes).some((edit) => edit.text !== null);
-  };
+  const isUnsaved = (path: string) =>
+    resolver.failureOf(path) !== null || holdsText(resolver.drafts[path]);
   return run.items.find((item) => item.locked !== true && isUnsaved(item.path))?.path;
 }
 

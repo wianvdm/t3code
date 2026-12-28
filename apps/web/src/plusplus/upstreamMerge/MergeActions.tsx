@@ -1,13 +1,15 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import type { Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import type { FactName, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { Atom } from "effect/reactivity";
-import { T, useGT } from "gt-react";
-import { useContext, type ComponentProps } from "react";
+import { T, useGT, useLocale } from "gt-react";
+import { useContext, useEffect, type ComponentProps } from "react";
 
-import { Button } from "../facade";
+import { Button, cn } from "../facade";
 import { useCopyToClipboard } from "../facade.upstreamMerge";
+import { mergeSastTime } from "./mergeCopy";
 import {
   OUTCOME_UNKNOWN,
+  useMerge,
   useMergeCommand,
   type MergeCommand,
   type MergeCommandName,
@@ -27,6 +29,8 @@ interface Press {
   readonly stop: string;
   /** The button stays shut while the run is below this revision. */
   readonly until: number;
+  /** For a lost answer: null until the server is heard again, then where the run was. */
+  readonly landed?: string | null;
 }
 
 /** No answer yet, so no revision frees the button. */
@@ -55,6 +59,11 @@ export function useContinueAccepted(run: Run): boolean {
   return press.until !== UNANSWERED && press.until !== REFUSED;
 }
 
+function useReconnecting(): boolean {
+  const { source } = useMerge();
+  return source.state === "ready" && source.reconnecting;
+}
+
 export interface ActionProps {
   readonly run: Run;
   readonly view: MergeView;
@@ -74,13 +83,14 @@ interface ActionButtonProps<Name extends MergeCommandName> extends ActionProps {
 export function useGuardedCommand<Name extends MergeCommandName>(name: Name, run: Run) {
   const registry = useContext(RegistryContext);
   const command = useMergeCommand(name);
+  const reconnecting = useReconnecting();
   const atom = pressAtom(run, name);
   const busy = isSpent(useAtomValue(atom), run) || command.pending;
 
   /** True once the server accepted it. */
   const send = async (input: Parameters<MergeCommand<Name>["run"]>[0]) => {
     // Read here and not from the render: a second press can arrive before React redraws.
-    if (isSpent(registry.get(atom), run)) return false;
+    if (reconnecting || isSpent(registry.get(atom), run)) return false;
     const press = { stage: stageOf(run), stop: stopOf(run) };
     registry.set(atom, { ...press, until: UNANSWERED });
     const accepted = await command.run(input, (until) => registry.set(atom, { ...press, until }));
@@ -301,36 +311,83 @@ export function DiscardButton(props: ActionProps) {
   );
 }
 
+/** For a stop that offers no retry. A rebuild is still accepted and keeps the choices. */
+export function CannotRetryNote({ view }: { readonly view: MergeView }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      {view.canDiscard ? (
+        <T>
+          Trying again does not help here. Rebuilding keeps your choices; discarding starts over.
+        </T>
+      ) : (
+        <T>
+          Trying again does not help here. Rebuild the merge, or finish it outside the app; the
+          result is read from the repository.
+        </T>
+      )}
+    </p>
+  );
+}
+
 /** The one way out a stop offers. */
-export function StoppedActions({ run, view }: ActionProps) {
+export function StoppedActions(props: ActionProps) {
   const gt = useGT();
-  if (run.stop?.action === "rebuild") return <RebuildButton run={run} view={view} />;
-  if (run.stop?.action === "retry") {
-    return (
-      <ContinueRunButton
-        run={run}
-        view={view}
-        label={gt`Try again`}
-        pendingLabel={gt`Trying again…`}
-      />
-    );
+  const action = props.run.stop?.action;
+  if (action === undefined) return null;
+  if (action === "rebuild") return <RebuildButton {...props} />;
+  if (action === "retry") {
+    return <ContinueRunButton {...props} label={gt`Try again`} pendingLabel={gt`Trying again…`} />;
   }
   return (
     <div className="space-y-2">
-      <p className="text-sm text-muted-foreground">
-        {view.canDiscard ? (
-          <T>This cannot be retried. Discard the merge to start over.</T>
-        ) : (
-          <T>
-            This cannot be retried. Finish the merge outside the app; the result is read from the
-            repository.
-          </T>
-        )}
-      </p>
-      {/* A pushed merge cannot be discarded, and the server still takes a rebuild. */}
-      {view.canDiscard ? null : <RebuildButton run={run} view={view} />}
+      <CannotRetryNote view={props.view} />
+      <RebuildButton {...props} variant="outline" />
     </div>
   );
+}
+
+/** The remote facts each step's button stands on. */
+const REMOTE_FACTS = {
+  push: ["branch-pushed"],
+  openPullRequest: ["branch-pushed", "pr-open"],
+  mergeIntoMain: ["branch-pushed", "pr-open", "ci-green"],
+} as const satisfies Record<string, ReadonlyArray<FactName>>;
+
+interface RemoteReadAtProps {
+  readonly run: Run;
+  readonly command: keyof typeof REMOTE_FACTS;
+  readonly className?: string;
+}
+
+/** The oldest read the button depends on, so a stale one is seen before pressing. */
+export function RemoteReadAt({ run, command, className }: RemoteReadAtProps) {
+  const gt = useGT();
+  const locale = useLocale();
+  const reads = REMOTE_FACTS[command].map((fact) => run.facts[fact].checkedAt);
+  const known = reads.filter((read) => read !== undefined);
+  const oldest = known.toSorted()[0];
+  if (oldest === undefined || known.length < reads.length) return null;
+  return (
+    <p className={cn("text-sm text-muted-foreground", className)}>
+      {gt`Read from origin and GitHub at ${{ time: mergeSastTime(oldest, locale) }} SAST.`}
+    </p>
+  );
+}
+
+/** A lost answer is read off the first fresh snapshot. Once the run leaves that state it is old. */
+function useLostNoteOver(run: Run, name: MergeCommandName, lost: boolean): boolean {
+  const registry = useContext(RegistryContext);
+  const reconnecting = useReconnecting();
+  const atom = pressAtom(run, name);
+  const press = useAtomValue(atom);
+  const now = stageOf(run);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records what the server's first snapshot after a lost answer showed
+  useEffect(() => {
+    if (!lost || press === null) return;
+    if (reconnecting && press.landed === undefined) registry.set(atom, { ...press, landed: null });
+    if (!reconnecting && press.landed === null) registry.set(atom, { ...press, landed: now });
+  }, [lost, press, reconnecting, now, registry, atom]);
+  return lost && typeof press?.landed === "string" && press.landed !== now;
 }
 
 function ActionError({ name, run }: { readonly name: MergeCommandName; readonly run: Run }) {
@@ -338,7 +395,9 @@ function ActionError({ name, run }: { readonly name: MergeCommandName; readonly 
   const { error } = useMergeCommand(name);
   const press = useAtomValue(pressAtom(run, name));
   const { copyToClipboard } = useCopyToClipboard();
+  const lostAnswerIsOld = useLostNoteOver(run, name, error?.code === OUTCOME_UNKNOWN);
   if (error === null || !("runId" in error.input) || error.input.runId !== run.runId) return null;
+  if (lostAnswerIsOld) return null;
   const stale = error.code === "stale";
   // A stale refusal is about the state the run has just left, and after a lost answer the user
   // has to read what the run did before pressing again.

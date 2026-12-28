@@ -350,6 +350,7 @@
   "8af93916990d4716": "Merge-Arbeit verwerfen",
   "9a55179b52dd022d": "Wird verworfen…",
   "3f26df4c4183171b": "Neuer Versuch…",
+  "025495e2f7728329": ["Von origin und GitHub um ", ["time"], " SAST gelesen."],
   "8c3ef1166ef00d87": "Nachricht kopieren",
   "5463f4111daacdc0": "Der Pull Request ist gemergt. origin/main wird als Nächstes gelesen.",
   "fb47920767b7e236": "Merge wird erst angeboten, wenn CI grün ist.",
@@ -360,8 +361,8 @@
   "4559cdcafac8e5c8": ["Die Prüfung ", ["name"], " hat nichts gemeldet."],
   "f0760b48743394eb": ["Die Prüfung ", ["name"], " wurde übersprungen."],
   "0474eb6b3d2a9055": ["Die Prüfung ", ["name"], " ist fehlgeschlagen."],
-  "39cef111bbe3df23": "Dies kann nicht erneut versucht werden. Verwirf den Merge, um von vorn zu beginnen.",
-  "2a0c89a59c6e3ac5": "Dies kann nicht erneut versucht werden. Schließe den Merge außerhalb der App ab; das Ergebnis wird aus dem Repository gelesen.",
+  "1e4ffdc25fe7eba1": "Ein neuer Versuch hilft hier nicht. Neu erstellen behält deine Entscheidungen; verwerfen beginnt von vorn.",
+  "b24d8d7d27078ebe": "Ein neuer Versuch hilft hier nicht. Erstelle den Merge neu oder schließe ihn außerhalb der App ab; das Ergebnis wird aus dem Repository gelesen.",
   "247163f1533c6e71": "Der Branch hat sich verändert. Diese Seite zeigt den neuen Zustand.",
   "a03e9995af0c2907": ["Upstream-Merge öffnen: ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "Neu",
@@ -496,7 +497,6 @@
   "b768a9f1b70f4b0c": [["reason"], " (", ["path"], ")"],
   "304575dd541c1184": ["KI behebt ", ["checks"]],
   "7be0698f538bc669": "Prüfungen werden ausgeführt",
-  "e27c4baab63adf88": "Behebe sie hier oder überlasse es der KI.",
   "a85437ff6c2e58fc": "Alle Prüfungen bestanden.",
   "6c7884150669510b": "Schließe den Merge auf diesem Rechner ab.",
   "59a3609305e649fb": "Jedes Element ist entschieden.",
@@ -569,6 +569,9 @@
       }
     ]
   ],
+  "567bebcda412d658": "Diese Schritte kannst nur du ausführen. Führe danach die Prüfungen erneut aus.",
+  "e27c4baab63adf88": "Behebe sie hier oder überlasse es der KI.",
+  "34288affcafbb1d7": "Lass sie von der KI beheben, oder behebe sie im Merge-Ordner und führe die Prüfungen erneut aus.",
   "ca917a6951423f35": [
     [
       "count",
@@ -989,6 +992,7 @@
   "9ce6fe29d6812aca": "Gib den zusammengeführten Dateiinhalt ein.",
   "026b1e918602b4a2": "Füge die Änderung deines Forks selbst in den neu geschriebenen Upstream-Code ein. Beim Bearbeiten dieser Zeilen bleibt der Rest der Upstream-Änderung erhalten.",
   "5d6a45f8250823f4": "Es zählt erst, wenn du diese Zeilen verwendest oder eigene eingibst.",
+  "23abb851cff6fb85": "Wenn du eine Änderung wählst, ersetzt das diesen Text.",
   "5447a3136c11d619": [["side"], ", Zeile ", ["line"], " von ", ["change"], " wählen"],
   "52c6689700735f97": "Diese ganze Seite wählen",
   "7070235ea2a5f4a6": "Das wurde nicht gespeichert. Versuche es erneut.",
@@ -1025,6 +1029,7 @@
   "987ba459c4ef0af3": "Vollständige Ausgabe anzeigen",
   "ec76d4ea1679d1db": "Alle Prüfungen laufen in einem Durchgang und alle Fehler werden gleichzeitig angezeigt.",
   "2e2ade647c160af9": [["path"], " enthält nicht gespeicherten Text. Er bleibt hier erhalten."],
+  "bf379fbab71a3033": [["path"], " hat eine Auswahl, die nicht gespeichert ist."],
   "a6fda38751532229": "Was ausgeführt wird",
   "cec4ec7d0875a970": "Typen und Lint",
   "6bf9e5baf12bbf57": "Jedes geänderte Paket.",
@@ -1305,8 +1310,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " Entscheidung liegt bei dir."],
-        "other": ["Alle ", ["count"], " Entscheidungen liegen bei dir."]
+        "one": [["count"], " Entscheidung stammt von dir."],
+        "other": ["Alle ", ["count"], " Entscheidungen stammen von dir."]
       }
     ]
   ],
@@ -1365,7 +1370,6 @@
   "80ac6c53dfa75b1f": "Merge-Ordner einrichten",
   "45397d1d786b5fed": "Dateien mit Regeln prüfen",
   "2b9843b0a636d593": "Fortschritt wird fortlaufend gespeichert.",
-  "025495e2f7728329": ["Von origin und GitHub um ", ["time"], " SAST gelesen."],
   "0acf0405b4b0d472": "Fixes werden gespeichert…",
   "6e5e4290f758924d": [["branch"], " wird zu origin gepusht."],
   "bddc52c2282c9e4d": "Der Pull Request ist offen.",

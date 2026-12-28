@@ -45,15 +45,37 @@ import { UpstreamMergePage } from "../UpstreamMergePage";
 import { AiStage } from "./AiStage";
 import { StatusLine } from "./DecideStage";
 
+const socket = vi.hoisted(() => ({ drop: () => {} }));
+
 vi.mock(
   "../../../../../../packages/client-runtime/src/connection/driver.ts",
   async (importOriginal) => {
-    const [actual, { fakeDriver }, Layer] = await Promise.all([
+    const [actual, { fakeDriver }, Deferred, Effect, Layer, model] = await Promise.all([
       importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
       import("../../../../test/fakeEnvironment"),
+      import("effect/Deferred"),
+      import("effect/Effect"),
       import("effect/Layer"),
+      import("../../../../../../packages/client-runtime/src/connection/model.ts"),
     ]);
-    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+    const connect: FakeDriver["connect"] = (entry) =>
+      Effect.gen(function* () {
+        const lease = yield* fakeDriver.connect(entry);
+        const closed = yield* Deferred.make<
+          never,
+          InstanceType<typeof model.ConnectionTransientError>
+        >();
+        const dropped = new model.ConnectionTransientError({
+          reason: "transport",
+          detail: "The test dropped the connection.",
+        });
+        socket.drop = () => void Deferred.doneUnsafe(closed, Effect.fail(dropped));
+        return { ...lease, session: { ...lease.session, closed: Deferred.await(closed) } };
+      });
+    return {
+      ...actual,
+      layer: Layer.succeed(actual.ConnectionDriver, { ...fakeDriver, connect }),
+    };
   },
 );
 
@@ -85,7 +107,8 @@ function contentOf(items: ReadonlyArray<Item>, path: string): ItemContent {
     const shown = change ?? { ...template, id, label, line };
     return choice === "custom" ? { ...shown, text: "retries: 5;" } : shown;
   });
-  return { ...content, changes };
+  const result = item.draft === undefined ? content.result : "kept text";
+  return { ...content, changes, result };
 }
 
 const handDecision = {
@@ -178,7 +201,7 @@ function mergeServer(first: Run) {
     Stream.unwrap(
       Effect.gen(function* () {
         const queue = yield* Queue.unbounded<Snapshot>();
-        yield* Queue.offer(queue, decideSnapshot(current));
+        if (!silent) yield* Queue.offer(queue, decideSnapshot(current));
         queues.add(queue);
         yield* Effect.addFinalizer(() => Effect.sync(() => queues.delete(queue)));
         return Stream.fromQueue(queue);
@@ -189,7 +212,12 @@ function mergeServer(first: Run) {
     contents.set(path, savedContent(content(path), decision));
     return change(path, (item) => savedItem(item, decision));
   };
+  let silent = false;
   const server = {
+    /** A new subscription hears nothing, as before a reconnected session sends its snapshot. */
+    fallSilent: () => {
+      silent = true;
+    },
     runId: first.runId,
     writes,
     contents,
@@ -407,6 +435,20 @@ it("continues to the checks once everything is decided", async () => {
     .toBeVisible();
   await button("Continue to checks").click();
   await vi.waitFor(() => expect(app.continued).toEqual([{ runId: app.server.runId }]));
+});
+
+it("does not continue to the checks before a reconnected session sends the run", async () => {
+  await using app = await setup([
+    { ...twoSided, decision: { ...handDecision, choice: "upstream" } },
+  ]);
+  await expect.element(button("Continue to checks")).toBeEnabled();
+
+  app.server.fallSilent();
+  socket.drop();
+
+  await expect.element(button("Continue to checks")).toBeDisabled();
+  // The next test must not start on the connection this one dropped.
+  appAtomRegistry.reset();
 });
 
 it("sends one decide per click and the second only on the new revision", async () => {
@@ -1307,6 +1349,44 @@ it("keeps unsaved text when the write that replaced it is refused", async () => 
 
   await expect.element(page.getByText("The disk is full.", { exact: true })).toBeVisible();
   await expect.element(resultEditor()).toHaveValue("retries: 5");
+});
+
+const keptLines = () => page.getByRole("textbox", { name: "Started, not finished", exact: true });
+
+/** Not placed by hand, so only the server's saved text says it was started. */
+const keptItem: Item = { ...twoSided, draft: "sha-draft" };
+
+it("keeps the resolver in place while a started item is typed, saved and kept", async () => {
+  await using app = await setup([keptItem]);
+  await expect.element(keptLines()).toBeVisible();
+  const release = holdNextWrite(app.server);
+  const resolverTop = () => keptLines().element().getBoundingClientRect().top;
+
+  await keptLines().fill("typed by hand");
+  await expect.element(unfinishedNote()).toBeVisible();
+  const before = resolverTop();
+  keptLines().element().blur();
+  await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
+  release();
+
+  await expect.element(page.getByText("Saving your choices…")).not.toBeInTheDocument();
+  await expect.element(unfinishedNote()).toBeVisible();
+  expect(resolverTop()).toBe(before);
+});
+
+it("sends lines used while the typed text is still being saved", async () => {
+  await using app = await setup([keptItem]);
+  await keptLines().fill("typed by hand");
+
+  // The press leaves the editor, so the save lands during it.
+  await button("Use these lines").click();
+
+  await vi.waitFor(() =>
+    expect(app.server.writes.map(({ decision }) => decision)).toEqual([
+      { text: "typed by hand", complete: false },
+      { text: "typed by hand", complete: true },
+    ]),
+  );
 });
 
 // Last: the registry is reset so the session is fetched again, and the read-only one stays cached.

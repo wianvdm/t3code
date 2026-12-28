@@ -568,6 +568,13 @@ describe("by-hand editors and AI marks", () => {
     expect(itemStatus({ ...rewritten, assigned: "ai" }, emptied)).toBe("for-ai");
   });
 
+  it("counts an undecided item with saved unfinished text as started", () => {
+    const kept: Item = { ...itemAt("src/feature.ts"), draft: "sha-draft" };
+    expect(itemStatus(kept, EMPTY_DRAFT)).toBe("started");
+    expect(itemStatus({ ...kept, assigned: "ai" }, EMPTY_DRAFT)).toBe("for-ai");
+    expect(itemStatus(kept, draft({ cleared: true }))).toBe("undecided");
+  });
+
   it("leaves a blank whole-file editor for AI but not unsaved text", () => {
     const manual = itemAt("src/generated/manual.ts");
     const completed: Item = {

@@ -70,9 +70,20 @@ const twoFailures = [
 function FailAChoice({ run }: { readonly run: Run }) {
   const resolver = useResolver(run);
   return (
-    <button type="button" onClick={() => resolver.finish(run.items[0]!)}>
-      Fail a choice
-    </button>
+    <>
+      <button type="button" onClick={() => resolver.finish(run.items[0]!)}>
+        Fail a choice
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          resolver.editFile(run.items[0]!, "typed text");
+          resolver.flush(run.items[0]!);
+        }}
+      >
+        Fail a text
+      </button>
+    </>
   );
 }
 
@@ -193,6 +204,11 @@ async function setup(
   );
   stack.use(
     answerRpc(UPSTREAM_MERGE_WS_METHODS.finishItem, () =>
+      Effect.fail(new MergeFailure({ code: "operation_failed", message: "Not saved." })),
+    ),
+  );
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.decide, () =>
       Effect.fail(new MergeFailure({ code: "operation_failed", message: "Not saved." })),
     ),
   );
@@ -416,17 +432,33 @@ it("counts one file and two files in their own sentences", async () => {
   await expect.element(button("Fix it here")).toBeVisible();
 });
 
+it("offers to run the checks again when no file here can be edited", async () => {
+  const lockfile = { ...twoFailures[0]!, findings: [{ message: "The lockfile is stale." }] };
+  await using _app = await setup({ checks: { state: "failed", results: [lockfile] } });
+
+  await expect.element(button("Run the checks again")).toBeEnabled();
+});
+
 it("names an item whose choice the server never got", async () => {
   await using app = await setup();
 
   await button("Fail a choice").click();
-  await expect
-    .element(text("src/file-1.ts has text that is not saved. It is kept here."))
-    .toBeVisible();
+  await expect.element(text("src/file-1.ts has a choice that is not saved.")).toBeVisible();
   app.server.publish({ checks: { state: "passed", results: [] } });
+  await expect.element(text("src/file-1.ts has a choice that is not saved.")).toBeVisible();
+});
+
+it("says typed text is kept and asks before leaving after its save was refused", async () => {
+  await using _app = await setup();
+
+  await button("Fail a text").click();
+
   await expect
     .element(text("src/file-1.ts has text that is not saved. It is kept here."))
     .toBeVisible();
+  const leaving = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(true);
 });
 
 it("drops typed text only once the file holds it", async () => {

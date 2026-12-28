@@ -636,12 +636,12 @@ it.each([
   {
     screen: "push-refused" as const,
     ship: { stage: "push" as const, requiredChecks: [] },
-    line: "This cannot be retried. Discard the merge to start over.",
+    line: "Trying again does not help here. Rebuilding keeps your choices; discarding starts over.",
   },
   {
     screen: "merge-refused" as const,
     ship: { stage: "ready" as const, pushedSha: SHA, requiredChecks: requiredChecks("passed") },
-    line: "This cannot be retried. Finish the merge outside the app; the result is read from the repository.",
+    line: "Trying again does not help here. Rebuild the merge, or finish it outside the app; the result is read from the repository.",
   },
 ])("says what to do when $screen offers no retry", async ({ screen, ship, line }) => {
   const facts = mergeFixtures[screen].snapshot.run!.facts;
@@ -653,6 +653,7 @@ it.each([
   });
   await expect.element(page.getByText(line, { exact: true })).toBeVisible();
   await expect.element(button("Try again")).not.toBeInTheDocument();
+  await expect.element(button("Rebuild the merge")).toBeEnabled();
 });
 
 it("shows when the pull request was merged and offers no second merge", async () => {
@@ -723,10 +724,81 @@ it("says when origin and GitHub were last read beside the push", async () => {
       ...facts,
       "branch-pushed": { state: "no", checkedAt: "2026-12-27T08:00:00.000Z" },
       "tag-in-main": { state: "no", checkedAt: "2026-12-27T09:30:00.000Z" },
+      "ci-green": { state: "unknown", checkedAt: "2026-12-27T09:00:00.000Z" },
     },
   });
 
-  await expect.element(page.getByText("Read from origin and GitHub at 11:30 SAST.")).toBeVisible();
+  await expect.element(page.getByText("Read from origin and GitHub at 10:00 SAST.")).toBeVisible();
+});
+
+const readLine = () => page.getByText(/^Read from origin and GitHub/);
+
+it("says the oldest read the merge button depends on, and nothing when one is missing", async () => {
+  const facts = mergeFixtures["ship-merge"].snapshot.run!.facts;
+  const read = (hour: string) => ({
+    state: "yes" as const,
+    checkedAt: `2026-12-27T${hour}:00:00.000Z`,
+  });
+  await using app = await setup("ship-merge", {
+    facts: {
+      ...facts,
+      "branch-pushed": read("09"),
+      "pr-open": read("07"),
+      "ci-green": read("08"),
+    },
+  });
+
+  await expect.element(page.getByText("Read from origin and GitHub at 09:00 SAST.")).toBeVisible();
+
+  app.publish((run) => ({
+    ...run,
+    revision: run.revision + 1,
+    facts: { ...run.facts, "ci-green": { state: "yes" } },
+  }));
+  await expect.element(readLine()).not.toBeInTheDocument();
+});
+
+it("asks AI first and edits nothing when CI names no merged item", async () => {
+  await using _app = await setup("ci-failed", {
+    commit: mergeCommit,
+    ship: {
+      stage: "ci-failed",
+      pushedSha: SHA,
+      prNumber: 17,
+      requiredChecks: requiredChecks("failed").map((check) => ({
+        ...check,
+        findings: [{ path: "scripts/elsewhere.ts", message: "A fake failure." }],
+      })),
+    },
+  });
+
+  await expect.element(button("Ask AI to fix them")).toBeVisible();
+  await expect.element(button("Fix it here")).not.toBeInTheDocument();
+});
+
+it("offers no Ask AI for a leftover draft when only the user can solve the failure", async () => {
+  const failing = (finding: Check["findings"][number]) => ({
+    stage: "ci-failed" as const,
+    pushedSha: SHA,
+    prNumber: 17,
+    requiredChecks: requiredChecks("failed").map((check) => ({ ...check, findings: [finding] })),
+  });
+  await using app = await setup("ci-failed", {
+    commit: mergeCommit,
+    items: mergeFixtures.complete.snapshot.run!.items,
+    ship: failing({ path: "src/file-1.ts", message: "A fake failure." }),
+  });
+  await page.getByRole("textbox").fill("const typed = 1;\n");
+
+  app.publish((run) => ({
+    ...run,
+    revision: run.revision + 1,
+    ship: failing({ message: "Add the label.", userOnly: true }),
+  }));
+
+  await expect.element(page.getByText("Add the label.").first()).toBeVisible();
+  await expect.element(button("Fix it here")).toBeVisible();
+  await expect.element(button("Ask AI to fix them")).not.toBeInTheDocument();
 });
 
 it("shows and sends no old draft when CI fails again after a saved fix", async () => {

@@ -414,6 +414,22 @@ function aiMapping(input: RunMappingInput, gt: Translate): RunMapping {
   };
 }
 
+/** Whether a failed check names a file that can be edited here. */
+function failedChecksNeed(run: Run, gt: Translate): string {
+  const findings = run.checks.results
+    .filter((check) => check.state === "failed")
+    .flatMap((check) => check.findings);
+  if (findings.length > 0 && findings.every((finding) => finding.userOnly === true)) {
+    return gt`Only you can do these steps. Then run the checks again.`;
+  }
+  const namesMergedItem = findings.some(
+    (finding) => finding.userOnly !== true && run.items.some((item) => item.path === finding.path),
+  );
+  return namesMergedItem
+    ? gt`Fix them here or let AI do it.`
+    : gt`Let AI fix them, or fix them in the merge folder and run the checks again.`;
+}
+
 function checksMapping(input: RunMappingInput, gt: Translate): RunMapping {
   const { run, counts } = input;
   const failed = failedCheckCount(run);
@@ -444,7 +460,7 @@ function checksMapping(input: RunMappingInput, gt: Translate): RunMapping {
       tone: "failed",
       detail,
       headline: mergeChecksFailedSentence(failed, gt),
-      need: gt`Fix them here or let AI do it.`,
+      need: failedChecksNeed(run, gt),
     };
   }
   if (run.checks.state === "passed") {

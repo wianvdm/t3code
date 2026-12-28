@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../facade";
 import { FactsCard } from "../FactsCard";
-import { CheckRows, FindingEditor, SaveFixButton, useFixDrafts } from "../FindingEditor";
+import { CheckRows, FindingEditor, SaveFixButton, useFixPaths } from "../FindingEditor";
 import { mergeChecksFailedOnPr, mergeDuration, mergeSastTime } from "../mergeCopy";
 import {
   ActionButton,
@@ -14,6 +14,7 @@ import {
   OpenPullRequestButton,
   PushButton,
   RebuildButton,
+  RemoteReadAt,
   StoppedActions,
 } from "../MergeActions";
 import type { StageProps, Translate } from "../mergeView.logic";
@@ -190,28 +191,24 @@ function ShaAction({
   );
 }
 
-function newestRead(run: Run): string | undefined {
-  return Object.values(run.facts)
-    .flatMap((fact) => (fact.checkedAt === undefined ? [] : [fact.checkedAt]))
-    .toSorted()
-    .at(-1);
-}
-
-/** Right after a Continue the facts can be older than it, so the user sees their age. */
 function PushAction({ run, view }: StageProps) {
-  const gt = useGT();
-  const locale = useLocale();
-  const readAt = newestRead(run);
   return (
     <div className="space-y-2">
       <ShaAction sha={run.commit?.sha}>
         <PushButton run={run} view={view} />
       </ShaAction>
-      {readAt === undefined ? null : (
-        <p className="text-sm text-muted-foreground">
-          {gt`Read from origin and GitHub at ${{ time: mergeSastTime(readAt, locale) }} SAST.`}
-        </p>
-      )}
+      <RemoteReadAt run={run} command="push" />
+    </div>
+  );
+}
+
+function OpenPullRequestAction({ run, view }: StageProps) {
+  return (
+    <div className="space-y-2">
+      <ShaAction sha={run.ship?.pushedSha ?? run.commit?.sha}>
+        <OpenPullRequestButton run={run} view={view} />
+      </ShaAction>
+      <RemoteReadAt run={run} command="openPullRequest" />
     </div>
   );
 }
@@ -226,6 +223,7 @@ function MergeAction({ run, view }: StageProps) {
         <MergeIntoMainButton run={run} view={view} />
       </ShaAction>
       {reason === null ? null : <p className="text-sm text-muted-foreground">{reason}</p>}
+      <RemoteReadAt run={run} command="mergeIntoMain" />
     </div>
   );
 }
@@ -238,11 +236,7 @@ function PrimaryAction({ run, view }: StageProps) {
   if (view.screen === "main-moved") return <RebuildButton run={run} view={view} />;
   if (stage === "push" || stage === "push-fix") return <PushAction run={run} view={view} />;
   if (stage === "open-pr" || stage === "pr-closed") {
-    return (
-      <ShaAction sha={run.ship?.pushedSha ?? run.commit?.sha}>
-        <OpenPullRequestButton run={run} view={view} />
-      </ShaAction>
-    );
+    return <OpenPullRequestAction run={run} view={view} />;
   }
   if (stage === "ci" || stage === "ready") return <MergeAction run={run} view={view} />;
   return null;
@@ -292,26 +286,24 @@ function CiFixes({ run, view }: StageProps) {
     ...check,
     findings: check.findings.filter((finding) => finding.userOnly !== true),
   }));
-  const drafts = useFixDrafts(run);
-  const paths = [
-    ...new Set([
-      ...findings.flatMap((finding) => (finding.path === undefined ? [] : [finding.path])),
-      ...drafts.paths,
-    ]),
-  ];
+  const { items: itemPaths, others: otherPaths } = useFixPaths(run, failed);
   const count = failed.length;
   const nothingForAi = count > 0 && failed.every(onlyForUser);
   // A stopped run refuses both fixes until it goes on.
   const stopped = run.status === "stopped";
   const askAi = nothingForAi ? null : <AskAiToFixChecks run={run} view={view} />;
+  const editor = (path: string) => (
+    <FindingEditor key={path} run={run} path={path} findings={findings} />
+  );
   return (
     <>
       <StageAlert tone="failed" heading={mergeChecksFailedOnPr(count, gt)} />
       <StageCard title={<T>CI results</T>}>
         <CheckRows checks={shownChecks} run={run} />
       </StageCard>
-      {paths.length === 0 ? (
+      {itemPaths.length === 0 ? (
         <div className="space-y-2">
+          {otherPaths.map(editor)}
           {stopped ? <StoppedActions run={run} view={view} /> : askAi}
           <ActionErrors names={FIX_COMMANDS} run={run} />
         </div>
@@ -323,9 +315,7 @@ function CiFixes({ run, view }: StageProps) {
                 <T>Saving a fix runs the checks again.</T>
               </p>
             )}
-            {paths.map((path) => (
-              <FindingEditor key={path} run={run} path={path} findings={findings} />
-            ))}
+            {[...itemPaths, ...otherPaths].map(editor)}
             {stopped ? (
               <StoppedActions run={run} view={view} />
             ) : (
@@ -336,7 +326,7 @@ function CiFixes({ run, view }: StageProps) {
                   label={gt`Fix it here`}
                   pendingLabel={gt`Saving the fixes…`}
                 />
-                <AskAiToFixChecks run={run} view={view} />
+                {askAi}
               </div>
             )}
             <ActionErrors names={FIX_COMMANDS} run={run} />

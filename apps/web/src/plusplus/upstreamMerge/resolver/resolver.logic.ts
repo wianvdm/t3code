@@ -708,7 +708,8 @@ function statusForResolution(input: {
   if (decidedBy !== null) return decidedBy;
   if (item.assigned === "you") return "waiting";
   if (isMarkedForAi(item, draft)) return "for-ai";
-  if (hasUnconfirmedEditor(draft) || byHand) return "started";
+  const keptByServer = item.draft !== undefined && !draft.cleared;
+  if (hasUnconfirmedEditor(draft) || byHand || keptByServer) return "started";
   if (totalChanges > 1 && decidedChanges > 0) return "partial";
   return "undecided";
 }

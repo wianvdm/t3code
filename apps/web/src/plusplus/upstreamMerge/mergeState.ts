@@ -279,8 +279,10 @@ export function createUpstreamMergeAtoms<R, E>(
       if (requested === null || key === "") return null;
       const current = get(sources(key));
       if (current.state !== "ready" || current.snapshot.run?.runId !== requested.runId) return null;
-      // Kept, the question would come back by itself once the run can be discarded again.
-      if (requested.review === "discard" && !canDiscardRun(current.snapshot.run)) {
+      // Kept, the question would come back by itself once the run allows it again.
+      const { run } = current.snapshot;
+      const lapsed = requested.review === "discard" ? !canDiscardRun(run) : run.step !== "decide";
+      if (lapsed) {
         get.set(review, null);
         return null;
       }

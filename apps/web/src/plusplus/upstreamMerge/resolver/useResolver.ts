@@ -1302,11 +1302,19 @@ function flushStore(store: Store): void {
   for (const path of Object.keys(pathsOf(store))) flushPath(store, path);
 }
 
+/** Whether the draft holds lines the user typed, not only picks and ticks. */
+export function holdsText(draft: ItemDraft | undefined): boolean {
+  if (draft === undefined) return false;
+  return draft.text !== null || Object.values(draft.changes).some((edit) => edit.text !== null);
+}
+
 /** Whether something here can still be saved, which a closing tab would lose. */
 function hasUnsent(store: Store): boolean {
   const { run } = store;
   return Object.entries(pathsOf(store)).some(([path, state]) => {
     const item = store.items.get(path);
+    // Refused text stays wanted although the present step no longer takes it.
+    if (state.failure !== null && holdsText(state.draft)) return true;
     if (run !== null && item !== undefined && !isEditable(run, item)) return false;
     return isUnsent(state) || (state.failure !== null && state.failure.writes.length > 0);
   });
