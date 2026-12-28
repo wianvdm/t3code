@@ -647,7 +647,7 @@ it.live.each([
 
 // The real service
 
-const layerOtherModules = () =>
+const layerOtherModules = (rebuildWithCleanup = false) =>
   Layer.mergeAll(
     Layer.succeed(ReleaseModule, {
       check: () => Effect.succeed(READY),
@@ -656,7 +656,15 @@ const layerOtherModules = () =>
       cancelFix: notBuilt,
     }),
     Layer.succeed(FolderModule, { validate: () => Effect.succeed(null) }),
-    Layer.succeed(RulesModule, { run: notBuilt, rebuild: notBuilt }),
+    rebuildWithCleanup
+      ? Layer.effect(
+          RulesModule,
+          Effect.map(CleanupModule, (cleanup) => ({
+            run: notBuilt,
+            rebuild: (run: Run) => cleanup.remove(run, "rebuild"),
+          })),
+        ).pipe(Layer.provide(Cleanup.layer))
+      : Layer.succeed(RulesModule, { run: notBuilt, rebuild: notBuilt }),
     Layer.succeed(DecisionsModule, {
       content: notBuilt,
       decide: notBuilt,
@@ -711,6 +719,7 @@ const serve = <A, E>(
   harness: Harness,
   options: {
     readonly hooks?: Partial<Hooks>;
+    readonly rebuildWithCleanup?: boolean;
     readonly body: (services: {
       readonly service: Service.UpstreamMergeService["Service"];
       readonly store: RunStore["Service"];
@@ -721,7 +730,7 @@ const serve = <A, E>(
     Effect.gen(function* () {
       const layer = Service.layer.pipe(
         Layer.provide(Cleanup.layer),
-        Layer.provide(layerOtherModules()),
+        Layer.provide(layerOtherModules(options.rebuildWithCleanup === true)),
         Layer.provideMerge(harness.layerFor({ ...harness.defaults, ...options.hooks })),
       );
       const context = yield* Layer.build(layer);
@@ -739,6 +748,84 @@ const refusedStart = (service: Service.UpstreamMergeService["Service"]) =>
   );
 
 const isDiscarded = (run: Run) => run.status === "discarded";
+
+const rebuildStart = (fixture: Fixture, state: "stopped" | "main-moved"): Run => {
+  const run = waitingRun(fixture);
+  if (state === "main-moved") {
+    return { ...run, step: "ship", ship: { stage: "main-moved", requiredChecks: [] } };
+  }
+  return {
+    ...run,
+    status: "stopped",
+    stop: { step: "rules", code: "folder", lines: [], action: "rebuild", hasOutput: false },
+  };
+};
+
+it.live("a rebuild refusal accepts Discard and retry from stopped and main-moved states", () =>
+  Effect.gen(function* () {
+    const exercise = (mode: "discard" | "retry", state: "stopped" | "main-moved") =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture;
+        const harness = yield* makeHarness(fixture);
+        addMergeFolder(fixture);
+        NodeFS.writeFileSync(NodePath.join(fixture.folder, "user-commit.txt"), "keep\n");
+        git(fixture.folder, "add", "user-commit.txt");
+        git(fixture.folder, "commit", "-m", "user work");
+        const loose = git(fixture.folder, "rev-parse", "HEAD");
+        yield* seed(harness, rebuildStart(fixture, state));
+        yield* serve(fixture, harness, {
+          rebuildWithCleanup: true,
+          body: ({ service, store }) =>
+            Effect.gen(function* () {
+              yield* service.rebuild({ runId: RUN_ID }, unchanged);
+              const first = yield* Effect.raceFirst(
+                harness
+                  .reached(
+                    (run) =>
+                      run.status === "stopped" &&
+                      run.stop?.lines.join("\n").includes(loose) === true,
+                  )
+                  .pipe(Effect.as("refused" as const)),
+                harness
+                  .reached(
+                    (run) => run.status === "removing" && !isRegistered(fixture, fixture.folder),
+                  )
+                  .pipe(Effect.as("removed" as const)),
+              );
+              expect(first).toBe("refused");
+              const refused = yield* store.get(RUN_ID);
+              expect(refused).toMatchObject({
+                step: "rules",
+                status: "stopped",
+                stop: { action: "rebuild" },
+              });
+              expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+              expect(git(fixture.folder, "rev-parse", "HEAD")).toBe(loose);
+
+              if (mode === "discard") {
+                yield* service.discard({ runId: RUN_ID }, unchanged);
+                yield* harness.reached(isDiscarded);
+              } else {
+                git(fixture.checkout, "branch", "keep-from-service", loose);
+                yield* service.rebuild({ runId: RUN_ID }, unchanged);
+                yield* harness.reached((run) => run.removal?.stage === "verify");
+              }
+              expectGone(fixture);
+              yield* harness.asidesGone;
+              if (mode === "retry") {
+                expect(git(fixture.checkout, "rev-parse", "keep-from-service")).toBe(loose);
+              }
+            }),
+        });
+        assertSentinel(fixture);
+      });
+
+    for (const state of ["stopped", "main-moved"] as const) {
+      yield* exercise("discard", state);
+      yield* exercise("retry", state);
+    }
+  }),
+);
 
 it.live("interrupting the caller of discard does not stop the removal", () =>
   Effect.gen(function* () {
