@@ -1,14 +1,652 @@
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  CommandId,
+  MessageId,
+  type ModelSelection,
+  type OrchestrationV2ThreadShell,
+  type RuntimeMode,
+  ThreadId,
+} from "@t3tools/contracts";
+import {
+  buildUpstreamMergeAnswer,
+  buildUpstreamMergePrompt,
+  checksForAi,
+  itemsForAi,
+} from "@t3tools/plusplus/upstreamMergePrompt";
+import {
+  type AiPurpose,
+  type Item,
+  LEAVE_TO_ME,
+  MergeFailure,
+  type Request,
+  type Run,
+} from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
+import * as Struct from "effect/Struct";
 
-import { AiModule, notBuilt } from "./modules.ts";
+import {
+  ProjectService,
+  ProjectionStore,
+  ServerSettings,
+  ThreadLaunchService,
+  ThreadManagementService,
+} from "../facade.ts";
+import { GitVcsDriver } from "../facade.server.ts";
+import {
+  applyAnswers,
+  isTurnActive,
+  readThread,
+  settleAnswers,
+  settlePosition,
+  watch as watchThread,
+  type WatchServices,
+} from "./aiWatch.ts";
+import { hasConflictMarkers } from "./mergeResult.ts";
+import { AiModule, type AgentRequest, DecisionsModule, RunStore } from "./modules.ts";
+import { applyOutcome } from "./runMachine.ts";
 
-export const layer = Layer.succeed(AiModule, {
-  start: notBuilt,
-  resume: notBuilt,
-  answer: notBuilt,
-  takeBack: notBuilt,
-  stop: notBuilt,
-  archive: notBuilt,
-  watch: notBuilt,
-  agent: { item: notBuilt, resolved: notBuilt, ask: notBuilt },
+const TURN_WAIT = "60 seconds";
+const POLL = Schedule.spaced("1 second");
+
+const failure = (code: MergeFailure["code"], message: string) =>
+  new MergeFailure({ code, message });
+const invalid = (message: string) => failure("invalid_state", message);
+
+const causeMessage = (cause: unknown): string => {
+  if (typeof cause === "object" && cause !== null && "cause" in cause) {
+    const nested = cause.cause;
+    if (nested !== undefined && nested !== null) return causeMessage(nested);
+  }
+  if (cause instanceof Error) return cause.message;
+  if (typeof cause === "object" && cause !== null && "message" in cause) {
+    return String(cause.message);
+  }
+  return String(cause);
+};
+
+const threadFailure = (action: string) => (cause: unknown) =>
+  failure("operation_failed", `${action}: ${causeMessage(cause)}`);
+const isMissingProviderSession = (cause: unknown) =>
+  causeMessage(cause).includes("does not belong to thread");
+
+const wasPreviouslyRejected = (cause: unknown): boolean => {
+  if (typeof cause !== "object" || cause === null) return false;
+  if ("_tag" in cause && cause._tag === "OrchestratorCommandPreviouslyRejectedError") return true;
+  return "cause" in cause && cause.cause !== undefined && wasPreviouslyRejected(cause.cause);
+};
+
+const isUndecided = (item: Item) => item.decision === undefined;
+const isUserHeld = (item: Item) =>
+  (isUndecided(item) && item.assigned === "you") ||
+  (item.decision?.by === "you" && item.locked !== true);
+const isOpen = (request: Request) => request.answer === undefined;
+
+const timestamp = Effect.map(DateTime.now, DateTime.formatIso);
+
+const make = Effect.gen(function* () {
+  const store = yield* RunStore;
+  const decisions = yield* DecisionsModule;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projects = yield* ProjectService.ProjectService;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  const withWatchServices = <A>(effect: Effect.Effect<A, MergeFailure, WatchServices>) =>
+    effect.pipe(
+      Effect.provideService(RunStore, store),
+      Effect.provideService(DecisionsModule, decisions),
+      Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
+      Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+    );
+
+  const read = (threadId: ThreadId) =>
+    readThread(threadId).pipe(
+      Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
+    );
+
+  const requireInactive = Effect.fn("AiModule.requireInactive")(function* (run: Run) {
+    if (run.ai === undefined) return null;
+    const thread = yield* read(run.ai.threadId);
+    if (isTurnActive(thread)) {
+      return yield* invalid("Wait for AI's current turn to end before continuing the merge.");
+    }
+    return thread;
+  });
+
+  const projectDefaults = Effect.fn("AiModule.projectDefaults")(function* (
+    run: Run,
+    model: ModelSelection | undefined,
+  ) {
+    const [current, shells] = yield* Effect.all([
+      settings.getSettings.pipe(Effect.option),
+      projects.listShells({ projectIds: [run.projectId] }).pipe(Effect.option),
+    ]);
+    if (Option.isNone(current)) {
+      if (model === undefined) {
+        return yield* invalid("Choose a model for the AI merge thread first.");
+      }
+      return { modelSelection: model, runtimeMode: "approval-required" as const };
+    }
+    const project = Option.getOrElse(shells, () => []).find((shell) => shell.id === run.projectId);
+    const resolved = resolveProjectSettings(current.value, run.projectId, project ?? null).settings;
+    const modelSelection = model ?? resolved.defaultModelSelection ?? undefined;
+    if (modelSelection === undefined) {
+      return yield* invalid("Choose a model for the AI merge thread first.");
+    }
+    const runtimeMode: RuntimeMode = resolved.defaultRuntimeMode ?? "approval-required";
+    return { modelSelection, runtimeMode };
+  });
+
+  const unarchive = Effect.fn("AiModule.unarchive")(function* (run: Run, threadId: ThreadId) {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    yield* threads
+      .dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make(`upstream-merge:unarchive:${threadId}:${run.revision}`),
+        threadId,
+      })
+      .pipe(Effect.mapError(threadFailure("Could not reopen the archived AI thread")));
+  });
+
+  const send = Effect.fn("AiModule.send")(function* (input: {
+    readonly run: Run;
+    readonly threadId: ThreadId;
+    readonly text: string;
+    readonly key: string;
+    readonly createdBy: "system" | "user";
+    readonly model?: ModelSelection | undefined;
+  }) {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const id = `upstream-merge:${input.key}`;
+    yield* threads
+      .sendToThread({
+        projectId: input.run.projectId,
+        commandId: CommandId.make(id),
+        threadId: input.threadId,
+        messageId: MessageId.make(id),
+        text: input.text,
+        attachments: [],
+        mode: "auto",
+        ...(input.model === undefined ? {} : { modelSelection: input.model }),
+        createdBy: input.createdBy,
+        creationSource: "server",
+      })
+      .pipe(Effect.mapError(threadFailure("Could not send a message to the AI thread")));
+    return input.run;
+  });
+
+  const launch = Effect.fn("AiModule.launch")(function* (
+    run: Run,
+    threadId: ThreadId,
+    defaults: { readonly modelSelection: ModelSelection; readonly runtimeMode: RuntimeMode },
+  ) {
+    const launches = yield* ThreadLaunchService.ThreadLaunchService;
+    const base = `upstream-merge:launch:${threadId}`;
+    const once = (commandId: string) =>
+      launches.launch({
+        commandId: CommandId.make(commandId),
+        threadId,
+        projectId: run.projectId,
+        title: `AI work on ${run.tag}`,
+        titleRenamed: true,
+        modelSelection: defaults.modelSelection,
+        runtimeMode: defaults.runtimeMode,
+        interactionMode: "default",
+        workspaceStrategy: {
+          type: "existing_worktree",
+          worktreePath: run.worktreePath,
+          branch: run.branch,
+        },
+        initialMessage: {
+          messageId: MessageId.make(`upstream-merge:first:${threadId}`),
+          text: buildUpstreamMergePrompt(run, { continued: false }),
+          attachments: [],
+        },
+        createdBy: "system",
+        creationSource: "server",
+      });
+    yield* once(base).pipe(
+      Effect.catchIf(wasPreviouslyRejected, () => once(`${base}:retry:${run.revision}`)),
+      Effect.mapError(threadFailure("Could not start the AI merge thread")),
+    );
+    return run;
+  });
+
+  const prepare = Effect.fn("AiModule.prepare")(function* (input: {
+    readonly run: Run;
+    readonly purpose: AiPurpose;
+    readonly thread: OrchestrationV2ThreadShell | null;
+    readonly model?: ModelSelection | undefined;
+    readonly resetRequests: boolean;
+    readonly continued: boolean;
+  }) {
+    const { run, purpose, thread, model } = input;
+    const deleted =
+      run.ai !== undefined && thread === null
+        ? yield* projections.findThread(run.ai.threadId).pipe(
+            Effect.map((candidate) => candidate?.deletedAt != null),
+            Effect.mapError(threadFailure("Could not check the saved AI thread")),
+          )
+        : false;
+    const newThread = run.ai === undefined || deleted;
+    const threadId = newThread ? ThreadId.make(yield* randomUuidV4) : run.ai.threadId;
+    const defaults = thread === null ? yield* projectDefaults(run, model) : undefined;
+    const now = yield* timestamp;
+    const saved = yield* store.change(run.runId, {}, (current) => {
+      const requests = (current.ai?.requests ?? []).filter(
+        (request) => !input.resetRequests || !isOpen(request),
+      );
+      const ai = { threadId, purpose, state: "working" as const, requests };
+      const items =
+        purpose === "items" && input.resetRequests
+          ? current.items.map((item) =>
+              isUndecided(item)
+                ? { ...Struct.omit(item, ["draft"]), assigned: "ai" as const }
+                : item,
+            )
+          : current.items;
+      return applyOutcome(
+        current,
+        {
+          next: purpose === "items" ? "ai" : current.step,
+          status: "running",
+          patch: { ai, items },
+        },
+        now,
+      );
+    });
+    if (thread !== null && thread.archivedAt !== null) yield* unarchive(saved, threadId);
+    if (thread === null) return yield* launch(saved, threadId, defaults!);
+    return yield* send({
+      run: saved,
+      threadId,
+      text: buildUpstreamMergePrompt(saved, { continued: input.continued }),
+      key: `continue:${threadId}:${saved.revision}`,
+      createdBy: "system",
+      model,
+    });
+  });
+
+  const start = Effect.fn("AiModule.start")(function* (
+    run: Run,
+    purpose: AiPurpose,
+    model?: ModelSelection,
+  ) {
+    if (purpose !== "items" && checksForAi(run).length === 0) {
+      return yield* invalid("Only you can fix these checks.");
+    }
+    const thread = yield* requireInactive(run);
+    return yield* prepare({
+      run,
+      purpose,
+      thread,
+      model,
+      resetRequests: true,
+      continued: false,
+    });
+  });
+
+  const resume = Effect.fn("AiModule.resume")(function* (run: Run) {
+    if (run.ai === undefined) return yield* invalid("This merge has no AI thread to continue.");
+    const thread = yield* requireInactive(run);
+    const settled = yield* withWatchServices(settleAnswers(run));
+    const stoppedForMisuse =
+      settled.status === "stopped" && settled.stop !== undefined && settled.stop !== run.stop;
+    if (stoppedForMisuse) return settled;
+    const purpose = settled.ai!.purpose;
+    const remaining = purpose === "items" ? itemsForAi(settled) : checksForAi(settled);
+    if (remaining.length === 0) return yield* withWatchServices(settlePosition(settled, thread));
+    const allWaiting =
+      purpose === "items" &&
+      itemsForAi(settled).every((item) =>
+        settled.ai!.requests.some((request) => request.path === item.path && isOpen(request)),
+      );
+    if (allWaiting) return yield* withWatchServices(settlePosition(settled, thread));
+    return yield* prepare({
+      run: settled,
+      purpose,
+      thread,
+      resetRequests: false,
+      continued: true,
+    });
+  });
+
+  const answer = Effect.fn("AiModule.answer")(function* (run: Run, request: Request) {
+    const answerValue = request.answer;
+    if (run.ai === undefined || answerValue === undefined) {
+      return yield* invalid("That question is not open.");
+    }
+    const now = yield* timestamp;
+    const saved = yield* store.change(run.runId, {}, (current) => {
+      const ai = current.ai!;
+      const items = current.items.map((item) =>
+        answerValue.value === LEAVE_TO_ME &&
+        ai.purpose === "items" &&
+        item.path === request.path &&
+        isUndecided(item)
+          ? { ...item, assigned: "you" as const }
+          : item,
+      );
+      const requests = ai.requests.map((candidate) =>
+        candidate.id === request.id ? { ...candidate, answer: answerValue } : candidate,
+      );
+      return applyOutcome(
+        current,
+        {
+          next: current.step,
+          status: "running",
+          patch: { ai: { ...ai, state: "working", requests }, items },
+        },
+        now,
+      );
+    });
+    const applied = yield* withWatchServices(applyAnswers(saved));
+    const answered = applied.ai!.requests.find((candidate) => candidate.id === request.id)!;
+    return yield* send({
+      run: applied,
+      threadId: applied.ai!.threadId,
+      text: buildUpstreamMergeAnswer(applied, answered),
+      key: `answer:${request.id}`,
+      createdBy: "user",
+    });
+  });
+
+  const takeBack = Effect.fn("AiModule.takeBack")(function* (run: Run) {
+    if (run.ai === undefined) return yield* invalid("This merge has no AI work to take back.");
+    yield* requireInactive(run);
+    const now = yield* timestamp;
+    return yield* store.change(run.runId, {}, (current) => {
+      const ai = current.ai!;
+      const items = current.items.map((item) =>
+        isUndecided(item) && item.assigned === "ai" ? Struct.omit(item, ["assigned"]) : item,
+      );
+      return applyOutcome(
+        current,
+        {
+          next: "decide",
+          status: "waiting",
+          patch: {
+            items,
+            ai: {
+              ...ai,
+              state: "stopped",
+              requests: ai.requests.filter((request) => !isOpen(request)),
+            },
+          },
+        },
+        now,
+      );
+    });
+  });
+
+  const saveStopped = Effect.fn("AiModule.saveStopped")(function* (run: Run) {
+    return yield* store.change(run.runId, {}, (current) => {
+      if (current.ai === undefined) return current;
+      const ai = current.ai;
+      return {
+        ...current,
+        ai: {
+          ...ai,
+          state: ai.state === "finished" ? "finished" : "stopped",
+          requests: ai.requests.filter((request) => !isOpen(request)),
+        },
+      };
+    });
+  });
+
+  const stop = Effect.fn("AiModule.stop")(function* (run: Run) {
+    if (run.ai === undefined) return run;
+    if (
+      (run.ai.state === "stopped" || run.ai.state === "finished") &&
+      !run.ai.requests.some(isOpen)
+    ) {
+      return run;
+    }
+    const thread = yield* read(run.ai.threadId);
+    if (thread === null) return yield* saveStopped(run);
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const callId = yield* randomUuidV4;
+    const records = yield* threads
+      .getThreadRecords(thread.id, ["runs", "providerSessions"])
+      .pipe(Effect.mapError(threadFailure("Could not inspect the AI thread")));
+    yield* Effect.forEach(
+      records.runs.filter((candidate) => candidate.status === "queued"),
+      (queued) =>
+        threads
+          .dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make(`upstream-merge:stop:${callId}:cancel:${queued.id}`),
+            threadId: thread.id,
+            runId: queued.id,
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning(
+                "Could not cancel the queued AI turn; detaching its sessions",
+                cause,
+              ),
+            ),
+          ),
+      { discard: true },
+    );
+    yield* threads
+      .interruptThread({
+        projectId: thread.projectId,
+        commandId: CommandId.make(`upstream-merge:stop:${callId}:interrupt`),
+        threadId: thread.id,
+        reason: "The upstream merge is being stopped.",
+      })
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not interrupt the AI turn; detaching its sessions", cause),
+        ),
+      );
+
+    const turnActive = () => read(thread.id).pipe(Effect.map(isTurnActive));
+    yield* turnActive().pipe(
+      Effect.repeat({ schedule: POLL, while: (active) => active }),
+      Effect.timeoutOption(TURN_WAIT),
+      Effect.asVoid,
+    );
+    const stopped = yield* saveStopped(run);
+
+    const sessions = yield* threads
+      .getThreadRecords(thread.id, ["providerSessions"])
+      .pipe(Effect.mapError(threadFailure("Could not inspect AI provider sessions")));
+    const errors = yield* Effect.forEach(sessions.providerSessions, (session) =>
+      threads
+        .dispatch({
+          type: "provider-session.detach",
+          commandId: CommandId.make(`upstream-merge:stop:${callId}:detach:${session.id}`),
+          threadId: thread.id,
+          providerSessionId: session.id,
+          reason: "The upstream merge folder is being released.",
+        })
+        .pipe(
+          Effect.as(null),
+          Effect.catch((cause) =>
+            isMissingProviderSession(cause)
+              ? Effect.succeed(null)
+              : Effect.succeed(
+                  threadFailure(
+                    "Could not detach an AI provider session; the merge folder is still in use",
+                  )(cause),
+                ),
+          ),
+        ),
+    );
+    const detachError = errors.find((error) => error !== null);
+    if (detachError !== undefined) return yield* detachError;
+    return stopped;
+  });
+
+  const archive = Effect.fn("AiModule.archive")(function* (run: Run) {
+    if (run.ai === undefined) return run;
+    const thread = yield* read(run.ai.threadId);
+    if (thread === null || thread.archivedAt !== null) return run;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    yield* threads
+      .dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(`upstream-merge:archive:${thread.id}:${yield* randomUuidV4}`),
+        threadId: thread.id,
+      })
+      .pipe(Effect.mapError(threadFailure("Could not archive the AI thread")));
+    return run;
+  });
+
+  const item = Effect.fn("AiModule.agent.item")(function* (run: Run, itemPath: string) {
+    const found = run.items.find((candidate) => candidate.path === itemPath);
+    if (found === undefined) return yield* invalid("This merge has no such item.");
+    return { item: found, content: yield* decisions.content(run, itemPath) };
+  });
+
+  const requireInside = Effect.fn("AiModule.requireInside")(function* (
+    run: Run,
+    candidate: string,
+  ) {
+    const root = path.resolve(run.worktreePath);
+    const relative = path.relative(root, path.resolve(root, candidate));
+    const outside =
+      candidate.length === 0 ||
+      path.isAbsolute(candidate) ||
+      path.isAbsolute(relative) ||
+      relative.split(/[\\/]/u)[0] === "..";
+    if (outside) return yield* invalid(`${candidate} is outside the merge folder.`);
+  });
+
+  const resolved = Effect.fn("AiModule.agent.resolved")(function* (run: Run, itemPath: string) {
+    if (run.ai === undefined) return yield* invalid("This merge has no work for AI now.");
+    const found = run.items.find((candidate) => candidate.path === itemPath);
+    if (run.ai.purpose === "items") {
+      if (found === undefined) return yield* invalid("This merge has no such item.");
+      if (found.locked === true) {
+        return yield* failure("locked", "This choice is locked. Ask to reopen it first.");
+      }
+      if (isUserHeld(found)) {
+        return yield* invalid("The user already holds this item. Continue with another item.");
+      }
+    }
+    yield* requireInside(run, itemPath);
+    if (run.ai.purpose === "items") {
+      const staged = yield* git
+        .execute({
+          operation: "AiModule.resolved",
+          cwd: run.worktreePath,
+          args: ["--literal-pathspecs", "add", "-A", "--", itemPath],
+          allowNonZeroExit: true,
+        })
+        .pipe(Effect.mapError(threadFailure("Could not stage the resolved file")));
+      if (staged.exitCode !== 0) {
+        return yield* failure(
+          "operation_failed",
+          staged.stderr.trim() || `Could not stage ${itemPath}.`,
+        );
+      }
+    }
+    const settled = yield* decisions.settleFromFolder(run);
+    if (run.ai.purpose !== "items") return settled;
+    const after = settled.items.find((candidate) => candidate.path === itemPath);
+    if (after?.decision !== undefined) return settled;
+    const bytes = yield* fileSystem
+      .readFile(path.join(run.worktreePath, itemPath))
+      .pipe(Effect.option);
+    const marked = Option.exists(bytes, hasConflictMarkers);
+    return yield* invalid(
+      marked
+        ? `${itemPath} still has conflict markers. Remove them and call resolved again.`
+        : `${itemPath} is not an accepted result yet. Finish the file and call resolved again.`,
+    );
+  });
+
+  const ask = Effect.fn("AiModule.agent.ask")(function* (run: Run, input: AgentRequest) {
+    if (run.ai === undefined) return yield* invalid("This merge has no work for AI now.");
+    if (input.text.trim() === "") {
+      return yield* invalid("Write a question that tells the user what you need.");
+    }
+    if (input.text.length > 2_000) {
+      return yield* invalid("Shorten the question to 2,000 characters or fewer.");
+    }
+    if (input.options.some((option) => option.length > 200)) {
+      return yield* invalid("Shorten each option to 200 characters or fewer.");
+    }
+    if (input.options.length > 4) {
+      return yield* invalid("Give no more than 4 options, or ask without options.");
+    }
+    if (input.options.some((option) => option.trim() === "")) {
+      return yield* invalid("Remove the empty option. Give 0 to 4 non-empty options.");
+    }
+    if (new Set(input.options.map((option) => option.trim())).size !== input.options.length) {
+      return yield* invalid("Remove the duplicate option so each answer is distinct.");
+    }
+    if (input.options.some((option) => option.trim() === LEAVE_TO_ME)) {
+      return yield* invalid(`Leave ${LEAVE_TO_ME} out of the options; the app offers it.`);
+    }
+    const found = run.items.find((candidate) => candidate.path === input.path);
+    if (run.ai.purpose === "items") {
+      if (found === undefined) return yield* invalid("This merge has no such item.");
+      if (input.kind === "question" && found.locked === true) {
+        return yield* failure("locked", "This choice is locked; use kind reopen instead.");
+      }
+      if (isUserHeld(found)) {
+        return yield* invalid("The user already decides this item. Continue with another item.");
+      }
+      if (input.kind === "reopen" && found.locked !== true) {
+        return yield* invalid("Only a locked choice can be reopened. Ask a question instead.");
+      }
+      if (input.kind === "reopen" && input.options.length > 0) {
+        return yield* invalid("A reopen takes no options; the user chooses ai, keep, or me.");
+      }
+    } else if (input.kind === "reopen") {
+      return yield* invalid("Change the file directly; the user asked for this fix, not a reopen.");
+    }
+    const duplicate = run.ai.requests.some(
+      (request) => request.path === input.path && request.kind === input.kind && isOpen(request),
+    );
+    if (duplicate) return run;
+    const askedAt = yield* timestamp;
+    return yield* store.change(run.runId, {}, (current) => ({
+      ...current,
+      ai: {
+        ...current.ai!,
+        requests: [
+          ...current.ai!.requests,
+          {
+            id: `request-${current.revision + 1}`,
+            kind: input.kind,
+            path: input.path,
+            text: input.text,
+            options: input.options,
+            askedAt,
+          },
+        ],
+      },
+    }));
+  });
+
+  const watch = Effect.fn("AiModule.watch")(function* (run: Run) {
+    return yield* withWatchServices(watchThread(run));
+  });
+
+  return AiModule.of({
+    start,
+    resume,
+    answer,
+    takeBack,
+    stop,
+    archive,
+    watch,
+    agent: { item, resolved, ask },
+  });
 });
+
+export const layer = Layer.effect(AiModule, make);

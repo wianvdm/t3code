@@ -4971,7 +4971,7 @@
     "apps/server/src/provider/AgentContextBudget.test.ts": {
       "delta": [6, 0],
       "legacy": true,
-      "reason": "++ service fixture: The shared toolHandlerServices layer mocks UpstreamSyncService and ThreadHandoverService required by ++ MCP toolkit construction."
+      "reason": "++ service fixture: The shared toolHandlerServices layer mocks UpstreamMergeService and ThreadHandoverService required by ++ MCP toolkit construction."
     },
     "apps/server/src/provider/ClaudeProvider.ts": {
       "delta": [3, 1],

@@ -12,6 +12,7 @@ import {
   ProjectService,
   ProjectionStore,
   type ProjectionStoreV2,
+  ServerSettings,
 } from "../facade.ts";
 import type {
   GitManager,
@@ -51,6 +52,7 @@ type ModuleServices =
   | SourceControlProviderRegistry.SourceControlProviderRegistry
   | ProjectService.ProjectService
   | ProjectionStoreV2
+  | ServerSettings.ServerSettingsService
   | FileSystem.FileSystem
   | Path.Path;
 

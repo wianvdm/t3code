@@ -1,0 +1,748 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import {
+  type OrchestrationV2ThreadShell,
+  ProjectId,
+  ProviderInstanceId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { type Item, MergeFailure, type Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
+
+import * as ServerConfig from "../../config.ts";
+import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { ProjectionStoreV2 } from "../facade.ts";
+import { GitVcsDriver } from "../facade.server.ts";
+import { applyAnswers, isTurnActive, settleAnswers, watch } from "./aiWatch.ts";
+import { DecisionsModule, RunStore } from "./modules.ts";
+
+const AT = "2026-01-01T00:00:00.000Z";
+const BASE = "a".repeat(40);
+const UPSTREAM = "b".repeat(40);
+const THREAD_ID = ThreadId.make("thread-ai");
+const fact = { state: "unknown" } as const;
+
+const item = (path: string, overrides: Partial<Item> = {}): Item => ({
+  path,
+  kind: "both-changed",
+  area: "server",
+  title: path,
+  summary: path,
+  inputs: { base: "base", ours: "ours", theirs: "theirs" },
+  changes: [],
+  revision: 0,
+  ...overrides,
+});
+
+const decided = (path: string, by: "you" | "ai" = "ai", locked = true): Item =>
+  item(path, {
+    decision: { by, choice: "custom", result: null, at: AT },
+    ...(locked ? { locked: true as const } : {}),
+  });
+
+const makeRun = (overrides: Partial<Run> = {}): Run => ({
+  version: 2,
+  revision: 0,
+  runId: "run-ai",
+  projectId: ProjectId.make("project-1"),
+  tag: "v1.2.3",
+  forkCheckoutPath: "/fork",
+  worktreePath: "/merge",
+  branch: "sync/upstream-v1.2.3",
+  pins: { baseSha: BASE, upstreamSha: UPSTREAM, mergeBaseSha: BASE },
+  step: "ai",
+  status: "running",
+  startedAt: AT,
+  stepStartedAt: AT,
+  updatedAt: AT,
+  items: [],
+  checks: { state: "not-run", results: [] },
+  facts: {
+    "no-conflicts": fact,
+    "checks-pass": fact,
+    "merge-commit": fact,
+    "branch-pushed": fact,
+    "pr-open": fact,
+    "ci-green": fact,
+    "tag-in-main": fact,
+  },
+  activity: [],
+  ai: { threadId: THREAD_ID, purpose: "items", state: "working", requests: [] },
+  ...overrides,
+});
+
+const makeThread = (
+  overrides: Partial<OrchestrationV2ThreadShell> = {},
+): OrchestrationV2ThreadShell => ({
+  id: THREAD_ID,
+  projectId: ProjectId.make("project-1"),
+  title: "AI work",
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  createdBy: "user",
+  creationSource: "web",
+  branch: null,
+  worktreePath: "/merge",
+  lineage: { rootThreadId: THREAD_ID, parentThreadId: null, relationshipToParent: null },
+  forkedFrom: null,
+  activeProviderThreadId: null,
+  latestRunId: null,
+  latestRunRequestedAt: null,
+  latestRunStartedAt: null,
+  latestRunCompletedAt: null,
+  activeRunId: null,
+  activityRunStatus: null,
+  status: "idle",
+  lastError: null,
+  pendingRuntimeRequest: null,
+  latestVisibleMessage: null,
+  latestUserMessageAt: null,
+  hasActionableProposedPlan: false,
+  pendingBackgroundTasks: [],
+  itemCount: 0,
+  visibleItemCount: 0,
+  createdAt: DateTime.makeUnsafe(AT),
+  updatedAt: DateTime.makeUnsafe(AT),
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  snoozedUntil: null,
+  snoozedAt: null,
+  pinnedAt: null,
+  lastVisitedAt: null,
+  deletedAt: null,
+  ...overrides,
+});
+
+const gitResult = (stdout: string, exitCode = 0): GitVcsDriver.ExecuteGitResult => ({
+  stdout,
+  stderr: "",
+  exitCode: exitCode as GitVcsDriver.ExecuteGitResult["exitCode"],
+  stdoutTruncated: false,
+  stderrTruncated: false,
+});
+
+interface WorldOptions {
+  readonly run: Run;
+  readonly thread?: OrchestrationV2ThreadShell | null;
+  readonly driver?: GitVcsDriver.GitVcsDriver["Service"];
+  readonly settle?: (run: Run) => Effect.Effect<Run, MergeFailure>;
+}
+
+const makeWorld = Effect.fnUntraced(function* (options: WorldOptions) {
+  const current = yield* Ref.make(options.run);
+  const thread = yield* Ref.make(options.thread === undefined ? makeThread() : options.thread);
+  const events = yield* Ref.make<ReadonlyArray<string>>([]);
+  const gitCalls = yield* Ref.make<ReadonlyArray<GitVcsDriver.ExecuteGitInput>>([]);
+  const record = (name: string) => Ref.update(events, (all) => [...all, name]);
+  const store = RunStore.of({
+    get: () => Ref.get(current),
+    change: (_runId: string, _allowed: unknown, update: (run: Run) => Run) =>
+      Effect.gen(function* () {
+        const before = yield* Ref.get(current);
+        const next = { ...update(before), revision: before.revision + 1 };
+        yield* Ref.set(current, next);
+        yield* record("save");
+        return next;
+      }),
+  } as unknown as RunStore["Service"]);
+  const reopen = (run: Run, path: string, assigned: "ai" | "you") =>
+    store.change(run.runId, {}, (current) => ({
+      ...current,
+      items: current.items.map((entry) => {
+        if (entry.path !== path) return entry;
+        const { decision: _decision, locked: _locked, ...cleared } = entry;
+        return { ...cleared, assigned };
+      }),
+    }));
+  const decisions = DecisionsModule.of({
+    settleFromFolder: (run: Run) =>
+      record("settle").pipe(Effect.andThen(options.settle?.(run) ?? Effect.succeed(run))),
+    reopenForAi: (run: Run, path: string) =>
+      record(`reopen-ai:${path}`).pipe(Effect.andThen(reopen(run, path, "ai"))),
+    reopenForUser: (run: Run, path: string) =>
+      record(`reopen-me:${path}`).pipe(Effect.andThen(reopen(run, path, "you"))),
+  } as unknown as DecisionsModule["Service"]);
+  const fakeDriver = {
+    execute: (input: GitVcsDriver.ExecuteGitInput) =>
+      Ref.update(gitCalls, (all) => [...all, input]).pipe(
+        Effect.as(
+          input.args[0] === "rev-parse" && input.args.includes("HEAD")
+            ? gitResult(`${BASE}\n`)
+            : input.args[0] === "rev-parse" && input.args.includes("MERGE_HEAD")
+              ? gitResult(`${UPSTREAM}\n`)
+              : input.args[0] === "ls-remote"
+                ? gitResult("")
+                : gitResult("", 1),
+        ),
+      ),
+  } as unknown as GitVcsDriver.GitVcsDriver["Service"];
+  const layers = Layer.mergeAll(
+    Layer.succeed(RunStore, store),
+    Layer.succeed(DecisionsModule, decisions),
+    Layer.succeed(ProjectionStoreV2, {
+      getThreadShell: () => Ref.get(thread),
+    } as unknown as ProjectionStoreV2["Service"]),
+    Layer.succeed(GitVcsDriver.GitVcsDriver, options.driver ?? fakeDriver),
+  );
+  return { current, thread, events, gitCalls, layers };
+});
+
+type World = Effect.Success<ReturnType<typeof makeWorld>>;
+
+const provide = <A, E, R>(world: World, effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.provide(world.layers));
+
+const runWatch = (world: World) =>
+  Effect.flatMap(Ref.get(world.current), (run) => provide(world, watch(run)));
+
+describe("active AI work", () => {
+  it.each(["queued", "preparing", "starting", "running", "waiting"] as const)(
+    "counts a %s turn as active",
+    (status) => {
+      expect(isTurnActive(makeThread({ status }))).toBe(true);
+      expect(isTurnActive(makeThread({ status, activeRunId: null }))).toBe(true);
+    },
+  );
+
+  it.effect("waits for a blocking runtime request without reading git or settling", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun(),
+        thread: makeThread({
+          status: "waiting",
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("request-1"),
+            kind: "user_input",
+            createdAt: DateTime.makeUnsafe(AT),
+            blocking: true,
+          },
+        }),
+      });
+      const result = yield* runWatch(world);
+      expect(result).toMatchObject({ status: "waiting", ai: { state: "waiting" } });
+      expect(yield* Ref.get(world.events)).toEqual(["save"]);
+      expect(yield* Ref.get(world.gitCalls)).toEqual([]);
+    }),
+  );
+
+  it.effect("ignores a non-blocking request and marks a user-steered turn working", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun({ status: "waiting", ai: { ...makeRun().ai!, state: "waiting" } }),
+        thread: makeThread({
+          status: "running",
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("request-1"),
+            kind: "user_input",
+            createdAt: DateTime.makeUnsafe(AT),
+            blocking: false,
+          },
+        }),
+      });
+      expect(yield* runWatch(world)).toMatchObject({ status: "running", ai: { state: "working" } });
+      expect(yield* Ref.get(world.gitCalls)).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps background task work active", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun(),
+        thread: makeThread({
+          status: "completed",
+          pendingBackgroundTasks: [{ kind: "background_task", taskId: "task-1" }],
+        }),
+      });
+      expect(yield* runWatch(world)).toMatchObject({ status: "running", ai: { state: "working" } });
+      expect(yield* Ref.get(world.events)).toEqual([]);
+      expect(yield* Ref.get(world.gitCalls)).toEqual([]);
+      expect(isTurnActive(makeThread({ status: "completed", runningSubagentCount: 1 }))).toBe(true);
+    }),
+  );
+});
+
+describe("settled AI work", () => {
+  it.effect("waits on an open request", () =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        ai: {
+          ...makeRun().ai!,
+          requests: [
+            { id: "q", kind: "question", path: "a.ts", text: "Which?", options: [], askedAt: AT },
+          ],
+        },
+      });
+      const world = yield* makeWorld({ run });
+      expect(yield* runWatch(world)).toMatchObject({
+        step: "ai",
+        status: "waiting",
+        ai: { state: "waiting" },
+      });
+    }),
+  );
+
+  it.effect("stops with items left for AI", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun({ items: [item("a.ts", { assigned: "ai" })] }),
+      });
+      expect(yield* runWatch(world)).toMatchObject({
+        status: "stopped",
+        ai: { state: "stopped" },
+        stop: { step: "ai", code: "ai", lines: [], action: "retry", hasOutput: false },
+      });
+    }),
+  );
+
+  it.effect("uses the provider failure as stop lines", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun({ items: [item("a.ts", { assigned: "ai" })] }),
+        thread: makeThread({ status: "failed", lastError: "Provider failed\nTry again" }),
+      });
+      expect(yield* runWatch(world)).toMatchObject({
+        stop: { lines: ["Provider failed", "Try again"] },
+      });
+    }),
+  );
+
+  it.effect("reports a deleted thread", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun({ items: [item("a.ts", { assigned: "ai" })] }),
+        thread: null,
+      });
+      expect(yield* runWatch(world)).toMatchObject({
+        stop: { lines: ["The AI thread was deleted."] },
+      });
+    }),
+  );
+
+  it.effect("waits for items the user holds instead of stopping", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun({
+          items: [item("a.ts", { assigned: "you" }), decided("b.ts", "you", false)],
+        }),
+      });
+      expect(yield* runWatch(world)).toMatchObject({ status: "waiting", ai: { state: "waiting" } });
+    }),
+  );
+
+  it.effect("finishes decided items even when the provider failed at the end", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun({ items: [decided("a.ts")] }),
+        thread: makeThread({ status: "failed", lastError: "too late" }),
+      });
+      expect(yield* runWatch(world)).toMatchObject({
+        step: "checks",
+        status: "waiting",
+        ai: { state: "finished" },
+      });
+    }),
+  );
+
+  it.effect.each([
+    { purpose: "checks" as const, step: "checks" as const },
+    { purpose: "ci" as const, step: "ship" as const },
+  ])("keeps the $purpose step for an open request", ({ purpose, step }) =>
+    Effect.gen(function* () {
+      const ai = {
+        ...makeRun().ai!,
+        purpose,
+        requests: [
+          {
+            id: "q",
+            kind: "question" as const,
+            path: "a.ts",
+            text: "Which?",
+            options: [],
+            askedAt: AT,
+          },
+        ],
+      };
+      const world = yield* makeWorld({ run: makeRun({ step, ai }) });
+      expect(yield* runWatch(world)).toMatchObject({
+        step,
+        status: "waiting",
+        ai: { state: "waiting" },
+      });
+    }),
+  );
+
+  it.effect("stops a failed CI provider", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun({
+          step: "ship",
+          status: "waiting",
+          ai: { ...makeRun().ai!, purpose: "ci" },
+        }),
+        thread: makeThread({ status: "failed", lastError: "Provider died" }),
+      });
+      expect(yield* runWatch(world)).toMatchObject({
+        step: "ship",
+        status: "stopped",
+        ai: { state: "stopped" },
+        stop: { step: "ship", lines: ["Provider died"] },
+      });
+    }),
+  );
+
+  it.effect("finishes a check fix without changing its step or status", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun({
+          step: "checks",
+          status: "waiting",
+          checks: { state: "failed", results: [] },
+          ai: { ...makeRun().ai!, purpose: "checks" },
+        }),
+      });
+      expect(yield* runWatch(world)).toMatchObject({
+        step: "checks",
+        status: "waiting",
+        ai: { state: "finished" },
+      });
+    }),
+  );
+
+  it.effect("settles a waiting turn that ended since the last tick", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun({ status: "waiting", ai: { ...makeRun().ai!, state: "waiting" } }),
+        thread: makeThread({
+          status: "completed",
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-01-01T00:00:01.000Z"),
+        }),
+      });
+      expect(yield* runWatch(world)).toMatchObject({ step: "checks", ai: { state: "finished" } });
+      expect(yield* Ref.get(world.events)).toEqual(["settle", "save"]);
+    }),
+  );
+
+  it.effect("settles an unchanged turn once and saves nothing on the second tick", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ run: makeRun() });
+      yield* runWatch(world);
+      expect(yield* Ref.get(world.events)).toEqual(["settle", "save"]);
+      yield* runWatch(world);
+      expect(yield* Ref.get(world.events)).toEqual(["settle", "save"]);
+    }),
+  );
+
+  it.effect("changes no position when settling the folder fails", () =>
+    Effect.gen(function* () {
+      const run = makeRun();
+      const failure = new MergeFailure({ code: "operation_failed", message: "settle failed" });
+      const world = yield* makeWorld({ run, settle: () => Effect.fail(failure) });
+      expect(yield* Effect.flip(runWatch(world))).toBe(failure);
+      expect(yield* Ref.get(world.current)).toBe(run);
+      expect(yield* Ref.get(world.events)).toEqual(["settle"]);
+    }),
+  );
+});
+
+describe("saved answers", () => {
+  const reopenRequest = (answer: "ai" | "me", at = "2026-01-01T00:00:02.000Z") => ({
+    id: `reopen-${answer}`,
+    kind: "reopen" as const,
+    path: "a.ts",
+    text: "Reopen?",
+    options: [],
+    askedAt: AT,
+    answer: { value: answer, at },
+  });
+
+  it.effect("answer me reopens for the user and does not finish into checks", () =>
+    Effect.gen(function* () {
+      const original = decided("a.ts", "you");
+      const run = makeRun({
+        items: [original],
+        ai: { ...makeRun().ai!, requests: [reopenRequest("me")] },
+      });
+      const world = yield* makeWorld({ run });
+      const result = yield* runWatch(world);
+      expect(result).toMatchObject({
+        step: "ai",
+        status: "waiting",
+        ai: { state: "waiting" },
+        items: [{ path: "a.ts", assigned: "you" }],
+      });
+      expect(result.items[0]?.decision).toBeUndefined();
+      expect(yield* Ref.get(world.events)).toEqual(["reopen-me:a.ts", "save", "settle", "save"]);
+    }),
+  );
+
+  it.effect("applies a saved reopen once and never after AI decided again", () =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        items: [decided("a.ts", "you")],
+        ai: { ...makeRun().ai!, requests: [reopenRequest("ai")] },
+      });
+      const world = yield* makeWorld({ run });
+      const reopened = yield* provide(world, applyAnswers(run));
+      expect(reopened.items[0]).toMatchObject({ assigned: "ai" });
+      expect(reopened.items[0]?.decision).toBeUndefined();
+      const decidedAgain = {
+        ...reopened,
+        items: [
+          {
+            ...decided("a.ts", "ai"),
+            decision: {
+              by: "ai" as const,
+              choice: "custom" as const,
+              result: null,
+              at: "2026-01-01T00:00:03.000Z",
+            },
+          },
+        ],
+      };
+      const repeated = yield* provide(world, applyAnswers(decidedAgain));
+      expect(repeated).toBe(decidedAgain);
+      expect(yield* Ref.get(world.events)).toEqual(["reopen-ai:a.ts", "save"]);
+    }),
+  );
+});
+
+it.effect("settleAnswers stops on a commit before settling the folder or moving the run", () =>
+  Effect.gen(function* () {
+    const run = makeRun({ items: [item("a.ts", { assigned: "ai" })] });
+    const driver = {
+      execute: (input: GitVcsDriver.ExecuteGitInput) =>
+        Effect.succeed(
+          input.args[0] === "rev-parse" && input.args.includes("HEAD")
+            ? gitResult("agent-commit\n")
+            : gitResult("", 1),
+        ),
+    } as unknown as GitVcsDriver.GitVcsDriver["Service"];
+    const world = yield* makeWorld({ run, driver });
+    const result = yield* provide(world, settleAnswers(run));
+    expect(result).toMatchObject({ status: "stopped", stop: { action: "rebuild" } });
+    expect(yield* Ref.get(world.events)).toEqual(["save"]);
+    expect((yield* Ref.get(world.gitCalls)).some((input) => input.args[0] === "ls-remote")).toBe(
+      false,
+    );
+  }),
+);
+
+const realGitLayer = GitVcsDriver.layer.pipe(
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-ai-watch-config-" })),
+  Layer.provideMerge(VcsProcess.layer),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+const makeGitFixture = Effect.fn("aiWatch.test.makeGitFixture")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const driver = yield* GitVcsDriver.GitVcsDriver;
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ai-watch-git-" });
+  const folder = path.join(root, "merge");
+  const origin = path.join(root, "origin.git");
+  const git = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<string>) {
+    const result = yield* driver.execute({
+      operation: "aiWatch.test",
+      cwd,
+      args,
+      allowNonZeroExit: true,
+      env: {
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.invalid",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.invalid",
+      },
+    });
+    if (result.exitCode !== 0) return yield* Effect.die(result.stderr);
+    return result.stdout.trim();
+  });
+  yield* fs.makeDirectory(folder, { recursive: true });
+  yield* git(root, ["init", "--bare", "--quiet", origin]);
+  yield* git(folder, ["init", "--quiet", "--initial-branch=main", "--template="]);
+  yield* git(folder, ["config", "user.name", "Test"]);
+  yield* git(folder, ["config", "user.email", "test@example.invalid"]);
+  yield* git(folder, ["config", "commit.gpgsign", "false"]);
+  yield* fs.writeFileString(path.join(folder, "file.txt"), "base\n");
+  yield* git(folder, ["add", "file.txt"]);
+  yield* git(folder, ["commit", "--quiet", "-m", "base"]);
+  const baseSha = yield* git(folder, ["rev-parse", "HEAD"]);
+  yield* git(folder, ["checkout", "--quiet", "-b", "upstream"]);
+  yield* fs.writeFileString(path.join(folder, "upstream.txt"), "upstream\n");
+  yield* git(folder, ["add", "upstream.txt"]);
+  yield* git(folder, ["commit", "--quiet", "-m", "upstream"]);
+  const upstreamSha = yield* git(folder, ["rev-parse", "HEAD"]);
+  yield* git(folder, ["checkout", "--quiet", "-b", "sync/upstream-v1.2.3", baseSha]);
+  yield* git(folder, ["remote", "add", "origin", origin]);
+  yield* git(folder, ["merge", "--no-commit", "--no-ff", "upstream"]);
+  const run = makeRun({
+    forkCheckoutPath: folder,
+    worktreePath: folder,
+    pins: { baseSha, upstreamSha, mergeBaseSha: baseSha },
+  });
+  return { root, folder, origin, driver, baseSha, upstreamSha, run, git };
+});
+
+const inRealGit = <A, E, R>(
+  use: (
+    fixture: Effect.Success<ReturnType<typeof makeGitFixture>>,
+  ) => Effect.Effect<A, E, R | FileSystem.FileSystem | Path.Path | Scope.Scope>,
+) =>
+  Effect.scoped(Effect.flatMap(makeGitFixture(), use)).pipe(
+    Effect.provide(Layer.mergeAll(realGitLayer, NodeServices.layer)),
+  );
+
+describe("git misuse", () => {
+  it.live("rejects an agent-made merge commit with the correct parents", () =>
+    inRealGit((fixture) =>
+      Effect.gen(function* () {
+        yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "agent merge"]);
+        const world = yield* makeWorld({ run: fixture.run, driver: fixture.driver });
+        const result = yield* runWatch(world);
+        expect(result).toMatchObject({
+          status: "stopped",
+          ai: { state: "stopped" },
+          stop: {
+            action: "rebuild",
+            lines: [
+              "AI made a commit, which only you may do. Rebuild the merge; your choices are kept.",
+            ],
+          },
+        });
+        expect(yield* Ref.get(world.events)).toEqual(["save"]);
+      }),
+    ),
+  );
+
+  it.live("rejects a commit on top of the merge", () =>
+    inRealGit((fixture) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "agent merge"]);
+        yield* fs.writeFileString(path.join(fixture.folder, "extra.txt"), "extra\n");
+        yield* fixture.git(fixture.folder, ["add", "extra.txt"]);
+        yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "extra"]);
+        const world = yield* makeWorld({ run: fixture.run, driver: fixture.driver });
+        expect(yield* runWatch(world)).toMatchObject({ stop: { action: "rebuild", code: "ai" } });
+      }),
+    ),
+  );
+
+  it.live("rejects an amended merge commit during a CI fix", () =>
+    inRealGit((fixture) =>
+      Effect.gen(function* () {
+        yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "merge"]);
+        const sha = yield* fixture.git(fixture.folder, ["rev-parse", "HEAD"]);
+        const tree = yield* fixture.git(fixture.folder, ["rev-parse", "HEAD^{tree}"]);
+        yield* fixture.git(fixture.folder, ["commit", "--quiet", "--amend", "-m", "amended"]);
+        const run: Run = {
+          ...fixture.run,
+          step: "ship",
+          status: "waiting",
+          commit: { sha, tree, parents: [fixture.baseSha, fixture.upstreamSha] },
+          ai: { ...fixture.run.ai!, purpose: "ci" },
+        };
+        const world = yield* makeWorld({ run, driver: fixture.driver });
+        expect(yield* runWatch(world)).toMatchObject({
+          step: "ship",
+          status: "stopped",
+          stop: { action: "rebuild" },
+        });
+      }),
+    ),
+  );
+
+  it.live("settles first and then rejects a pushed branch", () =>
+    inRealGit((fixture) =>
+      Effect.gen(function* () {
+        yield* fixture.git(fixture.folder, ["push", "--quiet", "origin", fixture.run.branch]);
+        const world = yield* makeWorld({ run: fixture.run, driver: fixture.driver });
+        const result = yield* runWatch(world);
+        expect(result).toMatchObject({
+          status: "stopped",
+          stop: {
+            action: "retry",
+            lines: [
+              `AI pushed ${fixture.run.branch}, which only you may do. Delete it with: git push origin --delete ${fixture.run.branch}`,
+            ],
+          },
+        });
+        expect(yield* Ref.get(world.events)).toEqual(["settle", "save"]);
+      }),
+    ),
+  );
+
+  it.live("continues when origin is unreachable", () =>
+    inRealGit((fixture) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        yield* fixture.git(fixture.folder, [
+          "remote",
+          "set-url",
+          "origin",
+          path.join(fixture.root, "missing.git"),
+        ]);
+        const world = yield* makeWorld({ run: fixture.run, driver: fixture.driver });
+        expect(yield* runWatch(world)).toMatchObject({
+          step: "checks",
+          status: "waiting",
+          ai: { state: "finished" },
+        });
+      }),
+    ),
+  );
+
+  it.live("ignores a leftover remote branch unrelated to this merge", () =>
+    inRealGit((fixture) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const old = path.join(fixture.root, "old");
+        yield* fs.makeDirectory(old, { recursive: true });
+        yield* fixture.git(old, ["init", "--quiet", "--initial-branch=old", "--template="]);
+        yield* fixture.git(old, ["config", "user.name", "Test"]);
+        yield* fixture.git(old, ["config", "user.email", "test@example.invalid"]);
+        yield* fs.writeFileString(path.join(old, "old.txt"), "old\n");
+        yield* fixture.git(old, ["add", "old.txt"]);
+        yield* fixture.git(old, ["commit", "--quiet", "-m", "old"]);
+        yield* fixture.git(old, [
+          "push",
+          "--quiet",
+          fixture.origin,
+          `HEAD:refs/heads/${fixture.run.branch}`,
+        ]);
+        const world = yield* makeWorld({ run: fixture.run, driver: fixture.driver });
+        expect(yield* runWatch(world)).toMatchObject({
+          step: "checks",
+          status: "waiting",
+          ai: { state: "finished" },
+        });
+      }),
+    ),
+  );
+
+  it.live("rejects an ended merge without settling the folder", () =>
+    inRealGit((fixture) =>
+      Effect.gen(function* () {
+        yield* fixture.git(fixture.folder, ["merge", "--abort"]);
+        const world = yield* makeWorld({ run: fixture.run, driver: fixture.driver });
+        expect(yield* runWatch(world)).toMatchObject({
+          status: "stopped",
+          stop: { action: "rebuild", lines: ["AI ended the merge."] },
+        });
+        expect(yield* Ref.get(world.events)).toEqual(["save"]);
+      }),
+    ),
+  );
+});

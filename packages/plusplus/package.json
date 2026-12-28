@@ -71,6 +71,10 @@
       "types": "./src/usagePricing.ts",
       "import": "./src/usagePricing.ts"
     },
+    "./upstreamMergePrompt": {
+      "types": "./src/upstreamMergePrompt.ts",
+      "import": "./src/upstreamMergePrompt.ts"
+    },
     "./upstreamSyncHandoff": {
       "types": "./src/upstreamSyncHandoff.ts",
       "import": "./src/upstreamSyncHandoff.ts"

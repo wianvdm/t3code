@@ -29,7 +29,6 @@ import * as TestClock from "effect/testing/TestClock";
 import { ProjectService } from "../facade.ts";
 import { GitVcsDriver } from "../facade.server.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
-import * as Ai from "./ai.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
   AiModule,
@@ -389,7 +388,16 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
       saveFix: notBuilt,
       commit: notBuilt,
     }),
-    Ai.layer,
+    Layer.succeed(AiModule, {
+      start: notBuilt,
+      resume: notBuilt,
+      answer: notBuilt,
+      takeBack: notBuilt,
+      stop: notBuilt,
+      archive: notBuilt,
+      watch: notBuilt,
+      agent: { item: notBuilt, resolved: notBuilt, ask: notBuilt },
+    }),
     Layer.succeed(FactsModule, { read: notBuilt }),
     Layer.succeed(ShipModule, {
       push: notBuilt,

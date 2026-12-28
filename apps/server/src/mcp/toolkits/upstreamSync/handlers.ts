@@ -1,30 +1,45 @@
+import { MergeFailure, type RunId } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as Effect from "effect/Effect";
 
-import * as UpstreamSyncService from "../../../plusplus/upstreamSync/UpstreamSyncService.ts";
-import { McpToolAccess } from "../../../plusplus/facade.ts";
+import { McpInvocationContext, McpToolAccess } from "../../../plusplus/facade.ts";
+import { UpstreamMergeService } from "../../../plusplus/upstreamMerge/UpstreamMergeService.ts";
 import { UpstreamSyncToolkit } from "./tools.ts";
 
-// Agents get no finish, discard or cancel. The service still checks UpstreamMergeAccess on
-// every call; the caller rules here only decide who may change the environment at all.
+const requireMergeThread = Effect.fn("UpstreamSyncHandlers.requireMergeThread")(function* (
+  runId: RunId,
+) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const caller = yield* McpInvocationContext.requireThreadScope(scope, "This tool");
+  const service = yield* UpstreamMergeService;
+  const status = yield* service.agent.status({ runId });
+  if (status.threadId !== caller.thread.threadId) {
+    return yield* new MergeFailure({
+      code: "access_denied",
+      message: "Only the thread that works on this merge may do this.",
+    });
+  }
+  return service;
+});
+
 export const layer = McpToolAccess.toLayer(UpstreamSyncToolkit, {
   t3_upstream_sync_start: McpToolAccess.writesEnvironment((input) =>
-    UpstreamSyncService.UpstreamSyncService.use((service) => service.start(input)),
+    UpstreamMergeService.use((service) => service.agent.start(input)),
   ),
-  t3_upstream_sync_current: McpToolAccess.reads((input) =>
-    UpstreamSyncService.UpstreamSyncService.use((service) => service.current(input)),
+  t3_upstream_sync_current: McpToolAccess.reads(({ projectId }) =>
+    UpstreamMergeService.use((service) => service.agent.current(projectId)),
   ),
   t3_upstream_sync_status: McpToolAccess.reads(({ runId }) =>
-    UpstreamSyncService.UpstreamSyncService.use((service) => service.status(runId)),
+    UpstreamMergeService.use((service) => service.agent.status({ runId })),
   ),
-  t3_upstream_sync_resume: McpToolAccess.writesEnvironment(({ runId }) =>
-    UpstreamSyncService.UpstreamSyncService.use((service) => service.resume(runId)),
+  t3_upstream_sync_item: McpToolAccess.reads((input) =>
+    UpstreamMergeService.use((service) => service.agent.item(input)),
   ),
-  t3_upstream_sync_rerun: McpToolAccess.writesEnvironment(({ runId }) =>
-    UpstreamSyncService.UpstreamSyncService.use((service) => service.rerun(runId)),
+  t3_upstream_sync_resolved: McpToolAccess.readsAsCaller(({ runId, path }) =>
+    Effect.flatMap(requireMergeThread(runId), (service) => service.agent.resolved({ runId, path })),
   ),
-  t3_upstream_sync_handoff_prompt: McpToolAccess.reads(({ runId }) =>
-    UpstreamSyncService.UpstreamSyncService.use((service) =>
-      Effect.map(service.handoffPrompt(runId), (prompt) => ({ prompt })),
+  t3_upstream_sync_ask: McpToolAccess.readsAsCaller(({ runId, kind, path, text, options }) =>
+    Effect.flatMap(requireMergeThread(runId), (service) =>
+      service.agent.ask({ runId, kind, path, text, options }),
     ),
   ),
 });

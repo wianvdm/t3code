@@ -1,0 +1,1240 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  type ModelSelection,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadShell,
+  ProjectId,
+  RunId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import {
+  type AiPurpose,
+  type Item,
+  type ItemContent,
+  MergeFailure,
+  type Request,
+  type Run,
+} from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
+import * as TestClock from "effect/testing/TestClock";
+
+import {
+  ProjectService,
+  ProjectionStore,
+  ServerSettings,
+  ThreadLaunchService,
+  ThreadManagementService,
+} from "../facade.ts";
+import { GitVcsDriver } from "../facade.server.ts";
+import * as Ai from "./ai.ts";
+import { AiModule, type AgentRequest, DecisionsModule, RunStore } from "./modules.ts";
+import { createRun } from "./runMachine.ts";
+
+const PROJECT_ID = ProjectId.make("project-1");
+const THREAD_ID = ThreadId.make("thread-1");
+const MODEL: ModelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+const NOW = "2026-01-01T00:00:00.000Z";
+const BEFORE = "2025-12-31T00:00:00.000Z";
+const SHA = "a".repeat(64);
+const runId = (id: string) => RunId.make(id);
+const fakeFailure = (message: string) => new MergeFailure({ code: "operation_failed", message });
+
+const itemOf = (path: string, fields: Partial<Item> = {}): Item => ({
+  path,
+  kind: "both-changed",
+  area: "server",
+  title: path,
+  summary: "Choose a result",
+  inputs: { base: null, ours: null, theirs: null },
+  changes: [],
+  revision: 1,
+  ...fields,
+});
+
+const decided = (fields: Partial<Item> = {}): Partial<Item> => ({
+  decision: { by: "you", choice: "ours", result: SHA, at: BEFORE },
+  locked: true,
+  ...fields,
+});
+
+const runOf = (fields: Partial<Run> = {}): Run => ({
+  ...createRun({
+    runId: "run-1",
+    projectId: PROJECT_ID,
+    forkCheckoutPath: "/checkout",
+    tag: "v1.2.3",
+    release: { state: "ready", attention: "new", skipped: [] },
+    pins: { baseSha: "base", upstreamSha: "upstream", mergeBaseSha: "merge-base" },
+    now: NOW,
+  }),
+  step: "decide",
+  status: "waiting",
+  items: [itemOf("a.ts")],
+  ...fields,
+});
+
+const aiRun = (fields: Partial<Run> = {}): Run =>
+  runOf({
+    step: "ai",
+    status: "stopped",
+    items: [itemOf("a.ts", { assigned: "ai" })],
+    ai: { threadId: THREAD_ID, purpose: "items", state: "stopped", requests: [] },
+    ...fields,
+  });
+
+const workingRun = (fields: Partial<Run> = {}): Run =>
+  aiRun({
+    status: "running",
+    ai: { threadId: THREAD_ID, purpose: "items", state: "working", requests: [] },
+    ...fields,
+  });
+
+const questionOf = (fields: Partial<Request> = {}): Request => ({
+  id: "request-1",
+  kind: "question",
+  path: "a.ts",
+  text: "Which result?",
+  options: ["ours", "upstream"],
+  askedAt: BEFORE,
+  ...fields,
+});
+
+type ShellFields = Omit<
+  Partial<OrchestrationV2ThreadShell>,
+  "activeRunId" | "archivedAt" | "deletedAt"
+> & {
+  readonly activeRunId?: string | null;
+  readonly archivedAt?: string | OrchestrationV2ThreadShell["archivedAt"];
+  readonly deletedAt?: string | OrchestrationV2ThreadShell["deletedAt"];
+};
+
+const shellOf = (id = THREAD_ID, fields: ShellFields = {}): OrchestrationV2ThreadShell =>
+  ({
+    id,
+    projectId: PROJECT_ID,
+    status: "idle",
+    archivedAt: null,
+    deletedAt: null,
+    activeRunId: null,
+    activityRunStatus: null,
+    pendingRuntimeRequest: null,
+    pendingBackgroundTasks: [],
+    runningSubagentCount: 0,
+    latestRunCompletedAt: null,
+    lastError: null,
+    ...fields,
+  }) as OrchestrationV2ThreadShell;
+
+const threadRun = (id: string, status: OrchestrationV2Run["status"]): OrchestrationV2Run =>
+  ({ id, status, ordinal: 1 }) as OrchestrationV2Run;
+const session = (id: string, status: OrchestrationV2ProviderSession["status"] = "ready") =>
+  ({ id, status }) as OrchestrationV2ProviderSession;
+
+type LaunchMode = "fail" | "fail-after-create" | "reject" | "succeed";
+type Settle = (run: Run) => Effect.Effect<Run, MergeFailure>;
+
+interface WorldOptions {
+  readonly launches?: ReadonlyArray<LaunchMode>;
+  readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "full-access";
+  readonly settingsError?: boolean;
+  readonly noDefaultModel?: boolean;
+  readonly interruptError?: boolean;
+  readonly cancelError?: boolean;
+  readonly detachError?: "missing" | "fatal";
+  readonly headSha?: string;
+}
+
+const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
+  initial = runOf(),
+  options: WorldOptions = {},
+) {
+  const saved = yield* Ref.make(initial);
+  const shells = yield* Ref.make<ReadonlyMap<string, OrchestrationV2ThreadShell>>(new Map());
+  const runs = yield* Ref.make<ReadonlyMap<string, ReadonlyArray<OrchestrationV2Run>>>(new Map());
+  const sessions = yield* Ref.make<
+    ReadonlyMap<string, ReadonlyArray<OrchestrationV2ProviderSession>>
+  >(new Map());
+  const launchCalls = yield* Ref.make<ReadonlyArray<ThreadLaunchService.ThreadLaunchInput>>([]);
+  const firstPrompts = yield* Ref.make<ReadonlyArray<string>>([]);
+  const sent = yield* Ref.make<ReadonlyArray<ThreadManagementService.ThreadManagementSendInput>>(
+    [],
+  );
+  const commands = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([]);
+  const gitCalls = yield* Ref.make<ReadonlyArray<ReadonlyArray<string>>>([]);
+  const receipts = yield* Ref.make<ReadonlyMap<string, "accepted" | "rejected">>(new Map());
+  const launchModes = yield* Ref.make<ReadonlyArray<LaunchMode>>(options.launches ?? ["succeed"]);
+  const failSends = yield* Ref.make(false);
+  const keepSessions = yield* Ref.make(false);
+  const settleBehavior = yield* Ref.make<Settle>((run) => Effect.succeed(run));
+
+  const store = RunStore.of({
+    get: (runId) =>
+      Ref.get(saved).pipe(
+        Effect.filterOrFail(
+          (run) => run.runId === runId,
+          () => new MergeFailure({ code: "run_not_found", message: "No such run." }),
+        ),
+      ),
+    current: () => Ref.get(saved),
+    byWorktree: () => Effect.succeed(null),
+    create: (run) => Ref.set(saved, run).pipe(Effect.as(run)),
+    change: (_runId, _allowed, change) =>
+      Ref.updateAndGet(saved, (run) => ({ ...change(run), revision: run.revision + 1 })),
+    report: () => Effect.void,
+    putBlob: () => Effect.succeed(SHA),
+    getBlob: () => Effect.succeed(new Uint8Array()),
+    appendOutput: () => Effect.void,
+    trackChild: () => Effect.void,
+    changes: () => Stream.empty,
+  });
+
+  const putShell = (shell: OrchestrationV2ThreadShell) =>
+    Ref.update(shells, (all) => new Map(all).set(shell.id, shell));
+  const updateShell = (id: string, fields: ShellFields) =>
+    Ref.update(shells, (all) => {
+      const current = all.get(id);
+      return current === undefined
+        ? all
+        : new Map(all).set(id, { ...current, ...fields } as OrchestrationV2ThreadShell);
+    });
+  const activate = (id: string) =>
+    Effect.all([
+      updateShell(id, { status: "running", activeRunId: runId(`turn-${id}`) }),
+      Ref.update(runs, (all) => new Map(all).set(id, [threadRun(`turn-${id}`, "running")])),
+    ]);
+
+  const launch = ((input: ThreadLaunchService.ThreadLaunchInput) =>
+    Effect.gen(function* () {
+      yield* Ref.update(launchCalls, (all) => [...all, input]);
+      const commandId = input.commandId;
+      const previous = (yield* Ref.get(receipts)).get(commandId);
+      if (previous === "rejected") {
+        return yield* Effect.fail({
+          _tag: "OrchestratorCommandPreviouslyRejectedError",
+          message: "rejected",
+        });
+      }
+      if (previous === "accepted") {
+        return { threadId: input.threadId!, projection: {}, resumed: true };
+      }
+      const mode = yield* Ref.getAndUpdate(launchModes, (modes) => modes.slice(1));
+      if (mode[0] === "fail") return yield* fakeFailure("launch lost");
+      if (mode[0] === "reject") {
+        yield* Ref.update(receipts, (all) => new Map(all).set(commandId, "rejected"));
+        return yield* Effect.fail({
+          _tag: "OrchestratorCommandPreviouslyRejectedError",
+          message: "rejected",
+        });
+      }
+      const id = input.threadId!;
+      yield* Ref.update(receipts, (all) => new Map(all).set(commandId, "accepted"));
+      yield* Ref.update(firstPrompts, (all) => [...all, input.initialMessage!.text]);
+      yield* putShell(shellOf(id, { status: "running", activeRunId: runId(`turn-${id}`) }));
+      yield* activate(id);
+      if (mode[0] === "fail-after-create") return yield* fakeFailure("reply lost");
+      return { threadId: id, projection: {}, resumed: false };
+    })) as ThreadLaunchService.ThreadLaunchService["Service"]["launch"];
+
+  const send = ((input: ThreadManagementService.ThreadManagementSendInput) =>
+    Effect.gen(function* () {
+      const previous = (yield* Ref.get(receipts)).get(input.commandId);
+      if (previous !== undefined) {
+        if (previous === "rejected") return yield* fakeFailure("previously rejected");
+        return {};
+      }
+      yield* Ref.update(receipts, (all) => new Map(all).set(input.commandId, "accepted"));
+      yield* Ref.update(sent, (all) => [...all, input]);
+      yield* activate(input.threadId);
+      if (yield* Ref.getAndUpdate(failSends, () => false)) {
+        return yield* fakeFailure("answer lost");
+      }
+      return {};
+    })) as unknown as ThreadManagementService.ThreadManagementService["Service"]["sendToThread"];
+
+  const dispatch = ((command: Record<string, unknown>) =>
+    Effect.gen(function* () {
+      yield* Ref.update(commands, (all) => [...all, command]);
+      const id = String(command.threadId);
+      switch (command.type) {
+        case "thread.archive":
+          yield* updateShell(id, { archivedAt: NOW });
+          break;
+        case "thread.unarchive":
+          yield* updateShell(id, { archivedAt: null });
+          break;
+        case "queued-run.cancel":
+          if (options.cancelError === true) return yield* fakeFailure("cancel failed");
+          yield* Ref.update(runs, (all) => {
+            const updated = (all.get(id) ?? []).map((run) =>
+              run.id === command.runId
+                ? ({ ...run, status: "cancelled" } as OrchestrationV2Run)
+                : run,
+            );
+            return new Map(all).set(id, updated);
+          });
+          break;
+        case "provider-session.detach":
+          if (options.detachError === "missing") {
+            return yield* fakeFailure(
+              `Provider session ${String(command.providerSessionId)} does not belong to thread ${id}.`,
+            );
+          }
+          if (options.detachError === "fatal") {
+            return yield* fakeFailure("detach failed");
+          }
+          if (!(yield* Ref.get(keepSessions))) {
+            yield* Ref.update(sessions, (all) => {
+              const left = (all.get(id) ?? []).filter(
+                (entry) => entry.id !== command.providerSessionId,
+              );
+              return new Map(all).set(id, left);
+            });
+          }
+          break;
+      }
+      return {};
+    })) as unknown as ThreadManagementService.ThreadManagementService["Service"]["dispatch"];
+
+  const threads = {
+    sendToThread: send,
+    dispatch,
+    interruptThread: (input: { readonly threadId: string }) =>
+      options.interruptError === true
+        ? Effect.fail(fakeFailure("interrupt failed"))
+        : Effect.all([
+            updateShell(input.threadId, {
+              status: "idle",
+              activeRunId: null,
+              activityRunStatus: null,
+            }),
+            Ref.update(runs, (all) => {
+              const updated = (all.get(input.threadId) ?? []).map((run) =>
+                run.status === "running" || run.status === "queued"
+                  ? ({ ...run, status: "interrupted" } as OrchestrationV2Run)
+                  : run,
+              );
+              return new Map(all).set(input.threadId, updated);
+            }),
+          ]).pipe(Effect.as({ type: "no_active_run" })),
+    getThreadRecords: (id: string) =>
+      Effect.map(Ref.get(shells), (all) => {
+        const thread = all.get(id);
+        if (thread === undefined) throw new Error("missing thread");
+        return { thread, runs: [], providerSessions: [] };
+      }).pipe(
+        Effect.zipWith(
+          Effect.all({
+            runs: Effect.map(Ref.get(runs), (all) => all.get(id) ?? []),
+            providerSessions: Effect.map(Ref.get(sessions), (all) => all.get(id) ?? []),
+          }),
+          (base, records) => ({ ...base, ...records }),
+        ),
+      ),
+  };
+
+  const reopen = (run: Run, itemPath: string, assigned: "ai" | "you") =>
+    store.change(run.runId, {}, (current) => ({
+      ...current,
+      items: current.items.map((item) => {
+        if (item.path !== itemPath) return item;
+        const draft = assigned === "you" ? (item.decision?.result ?? undefined) : undefined;
+        return {
+          ...Struct.omit(item, ["decision", "locked", "draft"]),
+          assigned,
+          ...(draft === undefined ? {} : { draft }),
+          revision: item.revision + 1,
+        };
+      }),
+    }));
+
+  const decisions = DecisionsModule.of({
+    content: (_run, itemPath) =>
+      Effect.succeed({
+        path: itemPath,
+        changes: [],
+        result: null,
+        binary: false,
+        tooLarge: false,
+      } satisfies ItemContent),
+    decide: (run) => Effect.succeed(run),
+    decideMany: (run) => Effect.succeed(run),
+    lock: (run) => Effect.succeed(run),
+    reopenForAi: (run, itemPath) => reopen(run, itemPath, "ai"),
+    reopenForUser: (run, itemPath) => reopen(run, itemPath, "you"),
+    reapply: (run) => Effect.succeed(run),
+    settleFromFolder: (run) =>
+      Ref.get(settleBehavior).pipe(Effect.flatMap((settle) => settle(run))),
+  });
+
+  const settings = {
+    defaultModelSelection: options.noDefaultModel === true ? null : MODEL,
+    defaultRuntimeMode: options.runtimeMode ?? "full-access",
+    projectSettingsOverrides: {},
+    projectSettingsFolded: true,
+  };
+  const layer = Ai.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(RunStore, store),
+        Layer.succeed(ThreadLaunchService.ThreadLaunchService, { launch } as never),
+        Layer.succeed(ThreadManagementService.ThreadManagementService, threads as never),
+        Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+          getThreadShell: (id: string) => Effect.map(Ref.get(shells), (all) => all.get(id) ?? null),
+          findThread: (id: string) => Effect.map(Ref.get(shells), (all) => all.get(id) ?? null),
+        } as never),
+        Layer.succeed(DecisionsModule, decisions),
+        Layer.succeed(ProjectService.ProjectService, {
+          listShells: () => Effect.succeed([]),
+        } as never),
+        Layer.succeed(ServerSettings.ServerSettingsService, {
+          getSettings:
+            options.settingsError === true
+              ? Effect.fail(fakeFailure("settings unavailable"))
+              : Effect.succeed(settings),
+        } as never),
+        Layer.succeed(GitVcsDriver.GitVcsDriver, {
+          execute: ({ args }: { readonly args: ReadonlyArray<string> }) =>
+            Effect.gen(function* () {
+              yield* Ref.update(gitCalls, (all) => [...all, args]);
+              if (args[0] === "ls-remote") {
+                return {
+                  exitCode: 1,
+                  stdout: "",
+                  stderr: "",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                };
+              }
+              const run = yield* Ref.get(saved);
+              const sha = options.headSha ?? run.commit?.sha ?? run.pins.baseSha;
+              return {
+                exitCode: 0,
+                stdout: args[0] === "rev-parse" && args.includes("HEAD") ? `${sha}\n` : "",
+                stderr: "",
+                stdoutTruncated: false,
+                stderrTruncated: false,
+              };
+            }),
+        } as never),
+      ),
+    ),
+    Layer.provideMerge(NodeServices.layer),
+  );
+
+  const ai = {
+    start: (run: Run, purpose: AiPurpose, model?: ModelSelection) =>
+      AiModule.pipe(
+        Effect.flatMap((service) => service.start(run, purpose, model)),
+        Effect.provide(layer),
+      ),
+    resume: (run: Run) =>
+      AiModule.pipe(
+        Effect.flatMap((service) => service.resume(run)),
+        Effect.provide(layer),
+      ),
+    answer: (run: Run, request: Request) =>
+      AiModule.pipe(
+        Effect.flatMap((service) => service.answer(run, request)),
+        Effect.provide(layer),
+      ),
+    takeBack: (run: Run) =>
+      AiModule.pipe(
+        Effect.flatMap((service) => service.takeBack(run)),
+        Effect.provide(layer),
+      ),
+    stop: (run: Run) =>
+      AiModule.pipe(
+        Effect.flatMap((service) => service.stop(run)),
+        Effect.provide(layer),
+      ),
+    archive: (run: Run) =>
+      AiModule.pipe(
+        Effect.flatMap((service) => service.archive(run)),
+        Effect.provide(layer),
+      ),
+    watch: (run: Run) =>
+      AiModule.pipe(
+        Effect.flatMap((service) => service.watch(run)),
+        Effect.provide(layer),
+      ),
+    agent: {
+      item: (run: Run, path: string) =>
+        AiModule.pipe(
+          Effect.flatMap((service) => service.agent.item(run, path)),
+          Effect.provide(layer),
+        ),
+      resolved: (run: Run, path: string) =>
+        AiModule.pipe(
+          Effect.flatMap((service) => service.agent.resolved(run, path)),
+          Effect.provide(layer),
+        ),
+      ask: (run: Run, request: AgentRequest) =>
+        AiModule.pipe(
+          Effect.flatMap((service) => service.agent.ask(run, request)),
+          Effect.provide(layer),
+        ),
+    },
+  };
+
+  return {
+    ai,
+    saved,
+    shells,
+    runs,
+    sessions,
+    launchCalls,
+    firstPrompts,
+    sent,
+    commands,
+    gitCalls,
+    failSends,
+    keepSessions,
+    settleBehavior,
+    layer,
+    putShell,
+  };
+});
+
+type World = Effect.Success<ReturnType<typeof makeWorld>>;
+const start = (world: World, run: Run) => world.ai.start(run, "items", MODEL);
+
+it.effect("a launch failure after the save retries with one thread", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld(runOf(), { launches: ["fail", "succeed"] });
+    yield* start(world, runOf()).pipe(Effect.ignore);
+    const afterFailure = yield* Ref.get(world.saved);
+    yield* start(world, afterFailure);
+
+    const launches = yield* Ref.get(world.launchCalls);
+    expect(launches).toHaveLength(2);
+    expect(launches[0]?.threadId).toBe(launches[1]?.threadId);
+    expect(launches[0]?.threadId).toBe(afterFailure.ai?.threadId);
+    expect(afterFailure.ai?.state).toBe("working");
+    expect(yield* Ref.get(world.firstPrompts)).toHaveLength(1);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a cut-off after thread creation keeps one thread and one first prompt", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld(runOf(), { launches: ["fail-after-create"] });
+    const before = runOf();
+    yield* start(world, before).pipe(Effect.ignore);
+    const saved = yield* Ref.get(world.saved);
+    yield* start(world, saved).pipe(Effect.ignore);
+
+    expect(yield* Ref.get(world.launchCalls)).toHaveLength(1);
+    expect(yield* Ref.get(world.firstPrompts)).toHaveLength(1);
+    expect((yield* Ref.get(world.shells)).size).toBe(1);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a rejected launch receipt retries with the fixed thread id", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld(runOf(), { launches: ["reject", "succeed"] });
+    yield* start(world, runOf());
+    const launches = yield* Ref.get(world.launchCalls);
+    expect(launches).toHaveLength(2);
+    expect(launches[0]?.threadId).toBe(launches[1]?.threadId);
+    expect(launches[0]?.commandId).not.toBe(launches[1]?.commandId);
+    expect(yield* Ref.get(world.firstPrompts)).toHaveLength(1);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("launch uses the folder, branch, title, defaults, and only open work", () =>
+  Effect.gen(function* () {
+    const initial = runOf({
+      items: [itemOf("open.ts", { draft: SHA }), itemOf("locked.ts", decided())],
+    });
+    const world = yield* makeWorld(initial, { runtimeMode: "auto-accept-edits" });
+    yield* AiModule.pipe(
+      Effect.flatMap((ai) => ai.start(initial, "items")),
+      Effect.provide(world.layer),
+    );
+    const input = (yield* Ref.get(world.launchCalls))[0]!;
+    expect(input).toMatchObject({
+      title: "AI work on v1.2.3",
+      titleRenamed: true,
+      modelSelection: MODEL,
+      runtimeMode: "auto-accept-edits",
+      interactionMode: "default",
+      workspaceStrategy: {
+        type: "existing_worktree",
+        worktreePath: initial.worktreePath,
+        branch: initial.branch,
+      },
+      createdBy: "system",
+      creationSource: "server",
+    });
+    const open = input
+      .initialMessage!.text.split("Open items:\n")[1]!
+      .split("\n\nLocked items:")[0];
+    expect(open).toContain("open.ts");
+    expect(open).not.toContain("locked.ts");
+    expect((yield* Ref.get(world.saved)).items[0]).toMatchObject({ assigned: "ai" });
+    expect((yield* Ref.get(world.saved)).items[0]?.draft).toBeUndefined();
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each(["approval-required", "auto-accept-edits", "full-access"] as const)(
+  "uses the project runtime mode %s",
+  (runtimeMode) =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld(runOf(), { runtimeMode });
+      yield* AiModule.pipe(
+        Effect.flatMap((ai) => ai.start(runOf(), "items")),
+        Effect.provide(world.layer),
+      );
+      expect((yield* Ref.get(world.launchCalls))[0]?.runtimeMode).toBe(runtimeMode);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("settings failures fall back to approval-required", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld(runOf(), { settingsError: true });
+    yield* start(world, runOf());
+    expect((yield* Ref.get(world.launchCalls))[0]?.runtimeMode).toBe("approval-required");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a missing model is refused before launch", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld(runOf(), { noDefaultModel: true });
+    const error = yield* AiModule.pipe(
+      Effect.flatMap((ai) => Effect.flip(ai.start(runOf(), "items"))),
+      Effect.provide(world.layer),
+    );
+    expect(error.message).toContain("Choose a model");
+    expect(yield* Ref.get(world.launchCalls)).toHaveLength(0);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("an active turn refuses start, resume, and takeBack", () =>
+  Effect.gen(function* () {
+    const initial = aiRun();
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf(THREAD_ID, { status: "running", activeRunId: "turn-1" }));
+    const ai = world.ai;
+    const errors = yield* Effect.all([
+      Effect.flip(ai.start(initial, "items", MODEL)),
+      Effect.flip(ai.resume(initial)),
+      Effect.flip(ai.takeBack(initial)),
+    ]);
+    expect(errors.every((error) => error.code === "invalid_state")).toBe(true);
+    expect(yield* Ref.get(world.launchCalls)).toHaveLength(0);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a second handoff uses the same idle thread", () =>
+  Effect.gen(function* () {
+    const initial = aiRun({ status: "waiting" });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    yield* start(world, initial);
+    expect(yield* Ref.get(world.launchCalls)).toHaveLength(0);
+    const messages = yield* Ref.get(world.sent);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({ threadId: THREAD_ID, mode: "auto", modelSelection: MODEL });
+    expect(messages[0]?.text).toContain("You handed the rest of the v1.2.3 merge to AI");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a deleted thread gets a new id saved before launch", () =>
+  Effect.gen(function* () {
+    const initial = aiRun({ status: "waiting" });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf(THREAD_ID, { deletedAt: NOW }));
+    yield* start(world, initial);
+    const launched = (yield* Ref.get(world.launchCalls))[0]!;
+    expect(launched.threadId).not.toBe(THREAD_ID);
+    expect((yield* Ref.get(world.saved)).ai?.threadId).toBe(launched.threadId);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("checks without AI findings are refused", () =>
+  Effect.gen(function* () {
+    const initial = runOf({ step: "checks", checks: { state: "failed", results: [] } });
+    const world = yield* makeWorld(initial);
+    const ai = world.ai;
+    const error = yield* Effect.flip(ai.start(initial, "checks", MODEL));
+    expect(error.message).toBe("Only you can fix these checks.");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("ask records zero-option questions once and returns without waiting", () =>
+  Effect.gen(function* () {
+    const initial = aiRun({ status: "running" });
+    const world = yield* makeWorld(initial);
+    const ai = world.ai;
+    const request: AgentRequest = { kind: "question", path: "a.ts", text: "Why?", options: [] };
+    const first = yield* ai.agent.ask(initial, request);
+    const second = yield* ai.agent.ask(first, request);
+    expect(first.ai?.requests).toHaveLength(1);
+    expect(first.ai?.requests[0]?.options).toEqual([]);
+    expect(second).toBe(first);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  {
+    name: "empty text",
+    input: { kind: "question", path: "a.ts", text: " ", options: [] },
+    match: "Write a question",
+  },
+  {
+    name: "long text",
+    input: { kind: "question", path: "a.ts", text: "x".repeat(2_001), options: [] },
+    match: "2,000 characters",
+  },
+  {
+    name: "long option",
+    input: { kind: "question", path: "a.ts", text: "Pick", options: ["x".repeat(201)] },
+    match: "200 characters",
+  },
+  {
+    name: "five options",
+    input: { kind: "question", path: "a.ts", text: "Pick", options: ["1", "2", "3", "4", "5"] },
+    match: "no more than 4",
+  },
+  {
+    name: "empty option",
+    input: { kind: "question", path: "a.ts", text: "Pick", options: [""] },
+    match: "empty option",
+  },
+  {
+    name: "duplicate option",
+    input: { kind: "question", path: "a.ts", text: "Pick", options: ["same", "same"] },
+    match: "duplicate",
+  },
+  {
+    name: "leave to me option",
+    input: { kind: "question", path: "a.ts", text: "Pick", options: ["leave-to-me"] },
+    match: "app offers it",
+  },
+  {
+    name: "missing item",
+    input: { kind: "question", path: "missing.ts", text: "Pick", options: [] },
+    match: "no such item",
+  },
+] as const)("ask refuses $name", ({ input, match }) =>
+  Effect.gen(function* () {
+    const initial = aiRun({ status: "running" });
+    const world = yield* makeWorld(initial);
+    const ai = world.ai;
+    const error = yield* Effect.flip(ai.agent.ask(initial, input));
+    expect(error.message).toContain(match);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("ask enforces locked, held, and reopen rules", () =>
+  Effect.gen(function* () {
+    const lockedItem = itemOf("locked.ts", decided());
+    const heldItem = itemOf("held.ts", { assigned: "you" });
+    const initial = aiRun({
+      status: "running",
+      items: [lockedItem, heldItem, itemOf("open.ts", { assigned: "ai" })],
+    });
+    const world = yield* makeWorld(initial);
+    const ai = world.ai;
+    const locked = yield* Effect.flip(
+      ai.agent.ask(initial, { kind: "question", path: "locked.ts", text: "Change?", options: [] }),
+    );
+    const held = yield* Effect.flip(
+      ai.agent.ask(initial, { kind: "question", path: "held.ts", text: "Change?", options: [] }),
+    );
+    const unlocked = yield* Effect.flip(
+      ai.agent.ask(initial, { kind: "reopen", path: "open.ts", text: "Change?", options: [] }),
+    );
+    const options = yield* Effect.flip(
+      ai.agent.ask(initial, {
+        kind: "reopen",
+        path: "locked.ts",
+        text: "Change?",
+        options: ["yes"],
+      }),
+    );
+    expect(locked.code).toBe("locked");
+    expect(locked.message).toContain("use kind reopen");
+    expect(held.message).toContain("user already decides");
+    expect(unlocked.message).toContain("Only a locked choice");
+    expect(options.message).toContain("takes no options");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("checks questions may name a locked item without changing its decision", () =>
+  Effect.gen(function* () {
+    const lockedItem = itemOf("a.ts", decided());
+    const initial = runOf({
+      step: "checks",
+      status: "running",
+      items: [lockedItem],
+      checks: {
+        state: "failed",
+        results: [{ id: "check", label: "Check", state: "failed", findings: [] }],
+      },
+      ai: { threadId: THREAD_ID, purpose: "checks", state: "working", requests: [] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    const ai = world.ai;
+    const asked = yield* ai.agent.ask(initial, {
+      kind: "question",
+      path: "a.ts",
+      text: "May I change it?",
+      options: ["yes"],
+    });
+    const request = { ...asked.ai!.requests[0]!, answer: { value: "yes", at: NOW } };
+    const answered = yield* ai.answer(asked, request);
+    expect(answered.items[0]?.decision).toEqual(lockedItem.decision);
+    expect((yield* Ref.get(world.sent))[0]?.createdBy).toBe("user");
+    const reopen = yield* Effect.flip(
+      ai.agent.ask(initial, { kind: "reopen", path: "a.ts", text: "Reopen", options: [] }),
+    );
+    expect(reopen.message).toContain("Change the file directly");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each(["ours", "leave-to-me"] as const)("saves and sends question answer %s", (value) =>
+  Effect.gen(function* () {
+    const request = questionOf({ options: ["ours"] });
+    const initial = aiRun({
+      status: "waiting",
+      ai: { threadId: THREAD_ID, purpose: "items", state: "waiting", requests: [request] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    const ai = world.ai;
+    const answered = yield* ai.answer(initial, { ...request, answer: { value, at: NOW } });
+    expect(answered.ai?.requests[0]?.answer?.value).toBe(value);
+    expect(answered.ai?.state).toBe("working");
+    expect(answered.items[0]?.assigned).toBe(value === "leave-to-me" ? "you" : "ai");
+    const messages = yield* Ref.get(world.sent);
+    expect(messages[0]?.commandId).toContain(request.id);
+    expect(messages[0]?.text).toContain(value === "ours" ? "Answer: ours" : "Leave this file");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  { value: "ai", assigned: "ai", decision: false },
+  { value: "keep", assigned: undefined, decision: true },
+  { value: "me", assigned: "you", decision: false },
+] as const)("applies reopen answer $value after a restart", ({ value, assigned, decision }) =>
+  Effect.gen(function* () {
+    const lockedItem = itemOf("a.ts", decided());
+    const request = questionOf({ kind: "reopen", options: [] });
+    const initial = aiRun({
+      status: "waiting",
+      items: [lockedItem],
+      ai: { threadId: THREAD_ID, purpose: "items", state: "waiting", requests: [request] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    const ai = world.ai;
+    const answered = yield* ai.answer(initial, { ...request, answer: { value, at: NOW } });
+    expect(answered.items[0]?.assigned).toBe(assigned);
+    expect(answered.items[0]?.decision !== undefined).toBe(decision);
+    expect(answered.items[0]?.locked).toBe(value === "keep" ? true : undefined);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("resume applies a saved answer whose process stopped before apply", () =>
+  Effect.gen(function* () {
+    const lockedItem = itemOf("a.ts", decided());
+    const request = questionOf({ kind: "reopen", options: [], answer: { value: "ai", at: NOW } });
+    const initial = aiRun({
+      items: [lockedItem],
+      ai: { threadId: THREAD_ID, purpose: "items", state: "stopped", requests: [request] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    const ai = world.ai;
+    const resumed = yield* ai.resume(initial);
+    expect(resumed.items[0]?.decision).toBeUndefined();
+    expect(resumed.items[0]?.assigned).toBe("ai");
+    expect((yield* Ref.get(world.sent))[0]?.text).toContain("reopened for AI");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a lost answer reaches the thread in the next resume prompt", () =>
+  Effect.gen(function* () {
+    const request = questionOf({ options: ["ours"] });
+    const initial = aiRun({
+      status: "waiting",
+      ai: { threadId: THREAD_ID, purpose: "items", state: "waiting", requests: [request] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    yield* Ref.set(world.failSends, true);
+    const ai = world.ai;
+    yield* ai
+      .answer(initial, { ...request, answer: { value: "ours", at: NOW } })
+      .pipe(Effect.ignore);
+    const saved = yield* Ref.get(world.saved);
+    yield* world.putShell(shellOf());
+    yield* ai.resume(saved);
+    const messages = yield* Ref.get(world.sent);
+    expect(messages).toHaveLength(2);
+    expect(messages[1]?.text).toContain("Answer: ours");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("answer me leaves the item with the user on resume", () =>
+  Effect.gen(function* () {
+    const lockedItem = itemOf("a.ts", decided());
+    const request = questionOf({ kind: "reopen", options: [], answer: { value: "me", at: NOW } });
+    const initial = aiRun({
+      items: [lockedItem],
+      ai: { threadId: THREAD_ID, purpose: "items", state: "stopped", requests: [request] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    const ai = world.ai;
+    const resumed = yield* ai.resume(initial);
+    expect(resumed.items[0]).toMatchObject({ assigned: "you" });
+    expect(resumed).toMatchObject({ step: "ai", status: "waiting" });
+    expect(yield* Ref.get(world.sent)).toHaveLength(0);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("resume sends only remaining work and settles when nothing is left", () =>
+  Effect.gen(function* () {
+    const open = itemOf("open.ts", { assigned: "ai" });
+    const done = itemOf("done.ts", {
+      decision: { by: "ai", choice: "ours", result: SHA, at: NOW },
+    });
+    const initial = aiRun({ items: [open, done] });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    const ai = world.ai;
+    yield* ai.resume(initial);
+    const prompt = (yield* Ref.get(world.sent))[0]!.text;
+    const section = prompt.split("Open items:\n")[1]!.split("\n\nLocked items:")[0];
+    expect(section).toContain("open.ts");
+    expect(section).not.toContain("done.ts");
+
+    const finished = aiRun({ items: [done] });
+    const quiet = yield* makeWorld(finished);
+    yield* quiet.putShell(shellOf());
+    const other = quiet.ai;
+    const settled = yield* other.resume(finished);
+    expect(settled).toMatchObject({ step: "checks", status: "waiting" });
+    expect(settled.ai?.state).toBe("finished");
+    expect(yield* Ref.get(quiet.sent)).toHaveLength(0);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("resume leaves all questioned items waiting and sends nothing", () =>
+  Effect.gen(function* () {
+    const initial = aiRun({
+      ai: { threadId: THREAD_ID, purpose: "items", state: "stopped", requests: [questionOf()] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    const ai = world.ai;
+    const resumed = yield* ai.resume(initial);
+    expect(resumed).toMatchObject({ status: "waiting" });
+    expect(resumed.ai?.state).toBe("waiting");
+    expect(yield* Ref.get(world.sent)).toHaveLength(0);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("takeBack drops open requests and AI assignments", () =>
+  Effect.gen(function* () {
+    const initial = aiRun({
+      ai: {
+        threadId: THREAD_ID,
+        purpose: "items",
+        state: "stopped",
+        requests: [questionOf(), questionOf({ id: "old", answer: { value: "ours", at: NOW } })],
+      },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    const ai = world.ai;
+    const taken = yield* ai.takeBack(initial);
+    expect(taken).toMatchObject({ step: "decide", status: "waiting" });
+    expect(taken.items[0]?.assigned).toBeUndefined();
+    expect(taken.ai?.requests.map((request) => request.id)).toEqual(["old"]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("stop cancels queued work, detaches every session, and is idempotent", () =>
+  Effect.gen(function* () {
+    const initial = workingRun();
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf(THREAD_ID, { status: "running", activeRunId: "turn-1" }));
+    yield* Ref.set(world.runs, new Map([[THREAD_ID, [threadRun("queued-1", "queued")]]]));
+    yield* Ref.set(
+      world.sessions,
+      new Map([[THREAD_ID, [session("ready-session"), session("stopped-session", "stopped")]]]),
+    );
+    const ai = world.ai;
+    const stopped = yield* ai.stop(initial);
+    expect(stopped.ai?.state).toBe("stopped");
+    const commands = yield* Ref.get(world.commands);
+    expect(commands.map((command) => command.type)).toEqual([
+      "queued-run.cancel",
+      "provider-session.detach",
+      "provider-session.detach",
+    ]);
+    expect(commands.slice(1).map((command) => command.providerSessionId)).toEqual([
+      "ready-session",
+      "stopped-session",
+    ]);
+    const again = yield* ai.stop(stopped);
+    expect(again).toBe(stopped);
+    expect(yield* Ref.get(world.commands)).toEqual(commands);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("an already stopped run with no open request saves nothing", () =>
+  Effect.gen(function* () {
+    const initial = aiRun();
+    const world = yield* makeWorld(initial);
+    expect(yield* world.ai.stop(initial)).toBe(initial);
+    expect((yield* Ref.get(world.saved)).revision).toBe(initial.revision);
+    expect(yield* Ref.get(world.commands)).toEqual([]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("stop detaches an idle session", () =>
+  Effect.gen(function* () {
+    const initial = workingRun();
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    yield* Ref.set(world.sessions, new Map([[THREAD_ID, [session("idle-session")]]]));
+    yield* world.ai.stop(initial);
+    expect((yield* Ref.get(world.commands)).map((command) => command.type)).toEqual([
+      "provider-session.detach",
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a queued cancel failure still detaches the session", () =>
+  Effect.gen(function* () {
+    const initial = workingRun();
+    const world = yield* makeWorld(initial, { cancelError: true });
+    yield* world.putShell(shellOf(THREAD_ID, { status: "queued", activeRunId: "queued-1" }));
+    yield* Ref.set(world.runs, new Map([[THREAD_ID, [threadRun("queued-1", "queued")]]]));
+    yield* Ref.set(world.sessions, new Map([[THREAD_ID, [session("session-1")]]]));
+    yield* world.ai.stop(initial);
+    expect((yield* Ref.get(world.commands)).map((command) => command.type)).toEqual([
+      "queued-run.cancel",
+      "provider-session.detach",
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("an interrupt timeout is not a failure after every session is detached", () =>
+  Effect.gen(function* () {
+    const initial = workingRun();
+    const world = yield* makeWorld(initial, { interruptError: true });
+    yield* world.putShell(shellOf(THREAD_ID, { status: "running", activeRunId: "turn-1" }));
+    yield* Ref.set(world.runs, new Map([[THREAD_ID, [threadRun("turn-1", "running")]]]));
+    yield* Ref.set(world.sessions, new Map([[THREAD_ID, [session("session-1")]]]));
+    const stopping = yield* world.ai.stop(initial).pipe(Effect.forkChild);
+    yield* TestClock.adjust("60 seconds");
+    const stopped = yield* Fiber.join(stopping);
+    expect(stopped.ai?.state).toBe("stopped");
+    expect((yield* Ref.get(world.commands)).map((command) => command.type)).toEqual([
+      "provider-session.detach",
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a session already gone is a successful detach", () =>
+  Effect.gen(function* () {
+    const initial = workingRun();
+    const world = yield* makeWorld(initial, { detachError: "missing" });
+    yield* world.putShell(shellOf());
+    yield* Ref.set(world.sessions, new Map([[THREAD_ID, [session("gone")]]]));
+    expect((yield* world.ai.stop(initial)).ai?.state).toBe("stopped");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a detach failure is reported after every detach was attempted", () =>
+  Effect.gen(function* () {
+    const initial = workingRun();
+    const world = yield* makeWorld(initial, { detachError: "fatal" });
+    yield* world.putShell(shellOf());
+    yield* Ref.set(world.sessions, new Map([[THREAD_ID, [session("one"), session("two")]]]));
+    const error = yield* Effect.flip(world.ai.stop(initial));
+    expect(error.message).toContain("detach failed");
+    expect((yield* Ref.get(world.commands)).map((command) => command.providerSessionId)).toEqual([
+      "one",
+      "two",
+    ]);
+    expect((yield* Ref.get(world.saved)).ai?.state).toBe("stopped");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("stop on a missing thread only saves stopped state and answered requests", () =>
+  Effect.gen(function* () {
+    const initial = workingRun({
+      ai: {
+        threadId: THREAD_ID,
+        purpose: "items",
+        state: "working",
+        requests: [
+          questionOf(),
+          questionOf({ id: "answered", answer: { value: "ours", at: NOW } }),
+        ],
+      },
+    });
+    const world = yield* makeWorld(initial);
+    const stopped = yield* world.ai.stop(initial);
+    expect(stopped.ai?.state).toBe("stopped");
+    expect(stopped.ai?.requests.map((request) => request.id)).toEqual(["answered"]);
+    expect(yield* Ref.get(world.commands)).toEqual([]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("archive is idempotent", () =>
+  Effect.gen(function* () {
+    const initial = workingRun();
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    yield* world.ai.archive(initial);
+    yield* world.ai.archive(initial);
+    expect((yield* Ref.get(world.commands)).map((command) => command.type)).toEqual([
+      "thread.archive",
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("resume returns a new commit misuse stop without settling or sending", () =>
+  Effect.gen(function* () {
+    const initial = aiRun();
+    const world = yield* makeWorld(initial, { headSha: "agent-commit" });
+    yield* world.putShell(shellOf());
+    const resumed = yield* world.ai.resume(initial);
+    expect(resumed).toMatchObject({ status: "stopped", stop: { action: "rebuild", code: "ai" } });
+    expect(yield* Ref.get(world.sent)).toEqual([]);
+    expect((yield* Ref.get(world.gitCalls)).some((args) => args[0] === "add")).toBe(false);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each(["edited-unstaged", "unedited-accepted"] as const)(
+  "resolved stages and accepts an %s file",
+  (_kind) =>
+    Effect.gen(function* () {
+      const initial = workingRun();
+      const world = yield* makeWorld(initial);
+      yield* Ref.set(world.settleBehavior, (_run) =>
+        Ref.updateAndGet(world.saved, (current) => ({
+          ...current,
+          items: current.items.map((item: Item) =>
+            item.path === "a.ts"
+              ? {
+                  ...item,
+                  decision: { by: "ai" as const, choice: "custom" as const, result: SHA, at: NOW },
+                }
+              : item,
+          ),
+        })),
+      );
+      const settled = yield* world.ai.agent.resolved(initial, "a.ts");
+      expect(settled.items[0]?.decision?.by).toBe("ai");
+      expect(yield* Ref.get(world.gitCalls)).toContainEqual([
+        "--literal-pathspecs",
+        "add",
+        "-A",
+        "--",
+        "a.ts",
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("resolved reports conflict markers left in the folder", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "ai-resolved-" });
+    yield* fs.writeFileString(
+      `${folder}/a.ts`,
+      "<<<<<<< ours\nold\n=======\nnew\n>>>>>>> upstream\n",
+    );
+    const initial = workingRun({ worktreePath: folder });
+    const world = yield* makeWorld(initial);
+    const error = yield* Effect.flip(world.ai.agent.resolved(initial, "a.ts"));
+    expect(error.message).toContain("conflict markers");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("resolved rejects locked and outside paths, and reports an unaccepted file", () =>
+  Effect.gen(function* () {
+    const initial = workingRun({
+      items: [
+        itemOf("locked.ts", decided()),
+        itemOf("../x", { assigned: "ai" }),
+        itemOf("open.ts", { assigned: "ai" }),
+      ],
+    });
+    const world = yield* makeWorld(initial);
+    const locked = yield* Effect.flip(world.ai.agent.resolved(initial, "locked.ts"));
+    const outside = yield* Effect.flip(world.ai.agent.resolved(initial, "../x"));
+    const open = yield* Effect.flip(world.ai.agent.resolved(initial, "open.ts"));
+    expect(locked.code).toBe("locked");
+    expect(outside.message).toContain("outside the merge folder");
+    expect(open.message).toContain("not an accepted result");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("agent.item returns content only for a real item", () =>
+  Effect.gen(function* () {
+    const initial = workingRun();
+    const world = yield* makeWorld(initial);
+    const found = yield* world.ai.agent.item(initial, "a.ts");
+    expect(found.item.path).toBe("a.ts");
+    expect(found.content.path).toBe("a.ts");
+    const error = yield* Effect.flip(world.ai.agent.item(initial, "missing.ts"));
+    expect(error.code).toBe("invalid_state");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("stop leaves a finished run unchanged", () =>
+  Effect.gen(function* () {
+    const initial = aiRun({
+      ai: { threadId: THREAD_ID, purpose: "items", state: "finished", requests: [] },
+    });
+    const world = yield* makeWorld(initial);
+    expect(yield* world.ai.stop(initial)).toBe(initial);
+    expect((yield* Ref.get(world.saved)).revision).toBe(initial.revision);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a CI question on a locked item is recorded and answered without reopening it", () =>
+  Effect.gen(function* () {
+    const lockedItem = itemOf("a.ts", decided());
+    const initial = runOf({
+      step: "ship",
+      status: "running",
+      items: [lockedItem],
+      ship: {
+        stage: "ci-failed",
+        requiredChecks: [{ id: "ci", label: "CI", state: "failed", findings: [] }],
+      },
+      ai: { threadId: THREAD_ID, purpose: "ci", state: "working", requests: [] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    const asked = yield* world.ai.agent.ask(initial, {
+      kind: "question",
+      path: "a.ts",
+      text: "Use the fix?",
+      options: ["yes"],
+    });
+    const request = { ...asked.ai!.requests[0]!, answer: { value: "yes", at: NOW } };
+    const answered = yield* world.ai.answer(asked, request);
+    expect(answered.ai?.purpose).toBe("ci");
+    expect(answered.items[0]?.decision).toEqual(lockedItem.decision);
+    expect((yield* Ref.get(world.sent))[0]?.text).toContain("Answer: yes");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
