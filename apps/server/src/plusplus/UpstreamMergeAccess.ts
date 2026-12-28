@@ -17,19 +17,12 @@ const GITHUB_KIND = SourceControlProviderKind.make("github");
 
 type Access = "allowed" | "denied" | "unknown";
 
-export class UpstreamMergeAccess extends Context.Service<
-  UpstreamMergeAccess,
-  { readonly check: Effect.Effect<boolean> }
->()("t3/plusplus/UpstreamMergeAccess") {}
-
 export class UpstreamMergeAccessState extends Context.Service<
   UpstreamMergeAccessState,
   { readonly access: Effect.Effect<Access> }
 >()("t3/plusplus/UpstreamMergeAccess/UpstreamMergeAccessState") {}
 
-const makeCachedAccess = Effect.fn("UpstreamMergeAccess.makeCachedAccess")(function* (
-  unknownTtl: Duration.Duration,
-) {
+const makeCachedAccess = Effect.fn("UpstreamMergeAccess.makeCachedAccess")(function* () {
   const drivers = yield* SourceControlBuiltInDrivers.SourceControlDrivers;
   const lookup = Effect.fn("UpstreamMergeAccess.lookup")(
     function* () {
@@ -44,26 +37,14 @@ const makeCachedAccess = Effect.fn("UpstreamMergeAccess.makeCachedAccess")(funct
   const cache = yield* Cache.makeWith(() => lookup(), {
     capacity: 1,
     timeToLive: (exit) => {
-      if (!Exit.isSuccess(exit) || exit.value === "unknown") return unknownTtl;
+      if (!Exit.isSuccess(exit) || exit.value === "unknown") return UNKNOWN_ACCESS_TTL;
       return exit.value === "allowed" ? ACCESS_TTL : NO_ACCESS_TTL;
     },
   });
   return Cache.get(cache, CACHE_KEY);
 });
 
-// Separate caches: the boolean flow holds a failed lookup as long as a denial.
-const layerCheck = Layer.effect(
-  UpstreamMergeAccess,
-  Effect.map(makeCachedAccess(NO_ACCESS_TTL), (access) =>
-    UpstreamMergeAccess.of({ check: Effect.map(access, (value) => value === "allowed") }),
-  ),
-);
-
-const layerState = Layer.effect(
+export const layer = Layer.effect(
   UpstreamMergeAccessState,
-  Effect.map(makeCachedAccess(UNKNOWN_ACCESS_TTL), (access) =>
-    UpstreamMergeAccessState.of({ access }),
-  ),
+  Effect.map(makeCachedAccess(), (access) => UpstreamMergeAccessState.of({ access })),
 );
-
-export const layer = Layer.merge(layerCheck, layerState);

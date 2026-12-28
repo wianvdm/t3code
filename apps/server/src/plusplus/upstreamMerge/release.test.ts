@@ -30,6 +30,7 @@ import { MergeConfig } from "./mergeConfig.ts";
 import {
   CleanupModule,
   type Leftover,
+  type Loss,
   notBuilt,
   ReleaseModule,
   RunStore,
@@ -48,6 +49,7 @@ const MERGED = "v1.0.0";
 const OLDER = "v1.1.0";
 const NEWEST = "v1.2.0";
 const FRESH: Release = { state: "none", attention: "new", skipped: [] };
+const isMergeFailure = Schema.is(MergeFailure);
 
 const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -132,6 +134,11 @@ interface WorldOptions {
   readonly probe?: (tool: string) => Effect.Effect<void>;
 }
 
+const shownLosses = (release: Release) => ({
+  files: release.blocker?.files ?? [],
+  commits: release.blocker?.commits ?? [],
+});
+
 const makeWorld = Effect.fn("release.test.makeWorld")(function* (options: WorldOptions = {}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -172,13 +179,20 @@ const makeWorld = Effect.fn("release.test.makeWorld")(function* (options: WorldO
   const calls: Array<string> = [];
   const shown: Array<Release> = [];
   const leftovers = new Map<string, Leftover>();
-  const cleared: Array<{ readonly folder: string; readonly confirmFiles: number | undefined }> = [];
+  const cleared: Array<{ readonly folder: string; readonly confirmed: Loss | undefined }> = [];
   /** Branches with a commit that exists nowhere else. */
   const unreachable = new Set<string>();
+  const branchTips = new Map<string, string>();
   const state = {
     latest: options.latest ?? NEWEST,
     trialError: null as ScriptFailed | null,
     clearError: null as MergeFailure | null,
+    clearErrorOnce: false,
+    clearScript: [] as Array<{
+      readonly confirmed: boolean;
+      readonly result: MergeFailure | { readonly kept: ReadonlyArray<string> };
+    }>,
+    onConfirmed: null as ((name: string) => void) | null,
   };
 
   const recordedDriver = GitVcsDriver.GitVcsDriver.of({
@@ -240,20 +254,47 @@ const makeWorld = Effect.fn("release.test.makeWorld")(function* (options: WorldO
           }
         );
       }),
-    clear: (leftover, confirmFiles) =>
+    clear: (leftover, confirmed) =>
       Effect.gen(function* () {
         const name = path.basename(leftover.path);
-        cleared.push({ folder: name, confirmFiles });
-        if (state.clearError !== null) return yield* state.clearError;
-        const { count } = leftovers.get(leftover.path)!.realFiles;
-        const isUnanswered = unreachable.has(name) && confirmFiles === undefined;
-        if ((count > 0 && confirmFiles !== count) || isUnanswered) {
-          return yield* new MergeFailure({ code: "has_files", message: `ask about ${name}` });
+        cleared.push({ folder: name, confirmed });
+        const scripted = state.clearScript.findIndex(
+          (step) =>
+            step.confirmed === (confirmed !== undefined) &&
+            (step.confirmed || !leftovers.has(leftover.path)),
+        );
+        if (scripted >= 0) {
+          const [step] = state.clearScript.splice(scripted, 1);
+          leftovers.delete(leftover.path);
+          if (isMergeFailure(step!.result)) return yield* step!.result;
+          return step!.result;
         }
+        const current = leftovers.get(leftover.path);
+        if (current === undefined) return null;
+        if (
+          state.clearError !== null &&
+          (confirmed !== undefined || state.clearErrorOnce === false)
+        ) {
+          const error = state.clearError;
+          if (confirmed !== undefined && state.clearErrorOnce) {
+            state.clearError = null;
+            state.clearErrorOnce = false;
+            leftovers.delete(leftover.path);
+          }
+          return yield* error;
+        }
+        if (confirmed !== undefined) state.onConfirmed?.(name);
+        const loss: Loss = {
+          realFiles: current.realFiles,
+          commits: unreachable.has(name) ? [branchTips.get(name)!] : [],
+        };
+        const empty = loss.realFiles.count === 0 && loss.commits.length === 0;
+        if (!empty && JSON.stringify(confirmed) !== JSON.stringify(loss)) return loss;
         leftovers.delete(leftover.path);
         const branch = `sync/upstream-${name.slice("t3code-upstream-sync-".length)}`;
         yield* fs.remove(leftover.path, { recursive: true, force: true }).pipe(Effect.orDie);
         yield* git(checkout, ["update-ref", "-d", `refs/heads/${branch}`]).pipe(Effect.orDie);
+        return null;
       }),
   });
 
@@ -330,8 +371,16 @@ const makeWorld = Effect.fn("release.test.makeWorld")(function* (options: WorldO
       store.change(RUN_ID, {}, (run) => ({ ...run, status })),
     moveFork: (stream: string) => importInto(fork, stream),
     check: (release: Release = FRESH) => module.check(projectWith(release)),
-    fix: (release: Release, confirmFiles?: number) =>
-      module.fixBlocker(projectWith(release), release.blocker!.kind, confirmFiles),
+    fix: (
+      release: Release,
+      confirmFiles?: number,
+      shown: ReturnType<typeof shownLosses> = shownLosses(release),
+    ) =>
+      module.fixBlocker(
+        projectWith(release),
+        release.blocker!.kind,
+        confirmFiles === undefined ? undefined : { fileCount: confirmFiles, ...shown },
+      ),
     removeUpstream: fs.rename(upstream, `${upstream}-gone`),
     addFolder: Effect.fn("release.test.addFolder")(function* (
       version: string,
@@ -348,17 +397,27 @@ const makeWorld = Effect.fn("release.test.makeWorld")(function* (options: WorldO
         realFiles: { paths: files.slice(0, 50), count: files.length },
       });
     }),
+    replaceFiles: (version: string, files: ReadonlyArray<string>) => {
+      const folder = `${checkout}-upstream-sync-${version}`;
+      const leftover = leftovers.get(folder)!;
+      leftovers.set(folder, {
+        ...leftover,
+        realFiles: { paths: files.slice(0, 50), count: files.length },
+      });
+    },
     addBranch: Effect.fn("release.test.addBranch")(function* (version: string) {
       const tree = yield* git(checkout, ["mktree"], "");
       const commit = yield* git(checkout, ["commit-tree", tree, "-m", "left over"]);
       yield* git(checkout, ["update-ref", `refs/heads/sync/upstream-${version}`, commit]);
       const folder = `${checkout}-upstream-sync-${version}`;
+      branchTips.set(`t3code-upstream-sync-${version}`, commit);
+      const existing = leftovers.get(folder);
       leftovers.set(folder, {
         path: folder,
-        exists: false,
-        registered: false,
+        exists: existing?.exists ?? false,
+        registered: existing?.registered ?? false,
         ownedBy: "pattern",
-        realFiles: { paths: [], count: 0 },
+        realFiles: existing?.realFiles ?? { paths: [], count: 0 },
       });
     }),
   };
@@ -623,8 +682,8 @@ it.layer(layerGit)("ReleaseModule", (it) => {
 
         expect(yield* world.fix(blocked)).toMatchObject({ state: "ready", tag: NEWEST });
         expect(world.cleared).toEqual([
-          { folder: "t3code-upstream-sync-v0.8.0", confirmFiles: undefined },
-          { folder: "t3code-upstream-sync-v0.9.0", confirmFiles: undefined },
+          { folder: "t3code-upstream-sync-v0.8.0", confirmed: undefined },
+          { folder: "t3code-upstream-sync-v0.9.0", confirmed: undefined },
         ]);
       }),
   );
@@ -652,15 +711,21 @@ it.layer(layerGit)("ReleaseModule", (it) => {
       yield* world.addFolder("v0.9.0", names("b", 22));
       const refusal = yield* Effect.flip(world.fix(blocked, 51));
       expect(refusal.code).toBe("has_files");
-      expect(world.cleared).toEqual([]);
+      expect(world.cleared.map(({ confirmed }) => confirmed)).toEqual([undefined, undefined]);
       const fresh = world.shown.at(-1)!;
       expect(fresh.blocker).toMatchObject({ kind: "folder", fileCount: 52 });
       expect(fresh.blocker?.files).toHaveLength(50);
 
       expect(yield* world.fix(fresh, 52)).toMatchObject({ state: "ready" });
-      expect(world.cleared).toEqual([
-        { folder: "t3code-upstream-sync-v0.8.0", confirmFiles: 30 },
-        { folder: "t3code-upstream-sync-v0.9.0", confirmFiles: 22 },
+      expect(world.cleared.slice(-2)).toMatchObject([
+        {
+          folder: "t3code-upstream-sync-v0.8.0",
+          confirmed: { realFiles: { count: 30 }, commits: [] },
+        },
+        {
+          folder: "t3code-upstream-sync-v0.9.0",
+          confirmed: { realFiles: { count: 22 }, commits: [] },
+        },
       ]);
     }),
   );
@@ -670,30 +735,168 @@ it.layer(layerGit)("ReleaseModule", (it) => {
       const world = yield* makeWorld();
       const others = names("b", count - 1);
       yield* world.addFolder("v0.8.0", ["a-seen.txt", ...others]);
-      const blocked = yield* world.check();
+      const clientA = yield* world.check();
       yield* world.addFolder("v0.8.0", ["a-new-work.txt", ...others]);
-      expect((yield* Effect.flip(world.fix(blocked, count))).code).toBe("has_files");
-      expect(world.cleared).toEqual([]);
+      expect((yield* Effect.flip(world.fix(clientA))).code).toBe("has_files");
+      const stored = world.shown.at(-1)!;
+      const refusal = yield* Effect.flip(world.fix(stored, count, shownLosses(clientA)));
+      expect(refusal.code).toBe("has_files");
+      expect(refusal.message).toContain("a-new-work.txt");
+      expect(world.cleared.map(({ confirmed }) => confirmed)).toEqual([undefined, undefined]);
     }),
   );
 
-  it.effect("names a branch with lost commits before it accepts a number for it", () =>
+  it.effect("names files and lost commits before it accepts their exact losses", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld();
       yield* world.addFolder("v0.8.0", ["work.txt"]);
       yield* world.addBranch("v0.9.0");
+      const loose = yield* world.git("rev-parse", "refs/heads/sync/upstream-v0.9.0");
       world.unreachable.add("t3code-upstream-sync-v0.9.0");
       const blocked = yield* world.check();
 
       const refusal = yield* Effect.flip(world.fix(blocked, 1));
-      expect(refusal).toMatchObject({
-        code: "has_files",
-        message: "ask about t3code-upstream-sync-v0.9.0",
-      });
+      expect(refusal.code).toBe("has_files");
+      expect(refusal.message).toContain("work.txt");
+      expect(refusal.message).toContain(
+        `Commit '${loose}' would be lost. Put it on another branch with 'git branch keep-${loose.slice(0, 7)} ${loose}', then try again.`,
+      );
       const fresh = world.shown.at(-1)!;
-      expect(fresh.blocker).toMatchObject({ message: refusal.message, files: [], fileCount: 0 });
-      expect(yield* world.fix(fresh, 0)).toMatchObject({ state: "ready" });
-      expect(world.cleared.map(({ confirmFiles }) => confirmFiles)).toEqual([1, undefined, 0]);
+      expect(fresh.blocker).toMatchObject({
+        message: refusal.message,
+        fileCount: 1,
+        commits: [loose],
+      });
+      expect(yield* world.fix(fresh, 1)).toMatchObject({ state: "ready" });
+      expect(world.cleared.slice(-2)).toMatchObject([
+        { confirmed: { realFiles: { count: 1 }, commits: [] } },
+        { confirmed: { realFiles: { count: 0 }, commits: [loose] } },
+      ]);
+    }),
+  );
+
+  it.effect("a client cannot confirm a commit another client revealed after its screen", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld();
+      yield* world.addFolder("v0.8.0", ["work.txt"]);
+      const clientA = yield* world.check();
+      yield* world.addBranch("v0.8.0");
+      world.unreachable.add("t3code-upstream-sync-v0.8.0");
+
+      expect((yield* Effect.flip(world.fix(clientA))).code).toBe("has_files");
+      const stored = world.shown.at(-1)!;
+      const commit = stored.blocker?.commits?.[0];
+      expect(commit).toBeDefined();
+      const refusal = yield* Effect.flip(world.fix(stored, 1, shownLosses(clientA)));
+      expect(refusal.code).toBe("has_files");
+      expect(refusal.message).toContain(commit);
+      expect(world.cleared.map(({ confirmed }) => confirmed)).toEqual([undefined, undefined]);
+    }),
+  );
+
+  it.effect("a new loss stops a multi-folder confirmation before later folders are deleted", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld();
+      yield* world.addFolder("v0.8.0", ["a.txt"]);
+      yield* world.addFolder("v0.9.0", ["b.txt"]);
+      yield* world.addBranch("v1.0.0");
+      world.unreachable.add("t3code-upstream-sync-v1.0.0");
+      const blocked = yield* world.check();
+      yield* Effect.flip(world.fix(blocked));
+      const shown = world.shown.at(-1)!;
+      world.state.onConfirmed = (name) => {
+        if (name === "t3code-upstream-sync-v0.8.0") {
+          world.replaceFiles("v0.9.0", ["new.txt"]);
+        }
+      };
+
+      const refusal = yield* Effect.flip(world.fix(shown, 2));
+      expect(refusal.code).toBe("has_files");
+      expect(refusal.message).toContain("new.txt");
+      expect(refusal.message).toContain("sync/upstream-v1.0.0");
+      const confirmedFolders = world.cleared
+        .filter(({ confirmed }) => confirmed !== undefined)
+        .map(({ folder }) => folder);
+      expect(confirmedFolders).toEqual([
+        "t3code-upstream-sync-v0.8.0",
+        "t3code-upstream-sync-v0.9.0",
+      ]);
+    }),
+  );
+
+  it.effect("drops a cleared folder's prior error and continues with the rest", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld();
+      yield* world.addFolder("v0.8.0", ["a.txt"]);
+      yield* world.addFolder("v0.9.0", ["b.txt"]);
+      const blocked = yield* world.check();
+      yield* Effect.flip(world.fix(blocked));
+      const shown = world.shown.at(-1)!;
+      world.state.clearError = new MergeFailure({ code: "operation_failed", message: "in use" });
+      world.state.clearErrorOnce = true;
+
+      expect(yield* world.fix(shown, 2)).toMatchObject({ state: "ready" });
+      expect(world.cleared.slice(-3)).toEqual([
+        {
+          folder: "t3code-upstream-sync-v0.8.0",
+          confirmed: { realFiles: { paths: ["a.txt"], count: 1 }, commits: [] },
+        },
+        { folder: "t3code-upstream-sync-v0.8.0", confirmed: undefined },
+        {
+          folder: "t3code-upstream-sync-v0.9.0",
+          confirmed: { realFiles: { paths: ["b.txt"], count: 1 }, commits: [] },
+        },
+      ]);
+    }),
+  );
+
+  it.effect("reports a kept first failure and continues with another leftover", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld();
+      yield* world.addFolder("v0.8.0", ["a.txt"]);
+      yield* world.addFolder("v0.9.0", ["b.txt"]);
+      const blocked = yield* world.check();
+      yield* Effect.flip(world.fix(blocked));
+      world.state.clearScript = [
+        {
+          confirmed: true,
+          result: new MergeFailure({
+            code: "operation_failed",
+            message:
+              "A commit was made while 't3code-upstream-sync-v0.8.0' was being removed. It is now on branch 'keep-first'. in use",
+          }),
+        },
+        { confirmed: true, result: { kept: ["keep-second"] } },
+      ];
+
+      const stopped = yield* world.fix(world.shown.at(-1)!, 2);
+      expect(stopped.blocker?.error).toContain("keep-first");
+      expect(stopped.blocker?.error).toContain("keep-second");
+      expect(world.cleared.filter(({ confirmed }) => confirmed !== undefined)).toHaveLength(2);
+    }),
+  );
+
+  it.effect("continues when the second clear answers kept", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld();
+      yield* world.addFolder("v0.8.0", ["a.txt"]);
+      yield* world.addFolder("v0.9.0", ["b.txt"]);
+      const blocked = yield* world.check();
+      yield* Effect.flip(world.fix(blocked));
+      world.state.clearScript = [
+        {
+          confirmed: true,
+          result: new MergeFailure({ code: "operation_failed", message: "in use" }),
+        },
+        { confirmed: false, result: { kept: ["keep-retry"] } },
+        { confirmed: true, result: { kept: ["keep-other"] } },
+      ];
+
+      const stopped = yield* world.fix(world.shown.at(-1)!, 2);
+      expect(stopped.blocker?.error).toContain("keep-retry");
+      expect(stopped.blocker?.error).toContain("keep-other");
+      expect(stopped.blocker?.error).not.toContain("in use");
+      expect(world.cleared.filter(({ confirmed }) => confirmed !== undefined)).toHaveLength(2);
     }),
   );
 

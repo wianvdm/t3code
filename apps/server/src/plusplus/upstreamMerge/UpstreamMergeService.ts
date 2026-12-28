@@ -499,7 +499,13 @@ const make = Effect.gen(function* () {
     guardProjectCommand({ name: "fixBlocker", input }).pipe(
       Effect.andThen(
         releaseJob(project, (blocked) => {
-          const fix = release.fixBlocker(blocked, input.kind, input.confirmFiles);
+          const fix = release.fixBlocker(
+            blocked,
+            input.kind,
+            input.confirmFiles === undefined || input.confirmed === undefined
+              ? undefined
+              : { fileCount: input.confirmFiles, ...input.confirmed },
+          );
           if (blocked.release.blocker === undefined) return fix;
           const { error: _error, ...blocker } = blocked.release.blocker;
           return blocked

@@ -30,6 +30,7 @@ import { MergeConfig } from "./mergeConfig.ts";
 import {
   CleanupModule,
   type Leftover,
+  type Loss,
   type MergeProject,
   ReleaseModule,
   type ReleaseProject,
@@ -71,6 +72,14 @@ type CommitPair = Pick<Trial, "baseSha" | "upstreamSha">;
 type GitOptions = Pick<GitVcsDriver.ExecuteGitInput, "env" | "timeoutMs">;
 type ToolState = "runs" | "missing" | "silent" | "broken";
 type Setting = Result.Result<string | null, MergeFailure>;
+type FolderLoss = { readonly leftover: Leftover; readonly loss: Loss };
+type ClearAnswer = {
+  readonly leftover: Leftover;
+  readonly result: Result.Result<
+    Loss | { readonly kept: ReadonlyArray<string> } | null,
+    MergeFailure
+  >;
+};
 
 interface LocalState {
   readonly gitRuns: boolean;
@@ -138,14 +147,6 @@ const isOwned = (leftover: Leftover) => leftover.ownedBy !== null;
 
 const countFiles = (leftovers: ReadonlyArray<Leftover>) =>
   leftovers.reduce((total, leftover) => total + leftover.realFiles.count, 0);
-
-/**
- * `clear` compares its number with one folder, but the user confirms the sum. A folder without
- * files gets 0 only when the user confirmed 0: that number also allows a branch with commits that
- * exist nowhere else, which `clear` must name first.
- */
-const confirmationFor = (leftover: Leftover, total: number) =>
-  leftover.realFiles.count > 0 || total === 0 ? leftover.realFiles.count : undefined;
 
 const toolProblemsOf = (tools: ReadonlyMap<string, ToolState>) => {
   const inState = (wanted: ToolState) =>
@@ -357,6 +358,41 @@ const make = Effect.gen(function* () {
     const fileCount = countFiles(owned);
     const files = fileCount === 0 ? {} : { files: listedFiles(owned), fileCount };
     return { kind: "folder", message, fix: "idle", ...files };
+  };
+
+  const lossLeftovers = (losses: ReadonlyArray<FolderLoss>) =>
+    losses.map(({ leftover, loss }) => ({ ...leftover, realFiles: loss.realFiles }));
+
+  const lossCommits = (losses: ReadonlyArray<FolderLoss>) =>
+    losses.flatMap(({ loss }) => loss.commits);
+
+  const lossMessages = (losses: ReadonlyArray<FolderLoss>) =>
+    losses.map(({ leftover, loss }) => {
+      const name = nameOf(leftover);
+      const count = loss.realFiles.count;
+      const files = listedFiles([{ ...leftover, realFiles: loss.realFiles }]);
+      const fileMessage =
+        count === 0
+          ? ""
+          : `${name} holds ${count} real ${count === 1 ? "file" : "files"}${files.length < count ? ", including" : ":"} ${files.join(", ")}.`;
+      const commitMessages = loss.commits.map(
+        (sha) =>
+          `Commit '${sha}' would be lost. Put it on another branch with 'git branch keep-${sha.slice(0, 7)} ${sha}', then try again.`,
+      );
+      return [fileMessage, ...commitMessages, `Confirming removes '${name}' and its branch.`]
+        .filter((part) => part !== "")
+        .join(" ");
+    });
+
+  const lossBlocker = (losses: ReadonlyArray<FolderLoss>, message: string): Blocker => {
+    const current = lossLeftovers(losses);
+    const commits = lossCommits(losses);
+    return {
+      ...folderBlocker(current, message),
+      files: listedFiles(current),
+      fileCount: countFiles(current),
+      ...(commits.length === 0 ? {} : { commits }),
+    };
   };
 
   const toolsBlocked = ({ project, release, local }: Omit<Offer, "tag">) => {
@@ -626,76 +662,145 @@ const make = Effect.gen(function* () {
     return yield* checkAgain(project);
   });
 
-  /** Compares the names too, because a file may have replaced another since the user saw the list. */
-  const isConfirmed = (
-    shown: Blocker,
-    leftovers: ReadonlyArray<Leftover>,
-    confirmFiles: number | undefined,
-  ) => {
-    const count = countFiles(leftovers);
-    if (confirmFiles !== count || shown.fileCount !== count) return false;
-    const seen = new Set(shown.files);
-    return listedFiles(leftovers).every((file) => seen.has(file));
-  };
+  const sameStrings = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+    left.length === right.length && left.every((value, index) => value === right[index]);
 
-  /** Null when it is cleared, else the question the user must answer first. */
-  const clearOne = (leftover: Leftover, confirmFiles: number | undefined) =>
-    cleanup.clear(leftover, confirmFiles).pipe(
-      Effect.as(null),
-      Effect.catchIf(
-        (error) => error.code === "has_files",
-        (error) => Effect.succeed(error.message),
-      ),
+  const lossesOf = (answers: ReadonlyArray<ClearAnswer>): ReadonlyArray<FolderLoss> =>
+    answers.flatMap(({ leftover, result }) =>
+      Result.isSuccess(result) && result.success !== null && !("kept" in result.success)
+        ? [{ leftover, loss: result.success }]
+        : [],
     );
 
+  const keptMessagesOf = (answers: ReadonlyArray<ClearAnswer>) =>
+    answers.flatMap(({ leftover, result }) =>
+      Result.isSuccess(result) && result.success !== null && "kept" in result.success
+        ? result.success.kept.map(
+            (branch) =>
+              `A commit was made while '${nameOf(leftover)}' was being removed. It is now on branch '${branch}'. The folder is gone; check again.`,
+          )
+        : [],
+    );
+
+  const errorsOf = (answers: ReadonlyArray<ClearAnswer>) =>
+    answers.flatMap(({ result }) => (Result.isFailure(result) ? [result.failure] : []));
+
+  const isConfirmed = (
+    losses: ReadonlyArray<FolderLoss>,
+    confirmation: Parameters<ReleaseModule["Service"]["fixBlocker"]>[2],
+  ) => {
+    if (confirmation === undefined) return false;
+    const leftovers = lossLeftovers(losses);
+    return (
+      confirmation.fileCount === countFiles(leftovers) &&
+      sameStrings(confirmation.files, listedFiles(leftovers)) &&
+      sameStrings(confirmation.commits, lossCommits(losses))
+    );
+  };
+
   const clearAll = Effect.fn("ReleaseModule.clearAll")(function* (
-    shown: Blocker,
     leftovers: ReadonlyArray<Leftover>,
-    confirmFiles: number | undefined,
   ) {
-    const confirmed = isConfirmed(shown, leftovers, confirmFiles);
-    const total = countFiles(leftovers);
-    const answers = yield* Effect.forEach(leftovers, (leftover) => {
-      if (confirmed) return clearOne(leftover, confirmationFor(leftover, total));
-      if (leftover.realFiles.count === 0) return clearOne(leftover, undefined);
-      return Effect.succeed(`${nameOf(leftover)} still holds files.`);
-    });
-    return answers.filter((answer) => answer !== null);
+    return yield* Effect.forEach(leftovers, (leftover) =>
+      Effect.map(Effect.result(cleanup.clear(leftover, undefined)), (result) => ({
+        leftover,
+        result,
+      })),
+    );
+  });
+
+  const answerFolder = Effect.fn("ReleaseModule.answerFolder")(function* (
+    project: ReleaseProject,
+    answers: ReadonlyArray<ClearAnswer>,
+    priorError?: MergeFailure,
+  ) {
+    const losses = lossesOf(answers);
+    const kept = keptMessagesOf(answers);
+    const errors = [...errorsOf(answers), ...(priorError === undefined ? [] : [priorError])];
+    if (kept.length > 0 || errors.length > 0) {
+      const error = [...kept, ...errors.map((failure) => failure.message)].join(" ");
+      const message = [...lossMessages(losses), error].filter((part) => part !== "").join(" ");
+      return failedFix(project, lossBlocker(losses, message), error);
+    }
+    if (losses.length === 0) return yield* checkAgain(project);
+    const message = lossMessages(losses).join(" ");
+    const fresh = lossBlocker(losses, message);
+    yield* project.show(blocked(project.release, fresh));
+    return yield* failure("has_files", message);
   });
 
   const fixFolder = Effect.fn("ReleaseModule.fixFolder")(function* (
     project: ReleaseProject,
     blocker: Blocker,
-    confirmFiles: number | undefined,
+    confirmation: Parameters<ReleaseModule["Service"]["fixBlocker"]>[2],
   ) {
     const findOwned = findLeftovers(project.forkCheckoutPath).pipe(
       Effect.map((leftovers) => leftovers.filter(isOwned)),
     );
-    const cleared = yield* findOwned.pipe(
-      Effect.flatMap((leftovers) => clearAll(blocker, leftovers, confirmFiles)),
-      Effect.result,
-    );
-    if (Result.isFailure(cleared)) return failedFix(project, blocker, cleared.failure.message);
-    const questions = cleared.success;
-    if (questions.length === 0) return yield* checkAgain(project);
-    const remaining = yield* findOwned;
-    const message = questions.join(" ");
-    // The count also when it is 0: without it the client could not confirm a branch.
-    const fresh = {
-      ...folderBlocker(remaining, message),
-      files: listedFiles(remaining),
-      fileCount: countFiles(remaining),
-    };
-    yield* project.show(blocked(project.release, fresh));
-    return yield* failure("has_files", message);
+    const found = yield* Effect.result(findOwned);
+    if (Result.isFailure(found)) return failedFix(project, blocker, found.failure.message);
+    const answers = yield* clearAll(found.success);
+    const losses = lossesOf(answers);
+    if (
+      keptMessagesOf(answers).length > 0 ||
+      errorsOf(answers).length > 0 ||
+      !isConfirmed(losses, confirmation)
+    ) {
+      return yield* answerFolder(project, answers);
+    }
+
+    const keptAnswers: ClearAnswer[] = [];
+    for (let index = 0; index < losses.length; index++) {
+      const current = losses[index]!;
+      const answer = yield* Effect.result(cleanup.clear(current.leftover, current.loss));
+      if (Result.isSuccess(answer) && answer.success === null) continue;
+      if (Result.isSuccess(answer) && answer.success !== null && "kept" in answer.success) {
+        keptAnswers.push({ leftover: current.leftover, result: answer });
+        continue;
+      }
+      const firstKept =
+        Result.isFailure(answer) && answer.failure.message.includes("A commit was made while ");
+      const fresh = Result.isFailure(answer)
+        ? yield* Effect.result(cleanup.clear(current.leftover, undefined))
+        : answer;
+      if (Result.isFailure(answer) && Result.isSuccess(fresh) && fresh.success === null) {
+        if (firstKept) keptAnswers.push({ leftover: current.leftover, result: answer });
+        continue;
+      }
+      if (Result.isSuccess(fresh) && fresh.success !== null && "kept" in fresh.success) {
+        if (firstKept) keptAnswers.push({ leftover: current.leftover, result: answer });
+        keptAnswers.push({ leftover: current.leftover, result: fresh });
+        continue;
+      }
+      const keepFirst =
+        Result.isFailure(answer) &&
+        Result.isFailure(fresh) &&
+        (firstKept || answer.failure.message.includes(" was not fully removed."));
+      const remaining: Array<ClearAnswer> = [
+        ...keptAnswers,
+        { leftover: current.leftover, result: keepFirst ? answer : fresh },
+        ...losses.slice(index + 1).map(({ leftover, loss }) => ({
+          leftover,
+          result: Result.succeed(loss),
+        })),
+      ];
+      const priorError =
+        !keepFirst && Result.isFailure(answer) && Result.isSuccess(fresh)
+          ? answer.failure
+          : undefined;
+      return yield* answerFolder(project, remaining, priorError);
+    }
+    return yield* keptAnswers.length === 0
+      ? checkAgain(project)
+      : answerFolder(project, keptAnswers);
   });
 
   const fixBlocker: ReleaseModule["Service"]["fixBlocker"] = Effect.fn("ReleaseModule.fixBlocker")(
-    function* (project, kind, confirmFiles) {
+    function* (project, kind, confirmation) {
       const { blocker } = project.release;
       if (blocker?.kind !== kind) return yield* checkFirst;
       if (kind === "history") return yield* fixHistory(project, blocker);
-      if (kind === "folder") return yield* fixFolder(project, blocker, confirmFiles);
+      if (kind === "folder") return yield* fixFolder(project, blocker, confirmation);
       return yield* failure("invalid_state", "T3 Code cannot fix this itself.");
     },
   );

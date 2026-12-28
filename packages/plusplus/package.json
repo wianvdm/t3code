@@ -75,10 +75,6 @@
       "types": "./src/upstreamMergePrompt.ts",
       "import": "./src/upstreamMergePrompt.ts"
     },
-    "./upstreamSyncHandoff": {
-      "types": "./src/upstreamSyncHandoff.ts",
-      "import": "./src/upstreamSyncHandoff.ts"
-    },
     "./upstreamUsage": {
       "types": "./src/upstreamUsage.ts",
       "import": "./src/upstreamUsage.ts"

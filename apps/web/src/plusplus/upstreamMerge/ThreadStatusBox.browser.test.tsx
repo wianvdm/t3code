@@ -96,22 +96,18 @@ function Loaded({ threadId }: { readonly threadId: ThreadId }) {
 }
 
 interface Setup {
-  readonly preview: boolean;
   readonly forkProjectId: ProjectId;
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;
 }
 
 async function setup({
-  preview,
   forkProjectId,
   environmentId = ENVIRONMENT_ID,
   threadId = mergeThread,
 }: Setup) {
   const stack = new AsyncDisposableStack();
   await page.viewport(400, 900);
-  if (preview) localStorage.setItem("t3code:upstream-merge-preview", "1");
-  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
   stack.use(installFakeEnvironment(threads, { extraProjects: [forkProject(forkProjectId)] }));
   const calls: string[] = [];
   for (const [name, method] of Object.entries(UPSTREAM_MERGE_WS_METHODS)) {
@@ -137,17 +133,9 @@ async function setup({
 const shownText = (screen: { readonly container: HTMLElement }) => screen.container.textContent;
 
 // The merge subscription outlives a test, so the cases that must not open one come first.
-it("asks nothing with the preview off", async () => {
-  publish("ai-working");
-  await using app = await setup({ preview: false, forkProjectId: PROJECT_ID });
-  expect(app.calls).toStrictEqual([]);
-  expect(shownText(app.screen)).toBe("Loaded");
-});
-
 it("asks nothing for a thread of another project", async () => {
   publish("ai-working");
   await using app = await setup({
-    preview: true,
     forkProjectId: ProjectId.make("project-elsewhere"),
   });
   expect(app.calls).toStrictEqual([]);
@@ -157,7 +145,6 @@ it("asks nothing for a thread of another project", async () => {
 it("asks nothing for a thread on another environment", async () => {
   publish("ai-working");
   await using app = await setup({
-    preview: true,
     forkProjectId: PROJECT_ID,
     environmentId: EnvironmentId.make("environment-other"),
   });
@@ -169,7 +156,6 @@ it("shows the merge thread where the merge stands and nothing on another thread"
   publish("ai-working");
   {
     await using app = await setup({
-      preview: true,
       forkProjectId: PROJECT_ID,
       threadId: otherThread,
     });
@@ -177,7 +163,7 @@ it("shows the merge thread where the merge stands and nothing on another thread"
     expect(shownText(app.screen)).toBe("Loaded");
   }
 
-  await using app = await setup({ preview: true, forkProjectId: PROJECT_ID });
+  await using app = await setup({ forkProjectId: PROJECT_ID });
   await expect
     .element(page.getByText("AI is working. 2 items left for AI.", { exact: false }))
     .toBeVisible();

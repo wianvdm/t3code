@@ -38,10 +38,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { useGT } from "gt-react";
-import { useContext, useSyncExternalStore } from "react";
+import { useContext } from "react";
 
 import { appAtomRegistry, connectionAtomRuntime, useProjects } from "../facade";
-import { pickForkProject } from "../upstreamRelease.logic";
+import { pickUpstreamMergeProject } from "../upstreamRelease.logic";
 import {
   canDiscardRun,
   mergeRunView,
@@ -51,7 +51,6 @@ import {
   type Review,
 } from "./mergeView.logic";
 
-const PREVIEW_STORAGE_KEY = "t3code:upstream-merge-preview";
 const LABEL = "environment-data:plusplus:upstream-merge";
 const SNAPSHOT_DEADLINE = "30 seconds";
 const NO_SNAPSHOT = "The server sent no merge after reconnecting.";
@@ -375,23 +374,8 @@ const mergeAtoms = createUpstreamMergeAtoms(connectionAtomRuntime);
 
 const notAskedAtom = Atom.make(null);
 
-function subscribeToStorage(onChange: () => void) {
-  window.addEventListener("storage", onChange);
-  return () => window.removeEventListener("storage", onChange);
-}
-
-export function useUpstreamMergePreview(): boolean {
-  return useSyncExternalStore(
-    subscribeToStorage,
-    () => localStorage.getItem(PREVIEW_STORAGE_KEY) === "1",
-  );
-}
-
-/** Null with the preview off, which keeps every atom below from sending an RPC. */
 function useMergeProject(): ScopedProjectRef | null {
-  const preview = useUpstreamMergePreview();
-  const projects = useProjects();
-  return preview ? pickForkProject(projects) : null;
+  return pickUpstreamMergeProject(useProjects());
 }
 
 export function useMerge(): MergeHandle {

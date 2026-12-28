@@ -94,9 +94,7 @@ import * as ServerLifecycleEvents from "../src/serverLifecycleEvents.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as VcsStatusBroadcaster from "../src/vcs/VcsStatusBroadcaster.ts";
 import * as Ws from "../src/ws.ts";
-import * as UpstreamSyncService from "../src/plusplus/upstreamSync/UpstreamSyncService.ts";
 import * as TokenEfficiencySnapshotService from "../src/plusplus/tokenEfficiency/TokenEfficiencySnapshotService.ts";
-import * as UpstreamMergeAccess from "../src/plusplus/UpstreamMergeAccess.ts";
 import * as UpstreamMergeModules from "../src/plusplus/upstreamMerge/modules.ts";
 import * as UpstreamMergeService from "../src/plusplus/upstreamMerge/UpstreamMergeService.ts";
 import {
@@ -990,11 +988,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             Layer.mergeAll(
               connection.middleware,
               // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.
-              Layer.mock(UpstreamMergeAccess.UpstreamMergeAccess)({ check: Effect.succeed(false) }),
-              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.
               Layer.mock(TokenEfficiencySnapshotService.TokenEfficiencySnapshotService)({}),
-              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.
-              Layer.mock(UpstreamSyncService.UpstreamSyncService)({}),
               // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this benchmark never invokes them.
               Layer.mock(UpstreamMergeService.UpstreamMergeService)({
                 agent: {

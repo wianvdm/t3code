@@ -68,6 +68,11 @@ export interface Leftover {
   readonly realFiles: { readonly paths: ReadonlyArray<string>; readonly count: number };
 }
 
+export interface Loss {
+  readonly realFiles: Leftover["realFiles"];
+  readonly commits: ReadonlyArray<string>;
+}
+
 export interface MergeProject {
   readonly projectId: ProjectId;
   readonly forkCheckoutPath: string;
@@ -180,11 +185,17 @@ export class ReleaseModule extends Context.Service<
       tag: string,
       to: OfferTarget,
     ) => Effect.Effect<Release, MergeFailure>;
-    /** Before it fails with `has_files` it calls `show` with the fresh file list. */
+    /** Before it fails with `has_files` it calls `show` with the fresh file and commit list. */
     readonly fixBlocker: (
       project: ReleaseProject,
       kind: BlockerKind,
-      confirmFiles: number | undefined,
+      confirmation:
+        | {
+            readonly fileCount: number;
+            readonly files: ReadonlyArray<string>;
+            readonly commits: ReadonlyArray<string>;
+          }
+        | undefined,
     ) => Effect.Effect<Release, MergeFailure>;
     readonly cancelFix: (project: ReleaseProject) => Effect.Effect<Release, MergeFailure>;
   }
@@ -328,10 +339,11 @@ export class CleanupModule extends Context.Service<
      */
     readonly inspect: (path: string) => Effect.Effect<Leftover, MergeFailure>;
     readonly remove: (run: Run, reason: RemovalReason) => Effect.Effect<Outcome, MergeFailure>;
+    /** Null or kept means removed; a loss means nothing was removed and must be confirmed. */
     readonly clear: (
       leftover: Leftover,
-      confirmFiles: number | undefined,
-    ) => Effect.Effect<void, MergeFailure>;
+      confirmed: Loss | undefined,
+    ) => Effect.Effect<Loss | { readonly kept: ReadonlyArray<string> } | null, MergeFailure>;
     /** The service calls it once at boot. */
     readonly resumeDeletes: () => Effect.Effect<void, MergeFailure>;
   }

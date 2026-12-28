@@ -1,24 +1,19 @@
-// oxlint-disable t3code/no-mock-soup-in-tests -- ++ test predates upstream's mock ban; migrate to fakes separately.
+// oxlint-disable t3code/no-mock-soup-in-tests -- the socket driver is the one fake installFakeEnvironment needs, and it has no other way in.
 import { ProjectId } from "@t3tools/contracts";
-import {
-  UPSTREAM_MERGE_WS_METHODS,
-  type Snapshot,
-} from "@t3tools/contracts/plusplus/upstreamMerge";
+import { UPSTREAM_MERGE_WS_METHODS } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
+import { useProjects } from "../facade";
+import { mergeFixtures } from "../upstreamMerge/mergeFixtures";
+import { AboutUpstreamSlot, runManualUpstreamCheck } from "./AboutUpstreamSlot";
 
-vi.mock(import("./UpstreamReleaseRow"), () => ({
-  UpstreamReleaseRow: () => <div>Upstream release settings</div>,
-}));
-vi.mock(import("../state/upstreamRelease"), () => ({
-  runManualUpstreamCheck: vi.fn(),
-}));
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
   async (importOriginal) => {
@@ -31,9 +26,6 @@ vi.mock(
   },
 );
 
-import { mergeFixtures } from "../upstreamMerge/mergeFixtures";
-import { AboutUpstreamSlot } from "./AboutUpstreamSlot";
-
 const forkProject = {
   id: ProjectId.make("project-1"),
   title: "fork",
@@ -43,31 +35,73 @@ const forkProject = {
   },
 };
 
-function turnPreviewOn(snapshot: Snapshot) {
-  const stack = new DisposableStack();
-  localStorage.setItem("t3code:upstream-merge-preview", "1");
-  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
-  stack.use(installFakeEnvironment([], { extraProjects: [forkProject] }));
-  stack.use(
-    answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () =>
-      Stream.concat(Stream.succeed(snapshot), Stream.never),
-    ),
-  );
-  return stack;
+function ProjectCount() {
+  return <output aria-label="project count">{useProjects().length}</output>;
 }
 
-it("mounts the upstream release settings in the about section with the preview off", async () => {
-  await using screen = await render(<AboutUpstreamSlot />);
-  await expect.element(screen.getByText("Upstream release settings")).toBeVisible();
+async function setup(fork = true) {
+  appAtomRegistry.reset();
+  const stack = new AsyncDisposableStack();
+  stack.defer(() => appAtomRegistry.reset());
+  localStorage.removeItem("t3code:upstream-merge-preview");
+  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
+  stack.use(installFakeEnvironment([], { extraProjects: fork ? [forkProject] : [] }));
+  const checkInputs: unknown[] = [];
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.checkRelease, (input: unknown) => {
+      checkInputs.push(input);
+      return Effect.succeed({});
+    }),
+  );
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () =>
+      Stream.concat(Stream.succeed(mergeFixtures.idle.snapshot), Stream.never),
+    ),
+  );
+  const environmentFetch = globalThis.fetch;
+  const githubRequests: string[] = [];
+  stack.use(
+    stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(
+        input instanceof Request ? input.url : String(input),
+        window.location.href,
+      );
+      if (url.hostname === "api.github.com") githubRequests.push(url.href);
+      return environmentFetch(input, init);
+    }),
+  );
+  stack.use(
+    await render(
+      <AppAtomRegistryProvider>
+        <ProjectCount />
+        <AboutUpstreamSlot />
+      </AppAtomRegistryProvider>,
+    ),
+  );
+  await expect.element(page.getByLabelText("project count")).toHaveTextContent(fork ? "2" : "1");
+  return { checkInputs, githubRequests, [Symbol.asyncDispose]: () => stack.disposeAsync() };
+}
+
+it("renders the merge settings without the preview key", async () => {
+  await using _app = await setup();
+
+  await expect.element(page.getByText("Your fork is up to date with v9.8.0.")).toBeVisible();
 });
 
-it("mounts the merge settings instead with the preview on", async () => {
-  using _preview = turnPreviewOn(mergeFixtures.idle.snapshot);
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <AboutUpstreamSlot />
-    </AppAtomRegistryProvider>,
-  );
-  await expect.element(page.getByText("Your fork is up to date with v9.8.0.")).toBeVisible();
-  expect(screen.container.textContent).not.toContain("Upstream release settings");
+it("checks the release through the fork project's merge command", async () => {
+  await using app = await setup();
+
+  await runManualUpstreamCheck();
+
+  expect(app.checkInputs).toEqual([{ projectId: "project-1" }]);
+  expect(app.githubRequests).toEqual([]);
+});
+
+it("sends nothing without a fork project", async () => {
+  await using app = await setup(false);
+
+  await runManualUpstreamCheck();
+
+  expect(app.checkInputs).toEqual([]);
+  expect(app.githubRequests).toEqual([]);
 });

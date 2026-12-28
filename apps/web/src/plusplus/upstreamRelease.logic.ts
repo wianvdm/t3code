@@ -1,72 +1,23 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import type { DesktopUpdateState, ScopedProjectRef } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+import type { ScopedProjectRef } from "@t3tools/contracts";
 
-export const UPSTREAM_REPOSITORY = "pingdotgg/t3code";
 // Mirrors the server constant; apps/web depends on @t3tools/plusplus-extensions, not the base @t3tools/plusplus.
 export const FORK_REPOSITORY = "WianVDM/t3code";
-export const UPSTREAM_CHECK_STALE_AFTER_MS = 60 * 60 * 1000;
-export const UPSTREAM_UNKNOWN_RETRY_AFTER_MS = 5 * 60 * 1000;
-export const UPSTREAM_POLL_INTERVAL_MS = 6 * 60 * 60 * 1000;
-export const UPSTREAM_REQUEST_TIMEOUT_MS = 10_000;
-export const UPSTREAM_RELEASE_CACHE_STORAGE_KEY = "t3code:upstream-release:v1";
-
-const GITHUB_ACCEPT_HEADER = "application/vnd.github+json";
-const [forkOwner] = FORK_REPOSITORY.split("/");
-const FORK_COMPARE_HEAD = `${forkOwner}:main`;
 const FORK_CANONICAL_KEY = `github.com/${FORK_REPOSITORY.toLowerCase()}`;
-
-export type UpstreamReleaseResult =
-  | { readonly kind: "merged"; readonly tag: string }
-  | { readonly kind: "unmerged"; readonly tag: string }
-  | { readonly kind: "unknown"; readonly reason: string };
-
-export interface UpstreamReleaseCacheEntry {
-  readonly checkedAt: number;
-  readonly result: UpstreamReleaseResult;
-}
-
-export interface UpstreamReleaseOptions {
-  readonly fetchFn?: typeof fetch;
-  readonly storage?: Pick<Storage, "getItem" | "setItem">;
-  readonly now?: () => number;
-}
 
 export const isForkDesktopBuild = import.meta.env.T3CODE_DESKTOP_VARIANT === "fork";
 
-export function supportsUpstreamReleaseNotifications(variant: string): boolean {
-  return variant === "fork" || variant === "plusplus";
+export function supportsUpstreamMerge(variant: string, dev: boolean): boolean {
+  return dev || variant === "fork" || variant === "plusplus";
 }
 
-export const isUpstreamReleaseNotificationBuild = supportsUpstreamReleaseNotifications(
-  import.meta.env.T3CODE_DESKTOP_VARIANT,
-);
-
-export function upstreamBaseTagForVersion(version: string): string {
-  const baseVersion = version.replace(/-(?:fork|plusplus)\.\d+$/, "");
-  return `v${baseVersion}`;
-}
-
-export function shouldDeferUpstreamMerge(state: DesktopUpdateState | null): boolean {
-  if (!state) {
-    return false;
+export function pickUpstreamMergeProject(
+  projects: ReadonlyArray<EnvironmentProject>,
+): ScopedProjectRef | null {
+  if (!supportsUpstreamMerge(import.meta.env.T3CODE_DESKTOP_VARIANT, import.meta.env.DEV)) {
+    return null;
   }
-  return (
-    state.status === "downloading" ||
-    state.availableVersion !== null ||
-    state.downloadedVersion !== null
-  );
-}
-
-export function isUpstreamCacheEntryFresh(entry: UpstreamReleaseCacheEntry, now: number): boolean {
-  const age = now - entry.checkedAt;
-  if (age < 0) {
-    return false;
-  }
-  if (entry.result.kind === "unknown") {
-    return age < UPSTREAM_UNKNOWN_RETRY_AFTER_MS;
-  }
-  return age < UPSTREAM_CHECK_STALE_AFTER_MS;
+  return pickForkProject(projects);
 }
 
 interface ScoredProject {
@@ -89,7 +40,7 @@ function matchesForkRepository(identity: EnvironmentProject["repositoryIdentity"
 }
 
 // Eligibility requires a checkout whose git remote resolves to the fork; a plain clone
-// named t3code (e.g. of pingdotgg/t3code) must never qualify.
+// named t3code must never qualify.
 function scoreProject(project: EnvironmentProject, index: number): ScoredProject | null {
   if (!matchesForkRepository(project.repositoryIdentity)) {
     return null;
@@ -129,204 +80,4 @@ export function pickForkProject(
     environmentId: bestCandidate.project.environmentId,
     projectId: bestCandidate.project.id,
   };
-}
-
-const UpstreamReleaseResultSchema = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("merged"),
-    tag: Schema.String,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("unmerged"),
-    tag: Schema.String,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("unknown"),
-    reason: Schema.String,
-  }),
-]);
-
-const UpstreamReleaseCacheEntrySchema = Schema.Struct({
-  checkedAt: Schema.Number,
-  result: UpstreamReleaseResultSchema,
-});
-
-const decodeCacheEntry = Schema.decodeUnknownOption(UpstreamReleaseCacheEntrySchema);
-
-function resolveStorage(
-  options?: UpstreamReleaseOptions,
-): Pick<Storage, "getItem" | "setItem"> | null {
-  if (options?.storage) {
-    return options.storage;
-  }
-  return typeof localStorage !== "undefined" ? localStorage : null;
-}
-
-export function readCachedUpstreamRelease(
-  options?: UpstreamReleaseOptions,
-): UpstreamReleaseCacheEntry | null {
-  try {
-    const storage = resolveStorage(options);
-    if (!storage) {
-      return null;
-    }
-    const rawValue = storage.getItem(UPSTREAM_RELEASE_CACHE_STORAGE_KEY);
-    if (!rawValue) {
-      return null;
-    }
-    const parsedValue: unknown = JSON.parse(rawValue);
-    const decoded = decodeCacheEntry(parsedValue);
-    return decoded._tag === "Some" ? decoded.value : null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeCachedUpstreamRelease(
-  entry: UpstreamReleaseCacheEntry,
-  options?: UpstreamReleaseOptions,
-): void {
-  try {
-    const storage = resolveStorage(options);
-    if (!storage) {
-      return;
-    }
-    storage.setItem(UPSTREAM_RELEASE_CACHE_STORAGE_KEY, JSON.stringify(entry));
-  } catch {
-    // Storage writes are best-effort: sandboxed contexts or exceeded quotas can throw.
-  }
-}
-
-const ReleaseResponseSchema = Schema.Struct({
-  tag_name: Schema.String.check(Schema.isNonEmpty()),
-});
-const decodeReleaseResponse = Schema.decodeUnknownOption(ReleaseResponseSchema);
-
-const CompareResponseSchema = Schema.Struct({
-  status: Schema.String,
-});
-const decodeCompareResponse = Schema.decodeUnknownOption(CompareResponseSchema);
-
-function mapCompareStatus(status: string, tag: string): UpstreamReleaseResult {
-  if (status === "ahead" || status === "identical") {
-    return { kind: "merged", tag };
-  }
-  if (status === "diverged" || status === "behind") {
-    return { kind: "unmerged", tag };
-  }
-  return { kind: "unknown", reason: `Unexpected compare status: ${status}` };
-}
-
-type HttpJsonResponse =
-  | { readonly success: true; readonly data: unknown }
-  | { readonly success: false; readonly failure: string };
-
-async function fetchGithubJson(url: string, fetchFn: typeof fetch): Promise<HttpJsonResponse> {
-  const abortController = new AbortController();
-  const timeoutId = setTimeout(() => abortController.abort(), UPSTREAM_REQUEST_TIMEOUT_MS);
-
-  try {
-    const response = await fetchFn(url, {
-      headers: { Accept: GITHUB_ACCEPT_HEADER },
-      signal: abortController.signal,
-    });
-    if (!response.ok) {
-      return { success: false, failure: `GitHub request failed with status ${response.status}` };
-    }
-    const data: unknown = await response.json();
-    return { success: true, data };
-  } catch (error) {
-    if (abortController.signal.aborted) {
-      return { success: false, failure: "Request timed out" };
-    }
-    return {
-      success: false,
-      failure: error instanceof Error ? error.message : "Network error",
-    };
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
-
-async function queryUpstreamRelease(fetchFn: typeof fetch): Promise<UpstreamReleaseResult> {
-  const latestReleaseUrl = `https://api.github.com/repos/${UPSTREAM_REPOSITORY}/releases/latest`;
-  const latestResponse = await fetchGithubJson(latestReleaseUrl, fetchFn);
-  if (!latestResponse.success) {
-    return { kind: "unknown", reason: latestResponse.failure };
-  }
-
-  const decodedLatest = decodeReleaseResponse(latestResponse.data);
-  if (decodedLatest._tag !== "Some") {
-    return { kind: "unknown", reason: "Malformed release response" };
-  }
-
-  const tag = decodedLatest.value.tag_name;
-  const compareUrl = `https://api.github.com/repos/${UPSTREAM_REPOSITORY}/compare/${encodeURIComponent(tag)}...${FORK_COMPARE_HEAD}`;
-  const compareResponse = await fetchGithubJson(compareUrl, fetchFn);
-  if (!compareResponse.success) {
-    return { kind: "unknown", reason: compareResponse.failure };
-  }
-
-  const decodedCompare = decodeCompareResponse(compareResponse.data);
-  if (decodedCompare._tag !== "Some") {
-    return { kind: "unknown", reason: "Malformed compare response" };
-  }
-
-  return mapCompareStatus(decodedCompare.value.status, tag);
-}
-
-let sharedInFlightRefresh: Promise<UpstreamReleaseResult> | null = null;
-
-export function resetInFlightRefreshForTesting(): void {
-  sharedInFlightRefresh = null;
-}
-
-function readFreshCachedResult(
-  currentTime: number,
-  options?: UpstreamReleaseOptions,
-): UpstreamReleaseResult | null {
-  const cachedEntry = readCachedUpstreamRelease(options);
-  if (!cachedEntry || !isUpstreamCacheEntryFresh(cachedEntry, currentTime)) {
-    return null;
-  }
-  return cachedEntry.result;
-}
-
-function fetchAndCacheUpstreamRelease(
-  options?: UpstreamReleaseOptions,
-): Promise<UpstreamReleaseResult> {
-  if (sharedInFlightRefresh !== null) {
-    return sharedInFlightRefresh;
-  }
-
-  const getCurrentTime = options?.now ?? (() => Date.now());
-  const effectiveFetch = options?.fetchFn ?? fetch;
-  const inFlightPromise = queryUpstreamRelease(effectiveFetch)
-    .then((result) => {
-      writeCachedUpstreamRelease({ checkedAt: getCurrentTime(), result }, options);
-      return result;
-    })
-    .finally(() => {
-      sharedInFlightRefresh = null;
-    });
-
-  sharedInFlightRefresh = inFlightPromise;
-  return inFlightPromise;
-}
-
-export function refreshUpstreamReleaseIfStale(
-  options?: UpstreamReleaseOptions,
-): Promise<UpstreamReleaseResult> {
-  const currentTime = options?.now ? options.now() : Date.now();
-  const freshCached = readFreshCachedResult(currentTime, options);
-  if (freshCached !== null) {
-    return Promise.resolve(freshCached);
-  }
-  return fetchAndCacheUpstreamRelease(options);
-}
-
-export function refreshUpstreamReleaseNow(
-  options?: UpstreamReleaseOptions,
-): Promise<UpstreamReleaseResult> {
-  return fetchAndCacheUpstreamRelease(options);
 }

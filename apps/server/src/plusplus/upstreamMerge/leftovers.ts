@@ -126,27 +126,6 @@ export const make = Effect.gen(function* () {
   const guardedRegistration = (folder: MergeFolder) =>
     registration(folder).pipe(Effect.mapError((cause) => failure(folder.path, cause)));
 
-  const worktreeHead = Effect.fnUntraced(function* (folder: MergeFolder) {
-    const realParent = yield* fileSystem.realPath(path.dirname(folder.path));
-    const alternate = path.join(realParent, path.basename(folder.path));
-    const result = yield* git.execute({
-      operation: "Leftovers.worktreeHead",
-      cwd: folder.checkout,
-      args: ["worktree", "list", "--porcelain", "-z"],
-    });
-    for (const record of result.stdout.split("\0\0")) {
-      const fields = record.split("\0");
-      const worktree = fields.find((field) => field.startsWith("worktree "));
-      if (worktree === undefined) continue;
-      const worktreePath = worktree.slice("worktree ".length);
-      if (!samePath(path, folder.path, worktreePath) && !samePath(path, alternate, worktreePath)) {
-        continue;
-      }
-      return fields.find((field) => field.startsWith("HEAD "))?.slice(5) ?? null;
-    }
-    return null;
-  });
-
   const ownsGitMetadata = Effect.fnUntraced(function* (folder: MergeFolder) {
     const dotGit = path.join(folder.path, ".git");
     if (!(yield* fileSystem.exists(dotGit))) return true;
@@ -261,7 +240,6 @@ export const make = Effect.gen(function* () {
   return {
     mergeFolder: guardedMergeFolder,
     registration: guardedRegistration,
-    worktreeHead,
     ownsGitMetadata,
     inspect: guardedInspect,
   };

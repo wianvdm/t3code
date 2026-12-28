@@ -317,7 +317,7 @@ it.effect("asks the server again when a failed item load is retried", () =>
   }),
 );
 
-it.effect("sends no RPC without a project, which is what preview off passes", () =>
+it.effect("sends no RPC without a project", () =>
   Effect.gen(function* () {
     const server = yield* makeServer();
     const source = server.atoms.source(null);

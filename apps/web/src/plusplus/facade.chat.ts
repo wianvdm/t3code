@@ -8,7 +8,6 @@ export {
   makeThreadOverlayAtom,
   useThreadOverlay,
 } from "../components/chat/ChatOverlayHosts";
-export { ProviderModelPicker } from "../components/chat/ProviderModelPicker";
 export { ThreadDetailsControl } from "../components/chat/ThreadDetailsControl";
 export { ThreadDetailsSection } from "../components/chat/ThreadDetailsSection";
 export { V2ItemInspector } from "../components/chat/V2ItemInspector";

@@ -60,8 +60,6 @@ const successfulMarkSeen: MergeCommand<"markSeen"> = {
 
 async function realButtonSetup() {
   const stack = new AsyncDisposableStack();
-  localStorage.setItem("t3code:upstream-merge-preview", "1");
-  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
   stack.use(
     installFakeEnvironment([], {
       extraProjects: [fakeForkProject],

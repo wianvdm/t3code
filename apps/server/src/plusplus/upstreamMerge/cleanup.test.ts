@@ -29,7 +29,7 @@ import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import * as Cleanup from "./cleanup.ts";
 import { LegacyRuns } from "./legacyRuns.ts";
 import { MergeConfig } from "./mergeConfig.ts";
-import { CleanupModule, RunStore } from "./modules.ts";
+import { CleanupModule, type Leftover, type Loss, RunStore } from "./modules.ts";
 import { createRun } from "./runMachine.ts";
 
 const TAG = "v1.2.3";
@@ -47,6 +47,16 @@ const samePath = (left: string, right: string) => {
     return NodePath.sep === "\\" ? resolved.toLowerCase() : resolved;
   };
   return normalize(left) === normalize(right);
+};
+
+const filesOnly = (leftover: Leftover): Loss => ({
+  realFiles: leftover.realFiles,
+  commits: [],
+});
+
+const asLoss = (answer: Loss | { readonly kept: ReadonlyArray<string> } | null) => {
+  if (answer !== null && !("commits" in answer)) throw new Error("unexpected kept answer");
+  return answer;
 };
 
 const assertInside = (root: string, target: string) => {
@@ -336,7 +346,9 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
             ? new Map(listed).set(fixture.folder, "registered" as const)
             : listed;
         const allRefs = yield* Ref.get(refs);
-        const head = allRefs.get(`refs/heads/${BRANCH}`) ?? HEAD;
+        const head =
+          allRefs.get(`refs/heads/${BRANCH}`) ??
+          (options.realGit === true ? realGit(fixture.checkout, "rev-parse", "HEAD") : HEAD);
         const lock = (yield* Ref.get(current)).runId;
         const records = [...withPresent].map(([path, state]) =>
           [
@@ -443,6 +455,14 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
           return { ...result(0, output), stdoutTruncated: true };
         }
         return result(0);
+      }
+      if (args[0] === "symbolic-ref") {
+        return result(0, `refs/heads/${BRANCH}\n`);
+      }
+      if (args[0] === "cat-file") {
+        const sha = args.at(-1)?.replace(/\^\{commit\}$/u, "");
+        const known = [...(yield* Ref.get(refs)).values()].includes(sha ?? "");
+        return known ? result(0) : result(128, "", `fatal: Not a valid object name ${sha}`);
       }
       if (args[0] === "for-each-ref") {
         const sha = args[2];
@@ -719,7 +739,7 @@ it.effect("saves every removal stage before starting its work", () =>
   ),
 );
 
-it.effect("clear reports both the differing file count and unreachable commit", () =>
+it.effect("clear reports both the real files and unreachable commit before removal", () =>
   withHarness(({ fixture, harness }) =>
     Effect.gen(function* () {
       harness.addFolder(["work.txt"]);
@@ -729,17 +749,14 @@ it.effect("clear reports both the differing file count and unreachable commit", 
       );
       const cleanup = yield* CleanupModule;
       const leftover = yield* cleanup.inspect(fixture.folder);
-      const error = yield* cleanup.clear(leftover, 0).pipe(Effect.flip);
-      expect(error).toMatchObject({ code: "has_files" });
-      expect(error.message).toBe(
-        `The leftover contains 1 real file. Its branch holds commit ${unreachable}, which is not in origin/main. Confirm with 1 to remove it.`,
-      );
+      const loss = asLoss(yield* cleanup.clear(leftover, undefined));
+      expect(loss).toEqual({ realFiles: leftover.realFiles, commits: [unreachable] });
       expect(NodeFS.readFileSync(NodePath.join(fixture.folder, "work.txt"), "utf8")).toBe(
         "work.txt",
       );
       expect((yield* Ref.get(harness.refs)).has(`refs/heads/${BRANCH}`)).toBe(true);
 
-      yield* cleanup.clear(leftover, 1);
+      expect(yield* cleanup.clear(leftover, loss!)).toBeNull();
       expect(NodeFS.existsSync(fixture.folder)).toBe(false);
       expect((yield* Ref.get(harness.refs)).has(`refs/heads/${BRANCH}`)).toBe(false);
     }),
@@ -1022,14 +1039,13 @@ it.effect("clear names an unreachable real commit and accepts it after the base 
         );
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
-        const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
-        expect(error.code).toBe("has_files");
-        expect(error.message).toContain(history.merged);
+        const loss = asLoss(yield* cleanup.clear(leftover, undefined));
+        expect(loss?.commits).toEqual([history.merged]);
         expect(NodeFS.existsSync(fixture.folder)).toBe(true);
 
         const moved = moveBaseAfterMerge(fixture);
         yield* Ref.update(harness.refs, (refs) => new Map(refs).set(BASE_REF, moved));
-        yield* cleanup.clear(leftover, undefined);
+        expect(yield* cleanup.clear(leftover, undefined)).toBeNull();
         expect(NodeFS.existsSync(fixture.folder)).toBe(false);
         expect((yield* Ref.get(harness.refs)).has(`refs/heads/${BRANCH}`)).toBe(false);
       }),
@@ -1037,7 +1053,7 @@ it.effect("clear names an unreachable real commit and accepts it after the base 
   ),
 );
 
-it.effect("clear accepts a matching zero count for an unreachable branch-only leftover", () =>
+it.effect("clear accepts the exact loss for an unreachable branch-only leftover", () =>
   withHarness(({ fixture, harness }) =>
     Effect.gen(function* () {
       const unreachable = "3333333333333333333333333333333333333333";
@@ -1046,13 +1062,35 @@ it.effect("clear accepts a matching zero count for an unreachable branch-only le
       );
       const cleanup = yield* CleanupModule;
       const leftover = yield* cleanup.inspect(fixture.folder);
-      const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
-      expect(error.message).toBe(
-        `Its branch holds commit ${unreachable}, which is not in origin/main. Confirm with 0 to remove it.`,
-      );
-      yield* cleanup.clear(leftover, 0);
+      const loss = asLoss(yield* cleanup.clear(leftover, undefined));
+      expect(loss).toEqual({ realFiles: leftover.realFiles, commits: [unreachable] });
+      expect(yield* cleanup.clear(leftover, loss!)).toBeNull();
       expect(NodeFS.existsSync(fixture.folder)).toBe(false);
       expect((yield* Ref.get(harness.refs)).has(`refs/heads/${BRANCH}`)).toBe(false);
+    }),
+  ),
+);
+
+it.effect("clear lists a readable commit when the base ref is missing", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      const unreachable = "5555555555555555555555555555555555555555";
+      yield* Ref.set(
+        harness.refs,
+        new Map([
+          [`refs/heads/${BRANCH}`, unreachable],
+          [TAG_REF, HEAD],
+        ]),
+      );
+      harness.addFolder([]);
+      const cleanup = yield* CleanupModule;
+      const leftover = yield* cleanup.inspect(fixture.folder);
+      expect(yield* cleanup.clear(leftover, undefined)).toEqual({
+        realFiles: leftover.realFiles,
+        commits: [unreachable],
+      });
+      expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+      expect((yield* Ref.get(harness.refs)).has(`refs/heads/${BRANCH}`)).toBe(true);
     }),
   ),
 );
@@ -1067,7 +1105,7 @@ it.effect.each(["none", "registered"] as const)(
         }
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
-        yield* cleanup.clear(leftover, 0);
+        expect(yield* cleanup.clear(leftover, undefined)).toBeNull();
         expect(yield* Ref.get(harness.registrations)).toEqual(new Map());
         expect((yield* Ref.get(harness.refs)).has(`refs/heads/${BRANCH}`)).toBe(false);
         expect((yield* Ref.get(harness.refs)).has(TAG_REF)).toBe(false);
@@ -1239,11 +1277,14 @@ it.effect("clear accepts a missing branch with real git and no confirmation coun
   withHarness(
     ({ fixture, harness }) =>
       Effect.gen(function* () {
-        makeRealHistory(fixture);
+        const history = makeRealHistory(fixture);
         realGit(fixture.checkout, "branch", "-D", BRANCH);
         yield* Ref.update(harness.refs, (refs) => {
           const next = new Map(refs);
           next.delete(`refs/heads/${BRANCH}`);
+          next.set("refs/heads/main", history.merged);
+          next.set(BASE_REF, history.base);
+          next.set(TAG_REF, history.merged);
           return next;
         });
         harness.addFolder([]);
@@ -1274,7 +1315,7 @@ it.live("clear removes a registered worktree whose .git file is missing", () =>
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
         expect(leftover.registered).toBe(true);
-        yield* cleanup.clear(leftover, leftover.realFiles.count);
+        expect(yield* cleanup.clear(leftover, filesOnly(leftover))).toBeNull();
         expect(NodeFS.existsSync(fixture.folder)).toBe(false);
         expect(realGit(fixture.checkout, "worktree", "list", "--porcelain")).not.toContain(
           fixture.folder,
@@ -1374,7 +1415,7 @@ it.effect("clear refuses a path owned by an active run without changing anything
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
         expect(leftover.ownedBy).toBe("run");
-        const error = yield* cleanup.clear(leftover, 1).pipe(Effect.flip);
+        const error = yield* cleanup.clear(leftover, filesOnly(leftover)).pipe(Effect.flip);
         expect(error.code).toBe("run_active");
         expect(NodeFS.existsSync(NodePath.join(fixture.folder, "work.txt"))).toBe(true);
         expect(yield* Ref.get(harness.registrations)).toEqual(
@@ -1454,7 +1495,7 @@ it.effect("worker failures keep diagnostics but drop Node stack lines", () =>
         yield* Ref.set(harness.workerFails, true);
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
-        const error = yield* cleanup.clear(leftover, 1).pipe(Effect.flip);
+        const error = yield* cleanup.clear(leftover, filesOnly(leftover)).pipe(Effect.flip);
         expect(error.message).toContain("Error: EBUSY");
         expect(error.message).toContain("fatal: kept");
         expect(error.message).not.toContain("at worker.js");
@@ -1600,10 +1641,9 @@ it.live("clear names an unreachable detached HEAD in a registered leftover", () 
         const detached = realGit(fixture.folder, "rev-parse", "HEAD");
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
-        const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
-        expect(error.code).toBe("has_files");
-        expect(error.message).toContain(detached);
-        expect(error.message).toContain(`Confirm with ${leftover.realFiles.count}`);
+        const loss = asLoss(yield* cleanup.clear(leftover, undefined));
+        expect(loss?.commits).toEqual([detached]);
+        expect(loss?.realFiles).toEqual(leftover.realFiles);
         expect(realGit(fixture.folder, "rev-parse", "HEAD")).toBe(detached);
         expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
       }),
@@ -1611,27 +1651,275 @@ it.live("clear names an unreachable detached HEAD in a registered leftover", () 
   ),
 );
 
-it.live("clear repairs a registered worktree whose admin HEAD is missing", () =>
+const expectSafeReadError = (error: MergeFailure, folder: string) => {
+  expect(error.message).toContain(
+    `'${folder}' was not removed, because what it holds cannot be listed.`,
+  );
+  for (const command of ["remove --force", "update-ref", "branch -D", "prune"]) {
+    expect(error.message).not.toContain(command);
+  }
+  expect(error.message).not.toContain("delete the folder");
+};
+
+it.live.each(["branch", "detached HEAD"] as const)(
+  "clear reports an unreadable %s without deletion advice",
+  (kind) =>
+    withHarness(
+      ({ fixture }) =>
+        Effect.gen(function* () {
+          addRealMergedWorktree(fixture);
+          const tip = commitInMerge(fixture, "readable-tip.txt");
+          if (kind === "detached HEAD") realGit(fixture.folder, "checkout", "--detach");
+          const loose = commitInMerge(fixture, "unreadable.txt");
+          const object = NodePath.join(
+            fixture.checkout,
+            ".git",
+            "objects",
+            loose.slice(0, 2),
+            loose.slice(2),
+          );
+          assertInside(fixture.root, object);
+          NodeFS.unlinkSync(object);
+          const cleanup = yield* CleanupModule;
+          const leftover = yield* cleanup.inspect(fixture.folder);
+          const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
+          expect(error.code).toBe("operation_failed");
+          expect(error.message).toContain("fatal:");
+          expectSafeReadError(error, fixture.folder);
+          expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+          expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(
+            kind === "branch" ? loose : tip,
+          );
+          expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+        }),
+      { realDriver: true },
+    ),
+);
+
+it.live("clear reports a broken base ref as a read failure without deletion advice", () =>
+  withHarness(
+    ({ fixture }) =>
+      Effect.gen(function* () {
+        const history = addRealMergedWorktree(fixture);
+        const loose = commitInMerge(fixture, "loose.txt");
+        const object = NodePath.join(
+          fixture.checkout,
+          ".git",
+          "objects",
+          history.base.slice(0, 2),
+          history.base.slice(2),
+        );
+        NodeFS.unlinkSync(object);
+        const cleanup = yield* CleanupModule;
+        const error = yield* cleanup
+          .clear(yield* cleanup.inspect(fixture.folder), undefined)
+          .pipe(Effect.flip);
+        expect(error.message).toContain(history.base);
+        expect(error.message).not.toContain(`Commit '${loose}' cannot be read`);
+        expectSafeReadError(error, fixture.folder);
+        expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(loose);
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live.each([
+  { kind: "files and a junction", files: true, junction: true, dangling: false, loose: false },
+  { kind: "only a junction", files: false, junction: true, dangling: false, loose: false },
+  { kind: "an unpushed branch", files: true, junction: false, dangling: false, loose: true },
+  { kind: "a dangling gitfile", files: true, junction: false, dangling: true, loose: false },
+] as const)(
+  "clear accepts an unregistered stub with $kind",
+  ({ files, junction, dangling, loose }) =>
+    withHarness(
+      ({ fixture }) =>
+        Effect.gen(function* () {
+          const history = makeRealHistory(fixture);
+          let looseSha = "";
+          if (loose) {
+            looseSha = realGit(
+              fixture.checkout,
+              "commit-tree",
+              `${history.merged}^{tree}`,
+              "-p",
+              history.merged,
+              "-m",
+              "unpushed leftover",
+            );
+            realGit(fixture.checkout, "update-ref", `refs/heads/${BRANCH}`, looseSha);
+          } else {
+            realGit(fixture.checkout, "update-ref", BASE_REF, history.merged);
+          }
+          NodeFS.mkdirSync(fixture.folder);
+          if (files) NodeFS.writeFileSync(NodePath.join(fixture.folder, "work.txt"), "work\n");
+          if (junction) linkFixtureSentinel(fixture);
+          if (dangling) {
+            NodeFS.writeFileSync(
+              NodePath.join(fixture.folder, ".git"),
+              `gitdir: ${NodePath.join(fixture.checkout, ".git", "worktrees", "gone")}\n`,
+            );
+          }
+          const cleanup = yield* CleanupModule;
+          const leftover = yield* cleanup.inspect(fixture.folder);
+          expect(leftover.registered).toBe(false);
+          const loss = asLoss(yield* cleanup.clear(leftover, undefined));
+          if (files || loose) expect(loss?.commits).toEqual(loose ? [looseSha] : []);
+          if (files) {
+            expect(loss?.realFiles.count).toBe(1);
+            expect(yield* cleanup.clear(leftover, loss!)).toBeNull();
+          } else {
+            expect(loss).toBeNull();
+          }
+          expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+          expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+        }),
+      { realDriver: true },
+    ),
+);
+
+it.live("clear accepts a registered worktree with an unborn HEAD and no confirmation", () =>
+  withHarness(
+    ({ fixture }) =>
+      Effect.gen(function* () {
+        const history = makeRealHistory(fixture);
+        realGit(fixture.checkout, "update-ref", BASE_REF, history.merged);
+        realGit(fixture.checkout, "worktree", "add", "--no-checkout", fixture.folder, BRANCH);
+        realGit(fixture.checkout, "update-ref", "-d", `refs/heads/${BRANCH}`);
+        expect(realGit(fixture.checkout, "worktree", "list", "--porcelain")).toContain(
+          "HEAD 0000000000000000000000000000000000000000",
+        );
+        expect(realGit(fixture.folder, "symbolic-ref", "-q", "HEAD")).toBe(`refs/heads/${BRANCH}`);
+        const cleanup = yield* CleanupModule;
+        const leftover = yield* cleanup.inspect(fixture.folder);
+        expect(leftover.registered).toBe(true);
+        expect(yield* cleanup.clear(leftover, undefined)).toBeNull();
+        expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+        expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live.each(["missing", "garbage"] as const)(
+  "clear refuses a registered worktree whose admin HEAD is %s",
+  (state) =>
+    withHarness(
+      ({ fixture }) =>
+        Effect.gen(function* () {
+          const history = addRealMergedWorktree(fixture);
+          const gitFile = NodePath.join(fixture.folder, ".git");
+          const contents = NodeFS.readFileSync(gitFile, "utf8");
+          const admin = NodePath.resolve(fixture.folder, contents.replace(/^gitdir: /u, "").trim());
+          const adminHead = NodePath.join(admin, "HEAD");
+          assertInside(fixture.root, adminHead);
+          if (state === "missing") NodeFS.unlinkSync(adminHead);
+          else NodeFS.writeFileSync(adminHead, "garbage\n");
+          const cleanup = yield* CleanupModule;
+          const leftover = yield* cleanup.inspect(fixture.folder);
+          const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
+          expect(error.code).toBe("operation_failed");
+          expect(error.message).toContain(
+            `HEAD of '${fixture.folder}' cannot be read, so commits only it holds cannot be listed.`,
+          );
+          expect(error.message).toContain(`git worktree repair "${fixture.folder}"`);
+          expect(error.message).toBe(
+            [
+              `HEAD of '${fixture.folder}' cannot be read, so commits only it holds cannot be listed.`,
+              `'${fixture.folder}' was not removed, because what it holds cannot be listed.`,
+              `git worktree repair "${fixture.folder}" may restore it.`,
+            ].join("\n"),
+          );
+          expectSafeReadError(error, fixture.folder);
+          expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+          expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(history.merged);
+          expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+        }),
+      { realDriver: true },
+    ),
+);
+
+it.live("clear accepts an unborn HEAD on another branch after the folder is gone", () =>
+  withHarness(
+    ({ fixture }) =>
+      Effect.gen(function* () {
+        const history = makeRealHistory(fixture);
+        realGit(fixture.checkout, "update-ref", BASE_REF, history.merged);
+        realGit(fixture.checkout, "worktree", "add", "--no-checkout", fixture.folder, BRANCH);
+        realGit(fixture.folder, "symbolic-ref", "HEAD", "refs/heads/unborn-other");
+        removeTree(fixture.root, fixture.folder, fixture.sentinel);
+        const listed = realGit(fixture.checkout, "worktree", "list", "--porcelain");
+        expect(listed).toContain("HEAD 0000000000000000000000000000000000000000");
+        expect(listed).toContain("branch refs/heads/unborn-other");
+        const cleanup = yield* CleanupModule;
+        expect(yield* cleanup.clear(yield* cleanup.inspect(fixture.folder), undefined)).toBeNull();
+        expect(
+          NodeChildProcess.spawnSync("git", [
+            "-C",
+            fixture.checkout,
+            "show-ref",
+            "--verify",
+            "--quiet",
+            `refs/heads/${BRANCH}`,
+          ]).status,
+        ).toBe(1);
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live.each(["folder", "gitfile"] as const)(
+  "clear lists a detached commit without the sync branch when the $missing is gone",
+  (missing) =>
+    withHarness(
+      ({ fixture }) =>
+        Effect.gen(function* () {
+          addRealMergedWorktree(fixture);
+          realGit(fixture.folder, "checkout", "--detach");
+          const detached = commitInMerge(fixture, `detached-${missing}.txt`);
+          realGit(fixture.checkout, "update-ref", "-d", `refs/heads/${BRANCH}`);
+          if (missing === "folder") {
+            removeTree(fixture.root, fixture.folder, fixture.sentinel);
+          } else {
+            NodeFS.unlinkSync(NodePath.join(fixture.folder, ".git"));
+          }
+          const cleanup = yield* CleanupModule;
+          const leftover = yield* cleanup.inspect(fixture.folder);
+          expect(leftover.registered).toBe(true);
+          const loss = asLoss(yield* cleanup.clear(leftover, undefined));
+          expect(loss?.commits).toEqual([detached]);
+          expect(yield* cleanup.clear(leftover, loss!)).toBeNull();
+          expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+        }),
+      { realDriver: true },
+    ),
+);
+
+it.live("clear refuses an unregistered gitfile whose admin directory still exists", () =>
   withHarness(
     ({ fixture }) =>
       Effect.gen(function* () {
         addRealMergedWorktree(fixture);
         const gitFile = NodePath.join(fixture.folder, ".git");
-        const contents = NodeFS.readFileSync(gitFile, "utf8");
-        const admin = NodePath.resolve(fixture.folder, contents.replace(/^gitdir: /u, "").trim());
-        const adminHead = NodePath.join(admin, "HEAD");
-        assertInside(fixture.root, adminHead);
-        NodeFS.unlinkSync(adminHead);
+        const admin = NodePath.resolve(
+          fixture.folder,
+          NodeFS.readFileSync(gitFile, "utf8")
+            .replace(/^gitdir: /u, "")
+            .trim(),
+        );
+        NodeFS.unlinkSync(NodePath.join(admin, "gitdir"));
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
-        const unconfirmed = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
-        expect(unconfirmed.code).toBe("has_files");
-        yield* cleanup.clear(leftover, leftover.realFiles.count);
-        expect(NodeFS.existsSync(fixture.folder)).toBe(false);
-        expect(realGit(fixture.checkout, "worktree", "list", "--porcelain")).not.toContain(
-          fixture.folder,
+        expect(leftover.registered).toBe(false);
+        const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
+        expect(error.message).toContain(
+          `HEAD of '${fixture.folder}' cannot be read, so commits only it holds cannot be listed.`,
         );
-        expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+        expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+        realGit(fixture.checkout, "worktree", "repair", fixture.folder);
+        const repaired = yield* cleanup.inspect(fixture.folder);
+        const loss = asLoss(yield* cleanup.clear(repaired, undefined));
+        expect(loss?.realFiles).toEqual(repaired.realFiles);
+        expect(yield* cleanup.clear(repaired, loss!)).toBeNull();
       }),
     { realDriver: true },
   ),
@@ -1652,7 +1940,7 @@ it.live("clear accepts an empty .git file when this repository owns the registra
         const leftover = yield* cleanup.inspect(fixture.folder);
         expect(leftover.registered).toBe(true);
         expect(leftover.ownedBy).toBe("pattern");
-        yield* cleanup.clear(leftover, leftover.realFiles.count);
+        expect(yield* cleanup.clear(leftover, filesOnly(leftover))).toBeNull();
         expect(NodeFS.existsSync(fixture.folder)).toBe(false);
         expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
       }),
@@ -1957,10 +2245,9 @@ it.live.each(["clear", "close"] as const)(
             });
           } else {
             const leftover = yield* cleanup.inspect(fixture.folder);
-            const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
-            expect(error.code).toBe("has_files");
-            expect(error.message).not.toContain(detached);
-            yield* cleanup.clear(leftover, leftover.realFiles.count);
+            const loss = asLoss(yield* cleanup.clear(leftover, undefined));
+            expect(loss?.commits).toEqual([]);
+            expect(yield* cleanup.clear(leftover, loss!)).toBeNull();
           }
           expect(realGit(fixture.checkout, "rev-parse", "keep")).toBe(detached);
         }),
@@ -1978,7 +2265,9 @@ it.live("clear refuses an empty gitfile in an unregistered folder", () =>
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
         expect(leftover.ownedBy).toBeNull();
-        expect((yield* cleanup.clear(leftover, 0).pipe(Effect.flip)).code).toBe("operation_failed");
+        expect((yield* cleanup.clear(leftover, undefined).pipe(Effect.flip)).code).toBe(
+          "operation_failed",
+        );
       }),
     { realDriver: true },
   ),
@@ -2298,12 +2587,12 @@ it.live("unconfirmed clear deletes only the branch value it checked", () =>
           const cleanup = yield* CleanupModule;
           const leftover = yield* cleanup.inspect(fixture.folder);
           expect(leftover.realFiles.count).toBe(0);
-          const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
-          expect(error.message).toContain(later);
+          const loss = asLoss(yield* cleanup.clear(leftover, undefined));
+          expect(loss?.commits).toEqual([later]);
           expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(later);
           realGit(fixture.checkout, "branch", "keep", later);
           racing = false;
-          yield* cleanup.clear(leftover, 0);
+          expect(yield* cleanup.clear(leftover, undefined)).toBeNull();
           expect(realGit(fixture.checkout, "rev-parse", "keep")).toBe(later);
         }),
       {
@@ -2311,7 +2600,13 @@ it.live("unconfirmed clear deletes only the branch value it checked", () =>
         onGit: (args, fixture) =>
           Effect.sync(() => {
             if (!racing) return;
-            if (args[0] === "show-ref" && args.includes("--hash")) reads++;
+            if (
+              args[0] === "show-ref" &&
+              args.includes("--hash") &&
+              args.at(-1) === `refs/heads/${BRANCH}`
+            ) {
+              reads++;
+            }
             if (
               reads === 2 ||
               (args[0] === "update-ref" && args.includes(`refs/heads/${BRANCH}`))
@@ -2458,10 +2753,10 @@ it.live.each(["t3", "stash"] as const)("clear names a detached commit held only 
         );
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
-        const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
-        expect(error.message).toContain(detached);
+        const loss = asLoss(yield* cleanup.clear(leftover, undefined));
+        expect(loss?.commits).toEqual([detached]);
         realGit(fixture.checkout, "branch", "keep", detached);
-        yield* cleanup.clear(leftover, leftover.realFiles.count);
+        expect(yield* cleanup.clear(leftover, filesOnly(leftover))).toBeNull();
       }),
     { realDriver: true },
   ),
@@ -2528,7 +2823,9 @@ it.live.each(["close", "clear"] as const)(
               ? yield* makeCloseRun(harness, history.merged).pipe(
                   Effect.andThen(cleanup.remove(yield* Ref.get(harness.current), "close")),
                 )
-              : yield* cleanup.clear(yield* cleanup.inspect(fixture.folder), 0).pipe(Effect.flip);
+              : yield* cleanup
+                  .clear(yield* cleanup.inspect(fixture.folder), undefined)
+                  .pipe(Effect.flip);
           const text =
             "stopped" in outcome
               ? outcome.stopped.lines.join("\n")
@@ -2544,7 +2841,9 @@ it.live.each(["close", "clear"] as const)(
               status: "closed",
             });
           } else {
-            yield* cleanup.clear(yield* cleanup.inspect(fixture.folder), 0);
+            expect(
+              yield* cleanup.clear(yield* cleanup.inspect(fixture.folder), undefined),
+            ).toBeNull();
           }
         }),
       { realDriver: true },
@@ -2558,7 +2857,7 @@ it.effect("confirmed clear logs the branch sha it deletes", () =>
       const logger = Logger.make(({ message }) => messages.push(String(message)));
       const cleanup = yield* CleanupModule;
       const leftover = yield* cleanup.inspect((yield* Ref.get(harness.current)).worktreePath);
-      yield* cleanup.clear(leftover, 0).pipe(Effect.withLogger(logger));
+      yield* cleanup.clear(leftover, filesOnly(leftover)).pipe(Effect.withLogger(logger));
       expect(messages.some((message) => message.includes(HEAD))).toBe(true);
     }),
   ),
@@ -2749,7 +3048,7 @@ it.live("discard leaves a damaged folder for inspect and clear", () =>
         expect(NodeFS.existsSync(fixture.folder)).toBe(true);
         const leftover = yield* cleanup.inspect(fixture.folder);
         expect(leftover.ownedBy).toBe("pattern");
-        yield* cleanup.clear(leftover, leftover.realFiles.count);
+        expect(yield* cleanup.clear(leftover, filesOnly(leftover))).toBeNull();
         expect(NodeFS.existsSync(fixture.folder)).toBe(false);
       }),
     { realDriver: true },
@@ -2827,15 +3126,29 @@ it.live("a prunable branch checkout gets a targeted removal remedy", () =>
         const lines = "stopped" in outcome ? outcome.stopped.lines.join("\n") : "";
         expect(lines).toContain("if that folder no longer exists");
         expect(lines.replaceAll("\\", "/")).toContain(
-          `git worktree remove --force "${other.replaceAll("\\", "/")}"`,
+          `git worktree remove "${other.replaceAll("\\", "/")}"`,
         );
+        expect(lines).not.toContain("remove --force");
         expect(lines.replaceAll("\\", "/")).toContain(
           `git worktree unlock "${other.replaceAll("\\", "/")}"`,
         );
-        realGit(fixture.checkout, "worktree", "remove", "--force", other);
+        realGit(fixture.checkout, "worktree", "remove", other);
         expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
           status: "closed",
         });
+
+        const dirty = NodePath.join(fixture.root, "dirty");
+        realGit(fixture.checkout, "worktree", "add", "-b", "dirty", dirty, "main");
+        NodeFS.writeFileSync(NodePath.join(dirty, "work.txt"), "keep\n");
+        const refused = NodeChildProcess.spawnSync("git", [
+          "-C",
+          fixture.checkout,
+          "worktree",
+          "remove",
+          dirty,
+        ]);
+        expect(refused.status).not.toBe(0);
+        expect(NodeFS.readFileSync(NodePath.join(dirty, "work.txt"), "utf8")).toBe("keep\n");
       }),
     { realDriver: true },
   ),
@@ -2848,7 +3161,7 @@ it.live("clear removes a symbolic ref without deleting its target", () =>
         makeRealHistory(fixture);
         realGit(fixture.checkout, "symbolic-ref", `refs/heads/${BRANCH}`, "refs/heads/main");
         const cleanup = yield* CleanupModule;
-        yield* cleanup.clear(yield* cleanup.inspect(fixture.folder), 0);
+        expect(yield* cleanup.clear(yield* cleanup.inspect(fixture.folder), undefined)).toBeNull();
         expect(realGit(fixture.checkout, "rev-parse", "main")).not.toBe("");
         expect(
           NodeChildProcess.spawnSync("git", [
@@ -3326,7 +3639,7 @@ it.effect("clear cancellation waits for the worker, its timeout, or shutdown", (
           harness.addFolder(["work.txt"]);
           const cleanup = yield* CleanupModule;
           const leftover = yield* cleanup.inspect(fixture.folder);
-          const caller = yield* Effect.forkChild(cleanup.clear(leftover, 1));
+          const caller = yield* Effect.forkChild(cleanup.clear(leftover, filesOnly(leftover)));
           yield* Deferred.await(harness.workerStarted);
           const cancelling = yield* Effect.forkChild(Fiber.interrupt(caller));
           yield* Effect.yieldNow;
@@ -3346,7 +3659,7 @@ it.effect("clear cancellation waits for the worker, its timeout, or shutdown", (
           harness.addFolder(["work.txt"]);
           const cleanup = yield* CleanupModule;
           const leftover = yield* cleanup.inspect(fixture.folder);
-          const caller = yield* Effect.forkChild(cleanup.clear(leftover, 1));
+          const caller = yield* Effect.forkChild(cleanup.clear(leftover, filesOnly(leftover)));
           yield* Deferred.await(harness.workerStarted);
           const cancelling = yield* Effect.forkChild(Fiber.interrupt(caller));
           yield* Effect.yieldNow;
@@ -3367,7 +3680,7 @@ it.effect("clear cancellation waits for the worker, its timeout, or shutdown", (
           harness.addFolder(["work.txt"]);
           const cleanup = yield* CleanupModule;
           const leftover = yield* cleanup.inspect(fixture.folder);
-          yield* Effect.forkChild(cleanup.clear(leftover, 1));
+          yield* Effect.forkChild(cleanup.clear(leftover, filesOnly(leftover)));
           yield* Deferred.await(harness.workerStarted);
         }),
       { workerGate: Effect.never },

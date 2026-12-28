@@ -9,8 +9,6 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { readDesktopUpdateStateFromAtom } from "~/plusplus/updateOverrides";
 
 type DesktopUpdateBridge = Pick<DesktopBridge, "getUpdateState" | "onUpdateState">;
 
@@ -91,9 +89,6 @@ function createDesktopUpdateStateAtom(getBridge: () => DesktopUpdateBridge | und
 }
 
 export const desktopUpdateStateAtom = createDesktopUpdateStateAtom(getDesktopUpdateBridge);
-export function readDesktopUpdateState(): DesktopUpdateState | null {
-  return readDesktopUpdateStateFromAtom(appAtomRegistry, desktopUpdateStateAtom);
-}
 
 export function useDesktopUpdateState(): DesktopUpdateState | null {
   return AsyncResult.getOrElse(useAtomValue(desktopUpdateStateAtom), () => null);

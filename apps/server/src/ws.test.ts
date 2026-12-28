@@ -115,9 +115,7 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
-import * as UpstreamMergeAccess from "./plusplus/UpstreamMergeAccess.ts";
 import * as TokenEfficiencySnapshotService from "./plusplus/tokenEfficiency/TokenEfficiencySnapshotService.ts";
-import * as UpstreamSyncService from "./plusplus/upstreamSync/UpstreamSyncService.ts";
 import * as UpstreamMergeModules from "./plusplus/upstreamMerge/modules.ts";
 import * as UpstreamMergeService from "./plusplus/upstreamMerge/UpstreamMergeService.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -504,11 +502,7 @@ const layerConfigSources = makeLayerConfigSources();
 const layerServerConfigRpcServices = (id: string) =>
   Layer.mergeAll(
     // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this test never invokes them.
-    Layer.mock(UpstreamMergeAccess.UpstreamMergeAccess)({ check: Effect.succeed(false) }),
-    // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this test never invokes them.
     Layer.mock(TokenEfficiencySnapshotService.TokenEfficiencySnapshotService)({}),
-    // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this test never invokes them.
-    Layer.mock(UpstreamSyncService.UpstreamSyncService)({}),
     // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- ++ WebSocket RPC layers require these services and this test never invokes them.
     Layer.mock(UpstreamMergeService.UpstreamMergeService)({
       agent: {

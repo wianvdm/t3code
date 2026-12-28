@@ -96,8 +96,6 @@ async function setup(
   const run = makeDecideRun({ runId, projectId: project.id, items: [...items], ...overrides });
   const stack = new AsyncDisposableStack();
   await page.viewport(1200, 900);
-  localStorage.setItem("t3code:upstream-merge-preview", "1");
-  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
   stack.use(installFakeEnvironment([], { extraProjects: [project] }));
   stack.use(
     answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () =>
@@ -205,8 +203,6 @@ async function setupRefetch(items: ReadonlyArray<Item>, runId: string, view: Vie
   let reloads = 0;
   let healthy = false;
   const stack = new AsyncDisposableStack();
-  localStorage.setItem("t3code:upstream-merge-preview", "1");
-  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
   stack.use(installFakeEnvironment([], { extraProjects: [project] }));
   stack.use(
     answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () =>
@@ -548,8 +544,6 @@ async function setupApplying(
   const queues = new Set<Queue.Queue<ReturnType<typeof decideSnapshot>>>();
   const decisions: Decision[] = [];
   const stack = new AsyncDisposableStack();
-  localStorage.setItem("t3code:upstream-merge-preview", "1");
-  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
   stack.use(installFakeEnvironment([], { extraProjects: [project] }));
   stack.use(
     answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () =>
@@ -1235,8 +1229,6 @@ it("retries a failed item content load", async () => {
           );
     }),
   );
-  localStorage.setItem("t3code:upstream-merge-preview", "1");
-  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
   stack.use(
     await render(
       <AppAtomRegistryProvider>
