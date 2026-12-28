@@ -362,8 +362,25 @@ const make = Effect.gen(function* () {
 
   const resume = Effect.fn("AiModule.resume")(function* (run: Run) {
     if (run.ai === undefined) return yield* invalid("This merge has no AI thread to continue.");
-    const thread = yield* requireInactive(run);
-    const settled = yield* withWatchServices(settleAnswers(run, thread));
+    const thread = yield* read(run.ai.threadId);
+    if (isTurnActive(thread)) {
+      if (run.status !== "interrupted") {
+        return yield* invalid("Wait for AI's current turn to end before continuing the merge.");
+      }
+      const applied = yield* withWatchServices(applyAnswers(run));
+      const now = yield* timestamp;
+      return yield* store.change(run.runId, {}, (current) =>
+        applyOutcome(
+          { ...current, ai: { ...current.ai!, state: "working" } },
+          { next: applied.step, status: "running" },
+          now,
+        ),
+      );
+    }
+    const settled = yield* withWatchServices(settleAnswers(run, thread)).pipe(
+      Effect.catchTags({ MergeFailure: (error) => saveResumeFailure(run, error) }),
+    );
+    if (!("misused" in settled)) return settled;
     if (settled.misused) return settled.run;
     const purpose = settled.run.ai!.purpose;
     const remaining = purpose === "items" ? itemsForAi(settled.run) : checksForAi(settled.run);
@@ -622,6 +639,41 @@ const make = Effect.gen(function* () {
     return null;
   };
 
+  const stageResolved = Effect.fn("AiModule.stageResolved")(function* (run: Run, itemPath: string) {
+    const listed = yield* git
+      .execute({
+        operation: "AiModule.stageResolved",
+        cwd: run.worktreePath,
+        args: ["--literal-pathspecs", "ls-files", "-s", "--", itemPath],
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.mapError(threadFailure("Could not check the resolved path's index entry")));
+    if (listed.exitCode !== 0) {
+      return yield* failure(
+        "operation_failed",
+        listed.stderr.trim() || `Could not inspect ${itemPath} in the index.`,
+      );
+    }
+    const exists = yield* fileSystem
+      .exists(path.join(run.worktreePath, itemPath))
+      .pipe(Effect.mapError(() => failure("operation_failed", `Could not inspect ${itemPath}.`)));
+    if (listed.stdout.trim() === "" && !exists) return;
+    const staged = yield* git
+      .execute({
+        operation: "AiModule.resolved",
+        cwd: run.worktreePath,
+        args: ["--literal-pathspecs", "add", "-A", "--", itemPath],
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.mapError(threadFailure("Could not stage the resolved file")));
+    if (staged.exitCode !== 0) {
+      return yield* failure(
+        "operation_failed",
+        staged.stderr.trim() || `Could not stage ${itemPath}.`,
+      );
+    }
+  });
+
   const resolved = Effect.fn("AiModule.agent.resolved")(function* (run: Run, itemPath: string) {
     const refused = requireAgentOpen(run);
     if (refused !== null) return yield* refused;
@@ -637,22 +689,7 @@ const make = Effect.gen(function* () {
       }
     }
     yield* requireInside(run, itemPath);
-    if (ai.purpose === "items") {
-      const staged = yield* git
-        .execute({
-          operation: "AiModule.resolved",
-          cwd: run.worktreePath,
-          args: ["--literal-pathspecs", "add", "-A", "--", itemPath],
-          allowNonZeroExit: true,
-        })
-        .pipe(Effect.mapError(threadFailure("Could not stage the resolved file")));
-      if (staged.exitCode !== 0) {
-        return yield* failure(
-          "operation_failed",
-          staged.stderr.trim() || `Could not stage ${itemPath}.`,
-        );
-      }
-    }
+    if (ai.purpose === "items") yield* stageResolved(run, itemPath);
     const settled = yield* decisions.settleFromFolder(run);
     if (ai.purpose !== "items") return settled;
     const after = settled.items.find((candidate) => candidate.path === itemPath);
@@ -705,9 +742,6 @@ const make = Effect.gen(function* () {
       if (input.kind === "reopen" && found.locked !== true) {
         return yield* invalid("Only a locked choice can be reopened. Ask a question instead.");
       }
-      if (input.kind === "reopen" && input.options.length > 0) {
-        return yield* invalid("A reopen takes no options; the user chooses ai, keep, or me.");
-      }
     } else if (input.kind === "reopen") {
       return yield* invalid("Change the file directly; the user asked for this fix, not a reopen.");
     }
@@ -727,7 +761,7 @@ const make = Effect.gen(function* () {
             kind: input.kind,
             path: input.path,
             text: input.text,
-            options: input.options,
+            options: input.kind === "reopen" ? [] : input.options,
             askedAt,
           },
         ],

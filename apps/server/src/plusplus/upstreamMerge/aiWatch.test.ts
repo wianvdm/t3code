@@ -23,6 +23,7 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { ProjectionStoreV2 } from "../facade.ts";
 import { GitVcsDriver } from "../facade.server.ts";
 import { applyAnswers, isTurnActive, settleAnswers, watch, type WatchMemory } from "./aiWatch.ts";
+import { reopenForAi, reopenForUser } from "./settleFolder.ts";
 import { DecisionsModule, RunStore } from "./modules.ts";
 import { acceptCommand, applyOutcome, type RunCommand } from "./runMachine.ts";
 
@@ -344,6 +345,84 @@ describe("service-owned work", () => {
         applyOutcome(current, { next, status: "waiting" }, AT),
       );
       expect(outcome).toMatchObject({ step: next, status: "waiting" });
+    }),
+  );
+
+  it.effect.each([
+    { command: { name: "runChecks", input: { runId: "run-ai" } } },
+    { command: { name: "saveFix", input: { runId: "run-ai", files: [] } } },
+  ] as const)(
+    "keeps service-owned $command.name waiting when its turn is active and after it ends",
+    ({ command }) =>
+      Effect.gen(function* () {
+        const base = makeRun({ status: "waiting", ai: { ...makeRun().ai!, state: "waiting" } });
+        const accepted = acceptCommand(command as RunCommand, base, AT);
+        const world = yield* makeWorld({ run: accepted });
+        yield* world.store.change(accepted.runId, {}, (current) =>
+          applyOutcome(current, { next: "checks", status: "waiting" }, AT),
+        );
+        yield* Ref.set(
+          world.thread,
+          makeThread({
+            status: "running",
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("approval-1"),
+              kind: "permission",
+              createdAt: DateTime.makeUnsafe(AT),
+              blocking: false,
+            },
+          }),
+        );
+        const active = yield* runWatch(world);
+        expect(active).toMatchObject({
+          step: "checks",
+          status: "waiting",
+          ai: { state: "waiting" },
+        });
+        yield* Ref.set(
+          world.thread,
+          makeThread({
+            status: "completed",
+            latestRunId: "thread-turn-1" as OrchestrationV2ThreadShell["latestRunId"],
+            latestRunCompletedAt: DateTime.makeUnsafe("2026-01-01T00:00:01.000Z"),
+          }),
+        );
+        const ended = yield* runWatch(world);
+        expect(ended).toMatchObject({
+          step: "checks",
+          status: "waiting",
+          ai: { state: "finished" },
+        });
+      }),
+  );
+
+  it.effect("keeps a checks rerun active without leaving it finished and running", () =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        step: "checks",
+        status: "waiting",
+        checks: { state: "failed", results: [] },
+        ai: { ...makeRun().ai!, purpose: "checks", state: "waiting" },
+      });
+      const world = yield* makeWorld({ run, thread: makeThread({ status: "running" }) });
+      expect(yield* runWatch(world)).toMatchObject({
+        step: "checks",
+        status: "running",
+        ai: { state: "working" },
+      });
+      yield* Ref.set(
+        world.thread,
+        makeThread({
+          status: "completed",
+          latestRunId: "thread-turn-1" as OrchestrationV2ThreadShell["latestRunId"],
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-01-01T00:00:01.000Z"),
+        }),
+      );
+      expect(yield* runWatch(world)).toMatchObject({
+        step: "checks",
+        status: "waiting",
+        ai: { state: "finished" },
+      });
     }),
   );
 
@@ -676,7 +755,14 @@ describe("turn memory and thread answers", () => {
           ],
         },
       });
-      const world = yield* makeWorld({ run });
+      const world = yield* makeWorld({
+        run,
+        thread: makeThread({
+          status: "completed",
+          latestRunId: "thread-turn-1" as OrchestrationV2ThreadShell["latestRunId"],
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-01-01T00:00:01.000Z"),
+        }),
+      });
       yield* runWatch(world);
       yield* runWatch(world);
       expect(yield* Ref.get(world.events)).toEqual(["settle", "save"]);
@@ -736,6 +822,66 @@ describe("turn memory and thread answers", () => {
     }),
   );
 
+  it.effect("an app answer id does not close another open question", () =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        items: [
+          {
+            ...decided("a.ts"),
+            decision: {
+              by: "ai" as const,
+              choice: "custom" as const,
+              result: null,
+              at: "2026-01-01T00:00:02.000Z",
+            },
+          },
+        ],
+        ai: {
+          ...makeRun().ai!,
+          requests: [
+            { id: "q", kind: "question", path: "a.ts", text: "Which?", options: [], askedAt: AT },
+          ],
+        },
+      });
+      const world = yield* makeWorld({
+        run,
+        messages: [userMessage("upstream-merge:answer:thread-1:other", "2026-01-01T00:00:01.000Z")],
+      });
+      const result = yield* runWatch(world);
+      expect(result.ai?.requests).toHaveLength(1);
+    }),
+  );
+
+  it.effect("a message older than the question does not close it", () =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        items: [
+          {
+            ...decided("a.ts"),
+            decision: {
+              by: "ai" as const,
+              choice: "custom" as const,
+              result: null,
+              at: "2026-01-01T00:00:02.000Z",
+            },
+          },
+        ],
+        ai: {
+          ...makeRun().ai!,
+          requests: [
+            { id: "q", kind: "question", path: "a.ts", text: "Which?", options: [], askedAt: AT },
+          ],
+        },
+      });
+      const world = yield* makeWorld({
+        run,
+        messages: [userMessage("human-old", "2025-12-31T00:00:00.000Z")],
+      });
+      const result = yield* runWatch(world);
+      expect(result.ai?.requests).toHaveLength(1);
+    }),
+  );
+
   it.effect("a later user message closes a checks question when the turn is over", () =>
     Effect.gen(function* () {
       const run = makeRun({
@@ -760,6 +906,34 @@ describe("turn memory and thread answers", () => {
 });
 
 describe("saved answers", () => {
+  it.effect.each([
+    { kind: "reopen" as const, value: "keep" },
+    { kind: "question" as const, value: "ours" },
+  ])("$kind answer $value needs no git call", ({ kind, value }) =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        items: [decided("a.ts", "you")],
+        ai: {
+          ...makeRun().ai!,
+          requests: [
+            {
+              id: "answer",
+              kind,
+              path: "a.ts",
+              text: "Answer?",
+              options: [],
+              askedAt: AT,
+              answer: { value, at: "2026-01-01T00:00:02.000Z" },
+            },
+          ],
+        },
+      });
+      const world = yield* makeWorld({ run });
+      expect(yield* provide(world, applyAnswers(run))).toBe(run);
+      expect(yield* Ref.get(world.gitCalls)).toEqual([]);
+    }),
+  );
+
   const reopenRequest = (answer: "ai" | "me", at = "2026-01-01T00:00:02.000Z") => ({
     id: `reopen-${answer}`,
     kind: "reopen" as const,
@@ -912,6 +1086,89 @@ const inRealGit = <A, E, R>(
   );
 
 describe("git misuse", () => {
+  it.live("checks a foreign commit before applying an answered reopen", () =>
+    inRealGit((fixture) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseBlob = yield* fixture.git(fixture.folder, ["hash-object", "--", "file.txt"]);
+        yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "merge"]);
+        const gitDir = yield* fixture.git(fixture.folder, ["rev-parse", "--absolute-git-dir"]);
+        yield* fs.writeFileString(
+          path.join(gitDir, "upstream-sync.resolver.json"),
+          `${JSON.stringify({ paths: { "file.txt": { index: `100644 ${baseBlob}`, halted: true, worktree: baseBlob } } })}\n`,
+        );
+        yield* fs.writeFileString(path.join(fixture.folder, "file.txt"), "foreign\n");
+        yield* fixture.git(fixture.folder, ["add", "file.txt"]);
+        yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "foreign"]);
+        const locked = item("file.txt", {
+          inputs: { base: baseBlob, ours: baseBlob, theirs: baseBlob },
+          decision: { by: "you", choice: "custom", result: "result", at: AT },
+          locked: true,
+        });
+        const run = makeRun({
+          forkCheckoutPath: fixture.folder,
+          worktreePath: fixture.folder,
+          pins: fixture.run.pins,
+          items: [locked],
+          ai: {
+            ...makeRun().ai!,
+            requests: [
+              {
+                id: "reopen",
+                kind: "reopen",
+                path: "file.txt",
+                text: "Reopen?",
+                options: [],
+                askedAt: AT,
+                answer: { value: "me", at: "2026-01-01T00:00:02.000Z" },
+              },
+            ],
+          },
+        });
+        const world = yield* makeWorld({ run, driver: fixture.driver });
+        const bytes = (text: string) => new TextEncoder().encode(text);
+        const blobs = new Map([
+          ["base", bytes("base\n")],
+          ["ours", bytes("base\n")],
+          ["theirs", bytes("upstream\n")],
+          ["result", bytes("base\n")],
+        ]);
+        const store = {
+          ...world.store,
+          getBlob: (_runId: string, sha: string) =>
+            blobs.has(sha)
+              ? Effect.succeed(blobs.get(sha)!)
+              : Effect.fail(
+                  new MergeFailure({ code: "operation_failed", message: "missing blob" }),
+                ),
+          putBlob: () => Effect.succeed("result"),
+        } as unknown as RunStore["Service"];
+        const decisions = DecisionsModule.of({
+          reopenForAi: (run: Run, itemPath: string) => reopenForAi(run, itemPath),
+          reopenForUser: (run: Run, itemPath: string) => reopenForUser(run, itemPath),
+        } as unknown as DecisionsModule["Service"]);
+        const layers = Layer.mergeAll(
+          world.layers,
+          Layer.succeed(RunStore, store),
+          Layer.succeed(DecisionsModule, decisions),
+        );
+        const apply = (current: Run) => applyAnswers(current).pipe(Effect.provide(layers));
+        const before = yield* Ref.get(world.current);
+        const error = yield* Effect.flip(apply(run));
+        expect(error.code).toBe("invalid_state");
+        expect(yield* Ref.get(world.current)).toEqual(before);
+        expect(yield* fs.readFileString(path.join(fixture.folder, "file.txt"))).toBe("foreign\n");
+        expect((yield* Ref.get(world.current)).items[0]?.locked).toBe(true);
+        yield* fixture.git(fixture.folder, ["reset", "--keep", fixture.baseSha]);
+        const applied = yield* apply(run);
+        expect(applied.items[0]).toMatchObject({ assigned: "you", draft: "result" });
+        expect(applied.items[0]?.locked).toBeUndefined();
+        expect(yield* fs.readFileString(path.join(fixture.folder, "file.txt"))).toBe("base\n");
+      }),
+    ),
+  );
+
   it.live("rejects an agent-made merge commit with the correct parents", () =>
     inRealGit((fixture) =>
       Effect.gen(function* () {
@@ -924,7 +1181,7 @@ describe("git misuse", () => {
           stop: { action: "retry", code: "git" },
         });
         expect(result.stop?.lines[0]).toBe(
-          "There is a commit in the merge folder that this merge did not make. AI may not commit.",
+          "There is a commit in the merge folder that this merge did not make. If AI made it, it went against its rules.",
         );
         expect(yield* Ref.get(world.events)).toEqual(["save"]);
       }),
@@ -981,7 +1238,7 @@ describe("git misuse", () => {
           stop: {
             action: "retry",
             lines: [
-              `AI pushed ${fixture.run.branch}, which only you may do. Delete it with: git push origin --delete ${fixture.run.branch}`,
+              `${fixture.run.branch} is on origin, and this merge did not push it. AI may not push. If it holds nothing you need, delete it with: git push origin --delete ${fixture.run.branch}`,
             ],
           },
         });

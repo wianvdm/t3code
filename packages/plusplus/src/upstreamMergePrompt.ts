@@ -232,7 +232,14 @@ const formatAnsweredRequest = (request: Request): ReadonlyArray<string> => {
 };
 
 const answersSectionLines = (run: Run): ReadonlyArray<string> => {
-  const entries = (run.ai?.requests ?? []).flatMap(formatAnsweredRequest);
+  const entries = (run.ai?.requests ?? [])
+    .filter((request) => {
+      const value = request.answer?.value;
+      if (value !== "me" && value !== LEAVE_TO_ME) return true;
+      if (run.ai?.purpose !== "items") return false;
+      return run.items.find((item) => item.path === request.path)?.assigned !== "ai";
+    })
+    .flatMap(formatAnsweredRequest);
   return ["Answers so far:", ...(entries.length === 0 ? ["- None."] : entries)];
 };
 
@@ -246,7 +253,9 @@ const purposeRuleLines = (purpose: AiPurpose): ReadonlyArray<string> =>
 
 const startSectionLines = (purpose: AiPurpose): ReadonlyArray<string> => [
   "Start like this:",
-  "1. Read every open item and the locked items before you edit.",
+  purpose === "items"
+    ? "1. Read every open item. Then read each locked file your items use, import or are used by, and check that the merge still compiles with it."
+    : "1. Read every open item and the locked items before you edit.",
   purpose === "items"
     ? "2. Ask now, in one go: a question for each item where two results are both reasonable and the user would care which; a reopen request for each locked choice that cannot work with the rest, for example code it removed that other files still use."
     : "2. Ask now, in one go, a question for each fix that needs a choice by the user.",

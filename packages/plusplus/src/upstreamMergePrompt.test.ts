@@ -181,20 +181,23 @@ describe("buildUpstreamMergePrompt", () => {
   it.each([
     {
       purpose: "items" as const,
+      read: "1. Read every open item. Then read each locked file your items use, import or are used by, and check that the merge still compiles with it.",
       ask: "2. Ask now, in one go: a question for each item where two results are both reasonable and the user would care which; a reopen request for each locked choice that cannot work with the rest, for example code it removed that other files still use.",
     },
     {
       purpose: "checks" as const,
+      read: "1. Read every open item and the locked items before you edit.",
       ask: "2. Ask now, in one go, a question for each fix that needs a choice by the user.",
     },
     {
       purpose: "ci" as const,
+      read: "1. Read every open item and the locked items before you edit.",
       ask: "2. Ask now, in one go, a question for each fix that needs a choice by the user.",
     },
-  ])("tells $purpose work how to start", ({ purpose, ask }) => {
+  ])("tells $purpose work how to start", ({ purpose, read, ask }) => {
     const prompt = buildUpstreamMergePrompt(makeRun(purpose), { continued: false });
     expect(prompt).toContain("Start like this:");
-    expect(prompt).toContain("1. Read every open item and the locked items before you edit.");
+    expect(prompt).toContain(read);
     expect(prompt).toContain(ask);
     expect(prompt).toContain(
       "3. Then settle the items without an open request, and end your turn.",
@@ -350,6 +353,41 @@ describe("buildUpstreamMergePrompt", () => {
     expect(prompt).toContain("Question: Which helper signature wins?");
     expect(prompt).toContain("Answer: Keep async");
     expect(prompt).not.toContain("Unanswered question should not be listed as answered");
+  });
+
+  it("omits user-held answers from checks and items assigned back to AI", () => {
+    const requests: ReadonlyArray<Request> = [
+      {
+        id: "reopen-me",
+        kind: "reopen",
+        path: "apps/server/src/config.ts",
+        text: "Reopen?",
+        options: [],
+        askedAt: TIMESTAMP,
+        answer: { value: "me", at: TIMESTAMP },
+      },
+      {
+        id: "leave",
+        kind: "question",
+        path: "apps/server/src/config.ts",
+        text: "Take this?",
+        options: [],
+        askedAt: TIMESTAMP,
+        answer: { value: "leave-to-me", at: TIMESTAMP },
+      },
+    ];
+    for (const purpose of ["items", "checks", "ci"] as const) {
+      const prompt = buildUpstreamMergePrompt(
+        makeRun(purpose, {
+          items: [makeItem({ path: "apps/server/src/config.ts", assigned: "ai" })],
+          requests,
+        }),
+        { continued: true },
+      );
+      expect(prompt).toContain("Answers so far:\n- None.");
+      expect(prompt).not.toContain("Reopen?");
+      expect(prompt).not.toContain("Take this?");
+    }
   });
 
   it("keeps a 5,000-character finding with code fences and injection lines whole inside a longer fence", () => {

@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
@@ -25,6 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
@@ -37,6 +39,8 @@ import {
   ThreadLaunchService,
   ThreadManagementService,
 } from "../facade.ts";
+import * as ServerConfig from "../../config.ts";
+import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { GitVcsDriver } from "../facade.server.ts";
 import * as Ai from "./ai.ts";
 import { AiModule, type AgentRequest, DecisionsModule, RunStore } from "./modules.ts";
@@ -261,8 +265,8 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
       const previous = (yield* Ref.get(receipts)).get(commandId);
       if (previous?.status === "rejected") {
         return yield* Effect.fail({
-          _tag: "OrchestratorCommandPreviouslyRejectedError",
-          message: "rejected",
+          _tag: "ThreadLaunchError",
+          cause: { _tag: "OrchestratorCommandPreviouslyRejectedError", message: "rejected" },
         });
       }
       if (previous?.status === "accepted") {
@@ -279,8 +283,8 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
           new Map(all).set(commandId, { threadId: id, status: "rejected" }),
         );
         return yield* Effect.fail({
-          _tag: "OrchestratorCommandPreviouslyRejectedError",
-          message: "rejected",
+          _tag: "ThreadLaunchError",
+          cause: { _tag: "OrchestratorCommandPreviouslyRejectedError", message: "rejected" },
         });
       }
       yield* Ref.update(receipts, (all) =>
@@ -477,7 +481,8 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
               yield* Ref.update(gitCalls, (all) => [...all, args]);
               const run = yield* Ref.get(saved);
               const gitArgs = args[0] === "--no-replace-objects" ? args.slice(1) : args;
-              if (gitArgs[0] === "cat-file") {
+              const command = gitArgs.find((arg) => !arg.startsWith("-"));
+              if (command === "cat-file") {
                 return {
                   exitCode: 0,
                   stdout: `tree ${"c".repeat(40)}\nparent ${run.pins.baseSha}\n`,
@@ -486,7 +491,16 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
                   stderrTruncated: false,
                 };
               }
-              if (gitArgs[0] === "ls-remote") {
+              if (command === "ls-files") {
+                return {
+                  exitCode: 0,
+                  stdout: `100644 ${SHA} 0\t${gitArgs.at(-1)}\n`,
+                  stderr: "",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                };
+              }
+              if (command === "ls-remote") {
                 return {
                   exitCode: options.remoteSha === undefined ? 1 : 0,
                   stdout:
@@ -501,7 +515,7 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
               const sha = options.headSha ?? run.commit?.sha ?? run.pins.baseSha;
               return {
                 exitCode: 0,
-                stdout: gitArgs[0] === "rev-parse" && gitArgs.includes("HEAD") ? `${sha}\n` : "",
+                stdout: command === "rev-parse" && gitArgs.includes("HEAD") ? `${sha}\n` : "",
                 stderr: "",
                 stdoutTruncated: false,
                 stderrTruncated: false,
@@ -747,6 +761,20 @@ it.effect("an active turn refuses start, resume, and takeBack", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("resume adopts an interrupted active turn without sending", () =>
+  Effect.gen(function* () {
+    const initial = aiRun({
+      status: "interrupted",
+      ai: { threadId: THREAD_ID, purpose: "items", state: "working", requests: [] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf(THREAD_ID, { status: "running", activeRunId: "turn-1" }));
+    const resumed = yield* world.ai.resume(initial);
+    expect(resumed).toMatchObject({ status: "running", ai: { state: "working" } });
+    expect(yield* Ref.get(world.sent)).toEqual([]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("a second handoff uses the same idle thread", () =>
   Effect.gen(function* () {
     const initial = aiRun({ status: "waiting" });
@@ -883,19 +911,17 @@ it.effect("ask enforces locked, held, and reopen rules", () =>
     const unlocked = yield* Effect.flip(
       ai.agent.ask(initial, { kind: "reopen", path: "open.ts", text: "Change?", options: [] }),
     );
-    const options = yield* Effect.flip(
-      ai.agent.ask(initial, {
-        kind: "reopen",
-        path: "locked.ts",
-        text: "Change?",
-        options: ["yes"],
-      }),
-    );
+    const reopened = yield* ai.agent.ask(initial, {
+      kind: "reopen",
+      path: "locked.ts",
+      text: "Change?",
+      options: ["yes"],
+    });
     expect(locked.code).toBe("locked");
     expect(locked.message).toContain("use kind reopen");
     expect(held.message).toContain("user already decides");
     expect(unlocked.message).toContain("Only a locked choice");
-    expect(options.message).toContain("takes no options");
+    expect(reopened.ai?.requests.at(-1)?.options).toEqual([]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -1307,7 +1333,7 @@ it.effect("resume twice with the branch still pushed sends nothing", () =>
     const world = yield* makeWorld(initial, { remoteSha: initial.pins.baseSha });
     yield* world.putShell(shellOf());
     const first = yield* world.ai.resume(initial);
-    expect(first.stop?.lines[0]).toContain("AI pushed");
+    expect(first.stop?.lines[0]).toContain("is on origin, and this merge did not push it");
     const second = yield* world.ai.resume(first);
     expect(second.status).toBe("stopped");
     expect(yield* Ref.get(world.sent)).toEqual([]);
@@ -1405,6 +1431,50 @@ it.effect("stop leaves a finished run unchanged but detaches its idle session", 
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect.each(["checks", "ci"] as const)(
+  "leave-to-me keeps an AI decision in a $purpose thread",
+  (purpose) =>
+    Effect.gen(function* () {
+      const decision = { by: "ai" as const, choice: "custom" as const, result: SHA, at: BEFORE };
+      const request = questionOf();
+      const initial = runOf({
+        step: purpose === "checks" ? "checks" : "ship",
+        status: "waiting",
+        items: [itemOf("a.ts", { decision })],
+        ai: { threadId: THREAD_ID, purpose, state: "waiting", requests: [request] },
+      });
+      const world = yield* makeWorld(initial);
+      yield* world.putShell(shellOf());
+      const answered = yield* world.ai.answer(initial, {
+        ...request,
+        answer: { value: "leave-to-me", at: NOW },
+      });
+      expect(answered.step).toBe(initial.step);
+      expect(answered.items[0]?.decision).toEqual(decision);
+      expect(answered.items[0]?.assigned).toBeUndefined();
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("leave-to-me never reopens a decision made by you", () =>
+  Effect.gen(function* () {
+    const decision = { by: "you" as const, choice: "ours" as const, result: SHA, at: BEFORE };
+    const request = questionOf();
+    const initial = aiRun({
+      status: "waiting",
+      items: [itemOf("a.ts", { decision })],
+      ai: { threadId: THREAD_ID, purpose: "items", state: "waiting", requests: [request] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    const answered = yield* world.ai.answer(initial, {
+      ...request,
+      answer: { value: "leave-to-me", at: NOW },
+    });
+    expect(answered.items[0]?.decision).toEqual(decision);
+    expect(answered.items[0]?.assigned).toBeUndefined();
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("a CI question on a locked item is recorded and answered without reopening it", () =>
   Effect.gen(function* () {
     const lockedItem = itemOf("a.ts", decided());
@@ -1454,6 +1524,20 @@ it.effect("answer command ids are unique across merge threads", () =>
     yield* world.ai.answer(second, { ...request, answer: { value: "ours", at: NOW } });
     const ids = (yield* Ref.get(world.sent)).map((input) => input.commandId);
     expect(new Set(ids).size).toBe(2);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a resume settlement failure returns a retry stop", () =>
+  Effect.gen(function* () {
+    const initial = aiRun();
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    yield* Ref.set(world.settleBehavior, () => Effect.fail(fakeFailure("settle failed")));
+    const resumed = yield* world.ai.resume(initial);
+    expect(resumed).toMatchObject({
+      status: "stopped",
+      stop: { code: "ai", action: "retry", lines: ["settle failed"] },
+    });
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -1593,4 +1677,64 @@ it.effect.each(["checks", "ci"] as const)(
       expect(yield* world.ai.agent.resolved(initial, "other.ts")).toEqual(initial);
       expect(yield* Ref.get(world.gitCalls)).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+const realGitLayer = GitVcsDriver.layer.pipe(
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-ai-resolved-" })),
+  Layer.provideMerge(VcsProcess.layer),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+it.live("resolved accepts a file removed with git rm", () =>
+  Effect.gen(function* () {
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ai-resolved-rm-" });
+    const git = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+      const result = yield* driver.execute({
+        operation: "ai.test.resolved",
+        cwd: folder,
+        args,
+        allowNonZeroExit: true,
+        env: {
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.invalid",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.invalid",
+        },
+      });
+      if (result.exitCode !== 0) return yield* Effect.die(result.stderr);
+      return result.stdout.trim();
+    });
+    yield* git(["init", "--quiet", "--initial-branch=main", "--template="]);
+    yield* git(["config", "user.name", "Test"]);
+    yield* git(["config", "user.email", "test@example.invalid"]);
+    yield* fs.writeFileString(path.join(folder, "deleted.txt"), "delete me\n");
+    yield* git(["add", "deleted.txt"]);
+    yield* git(["commit", "--quiet", "-m", "base"]);
+    yield* git(["rm", "deleted.txt"]);
+    const initial = workingRun({
+      worktreePath: folder,
+      items: [itemOf("deleted.txt", { kind: "upstream-deleted", assigned: "ai" })],
+    });
+    const world = yield* makeWorld(initial);
+    yield* Ref.set(world.settleBehavior, (_run) =>
+      Ref.updateAndGet(world.saved, (current) => ({
+        ...current,
+        items: current.items.map((item: Item) =>
+          item.path === "deleted.txt"
+            ? {
+                ...item,
+                decision: { by: "ai" as const, choice: "upstream" as const, result: null, at: NOW },
+              }
+            : item,
+        ),
+      })),
+    );
+    const settled = yield* world.ai.agent
+      .resolved(initial, "deleted.txt")
+      .pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, driver));
+    expect(settled.items[0]?.decision).toMatchObject({ by: "ai", result: null });
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(realGitLayer, NodeServices.layer))),
 );

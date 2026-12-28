@@ -109,10 +109,21 @@ export const isTurnActive = (thread: OrchestrationV2ThreadShell | null): boolean
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
     (thread.runningSubagentCount ?? 0) > 0);
 
+const checkUserCommit = Effect.fn("AiWatch.checkUserCommit")(function* (run: Run) {
+  const refusal = yield* readUserCommit(run);
+  if (refusal !== null) {
+    return yield* new MergeFailure({
+      code: "invalid_state",
+      message: refusal.stopped.lines[0] ?? "The merge folder has a user's commit.",
+    });
+  }
+});
+
 /** Puts saved answers into effect that a cut-off did not apply. Idempotent. */
 export const applyAnswers = Effect.fn("AiWatch.applyAnswers")(function* (run: Run) {
   const decisions = yield* DecisionsModule;
   let current = run;
+  let checked = false;
   for (const request of run.ai?.requests ?? []) {
     const answer = request.answer;
     const reopen = request.kind === "reopen" && (answer?.value === "ai" || answer?.value === "me");
@@ -125,6 +136,10 @@ export const applyAnswers = Effect.fn("AiWatch.applyAnswers")(function* (run: Ru
       request.kind === "question" &&
       answer.value === "leave-to-me" &&
       item.decision.by === "ai";
+    if (!checked) {
+      checked = true;
+      yield* checkUserCommit(run);
+    }
     if (request.kind === "reopen" && answer.value === "ai") {
       current = yield* decisions.reopenForAi(current, request.path);
       continue;
@@ -222,10 +237,16 @@ const closeThreadQuestions = Effect.fn("AiWatch.closeThreadQuestions")(function*
   }));
 });
 
+const finishStatus = (run: Run): Run["status"] =>
+  run.status === "running" && run.checks.state !== "running" && run.step !== "commit"
+    ? "waiting"
+    : run.status;
+
 const finishChecks = Effect.fn("AiWatch.finishChecks")(function* (run: Run) {
   if (run.ai?.state === "finished" && !hasOpenRequest(run)) return run;
   return yield* changeGuarded(run, (current) => ({
     ...current,
+    status: finishStatus(current),
     ai: {
       ...current.ai!,
       state: "finished",
@@ -258,13 +279,13 @@ export const settlePosition = Effect.fn("AiWatch.settlePosition")(function* (
     if (thread === null || thread.status === "failed") {
       return yield* saveStop(run, stop(run, threadFailureLines(thread), "retry"));
     }
-    return yield* savePosition(run, "finished", run.status, run.step);
+    return yield* savePosition(run, "finished", finishStatus(run), run.step);
   }
   if (hasItemsForAi(run)) {
     return yield* saveStop(run, stop(run, threadFailureLines(thread), "retry"));
   }
   if (hasItemsForUser(run)) return yield* savePosition(run, "waiting", "waiting", "ai");
-  if (run.step !== "ai") return yield* savePosition(run, "finished", run.status, run.step);
+  if (run.step !== "ai") return yield* savePosition(run, "finished", finishStatus(run), run.step);
   return yield* savePosition(run, "finished", "waiting", "checks");
 });
 
@@ -278,7 +299,7 @@ export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (
   if (userCommit !== null) {
     const stopped = userCommit.stopped;
     const lines = [
-      "There is a commit in the merge folder that this merge did not make. AI may not commit.",
+      "There is a commit in the merge folder that this merge did not make. If AI made it, it went against its rules.",
       ...stopped.lines,
     ];
     return {
@@ -303,7 +324,7 @@ export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (
   const settled = yield* closeThreadQuestions(yield* decisions.settleFromFolder(answered), thread);
   if (pushed && remoteSha !== null) {
     const lines = [
-      `AI pushed ${answered.branch}, which only you may do. Delete it with: git push origin --delete ${answered.branch}`,
+      `${answered.branch} is on origin, and this merge did not push it. AI may not push. If it holds nothing you need, delete it with: git push origin --delete ${answered.branch}`,
     ];
     return { run: yield* saveStop(settled, stop(settled, lines, "retry")), misused: true };
   }
@@ -331,6 +352,13 @@ export const watch = Effect.fn("AiWatch.watch")(function* (run: Run, memory: Wat
   if (run.status === "running" && run.ai.state === "waiting") return run;
   const thread = yield* readThread(run.ai.threadId);
   if (isTurnActive(thread)) {
+    const threadWork =
+      run.ai.purpose === "items"
+        ? run.step === "ai"
+        : run.ai.purpose === "checks"
+          ? run.checks.state === "failed"
+          : run.ship?.stage === "ci-failed";
+    if (!threadWork) return run;
     const waits =
       thread?.pendingRuntimeRequest != null && thread.pendingRuntimeRequest.blocking !== false;
     return yield* waits
