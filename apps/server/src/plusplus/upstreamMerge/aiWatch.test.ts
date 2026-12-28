@@ -127,12 +127,16 @@ const makeThread = (
   ...overrides,
 });
 
-const userMessage = (id: string, createdAt: string): OrchestrationV2ConversationMessage =>
+const userMessage = (
+  id: string,
+  createdAt: string,
+  createdBy: OrchestrationV2ConversationMessage["createdBy"] = "user",
+): OrchestrationV2ConversationMessage =>
   ({
     id,
     threadId: THREAD_ID,
     role: "user",
-    createdBy: "user",
+    createdBy,
     createdAt: DateTime.makeUnsafe(createdAt),
   }) as OrchestrationV2ConversationMessage;
 
@@ -185,6 +189,8 @@ const makeWorld = Effect.fnUntraced(function* (options: WorldOptions) {
         yield* record("save");
         return next;
       }),
+    // The content itself stands in for its blob id, so a test can name what was committed.
+    putBlob: (_runId: string, bytes: Uint8Array) => Effect.succeed(new TextDecoder().decode(bytes)),
   } as unknown as RunStore["Service"]);
   const reopen = (run: Run, path: string, assigned: "ai" | "you") =>
     store.change(run.runId, {}, (current) => ({
@@ -451,11 +457,41 @@ describe("service-owned work", () => {
     }),
   );
 
+  it.effect.each([
+    { purpose: "checks" as const, step: "checks" as const },
+    { purpose: "ci" as const, step: "ship" as const },
+  ])("leaves a run alone when $purpose work has nothing left to fix", ({ purpose, step }) =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        step,
+        status: "waiting",
+        ai: { ...makeRun().ai!, purpose, state: "waiting" },
+        ...(purpose === "checks"
+          ? { checks: { state: "passed" as const, results: [] } }
+          : { ship: { stage: "push-fix" as const, requiredChecks: [] } }),
+      });
+      const world = yield* makeWorld({ run, thread: makeThread({ status: "running" }) });
+      expect(yield* runWatch(world)).toBe(run);
+      expect(yield* Ref.get(world.events)).toEqual([]);
+    }),
+  );
+
+  it.effect("items that end outside the ai step leave a running run waiting", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ run: makeRun({ step: "checks" }) });
+      expect(yield* runWatch(world)).toMatchObject({
+        step: "checks",
+        status: "waiting",
+        ai: { state: "finished" },
+      });
+    }),
+  );
+
   it.effect("finished checks drop open requests without changing position", () =>
     Effect.gen(function* () {
       const run = makeRun({
         step: "checks",
-        status: "waiting",
+        status: "running",
         checks: { state: "passed", results: [] },
         ai: {
           ...makeRun().ai!,
@@ -882,6 +918,29 @@ describe("turn memory and thread answers", () => {
     }),
   );
 
+  it.effect.each([
+    { name: "an agent's later message", createdBy: "agent" as const, decidedAt: "00:00:02" },
+    { name: "a decision older than the question", createdBy: "user" as const, decidedAt: "old" },
+  ])("$name does not close it", ({ createdBy, decidedAt }) =>
+    Effect.gen(function* () {
+      const at = decidedAt === "old" ? "2025-12-31T00:00:00.000Z" : "2026-01-01T00:00:02.000Z";
+      const run = makeRun({
+        items: [{ ...decided("a.ts"), decision: { by: "ai", choice: "custom", result: null, at } }],
+        ai: {
+          ...makeRun().ai!,
+          requests: [
+            { id: "q", kind: "question", path: "a.ts", text: "Which?", options: [], askedAt: AT },
+          ],
+        },
+      });
+      const world = yield* makeWorld({
+        run,
+        messages: [userMessage("human-1", "2026-01-01T00:00:01.000Z", createdBy)],
+      });
+      expect((yield* runWatch(world)).ai?.requests).toHaveLength(1);
+    }),
+  );
+
   it.effect("a later user message closes a checks question when the turn is over", () =>
     Effect.gen(function* () {
       const run = makeRun({
@@ -1219,20 +1278,46 @@ describe("git misuse", () => {
     ),
   );
 
-  it.live("rejects an agent-made merge commit with the correct parents", () =>
+  it.live.each([
+    {
+      name: "keeps the locked files",
+      locked: "base\n",
+      firstLine: () =>
+        "There is a commit in the merge folder that this merge did not make. If AI made it, it went against its rules.",
+    },
+    {
+      name: "changes a locked file",
+      locked: "what the user chose\n",
+      firstLine: (sha: string) => `The commit ${sha} changes files you decided:`,
+    },
+  ])("stops once and takes nothing over when an agent merge $name", ({ locked, firstLine }) =>
     inRealGit((fixture) =>
       Effect.gen(function* () {
         yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "agent merge"]);
-        const world = yield* makeWorld({ run: fixture.run, driver: fixture.driver });
-        const result = yield* runWatch(world);
-        expect(result).toMatchObject({
+        const sha = yield* fixture.git(fixture.folder, ["rev-parse", "HEAD"]);
+        const run: Run = {
+          ...fixture.run,
+          items: [
+            item("file.txt", {
+              decision: { by: "you", choice: "custom", result: locked, at: AT },
+              locked: true,
+            }),
+          ],
+        };
+        const world = yield* makeWorld({ run, driver: fixture.driver });
+        const stopped = yield* runWatch(world);
+        expect(stopped).toMatchObject({
+          step: "ai",
           status: "stopped",
           ai: { state: "stopped" },
-          stop: { action: "retry", code: "git" },
+          stop: { step: "ai", code: "git", action: "retry" },
         });
-        expect(result.stop?.lines[0]).toBe(
-          "There is a commit in the merge folder that this merge did not make. If AI made it, it went against its rules.",
-        );
+        expect(stopped.stop?.lines[0]).toBe(firstLine(sha));
+        expect(stopped.stop?.lines.includes("file.txt")).toBe(locked !== "base\n");
+        expect(stopped.commit).toBeUndefined();
+        expect(stopped.items).toEqual(run.items);
+        expect(stopped.checks).toEqual(run.checks);
+        yield* runWatch(world);
         expect(yield* Ref.get(world.events)).toEqual(["save"]);
       }),
     ),
@@ -1265,6 +1350,7 @@ describe("git misuse", () => {
           step: "ship",
           status: "waiting",
           commit: { sha, tree, parents: [fixture.baseSha, fixture.upstreamSha] },
+          ship: { stage: "ci-failed", requiredChecks: [] },
           ai: { ...fixture.run.ai!, purpose: "ci" },
         };
         const world = yield* makeWorld({ run, driver: fixture.driver });

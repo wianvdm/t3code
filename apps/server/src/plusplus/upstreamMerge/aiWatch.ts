@@ -14,8 +14,10 @@ import type * as Path from "effect/Path";
 
 import { ProjectionStoreV2 } from "../facade.ts";
 import { GitVcsDriver } from "../facade.server.ts";
+import { isMergeOfPins, readRawCommit } from "./checkList.ts";
 import { readUserCommit } from "./commit.ts";
 import { DecisionsModule, RunStore } from "./modules.ts";
+import { lockedChangesStop } from "./outsideMerge.ts";
 import { applyOutcome } from "./runMachine.ts";
 
 export type WatchServices =
@@ -289,6 +291,31 @@ export const settlePosition = Effect.fn("AiWatch.settlePosition")(function* (
   return yield* savePosition(run, "finished", "waiting", "checks");
 });
 
+/** The locked-files stop, for a foreign commit the app could take over. Null for any other. */
+const readLockedStop = Effect.fn("AiWatch.readLockedStop")(function* (run: Run) {
+  const head = yield* git(run, ["rev-parse", "--verify", "HEAD"]);
+  const sha = head.stdout.trim();
+  const committed = yield* readRawCommit(run.worktreePath, sha);
+  if (!isMergeOfPins(run.pins, committed.parents)) return null;
+  const tip = yield* git(run, ["rev-parse", "--verify", "--quiet", `refs/heads/${run.branch}`]);
+  if (tip.stdout.trim() !== sha) return null;
+  const parents = [committed.parents[0]!, committed.parents[1]!] as const;
+  return yield* lockedChangesStop(run, { sha, tree: committed.tree, parents });
+});
+
+const foreignCommitStop = Effect.fn("AiWatch.foreignCommitStop")(function* (
+  run: Run,
+  userStop: Stop,
+) {
+  const locked = yield* readLockedStop(run);
+  if (locked !== null) return locked;
+  const lines = [
+    "There is a commit in the merge folder that this merge did not make. If AI made it, it went against its rules.",
+    ...userStop.lines,
+  ];
+  return { ...userStop, lines };
+});
+
 /** Applies answers, rejects forbidden Git changes, and reads the folder once. */
 export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (
   run: Run,
@@ -296,15 +323,8 @@ export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (
 ) {
   const userCommit = yield* readUserCommit(run);
   if (userCommit !== null) {
-    const stopped = userCommit.stopped;
-    const lines = [
-      "There is a commit in the merge folder that this merge did not make. If AI made it, it went against its rules.",
-      ...stopped.lines,
-    ];
-    return {
-      run: yield* saveStop(run, { ...stopped, lines }),
-      misused: true,
-    };
+    const stopped = yield* foreignCommitStop(run, userCommit.stopped);
+    return { run: yield* saveStop(run, stopped), misused: true };
   }
   const answered = yield* applyAnswers(run);
   const expectedHead = answered.commit?.sha ?? answered.pins.baseSha;

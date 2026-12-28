@@ -27,7 +27,7 @@ import type { Observation, Reading } from "./facts.ts";
 import { layerChildProcesses } from "./layers.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
 import { DecisionsModule, RunStore, Script } from "./modules.ts";
-import { adopt, adoptable, landedPatch, outsideNotes } from "./outsideMerge.ts";
+import { adopt, adoptable, adoptAccepted, landedPatch, outsideNotes } from "./outsideMerge.ts";
 import * as Process from "./process.ts";
 import { pullRequestBody } from "./pullRequestBody.ts";
 import { checkRunCommand, createRun } from "./runMachine.ts";
@@ -850,6 +850,71 @@ describe("outsideMerge adoption", () => {
           expect(item?.picks).toBeUndefined();
           expect(item?.changes).toEqual([{ id: "change-1", label: "Chosen line", line: 1 }]);
         }
+      }),
+    ),
+  );
+
+  it.live(
+    "adopts matching locked content without help and refuses a changed locked file once",
+    () =>
+      withWorld(({ repository, run }) =>
+        Effect.gen(function* () {
+          const store = yield* RunStore;
+          const result = yield* store.putBlob(RUN_ID, new TextEncoder().encode("same\n"));
+          const item = realItem(repository, "same.txt", {
+            decision: { by: "you", choice: "custom", result, at: AT },
+            locked: true,
+          });
+          const withAi = yield* store.change(run.runId, {}, (current) => ({
+            ...current,
+            step: "ai" as const,
+            status: "stopped" as const,
+            items: [item],
+            ai: aiOf("stopped"),
+          }));
+          expect(yield* adopt(withAi, repository.commit)).toMatchObject({
+            commit: repository.commit,
+            step: "checks",
+            status: "waiting",
+            ai: { state: "finished" },
+          });
+        }),
+      ),
+  );
+
+  it.live("refuses a changed locked file once, then accepts it on the click", () =>
+    withWorld(({ repository, run }) =>
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const changed = yield* store.putBlob(RUN_ID, new TextEncoder().encode("different\n"));
+        const item = realItem(repository, "same.txt", {
+          decision: { by: "you", choice: "custom", result: changed, at: AT },
+          locked: true,
+        });
+        const withDifference = yield* store.change(run.runId, {}, (current) => ({
+          ...current,
+          step: "ai" as const,
+          status: "stopped" as const,
+          items: [item],
+          ai: aiOf("stopped"),
+        }));
+        const refused = yield* adopt(withDifference, repository.commit);
+        expect(refused).toMatchObject({
+          step: "ai",
+          status: "stopped",
+          stop: { code: "git", action: "retry" },
+          ai: { state: "stopped" },
+        });
+        expect(refused.stop?.lines[0]).toBe(
+          `The commit ${repository.commit.sha} changes files you decided:`,
+        );
+        expect(refused.stop?.lines).toContain("same.txt");
+        expect(yield* adopt(refused, repository.commit)).toBe(refused);
+        expect(yield* adoptAccepted(refused, repository.commit)).toMatchObject({
+          step: "checks",
+          status: "waiting",
+          commit: repository.commit,
+        });
       }),
     ),
   );

@@ -12,6 +12,10 @@ import type {
 
 const LEAVE_TO_ME = "leave-to-me";
 const MIN_FENCE_LENGTH = 3;
+// The orchestrator refuses a message over 120,000 characters; these leave room for the notices.
+const PROMPT_BUDGET = 110_000;
+const LOCKED_LIST_BUDGET = 30_000;
+const MAX_ITEMS_IN_FULL = 100;
 
 const purposeOf = (run: Run): AiPurpose => run.ai!.purpose;
 
@@ -180,22 +184,68 @@ const formatFinding = (finding: Finding): string => {
   return fenceBlock(body);
 };
 
-const formatCheck = (check: Check): ReadonlyArray<string> => [
-  `- Check: ${singleLine(check.label)}`,
-  ...(check.url === undefined ? [] : [`  URL: ${singleLine(check.url)}`]),
-  ...(check.findings.length === 0
-    ? ["  Findings: none reported."]
-    : check.findings.map(formatFinding)),
-];
+interface CheckBlock {
+  readonly label: string;
+  readonly lines: ReadonlyArray<string>;
+}
 
-const workSectionLines = (run: Run, purpose: AiPurpose): ReadonlyArray<string> => {
-  if (purpose === "items") {
-    const openItems = itemsForAi(run).flatMap(formatOpenItem);
-    return ["Open items:", ...(openItems.length === 0 ? ["- None."] : openItems)];
-  }
-  const failedChecks = checksForAi(run).flatMap(formatCheck);
-  return ["Failed checks:", ...(failedChecks.length === 0 ? ["- None."] : failedChecks)];
+/** One block per finding; the first one carries the check's header. */
+const checkBlocks = (check: Check): ReadonlyArray<CheckBlock> => {
+  const label = singleLine(check.label);
+  const url = check.url === undefined ? [] : [`  URL: ${singleLine(check.url)}`];
+  const [first = "  Findings: none reported.", ...rest] = check.findings.map(formatFinding);
+  return [[`- Check: ${label}`, ...url, first], ...rest.map((finding) => [finding])].map(
+    (lines) => ({ label, lines }),
+  );
 };
+
+const lineLength = (lines: ReadonlyArray<string>): number =>
+  lines.reduce((total, line) => total + line.length + 1, 0);
+
+/** How many leading blocks fit in `room` characters; a block is never cut. */
+const countThatFit = (blocks: ReadonlyArray<ReadonlyArray<string>>, room: number): number => {
+  let used = 0;
+  const overflow = blocks.findIndex((lines) => (used += lineLength(lines)) > room);
+  return overflow === -1 ? blocks.length : overflow;
+};
+
+const formatItemLine = (item: Item): string => {
+  const locked = item.changes.some((change) => change.locked === true) ? "yes" : "no";
+  return `- ${item.path} (${describeItemKind(item)}; locked changes: ${locked})`;
+};
+
+const openItemLines = (items: ReadonlyArray<Item>): ReadonlyArray<string> => {
+  if (items.length === 0) return ["- None."];
+  const full = items.length > MAX_ITEMS_IN_FULL ? [] : items.flatMap(formatOpenItem);
+  if (full.length > 0 && lineLength(full) <= PROMPT_BUDGET - LOCKED_LIST_BUDGET) return full;
+  return [
+    "One line per item; `t3_upstream_sync_item` gives the sides of each path and its locked changes.",
+    ...items.map(formatItemLine),
+  ];
+};
+
+const failedCheckLines = (checks: ReadonlyArray<Check>, room: number): ReadonlyArray<string> => {
+  if (checks.length === 0) return ["- None."];
+  const blocks = checks.flatMap(checkBlocks);
+  const shown = countThatFit(
+    blocks.map((block) => block.lines),
+    room,
+  );
+  const leftOut = new Set(blocks.slice(shown).map((block) => block.label));
+  const notice =
+    leftOut.size === 0
+      ? []
+      : [
+          `- ${[...leftOut].join(", ")}: These did not fit. The app runs every check again after your turn; what is left comes back to you.`,
+        ];
+  return [...blocks.slice(0, shown).flatMap((block) => block.lines), ...notice];
+};
+
+/** `room` limits the findings only: every open item is listed. */
+const workSectionLines = (run: Run, room: number): ReadonlyArray<string> =>
+  purposeOf(run) === "items"
+    ? ["Open items:", ...openItemLines(itemsForAi(run))]
+    : ["Failed checks:", ...failedCheckLines(checksForAi(run), room)];
 
 const formatLockedItem = (item: Item): ReadonlyArray<string> =>
   item.locked === true && item.decision !== undefined
@@ -203,7 +253,18 @@ const formatLockedItem = (item: Item): ReadonlyArray<string> =>
     : [];
 
 const lockedSectionLines = (run: Run, purpose: AiPurpose): ReadonlyArray<string> => {
-  const entries = run.items.flatMap(formatLockedItem);
+  const all = run.items.flatMap(formatLockedItem);
+  const shown = countThatFit(
+    all.map((entry) => [entry]),
+    LOCKED_LIST_BUDGET,
+  );
+  const entries =
+    shown === all.length
+      ? all
+      : [
+          ...all.slice(0, shown),
+          `- ${all.length - shown} more locked items did not fit in this message; \`t3_upstream_sync_item\` shows the state of any path you touch.`,
+        ];
   const note =
     purpose === "items"
       ? []
@@ -231,14 +292,18 @@ const formatAnsweredRequest = (request: Request): ReadonlyArray<string> => {
   ];
 };
 
+/** An answer that leaves a path to the user stops counting once that path moved on. */
+const stillHolds = (run: Run, request: Request): boolean => {
+  const answer = request.answer;
+  if (answer === undefined || (answer.value !== "me" && answer.value !== LEAVE_TO_ME)) return true;
+  const item = run.items.find((candidate) => candidate.path === request.path);
+  if (purposeOf(run) === "items") return item?.assigned !== "ai";
+  return item?.decision === undefined || item.decision.at <= answer.at;
+};
+
 const answersSectionLines = (run: Run): ReadonlyArray<string> => {
   const entries = (run.ai?.requests ?? [])
-    .filter((request) => {
-      const value = request.answer?.value;
-      if (value !== "me" && value !== LEAVE_TO_ME) return true;
-      if (run.ai?.purpose !== "items") return false;
-      return run.items.find((item) => item.path === request.path)?.assigned !== "ai";
-    })
+    .filter((request) => stillHolds(run, request))
     .flatMap(formatAnsweredRequest);
   return ["Answers so far:", ...(entries.length === 0 ? ["- None."] : entries)];
 };
@@ -296,12 +361,8 @@ export const buildUpstreamMergePrompt = (
   options: { readonly continued: boolean },
 ): string => {
   const purpose = purposeOf(run);
-  return [
-    ...openingLines(run, options),
-    "",
-    ...factLines(run),
-    "",
-    ...workSectionLines(run, purpose),
+  const head = [...openingLines(run, options), "", ...factLines(run), ""];
+  const tail = [
     "",
     ...lockedSectionLines(run, purpose),
     "",
@@ -312,7 +373,9 @@ export const buildUpstreamMergePrompt = (
     ...rulesSectionLines(purpose),
     "",
     ...toolsSectionLines(run, purpose),
-  ].join("\n");
+  ];
+  const room = PROMPT_BUDGET - lineLength(head) - lineLength(tail);
+  return [...head, ...workSectionLines(run, room), ...tail].join("\n");
 };
 
 const describeReopenAction = (path: string, value: string): readonly [string, string] => {

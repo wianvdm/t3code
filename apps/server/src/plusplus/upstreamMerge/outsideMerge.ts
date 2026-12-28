@@ -7,9 +7,11 @@ import {
   type Run,
   type Sha,
   type Ship,
+  type Stop,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
@@ -19,6 +21,7 @@ import type { Observation } from "./facts.ts";
 import { loadItems, type LoadedItem, skippedIn } from "./itemContent.ts";
 import { upstreamLabels } from "./mergeResult.ts";
 import { RunStore } from "./modules.ts";
+import { applyOutcome } from "./runMachine.ts";
 
 const LANDED_ACTIVITY = "The release is reachable from the base; the merge is finished.";
 const SQUASH_NOTE =
@@ -354,10 +357,82 @@ const shipAfterAdoption = (ship: Ship | undefined, sha: Sha): Pick<Run, "ship"> 
   return { ship: { ...ship, stage: "push-fix", requiredChecks: [] } };
 };
 
-/** Takes the commit over and sends its tree to the checks. */
-export const adopt: (
+const LOCKED_LINE_START = "The commit ";
+const LOCKED_LINE_END = " changes files you decided:";
+
+/** The commit a locked-files Stop names. Null for any other Stop. */
+export const lockedStopSha = (stopped: Stop | undefined): string | null => {
+  if (stopped?.step !== "ai" || stopped.code !== "git" || stopped.action !== "retry") return null;
+  const line = stopped.lines[0];
+  if (!line?.startsWith(LOCKED_LINE_START) || !line.endsWith(LOCKED_LINE_END)) return null;
+  return line.slice(LOCKED_LINE_START.length, -LOCKED_LINE_END.length);
+};
+
+const stopFor = (run: Run, commit: MergeCommit, paths: ReadonlyArray<string>): Stop => {
+  const expected = run.commit?.sha ?? run.pins.baseSha;
+  return {
+    step: "ai",
+    code: "git",
+    lines: [
+      `${LOCKED_LINE_START}${commit.sha}${LOCKED_LINE_END}`,
+      ...paths.slice(0, 20),
+      ...(paths.length > 20 ? [`and ${paths.length - 20} more`] : []),
+      "Try again accepts the commit as it is.",
+      `Keep it on another branch: \`git -C "${run.worktreePath}" branch <name> ${commit.sha}\`.`,
+      `Then point the branch back: \`git -C "${run.worktreePath}" reset --keep ${expected}\`.`,
+      "Or discard the merge if you do not need the commit.",
+    ],
+    action: "retry",
+    hasOutput: false,
+  };
+};
+
+interface LockedReading {
+  readonly contents: AdoptionReadings["contents"];
+  readonly stop: Stop | null;
+}
+
+const readLocked = Effect.fn("upstreamMerge.outsideMerge.readLocked")(function* (
   run: Run,
   commit: MergeCommit,
+): Effect.fn.Return<
+  LockedReading,
+  MergeFailure,
+  RunStore | GitVcsDriver.GitVcsDriver | FileSystem.FileSystem | Path.Path
+> {
+  const contents = yield* readResults(run, commit);
+  if (run.ai === undefined) return { contents, stop: null };
+  const paths = run.items.flatMap((item) => {
+    if (item.locked !== true || item.decision?.by !== "you") return [];
+    const result = contents.get(item.path)?.result ?? null;
+    return item.decision.result === result ? [] : [item.path];
+  });
+  return { contents, stop: paths.length === 0 ? null : stopFor(run, commit, paths) };
+});
+
+/** The AI stop when a locked user decision differs from the committed content. */
+export const lockedChangesStop = Effect.fn("upstreamMerge.outsideMerge.lockedChangesStop")(
+  function* (run: Run, commit: MergeCommit) {
+    return (yield* readLocked(run, commit)).stop;
+  },
+);
+
+const saveLockedStop = Effect.fn("upstreamMerge.outsideMerge.saveLockedStop")(function* (
+  run: Run,
+  stopped: Stop,
+) {
+  if (run.ai?.state === "stopped" && Equal.equals(run.stop, stopped)) return run;
+  const store = yield* RunStore;
+  const at = yield* currentTime;
+  return yield* store.change(run.runId, {}, (current) =>
+    applyOutcome({ ...current, ai: { ...current.ai!, state: "stopped" } }, { stopped }, at),
+  );
+});
+
+const applyAdoption: (
+  run: Run,
+  commit: MergeCommit,
+  committed?: AdoptionReadings["contents"],
 ) => Effect.Effect<
   Run,
   MergeFailure,
@@ -366,11 +441,14 @@ export const adopt: (
   | ProcessRunner.ProcessRunner
   | FileSystem.FileSystem
   | Path.Path
-> = Effect.fn("upstreamMerge.outsideMerge.adopt")(function* (run, commit) {
-  if (!canAdopt(run)) return run;
+> = Effect.fn("upstreamMerge.outsideMerge.applyAdoption")(function* (
+  run: Run,
+  commit: MergeCommit,
+  committed?: AdoptionReadings["contents"],
+) {
   if (run.commit?.sha === commit.sha) return run;
   if (!isMergeOfPins(run.pins, commit.parents)) return run;
-  const contents = yield* readResults(run, commit);
+  const contents = committed ?? (yield* readResults(run, commit));
   const reading = yield* loadItems(run, run.items).pipe(
     Effect.map((loaded) => ({ loaded, failed: false }) as const),
     Effect.orElseSucceed(() => ({ loaded: null, failed: true }) as const),
@@ -401,4 +479,24 @@ export const adopt: (
       ].slice(-ACTIVITY_LIMIT),
     };
   });
+});
+
+/** Takes an explicitly accepted commit over and sends its tree to the checks. */
+export const adoptAccepted = Effect.fn("upstreamMerge.outsideMerge.adoptAccepted")(function* (
+  run: Run,
+  commit: MergeCommit,
+) {
+  return yield* applyAdoption(run, commit);
+});
+
+/** Takes the commit over and sends its tree to the checks. */
+export const adopt = Effect.fn("upstreamMerge.outsideMerge.adopt")(function* (
+  run: Run,
+  commit: MergeCommit,
+) {
+  if (!canAdopt(run) || run.commit?.sha === commit.sha) return run;
+  if (!isMergeOfPins(run.pins, commit.parents)) return run;
+  const { contents, stop } = yield* readLocked(run, commit);
+  if (stop !== null) return yield* saveLockedStop(run, stop);
+  return yield* applyAdoption(run, commit, contents);
 });

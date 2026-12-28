@@ -38,7 +38,7 @@ import {
   ThreadLaunchService,
   ThreadManagementService,
 } from "../facade.ts";
-import { GitVcsDriver } from "../facade.server.ts";
+import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import {
   applyAnswers,
   isTurnActive,
@@ -49,12 +49,17 @@ import {
   type WatchMemory,
   type WatchServices,
 } from "./aiWatch.ts";
+import { readRawCommit } from "./checkList.ts";
 import { hasConflictMarkers } from "./mergeResult.ts";
+import { adoptAccepted, lockedStopSha } from "./outsideMerge.ts";
 import { AiModule, type AgentRequest, DecisionsModule, RunStore } from "./modules.ts";
 import { applyOutcome } from "./runMachine.ts";
 
 const TURN_WAIT = "60 seconds";
 const POLL = Schedule.spaced("1 second");
+const CHOOSE_MODEL = "Choose a model for the AI merge thread first.";
+const HAND_OVER_AGAIN =
+  "Press Decide the rest yourself, then hand the items over again with a model.";
 
 const failure = (code: MergeFailure["code"], message: string) =>
   new MergeFailure({ code, message });
@@ -98,6 +103,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const settings = yield* ServerSettings.ServerSettingsService;
   const git = yield* GitVcsDriver.GitVcsDriver;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const watchMemory: WatchMemory = { settledTurns: new Map() };
@@ -108,6 +114,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(DecisionsModule, decisions),
       Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
       Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+      Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
@@ -129,23 +136,20 @@ const make = Effect.gen(function* () {
   const projectDefaults = Effect.fn("AiModule.projectDefaults")(function* (
     run: Run,
     model: ModelSelection | undefined,
+    missingModel: string,
   ) {
     const [current, shells] = yield* Effect.all([
       settings.getSettings.pipe(Effect.option),
       projects.listShells({ projectIds: [run.projectId] }).pipe(Effect.option),
     ]);
     if (Option.isNone(current)) {
-      if (model === undefined) {
-        return yield* invalid("Choose a model for the AI merge thread first.");
-      }
+      if (model === undefined) return yield* invalid(missingModel);
       return { modelSelection: model, runtimeMode: "approval-required" as const };
     }
     const project = Option.getOrElse(shells, () => []).find((shell) => shell.id === run.projectId);
     const resolved = resolveProjectSettings(current.value, run.projectId, project ?? null).settings;
     const modelSelection = model ?? resolved.defaultModelSelection ?? undefined;
-    if (modelSelection === undefined) {
-      return yield* invalid("Choose a model for the AI merge thread first.");
-    }
+    if (modelSelection === undefined) return yield* invalid(missingModel);
     const runtimeMode: RuntimeMode = resolved.defaultRuntimeMode ?? "approval-required";
     return { modelSelection, runtimeMode };
   });
@@ -268,11 +272,14 @@ const make = Effect.gen(function* () {
         : false;
     const newThread = run.ai === undefined || deleted;
     const threadId = newThread ? ThreadId.make(yield* randomUuidV4) : run.ai.threadId;
-    const defaults = thread === null ? yield* projectDefaults(run, model) : undefined;
+    // Only a continued handoff of items has something to take back first.
+    const missingModel =
+      input.continued && purpose === "items" ? `${CHOOSE_MODEL} ${HAND_OVER_AGAIN}` : CHOOSE_MODEL;
+    const defaults = thread === null ? yield* projectDefaults(run, model, missingModel) : undefined;
     const now = yield* timestamp;
     const saved = yield* store.change(run.runId, {}, (current) => {
       const requests = (current.ai?.requests ?? []).filter(
-        (request) => input.continued || !isOpen(request),
+        (request) => input.continued || (!isOpen(request) && current.ai?.purpose === purpose),
       );
       const ai = { threadId, purpose, state: "working" as const, requests };
       const items =
@@ -360,6 +367,69 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const acceptAdoption = Effect.fn("AiModule.acceptAdoption")(function* (run: Run) {
+    const lockedSha = lockedStopSha(run.stop);
+    if (run.status !== "stopped" || lockedSha === null) return null;
+    const head = yield* git
+      .execute({
+        operation: "AiModule.acceptAdoption",
+        cwd: run.worktreePath,
+        args: ["rev-parse", "--verify", "HEAD"],
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.mapError(threadFailure("Could not read the merge folder's HEAD")));
+    if (head.exitCode !== 0) {
+      return yield* failure("operation_failed", "Could not read the merge folder's HEAD.");
+    }
+    const sha = head.stdout.trim();
+    if (sha !== lockedSha) return null;
+    const committed = yield* readRawCommit(run.worktreePath, sha).pipe(
+      Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+      Effect.mapError(threadFailure("Could not read the merge commit")),
+    );
+    if (committed.parents.length !== 2) return null;
+    const tip = yield* git
+      .execute({
+        operation: "AiModule.acceptAdoption",
+        cwd: run.worktreePath,
+        args: ["rev-parse", "--verify", "--quiet", `refs/heads/${run.branch}`],
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.mapError(threadFailure("Could not read the merge branch tip")));
+    if (tip.exitCode !== 0 || tip.stdout.trim() !== sha) return null;
+    const adopted = yield* adoptAccepted(run, {
+      sha,
+      tree: committed.tree,
+      parents: [committed.parents[0]!, committed.parents[1]!],
+    }).pipe(
+      Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+      Effect.provideService(RunStore, store),
+      Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    return adopted === run ? null : adopted;
+  });
+
+  const restoreStoppedPosition = Effect.fn("AiModule.restoreStoppedPosition")(function* (run: Run) {
+    const now = yield* timestamp;
+    const next = run.ship !== undefined ? "ship" : run.commit !== undefined ? "commit" : "checks";
+    return yield* store.change(run.runId, {}, (current) =>
+      applyOutcome(
+        {
+          ...current,
+          ai: {
+            ...current.ai!,
+            state: "finished",
+            requests: current.ai!.requests.filter((request) => !isOpen(request)),
+          },
+        },
+        { next, status: "waiting" },
+        now,
+      ),
+    );
+  });
+
   const resume = Effect.fn("AiModule.resume")(function* (run: Run) {
     if (run.ai === undefined) return yield* invalid("This merge has no AI thread to continue.");
     const thread = yield* read(run.ai.threadId);
@@ -369,20 +439,53 @@ const make = Effect.gen(function* () {
       }
       const applied = yield* withWatchServices(applyAnswers(run));
       const now = yield* timestamp;
-      return yield* store.change(run.runId, {}, (current) =>
+      const adopted = yield* store.change(run.runId, {}, (current) =>
         applyOutcome(
           { ...current, ai: { ...current.ai!, state: "working" } },
           { next: applied.step, status: "running" },
           now,
         ),
       );
+      const latest = thread?.latestUserMessageAt;
+      const undelivered = adopted.ai!.requests.filter(
+        (request) =>
+          request.answer !== undefined &&
+          (latest == null || Date.parse(request.answer.at) > DateTime.toEpochMillis(latest)),
+      );
+      // The turn runs either way; an answer that did not go out stays saved for the next continue.
+      yield* Effect.forEach(undelivered, (request) =>
+        send({
+          run: adopted,
+          threadId: adopted.ai!.threadId,
+          text: buildUpstreamMergeAnswer(adopted, request),
+          key: `answer:${adopted.ai!.threadId}:${request.id}`,
+          createdBy: "user",
+        }),
+      ).pipe(
+        Effect.catchTags({
+          MergeFailure: (error) =>
+            Effect.logError("Could not send a saved answer to the AI thread", error),
+        }),
+      );
+      return adopted;
     }
+    const accepted = yield* acceptAdoption(run);
+    if (accepted !== null) return accepted;
     const settled = yield* withWatchServices(settleAnswers(run, thread)).pipe(
       Effect.catchTags({ MergeFailure: (error) => saveResumeFailure(run, error) }),
     );
     if (!("misused" in settled)) return settled;
     if (settled.misused) return settled.run;
     const purpose = settled.run.ai!.purpose;
+    if (
+      (purpose === "checks" ||
+        settled.run.ship !== undefined ||
+        settled.run.commit !== undefined) &&
+      settled.run.status === "stopped" &&
+      lockedStopSha(run.stop) !== null
+    ) {
+      return yield* restoreStoppedPosition(settled.run);
+    }
     const remaining = purpose === "items" ? itemsForAi(settled.run) : checksForAi(settled.run);
     if (remaining.length === 0) {
       return yield* withWatchServices(settlePosition(settled.run, thread));
@@ -452,8 +555,9 @@ const make = Effect.gen(function* () {
   const takeBack = Effect.fn("AiModule.takeBack")(function* (run: Run) {
     if (run.ai === undefined) return yield* invalid("This merge has no AI work to take back.");
     yield* requireInactive(run);
+    const applied = yield* withWatchServices(applyAnswers(run));
     const now = yield* timestamp;
-    return yield* store.change(run.runId, {}, (current) => {
+    return yield* store.change(applied.runId, {}, (current) => {
       const ai = current.ai!;
       const items = current.items.map((item) =>
         isUndecided(item) && item.assigned === "ai" ? Struct.omit(item, ["assigned"]) : item,
