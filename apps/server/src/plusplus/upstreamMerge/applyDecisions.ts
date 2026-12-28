@@ -1045,12 +1045,21 @@ const lockSelected = Effect.fn("ApplyDecisions.lockSelected")(function* (
   return yield* refreshLockfile(current);
 });
 
+/** Whether the merge folder left the recorded merge commit: what it holds then is the user's. */
+const hasUserCommit = Effect.fn("ApplyDecisions.hasUserCommit")(function* (run: Run) {
+  if (run.commit === undefined) return false;
+  const head = yield* git(run.worktreePath, ["rev-parse", "--verify", "HEAD"]);
+  return head.trim() !== run.commit.sha;
+});
+
 export const lockItems = Effect.fn("ApplyDecisions.lockItems")(function* (
   run: Run,
   paths: ReadonlyArray<string> | "all",
 ) {
   const invalid = invalidSelection(run, paths);
   if (invalid !== null) return yield* invalid;
+  // Every write of a lock is below. The checks that follow say what to do with the commit.
+  if (yield* hasUserCommit(run)) return run;
   const current = paths === "all" ? yield* finishCutOffWrites(run) : run;
   return yield* lockSelected(current, paths);
 });

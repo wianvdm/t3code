@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Struct from "effect/Struct";
 
 import * as ServerConfig from "../../config.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
@@ -1456,6 +1457,93 @@ it.live("keeps a rebuilt lockfile due when a manifest change is cut off before t
           expect(done.items[1]?.decision?.by).toBe(by);
           expect(read(world, "pnpm-lock.yaml")).toBe("new\n");
         }
+      }),
+    ),
+  ),
+);
+
+/** A merge committed by the run, whose lock still has "first" down as what it wrote to `a.txt`. */
+const makeCommitted = Effect.fnUntraced(function* (root: string) {
+  const world = yield* makeWorld(
+    root,
+    { "a.txt": "base\n" },
+    { "a.txt": "ours\n" },
+    { "a.txt": "upstream\n" },
+    (fork) => [itemAt(fork, "a.txt")],
+  );
+  const result = (text: string) => world.store.putBlob(RUN_ID, new TextEncoder().encode(text));
+  const first = decided(world.run.items[0]!, yield* result("first\n"));
+  const run = { ...world.run, items: [first] };
+  yield* Ref.set(world.current, run);
+  const locked = yield* provide(world, lockItems(run, ["a.txt"]));
+  const commitAll = (...args: ReadonlyArray<string>) => {
+    git(world.folder, "add", "-A");
+    git(world.folder, "commit", "-q", "--no-edit", ...args);
+    return git(world.folder, "rev-parse", "HEAD");
+  };
+  const write = (text: string) => NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), text);
+  const read = () => NodeFS.readFileSync(NodePath.join(world.folder, "a.txt"), "utf8");
+  /** The run as it holds the commit `sha` and `text` as the decided result of `a.txt`. */
+  const holding = Effect.fnUntraced(function* (sha: string, text: string) {
+    const item = locked.items[0]!;
+    const decision = { ...item.decision!, result: yield* result(text) };
+    const { baseSha, upstreamSha } = locked.pins;
+    const tree = git(world.folder, "rev-parse", `${sha}^{tree}`);
+    const next: Run = {
+      ...locked,
+      step: "checks",
+      commit: { sha, parents: [baseSha, upstreamSha], tree },
+      items: [{ ...item, decision }],
+    };
+    yield* Ref.set(world.current, next);
+    return next;
+  });
+  return { world, commitAll, write, read, holding };
+});
+
+it.live("writes nothing over a commit the user made in the merge folder", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-user-commit-" });
+        const { world, commitAll, write, read, holding } = yield* makeCommitted(root);
+        // A saved CI fix that the app amended in, and that the user then took back by hand.
+        write("fixed\n");
+        const recorded = commitAll();
+        write("first\n");
+        const own = commitAll("--amend");
+        const run = yield* holding(recorded, "fixed\n");
+        const unlocked = { ...run, items: [Struct.omit(run.items[0]!, ["locked"])] };
+
+        for (const held of [run, unlocked]) {
+          const saves = yield* Ref.get(world.saves);
+          const after = yield* provide(world, lockItems(held, "all"));
+          expect(git(world.folder, "status", "--porcelain")).toBe("");
+          expect(read()).toBe("first\n");
+          expect(git(world.folder, "rev-parse", "HEAD")).toBe(own);
+          expect(after).toBe(held);
+          expect(yield* Ref.get(world.saves)).toBe(saves);
+        }
+      }),
+    ),
+  ),
+);
+
+it.live("finishes a cut-off write while HEAD is the recorded commit", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-recorded-commit-" });
+        const { world, commitAll, read, holding } = yield* makeCommitted(root);
+        // Saved in the run and not written to the folder.
+        const run = yield* holding(commitAll(), "later\n");
+
+        yield* provide(world, lockItems(run, "all"));
+
+        expect(read()).toBe("later\n");
+        expect(git(world.folder, "show", ":a.txt")).toBe("later");
       }),
     ),
   ),

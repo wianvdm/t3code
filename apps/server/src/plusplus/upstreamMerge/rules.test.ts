@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { GitCommandError, ProjectId } from "@t3tools/contracts";
+import { FORK_HOST, FORK_REPOSITORY } from "@t3tools/plusplus/forkRepository";
 import {
   type Item,
   MergeFailure,
@@ -46,6 +47,8 @@ const AT = "2026-01-01T00:00:00.000Z";
 /** The saved format by which a run knows its own folder and branch. */
 const MERGE_MARK = `upstream-merge run ${RUN_ID}`;
 const FATAL_LINE = "fatal: refusing to merge unrelated histories";
+const FORK_URL = `https://${FORK_HOST}/${FORK_REPOSITORY}.git`;
+const OTHER_URL = "https://github.com/somebody/else.git";
 
 const item = (path: string, overrides: Partial<Item> = {}): Item => ({
   path,
@@ -113,6 +116,14 @@ const foreignStop = (name: string) => ({
 type GitInput = GitVcsDriver.ExecuteGitInput;
 type GitRun = Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError>;
 
+const successfulGit = (stdout: string): GitRun =>
+  Effect.succeed({
+    exitCode: 0 as GitVcsDriver.ExecuteGitResult["exitCode"],
+    stdout,
+    stderr: "",
+    stdoutTruncated: false,
+    stderrTruncated: false,
+  });
 const REFUSED_FETCH: GitRun = Effect.succeed({
   exitCode: 128 as GitVcsDriver.ExecuteGitResult["exitCode"],
   stdout: "",
@@ -205,6 +216,8 @@ const makeRepositories = Effect.fnUntraced(function* (root: string, gitIn: Fixtu
   const history = yield* gitIn(origin, "rev-parse", "HEAD", "HEAD~1");
   const [baseSha = "", mergeBaseSha = ""] = history.split(/\r?\n/);
   yield* gitIn(root, "clone", "--quiet", origin, fork);
+  yield* gitIn(fork, "remote", "set-url", "origin", FORK_URL);
+  yield* gitIn(fork, "config", `url.${origin}.insteadOf`, FORK_URL);
   return { origin, fork, pins: { baseSha, upstreamSha, mergeBaseSha } };
 });
 
@@ -841,6 +854,92 @@ describe("rebuild", () => {
     ),
   );
 
+  it.live("refuses a foreign origin before a main-moved rebuild can complete outside", () =>
+    withRules(
+      Effect.fnUntraced(function* (test) {
+        const removing = yield* test.create(MAIN_MOVED);
+        yield* test.gitIn(
+          test.fork,
+          "worktree",
+          "add",
+          "-b",
+          `sync/upstream-${TAG}`,
+          test.folder,
+          test.pins.baseSha,
+        );
+        const merged = yield* test.gitIn(
+          test.origin,
+          "commit-tree",
+          "main^{tree}",
+          "-p",
+          "main",
+          "-p",
+          test.pins.upstreamSha,
+          "-m",
+          "m",
+        );
+        yield* test.gitIn(test.origin, "update-ref", "refs/heads/main", merged);
+        yield* test.gitIn(test.fork, "remote", "set-url", "origin", OTHER_URL);
+        yield* test.gitIn(test.fork, "config", `url.${test.origin}.insteadOf`, OTHER_URL);
+        const folderHead = yield* test.gitIn(test.folder, "rev-parse", "HEAD");
+        const branchHead = yield* test.gitIn(test.fork, "rev-parse", removing.branch);
+        let fetches = 0;
+        test.behave({
+          events: found(FOUND),
+          git: ({ args }) => {
+            if (args[0] === "fetch") fetches++;
+            return undefined;
+          },
+        });
+
+        const message = `remote.origin.url points to ${OTHER_URL}, not ${FORK_REPOSITORY}. Fix it with git remote set-url origin ${FORK_URL}.`;
+        expect(yield* test.rules.rebuild(removing)).toEqual({
+          stopped: {
+            step: "rules",
+            code: "tool",
+            lines: [message],
+            action: "rebuild",
+            hasOutput: true,
+          },
+        });
+        expect(fetches).toBe(0);
+        expect(test.calls).toEqual([]);
+        expect((yield* test.store.get(RUN_ID)).pins).toEqual(test.pins);
+        expect(yield* test.gitIn(test.folder, "rev-parse", "HEAD")).toBe(folderHead);
+        expect(yield* test.gitIn(test.fork, "rev-parse", removing.branch)).toBe(branchHead);
+      }),
+    ),
+  );
+
+  it.live("rebuild refuses when origin resolves to another repository", () =>
+    withRules(
+      Effect.fnUntraced(function* (test) {
+        const removing = yield* test.create(REBUILDING);
+        let fetches = 0;
+        test.behave({
+          events: found(FOUND),
+          git: ({ args }) => {
+            if (args[0] === "remote" && args[1] === "get-url") {
+              return successfulGit(`${OTHER_URL}\n`);
+            }
+            if (args[0] === "fetch") fetches++;
+            return undefined;
+          },
+        });
+
+        const outcome = yield* test.rules.rebuild(removing);
+        expect(outcome).toMatchObject({
+          stopped: { step: "rules", code: "tool", action: "rebuild" },
+        });
+        if (!("stopped" in outcome)) return yield* Effect.die("Rebuild used another origin.");
+        expect(outcome.stopped.lines.join("\n")).toContain(OTHER_URL);
+        expect(fetches).toBe(0);
+        expect(test.calls).toEqual([]);
+        expect((yield* test.store.get(RUN_ID)).pins).toEqual(test.pins);
+      }),
+    ),
+  );
+
   it.live("keeps every choice when it is cut off, main moves and it starts over offline", () =>
     withRules(
       Effect.fnUntraced(function* (test) {
@@ -872,7 +971,8 @@ describe("rebuild", () => {
         // The new items and pins were saved, the choices not put back yet.
         yield* cutOffAt((reached) => ({ events, reapply: () => reached }));
 
-        yield* test.gitIn(test.fork, "remote", "set-url", "origin", `${test.origin}-gone`);
+        yield* test.gitIn(test.fork, "config", "--unset-all", `url.${test.origin}.insteadOf`);
+        yield* test.gitIn(test.fork, "config", `url.${test.origin}-gone.insteadOf`, FORK_URL);
         test.behave({ events });
         const again = yield* test.store.get(RUN_ID);
         expect(yield* test.rules.rebuild(again)).toEqual(DECIDE_NEXT);

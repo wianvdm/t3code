@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import { GitVcsDriver } from "../facade.server.ts";
+import { requireStoredFork } from "./facts.ts";
 import { findMergeBase } from "./history.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
@@ -399,6 +400,7 @@ const make = Effect.gen(function* () {
 
   const repeatRules = Effect.fn("RulesModule.repeatRules")(function* (current: Run) {
     // Everything that can refuse comes before the removal, so a refusal leaves the old folder whole.
+    yield* requireStoredFork(current.forkCheckoutPath);
     const pins = yield* currentPins(current);
     // Then the base contains the release: it was merged elsewhere. Closing removes the folder.
     if (pins.mergeBaseSha === pins.upstreamSha) {

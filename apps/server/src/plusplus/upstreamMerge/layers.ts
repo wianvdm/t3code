@@ -18,6 +18,7 @@ import type {
   GitVcsDriver,
   ProcessRunner,
   PullRequestService,
+  SourceControlProviderRegistry,
 } from "../facade.server.ts";
 import * as Ai from "./ai.ts";
 import * as Checks from "./checks.ts";
@@ -47,6 +48,7 @@ type ModuleServices =
   | GitVcsDriver.GitVcsDriver
   | GitManager.GitManager
   | PullRequestService.PullRequestService
+  | SourceControlProviderRegistry.SourceControlProviderRegistry
   | ProjectService.ProjectService
   | ProjectionStoreV2
   | FileSystem.FileSystem

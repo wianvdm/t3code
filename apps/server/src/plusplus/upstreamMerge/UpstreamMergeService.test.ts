@@ -30,7 +30,6 @@ import { ProjectService } from "../facade.ts";
 import { GitVcsDriver } from "../facade.server.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
 import * as Ai from "./ai.ts";
-import * as Facts from "./facts.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
   AiModule,
@@ -49,7 +48,6 @@ import {
 } from "./modules.ts";
 import { createRun } from "./runMachine.ts";
 import { MergeState } from "./runStore.ts";
-import * as Ship from "./ship.ts";
 import * as Service from "./UpstreamMergeService.ts";
 import { snapshotOf } from "./view.ts";
 
@@ -392,8 +390,13 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
       commit: notBuilt,
     }),
     Ai.layer,
-    Facts.layer,
-    Ship.layer,
+    Layer.succeed(FactsModule, { read: notBuilt }),
+    Layer.succeed(ShipModule, {
+      push: notBuilt,
+      openPullRequest: notBuilt,
+      merge: notBuilt,
+      refresh: notBuilt,
+    }),
     Layer.succeed(CleanupModule, {
       inspect: notBuilt,
       remove: notBuilt,
