@@ -1015,6 +1015,7 @@ describe("outsideMerge recognition", () => {
       ship: { stage: "push-fix", pushedSha: "remote-merge", requiredChecks: [] },
     });
     expect(outsideNotes(ownPush, remote)).toEqual([]);
+    expect(outsideNotes(run, observationOf({ remoteSha: known(BASE) }))).toEqual([]);
   });
 
   it.live("batches 300 paths and keeps every path's own content", () =>

@@ -114,6 +114,7 @@ const foreignRemoteSha = (run: Run, observation: Observation) => {
   const localSha = observation.localCommit.value?.sha ?? null;
   if (
     remoteSha === null ||
+    remoteSha === run.pins.baseSha ||
     remoteSha === run.commit?.sha ||
     remoteSha === run.ship?.pushedSha ||
     remoteSha === localSha

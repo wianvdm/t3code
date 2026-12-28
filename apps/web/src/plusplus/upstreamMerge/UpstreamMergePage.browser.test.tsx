@@ -484,6 +484,7 @@ it("keeps a seen done run's own headline and steps when a newer release is offer
 it("marks a done run seen once on a real StrictMode page leave", async () => {
   await using app = await setup(mergeFixtures.merged.snapshot, undefined, { strictMode: true });
   await expect.element(page.getByText("v9.9.0 is merged into main.").last()).toBeVisible();
+  await expect.element(button("Close this merge")).toBeEnabled();
   expect(app.seen).toEqual([]);
   await app.screen.unmount();
   await vi.waitFor(() => expect(app.seen).toEqual([{ runId: "run-1" }]));
@@ -720,6 +721,7 @@ it("does not report a result another client has already seen", async () => {
   await expect.element(page.getByText("/work/seen", { exact: true })).toBeVisible();
   server.push({ ...snapshot, run: { ...run, runId: "run-2", worktreePath: "/work/next" } });
   await expect.element(page.getByText("/work/next", { exact: true })).toBeVisible();
+  await expect.element(button("Close this merge")).toBeEnabled();
   await app.screen.unmount();
 
   await vi.waitFor(() => expect(app.seen).toEqual([{ runId: "run-2" }]));
