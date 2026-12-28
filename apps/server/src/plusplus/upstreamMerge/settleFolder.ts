@@ -48,6 +48,7 @@ import {
   parseFile,
   upstreamLabels,
 } from "./mergeResult.ts";
+import { readUserCommit } from "./commit.ts";
 import { RunStore } from "./modules.ts";
 
 type Decision = NonNullable<Item["decision"]>;
@@ -763,6 +764,13 @@ const isNewlyDue = (before: Run, item: Item) =>
     !before.items.some((earlier) => earlier.path === item.path && isRebuildDue(earlier)));
 
 export const settleFromFolder = Effect.fn("SettleFolder.settleFromFolder")(function* (run: Run) {
+  const userCommit = yield* readUserCommit(run);
+  if (userCommit !== null) {
+    return yield* new MergeFailure({
+      code: "invalid_state",
+      message: userCommit.stopped.lines[0] ?? "The merge folder has a user's commit.",
+    });
+  }
   const entries = yield* Ref.make<ReadonlyArray<Activity>>([]);
   // What was restored stays restored, so the run says so even when a later step fails.
   const { current, outcomes, manifestChanged } = yield* settleItems(run, entries).pipe(

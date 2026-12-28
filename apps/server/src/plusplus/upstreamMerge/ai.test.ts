@@ -142,7 +142,7 @@ const threadRun = (id: string, status: OrchestrationV2Run["status"]): Orchestrat
 const session = (id: string, status: OrchestrationV2ProviderSession["status"] = "ready") =>
   ({ id, status }) as OrchestrationV2ProviderSession;
 
-type LaunchMode = "fail" | "fail-after-create" | "reject" | "succeed";
+type LaunchMode = "fail" | "fail-after-create" | "reject" | "never" | "succeed";
 type Settle = (run: Run) => Effect.Effect<Run, MergeFailure>;
 
 interface WorldOptions {
@@ -183,6 +183,7 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
     ReadonlyMap<string, ReadonlyArray<OrchestrationV2ConversationMessage>>
   >(new Map());
   const launchModes = yield* Ref.make<ReadonlyArray<LaunchMode>>(options.launches ?? ["succeed"]);
+  const launchSignal = yield* Deferred.make<void>();
   const failSends = yield* Ref.make(false);
   const interruptRequested = yield* Ref.make(false);
   const turnPolls = yield* Ref.make(0);
@@ -269,6 +270,9 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
       }
       const id = input.threadId!;
       const mode = yield* Ref.getAndUpdate(launchModes, (modes) => modes.slice(1));
+      if (mode[0] === "never") {
+        return yield* Deferred.succeed(launchSignal, undefined).pipe(Effect.andThen(Effect.never));
+      }
       if (mode[0] === "fail") return yield* fakeFailure("launch lost");
       if (mode[0] === "reject") {
         yield* Ref.update(receipts, (all) =>
@@ -472,7 +476,17 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
             Effect.gen(function* () {
               yield* Ref.update(gitCalls, (all) => [...all, args]);
               const run = yield* Ref.get(saved);
-              if (args[0] === "ls-remote") {
+              const gitArgs = args[0] === "--no-replace-objects" ? args.slice(1) : args;
+              if (gitArgs[0] === "cat-file") {
+                return {
+                  exitCode: 0,
+                  stdout: `tree ${"c".repeat(40)}\nparent ${run.pins.baseSha}\n`,
+                  stderr: "",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                };
+              }
+              if (gitArgs[0] === "ls-remote") {
                 return {
                   exitCode: options.remoteSha === undefined ? 1 : 0,
                   stdout:
@@ -487,7 +501,7 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
               const sha = options.headSha ?? run.commit?.sha ?? run.pins.baseSha;
               return {
                 exitCode: 0,
-                stdout: args[0] === "rev-parse" && args.includes("HEAD") ? `${sha}\n` : "",
+                stdout: gitArgs[0] === "rev-parse" && gitArgs.includes("HEAD") ? `${sha}\n` : "",
                 stderr: "",
                 stdoutTruncated: false,
                 stderrTruncated: false,
@@ -561,6 +575,7 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
     runs,
     sessions,
     launchCalls,
+    launchSignal,
     firstPrompts,
     sent,
     commands,
@@ -603,6 +618,17 @@ it.effect("a failed first handoff restores the original drafts and assignments",
     const world = yield* makeWorld(initial, { launches: ["fail"] });
     const error = yield* Effect.flip(world.ai.start(initial, "items", MODEL));
     expect(error.message).toContain("launch lost");
+    expect((yield* Ref.get(world.saved)).items[0]).toMatchObject({ assigned: "you", draft: SHA });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("interrupting a handoff restores drafts and assignments", () =>
+  Effect.gen(function* () {
+    const initial = runOf({ items: [itemOf("a.ts", { assigned: "you", draft: SHA })] });
+    const world = yield* makeWorld(initial, { launches: ["never"] });
+    const starting = yield* world.ai.start(initial, "items", MODEL).pipe(Effect.forkChild);
+    yield* Deferred.await(world.launchSignal);
+    yield* Fiber.interrupt(starting);
     expect((yield* Ref.get(world.saved)).items[0]).toMatchObject({ assigned: "you", draft: SHA });
   }).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -1269,7 +1295,7 @@ it.effect("resume returns a new commit misuse stop without settling or sending",
     const world = yield* makeWorld(initial, { headSha: "agent-commit" });
     yield* world.putShell(shellOf());
     const resumed = yield* world.ai.resume(initial);
-    expect(resumed).toMatchObject({ status: "stopped", stop: { action: "rebuild", code: "ai" } });
+    expect(resumed).toMatchObject({ status: "stopped", stop: { action: "retry", code: "git" } });
     expect(yield* Ref.get(world.sent)).toEqual([]);
     expect((yield* Ref.get(world.gitCalls)).some((args) => args[0] === "add")).toBe(false);
   }).pipe(Effect.provide(NodeServices.layer)),

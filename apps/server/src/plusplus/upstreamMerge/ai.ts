@@ -108,6 +108,8 @@ const make = Effect.gen(function* () {
       Effect.provideService(DecisionsModule, decisions),
       Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
       Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
     );
 
   const read = (threadId: ThreadId) =>
@@ -303,9 +305,7 @@ const make = Effect.gen(function* () {
         model,
       });
     });
-    return yield* handoff.pipe(
-      Effect.tapError(() => restoreHandoff(run, purpose, input.continued)),
-    );
+    return yield* handoff.pipe(Effect.onError(() => restoreHandoff(run, purpose, input.continued)));
   });
 
   const start = Effect.fn("AiModule.start")(function* (

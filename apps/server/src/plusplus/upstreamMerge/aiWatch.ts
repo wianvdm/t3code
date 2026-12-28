@@ -9,9 +9,12 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
 
 import { ProjectionStoreV2 } from "../facade.ts";
 import { GitVcsDriver } from "../facade.server.ts";
+import { readUserCommit } from "./commit.ts";
 import { DecisionsModule, RunStore } from "./modules.ts";
 import { applyOutcome } from "./runMachine.ts";
 
@@ -19,7 +22,9 @@ export type WatchServices =
   | RunStore
   | DecisionsModule
   | ProjectionStoreV2
-  | GitVcsDriver.GitVcsDriver;
+  | GitVcsDriver.GitVcsDriver
+  | FileSystem.FileSystem
+  | Path.Path;
 
 const REMOTE_LOOKUP_TIMEOUT_MS = 30_000;
 const NO_PROMPTS = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
@@ -268,18 +273,20 @@ export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (
   run: Run,
   thread: OrchestrationV2ThreadShell | null,
 ) {
-  const answered = yield* applyAnswers(yield* closeThreadQuestions(run, thread));
-  const head = yield* git(answered, ["rev-parse", "--verify", "HEAD"]);
-  const expectedHead = answered.commit?.sha ?? answered.pins.baseSha;
-  if (head.exitCode !== 0) {
-    return yield* operationFailed("Could not read the merge folder's HEAD.");
-  }
-  if (head.stdout.trim() !== expectedHead) {
+  const answered = yield* applyAnswers(run);
+  const userCommit = yield* readUserCommit(answered);
+  if (userCommit !== null) {
+    const stopped = userCommit.stopped;
     const lines = [
-      "AI made a commit, which only you may do. Rebuild the merge; your choices are kept.",
+      "There is a commit in the merge folder that this merge did not make. AI may not commit.",
+      ...stopped.lines,
     ];
-    return { run: yield* saveStop(answered, stop(answered, lines, "rebuild")), misused: true };
+    return {
+      run: yield* saveStop(answered, { ...stopped, lines }),
+      misused: true,
+    };
   }
+  const expectedHead = answered.commit?.sha ?? answered.pins.baseSha;
   if (answered.commit === undefined) {
     const mergeHead = yield* git(answered, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]);
     if (mergeHead.exitCode !== 0) {
@@ -291,10 +298,9 @@ export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (
   }
 
   const remoteSha = yield* readRemoteSha(answered);
-  const pushed =
-    remoteSha !== null && (yield* isPushedByAi(answered, remoteSha, head.stdout.trim()));
+  const pushed = remoteSha !== null && (yield* isPushedByAi(answered, remoteSha, expectedHead));
   const decisions = yield* DecisionsModule;
-  const settled = yield* decisions.settleFromFolder(answered);
+  const settled = yield* closeThreadQuestions(yield* decisions.settleFromFolder(answered), thread);
   if (pushed && remoteSha !== null) {
     const lines = [
       `AI pushed ${answered.branch}, which only you may do. Delete it with: git push origin --delete ${answered.branch}`,
@@ -333,6 +339,7 @@ export const watch = Effect.fn("AiWatch.watch")(function* (run: Run, memory: Wat
   }
   const key = completionKey(thread);
   const newCompletion = key !== undefined && memory.settledTurns.get(run.runId) !== key;
+  if (run.ai.state === "waiting" && !newCompletion) return yield* settlePosition(run, thread);
   if (run.ai.state !== "working" && !(run.ai.state === "waiting" && newCompletion)) return run;
   const settled = yield* settleTurn(run, thread);
   if (key !== undefined) memory.settledTurns.set(run.runId, key);

@@ -149,6 +149,7 @@ interface WorldOptions {
   readonly driver?: GitVcsDriver.GitVcsDriver["Service"];
   readonly settle?: (run: Run) => Effect.Effect<Run, MergeFailure>;
   readonly messages?: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly decideOnSettle?: boolean;
 }
 
 const makeWorld = Effect.fnUntraced(function* (options: WorldOptions) {
@@ -195,28 +196,51 @@ const makeWorld = Effect.fnUntraced(function* (options: WorldOptions) {
     }));
   const decisions = DecisionsModule.of({
     settleFromFolder: (run: Run) =>
-      record("settle").pipe(Effect.andThen(options.settle?.(run) ?? Effect.succeed(run))),
+      record("settle").pipe(
+        Effect.andThen(
+          options.settle?.(run) ??
+            (options.decideOnSettle === true
+              ? store.change(run.runId, {}, (current) => ({
+                  ...current,
+                  items: current.items.map((entry) => ({
+                    ...entry,
+                    decision: {
+                      by: "ai" as const,
+                      choice: "custom" as const,
+                      result: null,
+                      at: "2026-01-01T00:00:02.000Z",
+                    },
+                  })),
+                }))
+              : Effect.succeed(run)),
+        ),
+      ),
     reopenForAi: (run: Run, path: string) =>
       record(`reopen-ai:${path}`).pipe(Effect.andThen(reopen(run, path, "ai"))),
     reopenForUser: (run: Run, path: string) =>
       record(`reopen-me:${path}`).pipe(Effect.andThen(reopen(run, path, "you"))),
   } as unknown as DecisionsModule["Service"]);
   const fakeDriver = {
-    execute: (input: GitVcsDriver.ExecuteGitInput) =>
-      Ref.update(gitCalls, (all) => [...all, input]).pipe(
+    execute: (input: GitVcsDriver.ExecuteGitInput) => {
+      const args = input.args[0] === "--no-replace-objects" ? input.args.slice(1) : input.args;
+      return Ref.update(gitCalls, (all) => [...all, input]).pipe(
         Effect.as(
-          input.args[0] === "rev-parse" && input.args.includes("HEAD")
-            ? gitResult(`${BASE}\n`)
-            : input.args[0] === "rev-parse" && input.args.includes("MERGE_HEAD")
-              ? gitResult(`${UPSTREAM}\n`)
-              : input.args[0] === "ls-remote"
-                ? gitResult("")
-                : gitResult("", 1),
+          args[0] === "cat-file"
+            ? gitResult(`tree ${"c".repeat(40)}\nparent ${BASE}\n`)
+            : args[0] === "rev-parse" && args.includes("HEAD")
+              ? gitResult(`${BASE}\n`)
+              : args[0] === "rev-parse" && args.includes("MERGE_HEAD")
+                ? gitResult(`${UPSTREAM}\n`)
+                : args[0] === "ls-remote"
+                  ? gitResult("")
+                  : gitResult("", 1),
         ),
-      ),
+      );
+    },
   } as unknown as GitVcsDriver.GitVcsDriver["Service"];
   const memory: WatchMemory = { settledTurns: new Map() };
   const layers = Layer.mergeAll(
+    NodeServices.layer,
     Layer.succeed(RunStore, store),
     Layer.succeed(DecisionsModule, decisions),
     Layer.succeed(ProjectionStoreV2, {
@@ -579,6 +603,50 @@ describe("settled AI work", () => {
 });
 
 describe("turn memory and thread answers", () => {
+  it.effect("an idle waiting run still saves its settled position", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun({
+          status: "waiting",
+          items: [decided("a.ts", "you")],
+          ai: { ...makeRun().ai!, state: "waiting" },
+        }),
+      });
+      expect(yield* runWatch(world)).toMatchObject({
+        step: "checks",
+        status: "waiting",
+        ai: { state: "finished" },
+      });
+      expect(
+        (yield* Ref.get(world.gitCalls)).filter((input) => input.args[0] === "ls-remote"),
+      ).toEqual([]);
+    }),
+  );
+
+  it.effect("closes a thread question after the settle decides its item", () =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        items: [item("a.ts", { assigned: "ai" })],
+        ai: {
+          ...makeRun().ai!,
+          requests: [
+            { id: "q", kind: "question", path: "a.ts", text: "Which?", options: [], askedAt: AT },
+          ],
+        },
+      });
+      const world = yield* makeWorld({
+        run,
+        decideOnSettle: true,
+        messages: [userMessage("human-1", "2026-01-01T00:00:01.000Z")],
+      });
+      expect(yield* runWatch(world)).toMatchObject({
+        step: "checks",
+        status: "waiting",
+        ai: { state: "finished", requests: [] },
+      });
+    }),
+  );
+
   it.effect("settles a completed turn once even after the user saved again", () =>
     Effect.gen(function* () {
       const run = makeRun({ status: "waiting", ai: { ...makeRun().ai!, state: "waiting" } });
@@ -757,17 +825,21 @@ it.effect("settleAnswers stops on a commit before settling the folder or moving 
   Effect.gen(function* () {
     const run = makeRun({ items: [item("a.ts", { assigned: "ai" })] });
     const driver = {
-      execute: (input: GitVcsDriver.ExecuteGitInput) =>
-        Effect.succeed(
-          input.args[0] === "rev-parse" && input.args.includes("HEAD")
-            ? gitResult("agent-commit\n")
-            : gitResult("", 1),
-        ),
+      execute: (input: GitVcsDriver.ExecuteGitInput) => {
+        const args = input.args[0] === "--no-replace-objects" ? input.args.slice(1) : input.args;
+        return Effect.succeed(
+          args[0] === "cat-file"
+            ? gitResult(`tree ${"c".repeat(40)}\nparent ${BASE}\n`)
+            : args[0] === "rev-parse" && args.includes("HEAD")
+              ? gitResult("agent-commit\n")
+              : gitResult("", 1),
+        );
+      },
     } as unknown as GitVcsDriver.GitVcsDriver["Service"];
     const world = yield* makeWorld({ run, driver });
     const result = yield* provide(world, settleAnswers(run, makeThread()));
     expect(result.misused).toBe(true);
-    expect(result.run).toMatchObject({ status: "stopped", stop: { action: "rebuild" } });
+    expect(result.run).toMatchObject({ status: "stopped", stop: { action: "retry", code: "git" } });
     expect(yield* Ref.get(world.events)).toEqual(["save"]);
     expect((yield* Ref.get(world.gitCalls)).some((input) => input.args[0] === "ls-remote")).toBe(
       false,
@@ -849,13 +921,11 @@ describe("git misuse", () => {
         expect(result).toMatchObject({
           status: "stopped",
           ai: { state: "stopped" },
-          stop: {
-            action: "rebuild",
-            lines: [
-              "AI made a commit, which only you may do. Rebuild the merge; your choices are kept.",
-            ],
-          },
+          stop: { action: "retry", code: "git" },
         });
+        expect(result.stop?.lines[0]).toBe(
+          "There is a commit in the merge folder that this merge did not make. AI may not commit.",
+        );
         expect(yield* Ref.get(world.events)).toEqual(["save"]);
       }),
     ),
@@ -871,7 +941,7 @@ describe("git misuse", () => {
         yield* fixture.git(fixture.folder, ["add", "extra.txt"]);
         yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "extra"]);
         const world = yield* makeWorld({ run: fixture.run, driver: fixture.driver });
-        expect(yield* runWatch(world)).toMatchObject({ stop: { action: "rebuild", code: "ai" } });
+        expect(yield* runWatch(world)).toMatchObject({ stop: { action: "retry", code: "git" } });
       }),
     ),
   );
@@ -894,7 +964,7 @@ describe("git misuse", () => {
         expect(yield* runWatch(world)).toMatchObject({
           step: "ship",
           status: "stopped",
-          stop: { action: "rebuild" },
+          stop: { action: "retry", code: "git" },
         });
       }),
     ),
