@@ -1341,7 +1341,7 @@ describe("a commit the user made in the merge folder", () => {
     withDecisions(
       Effect.fnUntraced(function* (fixture) {
         const { git, write, store } = fixture;
-        const run = yield* commitDecided(fixture);
+        yield* commitDecided(fixture);
         // As after a commit the run never saved.
         yield* store.change(RUN_ID, {}, (current) => ({
           ...Struct.omit(current, ["commit"]),
@@ -1362,7 +1362,6 @@ describe("a commit the user made in the merge folder", () => {
 
         const outcome = yield* commitStep(fixture);
 
-        expect(sha === run.commit!.sha).toBe(false);
         if (!stops) {
           expect(outcome).toMatchObject({ next: "commit", patch: { commit: { sha } } });
           return;

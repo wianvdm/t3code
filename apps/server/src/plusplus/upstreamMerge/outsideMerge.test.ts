@@ -33,7 +33,14 @@ import { layerChildProcesses } from "./layers.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
 import { changesOf } from "./mergeResult.ts";
 import { ChecksModule, DecisionsModule, RunStore, Script } from "./modules.ts";
-import { adopt, adoptable, adoptAccepted, landedPatch, outsideNotes } from "./outsideMerge.ts";
+import {
+  adopt,
+  adoptable,
+  adoptAccepted,
+  headChangesStop,
+  landedPatch,
+  outsideNotes,
+} from "./outsideMerge.ts";
 import * as Process from "./process.ts";
 import { pullRequestBody } from "./pullRequestBody.ts";
 import { checkRunCommand, createRun } from "./runMachine.ts";
@@ -504,6 +511,9 @@ interface UserWork {
   readonly part?: Pick<ChangeDecision, "choice" | "text">;
   /** Leaves that pick open, as while the user still decides. */
   readonly unlocked?: true;
+  readonly requests?: AiWork["requests"];
+  /** Where the run stands when the take-over looks; `ai` without it. */
+  readonly idleStep?: "decide";
   readonly thread?: "none";
   readonly holds: (blobs: Blobs) => Partial<Item>;
 }
@@ -514,6 +524,25 @@ const decidedBy = (by: "you" | "ai", result: string | null): ItemDecision => ({
   result,
   at: AT,
 });
+
+const AFTER = "2026-01-02T00:00:00.000Z";
+const BEFORE = "2025-12-31T00:00:00.000Z";
+
+const answeredRequest = (
+  kind: "question" | "reopen",
+  value: string,
+  at = AFTER,
+): AiWork["requests"] => [
+  {
+    id: "request-1",
+    kind,
+    path: "changed.txt",
+    text: "Who decides?",
+    options: [],
+    askedAt: BEFORE,
+    answer: { value, at },
+  },
+];
 
 const USER_WORK: ReadonlyArray<UserWork> = [
   {
@@ -535,13 +564,13 @@ const USER_WORK: ReadonlyArray<UserWork> = [
     name: "a locked part of an undecided file",
     counts: true,
     part: { choice: "ours" },
-    holds: () => ({}),
+    holds: () => ({ assigned: "ai" }),
   },
   {
     name: "a locked part the commit keeps",
     counts: false,
     part: { choice: "custom", text: COMMITTED },
-    holds: () => ({}),
+    holds: () => ({ assigned: "ai" }),
   },
   {
     name: "a locked part of a file AI decided",
@@ -581,7 +610,37 @@ const USER_WORK: ReadonlyArray<UserWork> = [
     counts: true,
     part: { choice: "ours" },
     unlocked: true,
+    holds: () => ({ assigned: "ai" }),
+  },
+  {
+    name: "an open file nobody holds, after the rest was taken back",
+    counts: true,
+    idleStep: "decide",
     holds: () => ({}),
+  },
+  {
+    name: "a saved answer that leaves an AI file to the user",
+    counts: true,
+    requests: answeredRequest("question", "leave-to-me"),
+    holds: ({ committed }) => ({ decision: decidedBy("ai", committed) }),
+  },
+  {
+    name: "a saved reopen that gives the file to the user",
+    counts: true,
+    requests: answeredRequest("reopen", "me"),
+    holds: ({ committed }) => ({ decision: decidedBy("you", committed), locked: true }),
+  },
+  {
+    name: "a saved reopen for AI",
+    counts: false,
+    requests: answeredRequest("reopen", "ai"),
+    holds: ({ committed }) => ({ decision: decidedBy("you", committed), locked: true }),
+  },
+  {
+    name: "a reopen older than the decision",
+    counts: false,
+    requests: answeredRequest("reopen", "me", BEFORE),
+    holds: ({ committed }) => ({ decision: decidedBy("you", committed), locked: true }),
   },
   {
     name: "a deleted file the user decided with content",
@@ -658,14 +717,19 @@ describe("a commit that changes what the user decided or kept", () => {
         const save = (fields: Partial<Run>, state: AiWork["state"]) =>
           store.change(RUN_ID, {}, () => ({
             ...bare,
-            ...(work.thread === "none" ? {} : { ai: aiOf(state) }),
+            ...(work.thread === "none" ? {} : { ai: aiOf(state, work.requests ?? []) }),
             items: [item],
             ...fields,
           }));
         const header = `The commit ${repository.commit.sha} changes files you decided or kept:`;
         const takesOver = !work.counts;
 
-        const idle = yield* save({ step: "ai", status: "stopped" }, "stopped");
+        const idle = yield* save(
+          work.idleStep === undefined
+            ? { step: "ai", status: "stopped" }
+            : { step: work.idleStep, status: "waiting" },
+          "stopped",
+        );
         const taken = yield* adopt(idle, repository.commit);
         expect(taken.step).toBe(takesOver ? "checks" : "ai");
         expect(taken.stop?.lines[0]).toBe(takesOver ? undefined : header);
@@ -673,6 +737,7 @@ describe("a commit that changes what the user decided or kept", () => {
           const path = work.path ?? "changed.txt";
           const lines = taken.stop!.lines;
           expect(lines).toContain(path);
+          expect(lines).toContain("Or discard the merge if you do not need the commit.");
           expect(lines.join("\n")).toContain(
             `reset --keep ${repository.pins.baseSha}\`, then rebuild the merge.`,
           );
@@ -682,6 +747,8 @@ describe("a commit that changes what the user decided or kept", () => {
           expect(taken.items[0]?.draft).toBe(item.draft);
           const accepted = yield* adoptAccepted(taken, repository.commit);
           expect(accepted).toMatchObject({ step: "checks", status: "waiting" });
+          // The file is the commit's now; the answer stays in the list.
+          expect(accepted.ai?.requests).toEqual(work.requests ?? []);
         }
 
         const working = yield* save({ step: "ai", status: "running" }, "working");
@@ -816,6 +883,9 @@ describe("outsideMerge recognition", () => {
     expect(landedPatch(run, observation)).not.toBeNull();
     expect(adoptable(run, observation)).toBeNull();
     expect(outsideNotes(run, observation)).toEqual([]);
+    // As after checks that stopped at this commit while AI still had a question out.
+    const stopped = runOf({ step: "checks", status: "stopped", ai: aiOf("waiting") });
+    expect(adoptable(stopped, observation)).toEqual(commitOf());
   });
 
   it("explains squash and a foreign remote merge without completing either", () => {
@@ -867,7 +937,7 @@ describe("outsideMerge recognition", () => {
         };
         const withItems = yield* store.change(run.runId, {}, (current) => ({
           ...current,
-          items: paths.map((file) => itemOf(file, { title: "Bulk item" })),
+          items: paths.map((file) => itemOf(file, { title: "Bulk item", assigned: "ai" })),
         }));
 
         const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -1155,12 +1225,48 @@ describe("outsideMerge adoption", () => {
         expect(refused.stop?.lines).toContain("same.txt");
         // This run has a commit of its own, so pointing the branch back keeps the merge.
         expect(refused.stop?.lines.join("\n")).not.toContain("rebuild the merge");
+        expect(refused.stop?.lines.join("\n")).toContain("reset --keep previous-sha`.");
+        // The branch is pushed, so discard is not a way out.
+        expect(refused.stop?.lines.join("\n")).not.toContain("discard the merge");
         expect(yield* adopt(refused, repository.commit)).toBe(refused);
         expect(yield* adoptAccepted(refused, repository.commit)).toMatchObject({
           step: "checks",
           status: "waiting",
           commit: repository.commit,
         });
+      }),
+    ),
+  );
+
+  it.live("locks nothing over a commit the run never saved, so the printed reset works", () =>
+    withWorld(({ repository, decisions }) =>
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const result = yield* store.putBlob(RUN_ID, new TextEncoder().encode("old\n"));
+        const waiting = yield* store.change(RUN_ID, {}, ({ commit: _commit, ...current }) => ({
+          ...current,
+          step: "ai" as const,
+          status: "waiting" as const,
+          ai: aiOf("waiting"),
+          items: [
+            realItem(repository, "changed.txt", {
+              decision: { by: "you", choice: "custom", result, at: AT },
+            }),
+          ],
+        }));
+        const before = yield* folderSnapshot(repository);
+
+        // What Done does.
+        expect(yield* decisions.lock(waiting, ["changed.txt"])).toBe(waiting);
+
+        expect(yield* folderSnapshot(repository)).toEqual(before);
+        const stopped = yield* headChangesStop(waiting);
+        const reset = `reset --keep ${repository.pins.baseSha}`;
+        expect(stopped?.lines.join("\n")).toContain(reset);
+        yield* repository.git(repository.fork, reset.split(" "));
+        expect(yield* repository.git(repository.fork, ["rev-parse", "HEAD"])).toBe(
+          repository.pins.baseSha,
+        );
       }),
     ),
   );

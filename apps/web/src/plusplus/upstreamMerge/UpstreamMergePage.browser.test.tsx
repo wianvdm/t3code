@@ -687,6 +687,7 @@ it("stacks without a breakpoint gap at 420, 800 and 801 px", async () => {
 it("wraps header actions instead of overflowing at narrow width", async () => {
   await using _app = await setup(mergeFixtures["ai-working"].snapshot);
   await page.viewport(420, 812);
+  await expect.element(threadLink()).toBeVisible();
   const actions = threadLink().element().parentElement!;
   expect(getComputedStyle(actions).flexWrap).toBe("wrap");
   expect(actions.scrollWidth).toBeLessThanOrEqual(actions.clientWidth);

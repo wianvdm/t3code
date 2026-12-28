@@ -531,6 +531,13 @@ describe("buildUpstreamMergePrompt", () => {
       message: `${name} start ${"x".repeat(size)} ${name} end`,
     });
     const run = makeRun("checks", {
+      items: Array.from({ length: 1_000 }, (_, index) =>
+        makeItem({
+          path: `apps/server/src/locked-${index}.ts`,
+          decision: { by: "you", choice: "ours", result: "sha", at: TIMESTAMP },
+          locked: true,
+        }),
+      ),
       checks: {
         state: "failed",
         results: [
@@ -549,12 +556,37 @@ describe("buildUpstreamMergePrompt", () => {
 
     expect(prompt.length).toBeLessThan(120_000);
     expect(prompt).toContain(finding("first", 60_000).message);
-    expect(prompt).toContain(finding("second", 30_000).message);
+    // The locked list takes its room first, so the second finding no longer fits.
+    expect(prompt).not.toContain("second start");
     expect(prompt).not.toContain("third start");
     expect(prompt).not.toContain("fourth start");
     expect(prompt).toContain(
       "- Typecheck, Tests: These did not fit. The app runs every check again after your turn; what is left comes back to you.",
     );
+  });
+
+  it("gives the answers the room the items leave, newest first", () => {
+    const items = Array.from({ length: 100 }, (_, index) =>
+      makeItem({ path: `src/file-${index}.ts`, assigned: "ai", summary: "s".repeat(400) }),
+    );
+    const requests = Array.from({ length: 60 }, (_, index) => ({
+      id: `request-${index}`,
+      kind: "question" as const,
+      path: `src/file-${index}.ts`,
+      text: `question ${index} ${"q".repeat(1_000)}`,
+      options: [],
+      askedAt: TIMESTAMP,
+      answer: { value: "ours", at: `2026-01-01T00:${String(index).padStart(2, "0")}:00.000Z` },
+    }));
+
+    const prompt = buildUpstreamMergePrompt(makeRun("items", { items, requests }), {
+      continued: true,
+    });
+
+    expect(prompt.length).toBeLessThan(120_000);
+    expect(prompt).toContain("question 59 ");
+    expect(prompt).not.toContain("question 0 ");
+    expect(prompt).toMatch(/- \d+ older answers did not fit in this message\./);
   });
 
   it("leaves out userOnly findings and non-failed checks, while keeping failed checks without findings", () => {

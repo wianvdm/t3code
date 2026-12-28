@@ -16,6 +16,8 @@ const MIN_FENCE_LENGTH = 3;
 const PROMPT_BUDGET = 110_000;
 const LOCKED_LIST_BUDGET = 30_000;
 const MAX_ITEMS_IN_FULL = 100;
+// Kept free for the answers' heading and the line that counts what did not fit.
+const ANSWERS_FRAME = 200;
 
 const purposeOf = (run: Run): AiPurpose => run.ai!.purpose;
 
@@ -299,10 +301,19 @@ const stillHolds = (run: Run, request: Request): boolean => {
   return item?.decision === undefined || item.decision.at <= answer.at;
 };
 
-const answersSectionLines = (run: Run): ReadonlyArray<string> => {
-  const entries = (run.ai?.requests ?? [])
-    .filter((request) => stillHolds(run, request))
-    .flatMap(formatAnsweredRequest);
+/** The newest answers that fit in `room`, in the order they were asked. */
+const answersSectionLines = (run: Run, room: number): ReadonlyArray<string> => {
+  const answered = (run.ai?.requests ?? []).filter(
+    (request) => request.answer !== undefined && stillHolds(run, request),
+  );
+  const newest = answered.toSorted((left, right) =>
+    right.answer!.at.localeCompare(left.answer!.at),
+  );
+  const shown = countThatFit(newest.map(formatAnsweredRequest), room);
+  const kept = new Set(newest.slice(0, shown));
+  const entries = answered.filter((request) => kept.has(request)).flatMap(formatAnsweredRequest);
+  const left = answered.length - shown;
+  if (left > 0) entries.push(`- ${left} older answers did not fit in this message.`);
   return ["Answers so far:", ...(entries.length === 0 ? ["- None."] : entries)];
 };
 
@@ -362,23 +373,24 @@ export const buildUpstreamMergePrompt = (
   const head = [...openingLines(run, options), "", ...factLines(run), ""];
   const tail = [
     "",
-    ...answersSectionLines(run),
-    "",
     ...startSectionLines(purpose),
     "",
     ...rulesSectionLines(purpose),
     "",
     ...toolsSectionLines(run, purpose),
   ];
-  const room = PROMPT_BUDGET - lineLength(head) - lineLength(tail);
-  // Every open item is listed, so the locked list gets what they leave; findings get what it leaves.
+  const room = PROMPT_BUDGET - ANSWERS_FRAME - lineLength(head) - lineLength(tail);
+  // Every open item is listed, so the locked list gets what they leave; findings get what it leaves,
+  // and the answers get what is left after all of them.
   const openItems = purpose === "items" ? ["Open items:", ...openItemLines(itemsForAi(run))] : [];
   const locked = ["", ...lockedSectionLines(run, room - lineLength(openItems))];
   const work =
     purpose === "items"
       ? openItems
       : ["Failed checks:", ...failedCheckLines(checksForAi(run), room - lineLength(locked))];
-  return [...head, ...work, ...locked, ...tail].join("\n");
+  const answerRoom = room - lineLength(work) - lineLength(locked);
+  const answers = ["", ...answersSectionLines(run, answerRoom)];
+  return [...head, ...work, ...locked, ...answers, ...tail].join("\n");
 };
 
 const describeReopenAction = (path: string, value: string): readonly [string, string] => {

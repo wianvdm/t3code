@@ -2,6 +2,7 @@ import {
   ACTIVITY_LIMIT,
   type Item,
   type ItemDecision,
+  LEAVE_TO_ME,
   type MergeCommit,
   MergeFailure,
   type Run,
@@ -43,8 +44,11 @@ const currentTime = Effect.map(DateTime.now, DateTime.formatIso);
 const hasIdleStatus = (run: Run) =>
   run.status === "waiting" || run.status === "stopped" || run.status === "interrupted";
 
+// The watch sees no stopped run, so a waiting AI there would hold the take-over off for good.
 const isIdle = (run: Run) =>
-  hasIdleStatus(run) && run.ai?.state !== "working" && run.ai?.state !== "waiting";
+  hasIdleStatus(run) &&
+  run.ai?.state !== "working" &&
+  (run.ai?.state !== "waiting" || run.status === "stopped");
 
 const canLand = (run: Run) => hasIdleStatus(run) && run.ai?.state !== "working";
 
@@ -378,7 +382,10 @@ export const keepCommitLines = (run: Run, sha: Sha): ReadonlyArray<string> => {
   return [
     `Keep it on another branch: \`git -C "${run.worktreePath}" branch <name> ${sha}\`.`,
     `Then point the branch back: \`git -C "${run.worktreePath}" reset --keep ${expected}\`${rebuild}.`,
-    "Or discard the merge if you do not need the commit.",
+    // Discard is refused once the branch is pushed.
+    ...(run.ship?.pushedSha === undefined
+      ? ["Or discard the merge if you do not need the commit."]
+      : []),
   ];
 };
 
@@ -412,13 +419,28 @@ const hasOpenWork = (item: Item) =>
   item.draft !== undefined ||
   item.changes.some((change) => change.choice !== undefined && change.locked !== true);
 
+/** A saved answer that hands the file to the user counts before anything has applied it. */
+const isAnsweredForUser = (run: Run, item: Item) =>
+  run.ai?.requests.some(({ path, kind, answer }) => {
+    if (path !== item.path || answer === undefined) return false;
+    const toUser =
+      kind === "reopen"
+        ? answer.value === "me"
+        : run.ai?.purpose === "items" && answer.value === LEAVE_TO_ME;
+    if (!toUser) return false;
+    // An open file handed to AI after the answer is AI's again.
+    return item.decision === undefined ? item.assigned !== "ai" : item.decision.at < answer.at;
+  }) === true;
+
 /** What the committed result of an item does to the user's decision, draft or locked choices. */
-const claimOf = (item: Item, result: Sha | null): Claim => {
+const claimOf = (run: Run, item: Item, result: Sha | null): Claim => {
+  if (isAnsweredForUser(run, item)) return "changed";
   if (item.decision !== undefined) {
     // What the run already holds, as after the app's own commit or a saved fix.
     if (item.decision.result === result) return "untouched";
     if (item.decision.by === "you") return "changed";
-  } else if (item.assigned === "you" || hasOpenWork(item)) {
+  } else if (item.assigned !== "ai" || hasOpenWork(item)) {
+    // An open file is the user's until they hand it to AI, also after they took the rest back.
     return item.draft === result ? "untouched" : "changed";
   }
   return item.changes.some((change) => change.locked === true) ? "check-picks" : "untouched";
@@ -430,7 +452,10 @@ const readChangedPaths = Effect.fn("upstreamMerge.outsideMerge.readChangedPaths"
   contents: AdoptionReadings["contents"],
 ) {
   const claims = new Map(
-    run.items.map((item) => [item.path, claimOf(item, contents.get(item.path)?.result ?? null)]),
+    run.items.map((item) => [
+      item.path,
+      claimOf(run, item, contents.get(item.path)?.result ?? null),
+    ]),
   );
   const picked = yield* loadItems(
     run,
@@ -471,11 +496,12 @@ const readLocked = Effect.fn("upstreamMerge.outsideMerge.readLocked")(function* 
  * The AI stop when the commit changes something the user decided or kept. Every way an AI commit can
  * enter the merge asks here: the take-over, the watch and the commit step.
  */
-export const lockedChangesStop = Effect.fn("upstreamMerge.outsideMerge.lockedChangesStop")(
-  function* (run: Run, commit: MergeCommit) {
-    return (yield* readLocked(run, commit)).stop;
-  },
-);
+const lockedChangesStop = Effect.fn("upstreamMerge.outsideMerge.lockedChangesStop")(function* (
+  run: Run,
+  commit: MergeCommit,
+) {
+  return (yield* readLocked(run, commit)).stop;
+});
 
 /** The same stop for what HEAD holds, when that is a merge of the pins at the branch tip. */
 export const headChangesStop = Effect.fn("upstreamMerge.outsideMerge.headChangesStop")(function* (

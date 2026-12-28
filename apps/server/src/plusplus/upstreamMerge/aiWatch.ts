@@ -9,6 +9,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 
@@ -365,6 +366,13 @@ const settleTurn = Effect.fn("AiWatch.settleTurn")(function* (
   return yield* settlePosition(settled.run, thread);
 });
 
+/** Whether a commit appeared that no turn reports. A read that fails says nothing. */
+const hasMovedHead = Effect.fn("AiWatch.hasMovedHead")(function* (run: Run) {
+  const head = yield* git(run, ["rev-parse", "--verify", "HEAD"]).pipe(Effect.option);
+  if (Option.isNone(head) || head.value.exitCode !== 0) return false;
+  return head.value.stdout.trim() !== (run.commit?.sha ?? run.pins.baseSha);
+});
+
 const completionKey = (thread: OrchestrationV2ThreadShell | null) => {
   const completedAt = thread?.latestRunCompletedAt;
   if (completedAt == null) return undefined;
@@ -391,7 +399,12 @@ export const watch = Effect.fn("AiWatch.watch")(function* (run: Run, memory: Wat
   }
   const key = completionKey(thread);
   const newCompletion = key !== undefined && memory.settledTurns.get(run.runId) !== key;
-  if (run.ai.state === "waiting" && !newCompletion) return yield* settlePosition(run, thread);
+  // The take-over skips a waiting AI, so this is where a commit made while it waits is seen.
+  if (run.ai.state === "waiting" && !newCompletion) {
+    return (yield* hasMovedHead(run))
+      ? yield* settleTurn(run, thread)
+      : yield* settlePosition(run, thread);
+  }
   if (run.ai.state !== "working" && !(run.ai.state === "waiting" && newCompletion)) return run;
   const settled = yield* settleTurn(run, thread);
   if (key !== undefined) memory.settledTurns.set(run.runId, key);

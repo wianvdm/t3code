@@ -561,7 +561,7 @@ const make = Effect.gen(function* () {
   const takeBack = Effect.fn("AiModule.takeBack")(function* (run: Run) {
     if (run.ai === undefined) return yield* invalid("This merge has no AI work to take back.");
     if (run.ai.purpose !== "items" || run.commit !== undefined) {
-      return yield* invalid("AI has no files to hand back to you. Press Try again to go on.");
+      return yield* invalid("AI has no files to hand back to you. Use the other button to go on.");
     }
     yield* requireInactive(run);
     const applied = yield* withWatchServices(applyAnswers(run));

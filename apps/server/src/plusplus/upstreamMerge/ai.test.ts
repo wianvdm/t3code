@@ -2014,7 +2014,33 @@ it.effect("the return does not depend on the text of the stop that is left", () 
 );
 
 it.effect.each([
-  { name: "a checks fix", run: stoppedAfterCommit("checks") },
+  { purpose: "checks", step: "checks", fields: { checks: checksAt("failed") } },
+  {
+    purpose: "ci",
+    step: "ship",
+    fields: { commit: COMMIT, ship: { stage: "ci-failed", requiredChecks: [FAILED_CHECK] } },
+  },
+] as const)(
+  "Try again after a failed $purpose fix sends AI one message",
+  ({ purpose, step, fields }) =>
+    Effect.gen(function* () {
+      const initial = aiRun({
+        step,
+        items: [],
+        stop: { step, code: "ai", lines: ["lost"], action: "retry", hasOutput: false },
+        ai: { threadId: THREAD_ID, purpose, state: "stopped", requests: [] },
+        ...fields,
+      });
+      const world = yield* makeWorld(initial);
+      yield* world.putShell(shellOf());
+      const resumed = yield* world.ai.resume(initial);
+      expect(resumed).toMatchObject({ step, status: "running", ai: { state: "working" } });
+      expect(yield* Ref.get(world.sent)).toHaveLength(1);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  { name: "a checks fix", run: Struct.omit(stoppedAfterCommit("checks"), ["commit"]) },
   { name: "a CI fix", run: stoppedAfterCommit("ci") },
   { name: "a run with its commit", run: stoppedAfterCommit("items") },
 ])("takeBack is refused for $name", ({ run }) =>
@@ -2023,6 +2049,7 @@ it.effect.each([
     yield* world.putShell(shellOf());
     const error = yield* Effect.flip(world.ai.takeBack(run));
     expect(error.message).toContain("no files to hand back");
+    expect(error.message).toContain("Use the other button");
     expect(yield* Ref.get(world.saved)).toBe(run);
   }).pipe(Effect.provide(NodeServices.layer)),
 );

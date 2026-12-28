@@ -1045,11 +1045,10 @@ const lockSelected = Effect.fn("ApplyDecisions.lockSelected")(function* (
   return yield* refreshLockfile(current);
 });
 
-/** Whether the merge folder left the recorded merge commit: what it holds then is the user's. */
+/** Whether HEAD left where this merge put it: what the folder holds then is the user's. */
 const hasUserCommit = Effect.fn("ApplyDecisions.hasUserCommit")(function* (run: Run) {
-  if (run.commit === undefined) return false;
   const head = yield* git(run.worktreePath, ["rev-parse", "--verify", "HEAD"]);
-  return head.trim() !== run.commit.sha;
+  return head.trim() !== (run.commit?.sha ?? run.pins.baseSha);
 });
 
 export const lockItems = Effect.fn("ApplyDecisions.lockItems")(function* (

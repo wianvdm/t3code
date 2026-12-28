@@ -1350,6 +1350,80 @@ describe("git misuse", () => {
     ),
   );
 
+  it.live("sees within one tick a commit made while AI waits for an answer", () =>
+    inRealGit((fixture) =>
+      Effect.gen(function* () {
+        yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "agent merge"]);
+        const sha = yield* fixture.git(fixture.folder, ["rev-parse", "HEAD"]);
+        const run: Run = {
+          ...fixture.run,
+          status: "waiting",
+          items: [
+            item("file.txt", {
+              decision: { by: "you", choice: "custom", result: "what the user chose\n", at: AT },
+            }),
+          ],
+          ai: {
+            ...fixture.run.ai!,
+            state: "waiting",
+            requests: [
+              {
+                id: "open",
+                kind: "question",
+                path: "other.txt",
+                text: "Which?",
+                options: [],
+                askedAt: AT,
+              },
+            ],
+          },
+        };
+        const world = yield* makeWorld({ run, driver: fixture.driver });
+        const stopped = yield* runWatch(world);
+        expect(stopped).toMatchObject({
+          step: "ai",
+          status: "stopped",
+          stop: { code: "git", action: "retry" },
+          ai: { state: "stopped" },
+        });
+        expect(stopped.stop?.lines[0]).toBe(`The commit ${sha} changes files you decided or kept:`);
+        expect(stopped.stop?.lines).toContain("file.txt");
+      }),
+    ),
+  );
+
+  it.effect.each(["reads the commit the run left", "cannot be read"] as const)(
+    "a waiting tick asks git once and saves nothing when HEAD %s",
+    (head) =>
+      Effect.gen(function* () {
+        const run = makeRun({
+          status: "waiting",
+          ai: {
+            ...makeRun().ai!,
+            state: "waiting",
+            requests: [
+              { id: "open", kind: "question", path: "a.ts", text: "?", options: [], askedAt: AT },
+            ],
+          },
+        });
+        const calls = yield* Ref.make(0);
+        const driver = {
+          execute: () =>
+            Ref.update(calls, (count) => count + 1).pipe(
+              Effect.andThen(
+                head === "cannot be read"
+                  ? Effect.fail(new MergeFailure({ code: "operation_failed", message: "git" }))
+                  : Effect.succeed(gitResult(`${BASE}\n`)),
+              ),
+            ),
+        } as unknown as GitVcsDriver.GitVcsDriver["Service"];
+        const world = yield* makeWorld({ run, driver });
+        expect(yield* runWatch(world)).toBe(run);
+        expect(yield* Ref.get(calls)).toBe(1);
+        expect(yield* Ref.get(world.events)).toEqual([]);
+      }),
+  );
+
   it.live("rejects a commit on top of the merge", () =>
     inRealGit((fixture) =>
       Effect.gen(function* () {

@@ -1516,7 +1516,10 @@ it.live("writes nothing over a commit the user made in the merge folder", () =>
         const run = yield* holding(recorded, "fixed\n");
         const unlocked = { ...run, items: [Struct.omit(run.items[0]!, ["locked"])] };
 
-        for (const held of [run, unlocked]) {
+        // A commit that was never saved: the merge starts at the base.
+        const unrecorded = Struct.omit(run, ["commit"]);
+
+        for (const held of [run, unlocked, unrecorded]) {
           const saves = yield* Ref.get(world.saves);
           const after = yield* provide(world, lockItems(held, "all"));
           expect(git(world.folder, "status", "--porcelain")).toBe("");
@@ -1525,6 +1528,33 @@ it.live("writes nothing over a commit the user made in the merge folder", () =>
           expect(after).toBe(held);
           expect(yield* Ref.get(world.saves)).toBe(saves);
         }
+      }),
+    ),
+  ),
+);
+
+it.live("locks a pending merge without any commit, also after main moved", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pending-merge-" });
+        const world = yield* makeWorld(
+          root,
+          { "a.txt": "base\n" },
+          { "a.txt": "ours\n" },
+          { "a.txt": "upstream\n" },
+          (fork) => [itemAt(fork, "a.txt")],
+        );
+        git(world.fork, "commit", "-q", "--allow-empty", "-m", "main moved");
+        const result = yield* world.store.putBlob(RUN_ID, new TextEncoder().encode("first\n"));
+        const run = { ...world.run, items: [decided(world.run.items[0]!, result)] };
+        yield* Ref.set(world.current, run);
+
+        const locked = yield* provide(world, lockItems(run, ["a.txt"]));
+
+        expect(locked.items[0]?.locked).toBe(true);
+        expect(git(world.folder, "show", ":a.txt")).toBe("first");
       }),
     ),
   ),
