@@ -10,10 +10,15 @@ import {
   ProviderInstanceId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { type Run, SubscriptionEvent } from "@t3tools/contracts/plusplus/upstreamMerge";
+import {
+  Run as RunSchema,
+  type Run,
+  SubscriptionEvent,
+} from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -22,7 +27,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
@@ -118,6 +122,7 @@ import * as Store from "./runStore.ts";
 import { UpstreamMergeService } from "./UpstreamMergeService.ts";
 
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeRun = Schema.decodeEffect(Schema.fromJsonString(RunSchema));
 
 type ScriptGate = Deferred.Deferred<ScriptDone, ScriptFailed>;
 
@@ -285,6 +290,14 @@ const layerProjects = RuntimeLayer.layerProjectService.pipe(
 );
 
 // Below the orchestration runtime, as in server.ts: a thread requirement in ++ has no provider here.
+const layerGitFileOnly = Layer.succeed(HostProcess.Environment, {
+  ...HostProcess.Environment.defaultValue(),
+  GIT_ALLOW_PROTOCOL: "file",
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+});
+
 const layerVcsBase = Layer.mergeAll(
   VcsStatusBroadcaster.layer.pipe(Layer.provide(VcsStatusBroadcaster.layerAutoPullPolicy)),
   TaskFolders.layer,
@@ -292,6 +305,7 @@ const layerVcsBase = Layer.mergeAll(
   Layer.provideMerge(GitWorkflowService.layer),
   Layer.provideMerge(GitManager.layer.pipe(Layer.provide(PullRequestService.layer))),
   Layer.provideMerge(layerProjects),
+  Layer.provideMerge(layerGitFileOnly),
 );
 const layerVcs = Layer.empty.pipe(
   provideVcsPlusPlus(SourceControlProviderRegistry.layer, PullRequestService.layer),
@@ -521,6 +535,12 @@ const layerMerge = UpstreamMergeLayers.layer.pipe(
   ),
 );
 
+it.effect("provides the source control provider registry to the merge modules", () =>
+  Effect.gen(function* () {
+    expect(yield* SourceControlProviderRegistry.SourceControlProviderRegistry).toBeDefined();
+  }).pipe(Effect.provide(layerMerge.pipe(Layer.provideMerge(layerVcsBase))), Effect.scoped),
+);
+
 it.live("a run saved as running is interrupted after a restart, for clients and on disk", () =>
   Effect.gen(function* () {
     const projectId = yield* createProject("restart");
@@ -541,28 +561,114 @@ it.live("a run saved as running is interrupted after a restart, for clients and 
   }).pipe(Effect.provide(layerVcsBase), Effect.scoped),
 );
 
-it.effect("a minute of refreshes against stubs leaves a waiting run's file unchanged", () =>
-  Effect.gen(function* () {
-    const projectId = yield* createProject("refresh");
-    yield* saveEarlierRun(projectId, { step: "decide", status: "waiting" });
-    const before = yield* readRunFile("run.json");
-
-    // The ship refresh comes last, and its stub's failure is logged when it is over.
-    const refreshed = yield* Deferred.make<void>();
-    const layerRefreshSignal = Logger.layer([
-      Logger.make(({ message }) => {
-        if (String(message).includes("ship failed")) Deferred.doneUnsafe(refreshed, Effect.void);
-      }),
-    ]);
-    yield* UpstreamMergeService.pipe(
-      Effect.andThen(TestClock.adjust("60 seconds")),
-      Effect.andThen(Deferred.await(refreshed)),
-      Effect.provide(layerMerge.pipe(Layer.provideMerge(layerRefreshSignal))),
+const watchForSavedFacts = (
+  fileSystem: FileSystem.FileSystem,
+  input: {
+    readonly directory: string;
+    readonly saved: Deferred.Deferred<void>;
+    readonly ready: Deferred.Deferred<void>;
+  },
+) =>
+  fileSystem
+    .watch(input.directory, {
+      onReady: () => Deferred.doneUnsafe(input.ready, Effect.void),
+    })
+    .pipe(
+      Stream.filter((event) => event.path.endsWith("run.json")),
+      Stream.tap(() => Deferred.succeed(input.saved, undefined)),
+      Stream.runHead,
+      Effect.forkScoped,
     );
 
-    expect(yield* readRunFile("run.json")).toBe(before);
-  }).pipe(Effect.provide(layerVcsBase), Effect.scoped),
-);
+it.effect("a minute of refreshes without an origin only records why the facts are unknown", () => {
+  const factsSaved = Deferred.makeUnsafe<void>();
+  const watcherReady = Deferred.makeUnsafe<void>();
+  return Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const environment = yield* HostProcess.Environment;
+    expect(environment.GIT_ALLOW_PROTOCOL).toBe("file");
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-merge-no-network-" });
+    const blocked = yield* driver.execute({
+      operation: "test.upstreamMerge.networkBlock",
+      cwd,
+      args: ["ls-remote", "https://example.invalid/repository.git"],
+      allowNonZeroExit: true,
+    });
+    expect(blocked.exitCode).not.toBe(0);
+    expect(blocked.stderr).toMatch(
+      /transport 'https' not allowed|protocol 'https' is not supported/i,
+    );
+
+    const projectId = yield* createProject("refresh");
+    yield* saveEarlierRun(projectId, { step: "decide", status: "waiting" });
+    const before = yield* readRunFile("run.json").pipe(Effect.flatMap(decodeRun));
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+    const runDirectory = path.join(stateDir, "plusplus", "upstream-merge", "runs", "run-1");
+    yield* watchForSavedFacts(fileSystem, {
+      directory: runDirectory,
+      saved: factsSaved,
+      ready: watcherReady,
+    });
+    yield* Deferred.await(watcherReady);
+    const merges = yield* UpstreamMergeService;
+    yield* TestClock.adjust("60 seconds");
+    yield* merges
+      .decide({
+        runId: "run-1",
+        path: "drain",
+        revision: 0,
+        decision: { choice: "ours" },
+      })
+      .pipe(Effect.exit);
+    yield* Deferred.await(factsSaved);
+
+    const after = yield* readRunFile("run.json").pipe(Effect.flatMap(decodeRun));
+    expect(after.revision).toBe(before.revision + 1);
+    expect({
+      step: after.step,
+      status: after.status,
+      items: after.items,
+      checks: after.checks,
+      ship: after.ship,
+    }).toEqual({
+      step: before.step,
+      status: before.status,
+      items: before.items,
+      checks: before.checks,
+      ship: before.ship,
+    });
+    expect(after.facts["no-conflicts"].state).toBe("yes");
+    expect(after.facts["checks-pass"].state).toBe("no");
+    for (const name of [
+      "merge-commit",
+      "branch-pushed",
+      "pr-open",
+      "ci-green",
+      "tag-in-main",
+    ] as const) {
+      expect(after.facts[name].state).toBe("unknown");
+      expect(after.facts[name].evidence).toEqual(expect.any(String));
+      expect(after.facts[name].evidence).not.toBe("");
+    }
+
+    const firstFile = yield* readRunFile("run.json");
+    yield* TestClock.adjust("60 seconds");
+    yield* merges
+      .decide({
+        runId: "run-1",
+        path: "drain",
+        revision: 0,
+        decision: { choice: "ours" },
+      })
+      .pipe(Effect.exit);
+    expect(yield* readRunFile("run.json")).toBe(firstFile);
+    expect((yield* readRunFile("run.json").pipe(Effect.flatMap(decodeRun))).revision).toBe(
+      after.revision,
+    );
+  }).pipe(Effect.provide(layerMerge.pipe(Layer.provideMerge(layerVcsBase))), Effect.scoped);
+});
 
 it.layer(Layer.mergeAll(layerWsHandlers, layerMcpHandlers).pipe(Layer.provideMerge(layerRuntime)))(
   "upstream merge wiring",

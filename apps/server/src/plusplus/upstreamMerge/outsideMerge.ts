@@ -1,0 +1,338 @@
+import {
+  ACTIVITY_LIMIT,
+  type Item,
+  type ItemDecision,
+  type MergeCommit,
+  MergeFailure,
+  type Run,
+  type Sha,
+  type Ship,
+} from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+
+import { GitVcsDriver } from "../facade.server.ts";
+import { isMergeOfPins, runGit } from "./checkList.ts";
+import type { Observation } from "./facts.ts";
+import { RunStore } from "./modules.ts";
+
+const LANDED_ACTIVITY = "The release is reachable from the base; the merge is finished.";
+const SQUASH_NOTE =
+  "Release content landed in the base by squash or rebase; git does not know the release as merged, so this run is not done.";
+const TEMP_PREFIX = "t3-outside-merge-blob-";
+const PATHS_PER_BATCH = 200;
+const PATH_ARGUMENT_BUDGET = 20_000;
+const BLOB_CONCURRENCY = 4;
+const SHORT_COMMIT_LENGTH = 7;
+
+const operationFailed = (cause: { readonly message: string }) =>
+  new MergeFailure({ code: "operation_failed", message: cause.message });
+
+const currentTime = Effect.map(DateTime.now, DateTime.formatIso);
+
+const hasIdleStatus = (run: Run) =>
+  run.status === "waiting" || run.status === "stopped" || run.status === "interrupted";
+
+const isIdle = (run: Run) =>
+  hasIdleStatus(run) && run.ai?.state !== "working" && run.ai?.state !== "waiting";
+
+const canLand = (run: Run) => hasIdleStatus(run) && run.ai?.state !== "working";
+
+const isCommitRecovery = (run: Run) =>
+  run.step === "commit" && (run.status === "stopped" || run.status === "interrupted");
+
+const canAdopt = (run: Run) =>
+  isIdle(run) &&
+  !isCommitRecovery(run) &&
+  run.step !== "rules" &&
+  run.step !== "land" &&
+  run.stop?.action !== "rebuild";
+
+const landedShip = (run: Run, observation: Observation): Pick<Run, "ship"> => {
+  if (run.ship === undefined) return {};
+  const pullRequest = observation.pullRequest.known ? observation.pullRequest.value : null;
+  if (pullRequest?.state !== "merged" || pullRequest.mergedAt === null) {
+    return { ship: run.ship };
+  }
+  return { ship: { ...run.ship, mergedAt: pullRequest.mergedAt } };
+};
+
+/** Done, when the tag is reachable from the base. Null otherwise, also when that is unknown. */
+export const landedPatch: (
+  run: Run,
+  observation: Observation,
+) => ((current: Run, now: string) => Run) | null = (run, observation) => {
+  if (!canLand(run)) return null;
+  if (!observation.upstreamInBase.known || !observation.upstreamInBase.value) return null;
+  if (!observation.commitInBase.known) return null;
+  const outside = run.commit === undefined || !observation.commitInBase.value;
+  return (current, now) => {
+    const { stop: _stop, progress: _progress, outside: _outside, ...rest } = current;
+    return {
+      ...rest,
+      ...landedShip(current, observation),
+      step: "land",
+      status: "done",
+      stepStartedAt: now,
+      ...(outside ? { outside: true as const } : {}),
+      activity: [...current.activity, { at: now, by: "app" as const, text: LANDED_ACTIVITY }].slice(
+        -ACTIVITY_LIMIT,
+      ),
+    };
+  };
+};
+
+/** The merge commit made elsewhere that the run should take over, or null. */
+export const adoptable: (run: Run, observation: Observation) => MergeCommit | null = (
+  run,
+  observation,
+) => {
+  if (!canAdopt(run)) return null;
+  if (!observation.localCommit.known) return null;
+  const commit = observation.localCommit.value;
+  return commit !== null && commit.sha !== run.commit?.sha ? commit : null;
+};
+
+const foreignRemoteSha = (run: Run, observation: Observation) => {
+  if (!observation.remoteSha.known || !observation.localCommit.known) return null;
+  const remoteSha = observation.remoteSha.value;
+  const localSha = observation.localCommit.value?.sha ?? null;
+  if (
+    remoteSha === null ||
+    remoteSha === run.commit?.sha ||
+    remoteSha === run.ship?.pushedSha ||
+    remoteSha === localSha
+  ) {
+    return null;
+  }
+  return remoteSha;
+};
+
+/** Lines for the activity: squashed content, or a merge on origin that this folder does not have. */
+export const outsideNotes: (run: Run, observation: Observation) => ReadonlyArray<string> = (
+  run,
+  observation,
+) => {
+  if (!isIdle(run)) return [];
+  const remoteSha = foreignRemoteSha(run, observation);
+  return [
+    ...(observation.landedWithoutMerge.known && observation.landedWithoutMerge.value
+      ? [SQUASH_NOTE]
+      : []),
+    ...(remoteSha === null
+      ? []
+      : [
+          `Origin has merge commit ${remoteSha} that this folder does not have. This run will not move the local branch to take it over.`,
+        ]),
+  ];
+};
+
+interface BlobEntry {
+  readonly path: string;
+  readonly blobSha: Sha;
+}
+
+const pathBatches = (items: ReadonlyArray<Item>): ReadonlyArray<ReadonlyArray<string>> => {
+  const batches: string[][] = [];
+  let current: string[] = [];
+  let characters = 0;
+  for (const item of items) {
+    const cost = item.path.length + 1;
+    const full = current.length === PATHS_PER_BATCH || characters + cost > PATH_ARGUMENT_BUDGET;
+    if (current.length > 0 && full) {
+      batches.push(current);
+      current = [];
+      characters = 0;
+    }
+    current.push(item.path);
+    characters += cost;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+};
+
+const readBlobEntries = Effect.fn("upstreamMerge.outsideMerge.readBlobEntries")(function* (
+  run: Run,
+  commit: MergeCommit,
+  paths: ReadonlyArray<string>,
+) {
+  const { stdout } = yield* runGit({
+    cwd: run.forkCheckoutPath,
+    args: ["--literal-pathspecs", "ls-tree", "-z", commit.sha, "--", ...paths],
+  });
+  const byPath = new Map<string, BlobEntry>();
+  for (const entry of stdout.split("\0")) {
+    if (entry === "") continue;
+    const separator = entry.indexOf("\t");
+    if (separator === -1) {
+      return yield* operationFailed({ message: "git ls-tree returned an invalid entry." });
+    }
+    const file = entry.slice(separator + 1);
+    const [, type, blobSha] = entry.slice(0, separator).split(" ");
+    if (type === "tree") continue;
+    if (type !== "blob" || blobSha === undefined) {
+      return yield* operationFailed({ message: `${file} is not a file in commit ${commit.sha}.` });
+    }
+    byPath.set(file, { path: file, blobSha });
+  }
+  return paths.map((file) => byPath.get(file) ?? null);
+});
+
+interface ReadBytesInput {
+  readonly entry: BlobEntry;
+  readonly gitDir: string;
+  readonly temporary: string;
+}
+
+const readBytes = Effect.fn("upstreamMerge.outsideMerge.readBytes")(function* ({
+  entry,
+  gitDir,
+  temporary,
+}: ReadBytesInput) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // unpack-file writes the blob itself, without the eol, ident and filter changes of a checkout.
+  const { stdout } = yield* runGit({
+    cwd: temporary,
+    args: [`--git-dir=${gitDir}`, "unpack-file", entry.blobSha],
+  });
+  const name = stdout.trim();
+  if (name === "" || path.basename(name) !== name) {
+    return yield* operationFailed({ message: `Could not unpack ${entry.path} safely.` });
+  }
+  return yield* fs.readFile(path.join(temporary, name)).pipe(Effect.mapError(operationFailed));
+});
+
+interface ReadResultInput {
+  readonly entry: BlobEntry | null;
+  readonly gitDir: string;
+  readonly temporary: string;
+}
+
+const readResult = Effect.fn("upstreamMerge.outsideMerge.readResult")(function* (
+  run: Run,
+  input: ReadResultInput,
+) {
+  if (input.entry === null) return null;
+  const store = yield* RunStore;
+  const bytes = yield* readBytes({ ...input, entry: input.entry });
+  return yield* store.putBlob(run.runId, bytes);
+});
+
+const readResults = Effect.fn("upstreamMerge.outsideMerge.readResults")(function* (
+  run: Run,
+  commit: MergeCommit,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const gitDir = (yield* runGit({
+    cwd: run.forkCheckoutPath,
+    args: ["rev-parse", "--absolute-git-dir"],
+  })).stdout.trim();
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const temporary = yield* fs
+        .makeTempDirectoryScoped({ prefix: TEMP_PREFIX })
+        .pipe(Effect.mapError(operationFailed));
+      const batches = yield* Effect.forEach(pathBatches(run.items), (paths) =>
+        readBlobEntries(run, commit, paths),
+      );
+      const results = yield* Effect.forEach(
+        batches.flat(),
+        (entry) => readResult(run, { entry, gitDir, temporary }),
+        { concurrency: BLOB_CONCURRENCY },
+      );
+      return new Map(run.items.map((item, index) => [item.path, results[index] ?? null]));
+    }),
+  );
+});
+
+const decisionFor = (run: Run, item: Item, result: Sha | null, at: string): ItemDecision => {
+  if (item.decision !== undefined && item.decision.result === result) return item.decision;
+  return {
+    by: run.ai !== undefined && item.assigned !== "you" ? "ai" : "you",
+    choice: "custom",
+    result,
+    at,
+  };
+};
+
+const updateItems = (
+  run: Run,
+  results: ReadonlyMap<string, Sha | null>,
+  at: string,
+): ReadonlyArray<Item> =>
+  run.items.map((item) => {
+    const result = results.get(item.path) ?? null;
+    const decision = decisionFor(run, item, result, at);
+    const changed =
+      decision !== item.decision ||
+      item.locked !== true ||
+      item.draft !== undefined ||
+      item.assigned !== undefined;
+    const { draft: _draft, assigned: _assigned, ...rest } = item;
+    return {
+      ...rest,
+      decision,
+      locked: true,
+      revision: item.revision + (changed ? 1 : 0),
+    };
+  });
+
+const aiAfterAdoption = (run: Run): Pick<Run, "ai"> => {
+  if (run.ai === undefined) return {};
+  return {
+    ai: {
+      ...run.ai,
+      state: "finished",
+      requests: run.ai.requests.filter((request) => request.answer !== undefined),
+    },
+  };
+};
+
+const shipAfterAdoption = (ship: Ship | undefined, sha: Sha): Pick<Run, "ship"> => {
+  if (ship?.pushedSha === undefined) return {};
+  if (ship.pushedSha === sha) return { ship };
+  return { ship: { ...ship, stage: "push-fix", requiredChecks: [] } };
+};
+
+/** Takes the commit over and sends its tree to the checks. */
+export const adopt: (
+  run: Run,
+  commit: MergeCommit,
+) => Effect.Effect<
+  Run,
+  MergeFailure,
+  RunStore | GitVcsDriver.GitVcsDriver | FileSystem.FileSystem | Path.Path
+> = Effect.fn("upstreamMerge.outsideMerge.adopt")(function* (run, commit) {
+  if (!canAdopt(run)) return run;
+  if (run.commit?.sha === commit.sha) return run;
+  if (!isMergeOfPins(run.pins, commit.parents)) return run;
+  const results = yield* readResults(run, commit);
+  const at = yield* currentTime;
+  const items = updateItems(run, results, at);
+  const store = yield* RunStore;
+  return yield* store.change(run.runId, { step: [run.step], status: [run.status] }, (current) => {
+    const { stop: _stop, progress: _progress, ship, ...rest } = current;
+    return {
+      ...rest,
+      ...aiAfterAdoption(current),
+      ...shipAfterAdoption(ship, commit.sha),
+      items,
+      checks: { state: "not-run", results: [] },
+      commit,
+      step: "checks",
+      status: "waiting",
+      stepStartedAt: at,
+      activity: [
+        ...current.activity,
+        {
+          at,
+          by: "app" as const,
+          text: `Merge commit ${commit.sha.slice(0, SHORT_COMMIT_LENGTH)} was made outside the app and now goes through the checks.`,
+        },
+      ].slice(-ACTIVITY_LIMIT),
+    };
+  });
+});
