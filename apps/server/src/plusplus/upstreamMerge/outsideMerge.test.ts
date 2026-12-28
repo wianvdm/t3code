@@ -16,13 +16,16 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import { LOCKFILE_PATH } from "../../../../../scripts/upstreamSync/core.ts";
 import * as ServerConfig from "../../config.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { ProcessRunner } from "../facade.server.ts";
+import * as Decisions from "./decisions.ts";
 import type { Observation, Reading } from "./facts.ts";
 import { layerChildProcesses } from "./layers.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
-import { RunStore } from "./modules.ts";
+import { DecisionsModule, RunStore, Script } from "./modules.ts";
 import { adopt, adoptable, landedPatch, outsideNotes } from "./outsideMerge.ts";
 import * as Process from "./process.ts";
 import { checkRunCommand, createRun } from "./runMachine.ts";
@@ -35,6 +38,9 @@ const NOW = "2026-02-03T04:05:06.000Z";
 const BASE = "base-sha";
 const UPSTREAM = "upstream-sha";
 const BINARY = new Uint8Array([0, 255, 1, 65, 10, 128]);
+const MANIFEST = "packages/area/package.json";
+const OUTSIDE_MANIFEST = '{"name":"@demo/area","version":"outside"}\n';
+const REBUILT_LOCKFILE = "lockfileVersion: '9.0'\nsettings: rebuilt\n";
 
 const inheritedEnvironment = HostProcess.Environment.defaultValue();
 const layerGit = GitVcsDriver.layer.pipe(
@@ -66,6 +72,40 @@ const layerStore = (root: string) =>
         layerChildProcesses.pipe(Layer.provide(Process.layer)),
       ),
     ),
+  );
+
+const layerRebuildScript = Layer.effect(
+  Script,
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    return Script.of({
+      run: (command, args) => {
+        if (command !== "rebuild") return Effect.die(`Unexpected script command: ${command}`);
+        const cwd = args[1];
+        if (cwd === undefined) return Effect.die("Rebuild has no working folder");
+        return fs.writeFileString(path.join(cwd, LOCKFILE_PATH), REBUILT_LOCKFILE).pipe(
+          Effect.andThen(
+            driver.execute({
+              operation: "outsideMerge.test.rebuild",
+              cwd,
+              args: ["add", "--", LOCKFILE_PATH],
+            }),
+          ),
+          Effect.orDie,
+          Effect.as({}),
+        );
+      },
+    });
+  }),
+);
+
+const layerDecisions = (root: string) =>
+  Decisions.layer.pipe(
+    Layer.provideMerge(layerStore(root)),
+    Layer.provide(layerRebuildScript),
+    Layer.provide(ProcessRunner.layer),
   );
 
 const runOf = (overrides: Partial<Run> = {}): Run => ({
@@ -146,11 +186,14 @@ const makeRepository = Effect.gen(function* () {
   yield* git(fork, ["config", "user.name", "Test"]);
   yield* git(fork, ["config", "user.email", "test@example.invalid"]);
   yield* git(fork, ["config", "commit.gpgsign", "false"]);
+  yield* fs.makeDirectory(path.join(fork, "packages", "area"), { recursive: true });
   yield* write(".gitattributes", "binary.dat text eol=crlf ident\n");
   yield* write("changed.txt", "common\n");
   yield* write("deleted.txt", "delete me\n");
   yield* write("same.txt", "same\n");
   yield* write("binary.dat", new Uint8Array([0, 65]));
+  yield* write(MANIFEST, '{"name":"@demo/area","version":"base"}\n');
+  yield* write(LOCKFILE_PATH, "base lock\n");
   yield* git(fork, ["add", "."]);
   yield* git(fork, ["commit", "--quiet", "-m", "common"]);
   const mergeBaseSha = yield* git(fork, ["rev-parse", "HEAD"]);
@@ -171,7 +214,9 @@ const makeRepository = Effect.gen(function* () {
   yield* git(fork, ["merge", "--quiet", "--no-ff", "--no-commit", "release"]);
   yield* write("changed.txt", "outside\n");
   yield* write("binary.dat", BINARY);
+  yield* write(MANIFEST, OUTSIDE_MANIFEST);
   yield* fs.remove(path.join(fork, "deleted.txt")).pipe(Effect.orDie);
+  yield* fs.remove(path.join(fork, LOCKFILE_PATH)).pipe(Effect.orDie);
   yield* git(fork, ["add", "-A"]);
   yield* git(fork, ["commit", "--quiet", "-m", "outside merge"]);
   const sha = yield* git(fork, ["rev-parse", "HEAD"]);
@@ -198,6 +243,7 @@ const withWorld = <A, E, R>(
     readonly repository: Repository;
     readonly run: Run;
     readonly sameDecision: ItemDecision;
+    readonly decisions: DecisionsModule["Service"];
   }) => Effect.Effect<A, E, R>,
 ) =>
   Effect.scoped(
@@ -285,10 +331,85 @@ const withWorld = <A, E, R>(
           progress: { label: "old" },
         });
         yield* store.create(run);
-        return yield* body({ repository, run, sameDecision });
-      }).pipe(Effect.provide(layerStore(stateRoot)));
+        const decisions = yield* DecisionsModule;
+        return yield* body({ repository, run, sameDecision, decisions });
+      }).pipe(Effect.provide(layerDecisions(stateRoot)));
     }),
   ).pipe(Effect.provide(layerGit));
+
+const chosenChanges = (): Item["changes"] => [
+  { id: "change-1", label: "Chosen line", line: 1, choice: "ours", locked: true },
+];
+
+const prepareDecisionRun = Effect.fn("outsideMerge.test.prepareDecisionRun")(function* (
+  run: Run,
+  rebuild: boolean,
+) {
+  const store = yield* RunStore;
+  const oldResult = yield* store.putBlob(RUN_ID, new TextEncoder().encode("old decision\n"));
+  const oldDecision: ItemDecision = {
+    by: "you",
+    choice: "ours",
+    result: oldResult,
+    at: AT,
+  };
+  const lockfileDecision: ItemDecision = {
+    by: "you",
+    choice: rebuild ? "rebuild" : "custom",
+    result: null,
+    at: AT,
+  };
+  return yield* store.change(run.runId, {}, (current) => ({
+    ...current,
+    items: [
+      itemOf(LOCKFILE_PATH, {
+        kind: "generated",
+        canRebuild: true,
+        decision: lockfileDecision,
+        picks: oldResult,
+        changes: chosenChanges(),
+      }),
+      itemOf(MANIFEST, {
+        decision: oldDecision,
+        picks: oldResult,
+        changes: chosenChanges(),
+      }),
+      itemOf("deleted.txt", { kind: "upstream-deleted", decision: oldDecision }),
+      itemOf("same.txt", { picks: oldResult, changes: chosenChanges() }),
+      itemOf("changed.txt", {
+        decision: oldDecision,
+        picks: oldResult,
+        changes: chosenChanges(),
+      }),
+    ],
+  }));
+});
+
+const folderSnapshot = Effect.fn("outsideMerge.test.folderSnapshot")(function* (
+  repository: Repository,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const listed = yield* repository.git(repository.fork, ["ls-files", "-z"]);
+  const paths = listed.split("\0").filter((file) => file !== "");
+  const files = yield* Effect.forEach(paths, (file) =>
+    fs.readFile(path.join(repository.fork, file)).pipe(
+      Effect.map((bytes) => [file, [...bytes]] as const),
+      Effect.orDie,
+    ),
+  );
+  return {
+    head: yield* repository.git(repository.fork, ["rev-parse", "HEAD"]),
+    tree: yield* repository.git(repository.fork, ["write-tree"]),
+    status: yield* repository.git(repository.fork, [
+      "status",
+      "--porcelain",
+      "-z",
+      "--untracked-files=all",
+    ]),
+    files,
+  };
+});
 
 describe("outsideMerge recognition", () => {
   it("lands with and without outside, preserving a merged pull request timestamp", () => {
@@ -636,6 +757,41 @@ describe("outsideMerge adoption", () => {
         expect(
           adopted.items.find((item) => item.path === "directory")?.decision?.result,
         ).toBeNull();
+      }),
+    ),
+  );
+
+  it.live("clears saved picks and change selections for replaced decisions", () =>
+    withWorld(({ repository, run, decisions }) =>
+      Effect.gen(function* () {
+        const prepared = yield* prepareDecisionRun(run, false);
+        const before = yield* folderSnapshot(repository);
+        const adopted = yield* adopt(prepared, repository.commit);
+        expect(yield* folderSnapshot(repository)).toEqual(before);
+        yield* decisions.lock(adopted, "all");
+        expect(yield* folderSnapshot(repository)).toEqual(before);
+
+        for (const path of [MANIFEST, "same.txt", "changed.txt"]) {
+          const item = adopted.items.find((candidate) => candidate.path === path);
+          expect(item?.picks).toBeUndefined();
+          expect(item?.changes).toEqual([{ id: "change-1", label: "Chosen line", line: 1 }]);
+        }
+      }),
+    ),
+  );
+
+  it.live("keeps an outside lockfile deletion through the real decision lock", () =>
+    withWorld(({ repository, run, decisions }) =>
+      Effect.gen(function* () {
+        const prepared = yield* prepareDecisionRun(run, true);
+        const before = yield* folderSnapshot(repository);
+        const adopted = yield* adopt(prepared, repository.commit);
+        expect(yield* folderSnapshot(repository)).toEqual(before);
+        yield* decisions.lock(adopted, "all");
+        expect(yield* folderSnapshot(repository)).toEqual(before);
+
+        const lockfile = adopted.items.find((item) => item.path === LOCKFILE_PATH);
+        expect(lockfile?.decision).toMatchObject({ choice: "custom", result: null });
       }),
     ),
   );

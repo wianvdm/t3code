@@ -249,7 +249,13 @@ const readResults = Effect.fn("upstreamMerge.outsideMerge.readResults")(function
 });
 
 const decisionFor = (run: Run, item: Item, result: Sha | null, at: string): ItemDecision => {
-  if (item.decision !== undefined && item.decision.result === result) return item.decision;
+  if (
+    item.decision !== undefined &&
+    item.decision.choice !== "rebuild" &&
+    item.decision.result === result
+  ) {
+    return item.decision;
+  }
   return {
     by: run.ai !== undefined && item.assigned !== "you" ? "ai" : "you",
     choice: "custom",
@@ -266,14 +272,16 @@ const updateItems = (
   run.items.map((item) => {
     const result = results.get(item.path) ?? null;
     const decision = decisionFor(run, item, result, at);
+    const replaced = decision !== item.decision;
     const changed =
-      decision !== item.decision ||
-      item.locked !== true ||
-      item.draft !== undefined ||
-      item.assigned !== undefined;
-    const { draft: _draft, assigned: _assigned, ...rest } = item;
+      replaced || item.locked !== true || item.draft !== undefined || item.assigned !== undefined;
+    const { draft: _draft, assigned: _assigned, picks, ...rest } = item;
     return {
       ...rest,
+      ...(!replaced && picks !== undefined ? { picks } : {}),
+      changes: replaced
+        ? item.changes.map(({ choice: _choice, locked: _locked, ...change }) => change)
+        : item.changes,
       decision,
       locked: true,
       revision: item.revision + (changed ? 1 : 0),
