@@ -10,6 +10,7 @@ import type {
   MergeCommit,
   Run,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { LEAVE_TO_ME, ReopenAnswer } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -793,44 +794,93 @@ describe("a commit that changes what the user decided or kept", () => {
   );
 });
 
-it.live("keeps an accepted file decided when a later commit is pointed back", () =>
-  withWorld(({ repository }) =>
-    Effect.gen(function* () {
-      const store = yield* RunStore;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const result = yield* store.putBlob(RUN_ID, new TextEncoder().encode(COMMITTED));
-      // Saved, and not applied: the app stopped in between.
-      const stopped = yield* store.change(RUN_ID, {}, ({ commit: _commit, ...current }) => ({
-        ...current,
-        step: "ai" as const,
-        status: "stopped" as const,
-        ai: aiOf("stopped", answeredRequest("reopen", "me")),
-        items: [
-          realItem(repository, "changed.txt", {
-            decision: decidedBy("you", result),
-            locked: true,
-          }),
-        ],
-      }));
-      const accepted = yield* adoptAccepted(stopped, repository.commit);
+it.live.each(["me", "ai"] as const)(
+  "keeps an accepted file decided when a later commit is pointed back: reopen %s",
+  (value) =>
+    withWorld(({ repository }) =>
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const result = yield* store.putBlob(RUN_ID, new TextEncoder().encode(COMMITTED));
+        // Saved, and not applied: the app stopped in between.
+        const stopped = yield* store.change(RUN_ID, {}, ({ commit: _commit, ...current }) => ({
+          ...current,
+          step: "ai" as const,
+          status: "stopped" as const,
+          ai: aiOf("stopped", answeredRequest("reopen", value)),
+          items: [
+            realItem(repository, "changed.txt", {
+              decision: decidedBy("you", result),
+              locked: true,
+            }),
+          ],
+        }));
+        // Only `me` needs the click; `ai` changes nothing of the user's and is taken over by itself.
+        const takeOver = value === "me" ? adoptAccepted : adopt;
+        const accepted = yield* takeOver(stopped, repository.commit);
+        expect(accepted.commit?.sha).toBe(repository.commit.sha);
 
-      yield* fs.writeFileString(path.join(repository.fork, "changed.txt"), "second\n");
-      const amend = ["commit", "--quiet", "--all", "--amend", "-m", "second"];
-      yield* repository.git(repository.fork, amend);
-      const sha = yield* repository.git(repository.fork, ["rev-parse", "HEAD"]);
-      const tree = yield* repository.git(repository.fork, ["rev-parse", "HEAD^{tree}"]);
-      const refused = yield* adopt(accepted, { ...repository.commit, sha, tree });
-      expect(refused).toMatchObject({ step: "ai", status: "stopped" });
-      expect(lockedStopSha(refused.stop)).toBe(sha);
-      yield* repository.git(repository.fork, ["reset", "--quiet", "--keep", repository.commit.sha]);
+        yield* fs.writeFileString(path.join(repository.fork, "changed.txt"), "second\n");
+        const amend = ["commit", "--quiet", "--all", "--amend", "-m", "second"];
+        yield* repository.git(repository.fork, amend);
+        const sha = yield* repository.git(repository.fork, ["rev-parse", "HEAD"]);
+        const tree = yield* repository.git(repository.fork, ["rev-parse", "HEAD^{tree}"]);
+        const refused = yield* adopt(accepted, { ...repository.commit, sha, tree });
+        expect(refused).toMatchObject({ step: "ai", status: "stopped" });
+        expect(lockedStopSha(refused.stop)).toBe(sha);
+        yield* repository.git(repository.fork, [
+          "reset",
+          "--quiet",
+          "--keep",
+          repository.commit.sha,
+        ]);
 
-      // What Try again does once the commit is gone.
-      const applied = yield* applyAnswers(refused);
+        // What Try again does once the commit is gone.
+        const applied = yield* applyAnswers(refused);
 
-      expect(applied.items[0]).toMatchObject({ locked: true, decision: { result } });
-    }),
-  ),
+        expect(applied.items[0]).toMatchObject({ locked: true, decision: { result } });
+      }),
+    ),
+);
+
+const SAVED_ANSWERS = [
+  ...ReopenAnswer.literals.map((value) => ({ kind: "reopen" as const, value })),
+  { kind: "question" as const, value: LEAVE_TO_ME },
+  { kind: "question" as const, value: "Use the second one" },
+];
+
+it.live.each(SAVED_ANSWERS)(
+  "leaves no saved $kind answer to act on after a take-over: $value",
+  ({ kind, value }) =>
+    withWorld(({ repository }) =>
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const result = yield* store.putBlob(RUN_ID, new TextEncoder().encode(COMMITTED));
+        const stopped = yield* store.change(RUN_ID, {}, ({ commit: _commit, ...current }) => ({
+          ...current,
+          step: "ai" as const,
+          status: "stopped" as const,
+          ai: aiOf("stopped", answeredRequest(kind, value)),
+          items: [
+            realItem(repository, "changed.txt", {
+              decision: decidedBy("ai", result),
+              locked: true,
+            }),
+          ],
+        }));
+        const accepted = yield* adoptAccepted(stopped, repository.commit);
+
+        const applied = yield* applyAnswers(accepted);
+
+        expect(applied.items).toEqual(accepted.items);
+        const decidedAt = applied.items[0]!.decision!.at;
+        const newer = applied.ai?.requests.filter(
+          ({ answer }) => answer !== undefined && answer.at > decidedAt,
+        );
+        expect(newer).toEqual([]);
+      }),
+    ),
 );
 
 describe("outsideMerge recognition", () => {

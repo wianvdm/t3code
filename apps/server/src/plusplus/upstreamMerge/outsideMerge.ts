@@ -351,14 +351,13 @@ const handsToUser = (run: Run, { kind, answer }: Request) =>
     ? answer?.value === "me"
     : run.ai?.purpose === "items" && answer?.value === LEAVE_TO_ME;
 
-/** The answer hands a decided file to the user and nothing has applied it. */
+/** The answer is newer than what its file holds, so nothing has applied it. */
 const isUnapplied = (run: Run, request: Request) => {
   const decision = run.items.find((item) => item.path === request.path)?.decision;
-  if (decision === undefined || !handsToUser(run, request)) return false;
-  return decision.at < request.answer!.at;
+  return decision !== undefined && decision.at < request.answer!.at;
 };
 
-/** Accepting settles what is unapplied: applied later, it would open the accepted file again. */
+/** A take-over settles every unapplied answer: applied later, it would open the file again. */
 const aiAfterAdoption = (run: Run): Pick<Run, "ai"> => {
   if (run.ai === undefined) return {};
   return {
@@ -445,7 +444,7 @@ const isAnsweredForUser = (run: Run, item: Item) =>
     }
     // As `applyAnswers`: a question takes back only what AI decided.
     if (request.kind === "question" && item.decision.by !== "ai") return false;
-    return isUnapplied(run, request);
+    return handsToUser(run, request) && isUnapplied(run, request);
   }) === true;
 
 /** What the committed result of an item does to the user's decision, draft or locked choices. */
