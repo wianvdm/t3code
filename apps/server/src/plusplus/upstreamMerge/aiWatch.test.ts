@@ -1086,6 +1086,56 @@ const inRealGit = <A, E, R>(
   );
 
 describe("git misuse", () => {
+  it.live("saves the foreign-commit stop before applying a saved reopen", () =>
+    inRealGit((fixture) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "merge"]);
+        yield* fs.writeFileString(path.join(fixture.folder, "file.txt"), "foreign\n");
+        yield* fixture.git(fixture.folder, ["add", "file.txt"]);
+        yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "foreign"]);
+        const run = makeRun({
+          forkCheckoutPath: fixture.folder,
+          worktreePath: fixture.folder,
+          pins: fixture.run.pins,
+          items: [
+            item("file.txt", {
+              decision: { by: "you", choice: "custom", result: "result", at: AT },
+              locked: true,
+            }),
+          ],
+          ai: {
+            ...makeRun().ai!,
+            requests: [
+              {
+                id: "reopen",
+                kind: "reopen",
+                path: "file.txt",
+                text: "Reopen?",
+                options: [],
+                askedAt: AT,
+                answer: { value: "me", at: "2026-01-01T00:00:02.000Z" },
+              },
+            ],
+          },
+        });
+        const world = yield* makeWorld({ run, driver: fixture.driver });
+        const indexBefore = yield* fixture.git(fixture.folder, ["status", "--porcelain=v1"]);
+        const stopped = yield* runWatch(world);
+        expect(stopped).toMatchObject({
+          status: "stopped",
+          stop: { action: "retry", code: "git" },
+          ai: { state: "stopped" },
+        });
+        expect(stopped.stop?.lines[0]).toContain("If AI made it, it went against its rules");
+        expect(yield* fs.readFileString(path.join(fixture.folder, "file.txt"))).toBe("foreign\n");
+        expect(yield* fixture.git(fixture.folder, ["status", "--porcelain=v1"])).toBe(indexBefore);
+        expect(yield* Ref.get(world.events)).not.toContain("reopen-me:file.txt");
+      }),
+    ),
+  );
+
   it.live("checks a foreign commit before applying an answered reopen", () =>
     inRealGit((fixture) =>
       Effect.gen(function* () {

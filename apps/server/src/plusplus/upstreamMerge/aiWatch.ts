@@ -294,8 +294,7 @@ export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (
   run: Run,
   thread: OrchestrationV2ThreadShell | null,
 ) {
-  const answered = yield* applyAnswers(run);
-  const userCommit = yield* readUserCommit(answered);
+  const userCommit = yield* readUserCommit(run);
   if (userCommit !== null) {
     const stopped = userCommit.stopped;
     const lines = [
@@ -303,10 +302,11 @@ export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (
       ...stopped.lines,
     ];
     return {
-      run: yield* saveStop(answered, { ...stopped, lines }),
+      run: yield* saveStop(run, { ...stopped, lines }),
       misused: true,
     };
   }
+  const answered = yield* applyAnswers(run);
   const expectedHead = answered.commit?.sha ?? answered.pins.baseSha;
   if (answered.commit === undefined) {
     const mergeHead = yield* git(answered, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]);
