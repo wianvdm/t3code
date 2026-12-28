@@ -5,6 +5,7 @@ import {
   LEAVE_TO_ME,
   type MergeCommit,
   MergeFailure,
+  type Request,
   type Run,
   type Sha,
   type Ship,
@@ -345,13 +346,28 @@ const updateItems = (run: Run, readings: AdoptionReadings, at: string): Readonly
     };
   });
 
+const handsToUser = (run: Run, { kind, answer }: Request) =>
+  kind === "reopen"
+    ? answer?.value === "me"
+    : run.ai?.purpose === "items" && answer?.value === LEAVE_TO_ME;
+
+/** The answer hands a decided file to the user and nothing has applied it. */
+const isUnapplied = (run: Run, request: Request) => {
+  const decision = run.items.find((item) => item.path === request.path)?.decision;
+  if (decision === undefined || !handsToUser(run, request)) return false;
+  return decision.at < request.answer!.at;
+};
+
+/** Accepting settles what is unapplied: applied later, it would open the accepted file again. */
 const aiAfterAdoption = (run: Run): Pick<Run, "ai"> => {
   if (run.ai === undefined) return {};
   return {
     ai: {
       ...run.ai,
       state: "finished",
-      requests: run.ai.requests.filter((request) => request.answer !== undefined),
+      requests: run.ai.requests.filter(
+        (request) => request.answer !== undefined && !isUnapplied(run, request),
+      ),
     },
   };
 };
@@ -421,15 +437,15 @@ const hasOpenWork = (item: Item) =>
 
 /** A saved answer that hands the file to the user counts before anything has applied it. */
 const isAnsweredForUser = (run: Run, item: Item) =>
-  run.ai?.requests.some(({ path, kind, answer }) => {
-    if (path !== item.path || answer === undefined) return false;
-    const toUser =
-      kind === "reopen"
-        ? answer.value === "me"
-        : run.ai?.purpose === "items" && answer.value === LEAVE_TO_ME;
-    if (!toUser) return false;
+  run.ai?.requests.some((request) => {
+    if (request.path !== item.path) return false;
     // An open file handed to AI after the answer is AI's again.
-    return item.decision === undefined ? item.assigned !== "ai" : item.decision.at < answer.at;
+    if (item.decision === undefined) {
+      return item.assigned !== "ai" && handsToUser(run, request);
+    }
+    // As `applyAnswers`: a question takes back only what AI decided.
+    if (request.kind === "question" && item.decision.by !== "ai") return false;
+    return isUnapplied(run, request);
   }) === true;
 
 /** What the committed result of an item does to the user's decision, draft or locked choices. */

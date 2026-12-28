@@ -24,7 +24,7 @@ import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { ProjectionStoreV2 } from "../facade.ts";
 import { ProcessRunner } from "../facade.server.ts";
-import { watch } from "./aiWatch.ts";
+import { applyAnswers, watch } from "./aiWatch.ts";
 import * as Checks from "./checks.ts";
 import * as Decisions from "./decisions.ts";
 import type { Observation, Reading } from "./facts.ts";
@@ -39,6 +39,7 @@ import {
   adoptAccepted,
   headChangesStop,
   landedPatch,
+  lockedStopSha,
   outsideNotes,
 } from "./outsideMerge.ts";
 import * as Process from "./process.ts";
@@ -643,6 +644,18 @@ const USER_WORK: ReadonlyArray<UserWork> = [
     holds: ({ committed }) => ({ decision: decidedBy("you", committed), locked: true }),
   },
   {
+    name: "an old leave-to-me on a file the user decided",
+    counts: false,
+    requests: answeredRequest("question", "leave-to-me"),
+    holds: ({ committed }) => ({ decision: decidedBy("you", committed), locked: true }),
+  },
+  {
+    name: "a deleted file the user holds without a draft",
+    counts: true,
+    path: "deleted.txt",
+    holds: () => ({ assigned: "you" }),
+  },
+  {
     name: "a deleted file the user decided with content",
     counts: true,
     path: "deleted.txt",
@@ -747,8 +760,15 @@ describe("a commit that changes what the user decided or kept", () => {
           expect(taken.items[0]?.draft).toBe(item.draft);
           const accepted = yield* adoptAccepted(taken, repository.commit);
           expect(accepted).toMatchObject({ step: "checks", status: "waiting" });
-          // The file is the commit's now; the answer stays in the list.
-          expect(accepted.ai?.requests).toEqual(work.requests ?? []);
+          const amend = ["commit", "--quiet", "--amend", "-m", "reworded"];
+          yield* repository.git(repository.fork, amend);
+          const sha = yield* repository.git(repository.fork, ["rev-parse", "HEAD"]);
+          const reworded = yield* adopt(accepted, { ...repository.commit, sha });
+          expect(reworded.commit?.sha).toBe(sha);
+          const back = ["reset", "--quiet", "--soft", repository.commit.sha];
+          yield* repository.git(repository.fork, back);
+          // The file is the commit's now, so no answer is left to take it back.
+          expect(accepted.ai?.requests).toEqual([]);
         }
 
         const working = yield* save({ step: "ai", status: "running" }, "working");
@@ -772,6 +792,46 @@ describe("a commit that changes what the user decided or kept", () => {
     ),
   );
 });
+
+it.live("keeps an accepted file decided when a later commit is pointed back", () =>
+  withWorld(({ repository }) =>
+    Effect.gen(function* () {
+      const store = yield* RunStore;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const result = yield* store.putBlob(RUN_ID, new TextEncoder().encode(COMMITTED));
+      // Saved, and not applied: the app stopped in between.
+      const stopped = yield* store.change(RUN_ID, {}, ({ commit: _commit, ...current }) => ({
+        ...current,
+        step: "ai" as const,
+        status: "stopped" as const,
+        ai: aiOf("stopped", answeredRequest("reopen", "me")),
+        items: [
+          realItem(repository, "changed.txt", {
+            decision: decidedBy("you", result),
+            locked: true,
+          }),
+        ],
+      }));
+      const accepted = yield* adoptAccepted(stopped, repository.commit);
+
+      yield* fs.writeFileString(path.join(repository.fork, "changed.txt"), "second\n");
+      const amend = ["commit", "--quiet", "--all", "--amend", "-m", "second"];
+      yield* repository.git(repository.fork, amend);
+      const sha = yield* repository.git(repository.fork, ["rev-parse", "HEAD"]);
+      const tree = yield* repository.git(repository.fork, ["rev-parse", "HEAD^{tree}"]);
+      const refused = yield* adopt(accepted, { ...repository.commit, sha, tree });
+      expect(refused).toMatchObject({ step: "ai", status: "stopped" });
+      expect(lockedStopSha(refused.stop)).toBe(sha);
+      yield* repository.git(repository.fork, ["reset", "--quiet", "--keep", repository.commit.sha]);
+
+      // What Try again does once the commit is gone.
+      const applied = yield* applyAnswers(refused);
+
+      expect(applied.items[0]).toMatchObject({ locked: true, decision: { result } });
+    }),
+  ),
+);
 
 describe("outsideMerge recognition", () => {
   it("lands with and without outside, preserving a merged pull request timestamp", () => {
