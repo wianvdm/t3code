@@ -223,7 +223,7 @@ export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (run: 
 });
 
 /** Settles the folder and saves where the run stands now that no turn is active. */
-export const settleTurn = Effect.fn("AiWatch.settleTurn")(function* (
+const settleTurn = Effect.fn("AiWatch.settleTurn")(function* (
   run: Run,
   thread: OrchestrationV2ThreadShell | null,
 ) {
