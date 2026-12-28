@@ -480,7 +480,7 @@ it.live("release repair reaches pinned items after the rules process is killed",
           return yield* Effect.die(new Error(outcome.stopped.lines.join("\n")));
         }
         expect(outcome).toMatchObject({ next: "decide", status: "waiting" });
-        expect(outcome.patch?.items?.map((item) => item.path)).toEqual(
+        expect((yield* world.store.get(RUN_ID)).items.map((item) => item.path)).toEqual(
           expect.arrayContaining([CONFLICT_PATH, VENDORED_CONFLICT_PATH]),
         );
         expect(yield* world.git(world.folder, ["rev-parse", "HEAD"])).toBe(pins.baseSha);
@@ -532,6 +532,7 @@ it.live("rebuild restores the tag and calls reapply; an integrated tag makes no 
           return yield* Effect.die(new Error(outcome.stopped.lines.join("\n")));
         }
         expect(outcome).toMatchObject({ next: "decide", status: "waiting" });
+        expect(world.reapplyCalls()).toBe(1);
         const saved = yield* world.store.change(RUN_ID, {}, (current) =>
           applyOutcome(current, outcome, AT),
         );
@@ -560,7 +561,7 @@ it.live("rebuild restores the tag and calls reapply; an integrated tag makes no 
           },
         });
         expect(world.cleanupCalls).toEqual(["rebuild"]);
-        expect(world.reapplyCalls()).toBe(1);
+        expect(world.reapplyCalls()).toBe(2);
         expect((yield* world.store.get(RUN_ID)).pins).toEqual(pins);
         expect(yield* world.git(world.checkout, ["rev-parse", upstreamReleaseRef(TAG)])).toBe(
           pins.upstreamSha,
