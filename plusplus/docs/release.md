@@ -356,7 +356,7 @@ replay, and ④ 2 gate failures.
 
 #### App flow
 
-A new stable upstream release appears on the sidebar's **Upstream merge** button. Its panel and
+A new stable upstream release appears on the sidebar's **vX.Y.Z is out** button. Its panel and
 **Settings → About** show the offer and the release check. Confirm the strict tag against the newest
 dry-run report, then click **Start merge** to open the merge page. The server works in its own
 worktree on `sync/upstream-<tag>`, so your checkout stays untouched.
@@ -364,7 +364,9 @@ worktree on `sync/upstream-<tag>`, so your checkout stays untouched.
 Before Start, the app fetches the base and tag and tries the merge without writing a branch. Missing
 shared history and an old merge folder block the start: **Get the missing history** repairs the
 history, and **Remove the old folder** clears the leftover folder after confirmation when it holds
-real files. Tool and app-version blockers offer another release check.
+real files. A merge begun before this version cannot continue in the app; it appears only as the old
+merge folder. Finish it with the manual fallback for the same tag in that folder, or remove the
+folder. Tool and app-version blockers offer another release check.
 
 The page follows seven steps:
 

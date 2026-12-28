@@ -9232,7 +9232,7 @@
               "text": "subscribeResourceTelemetry:"
             }
           },
-          "reason": "The ++ RPC method strings remain available through WS_METHODS.",
+          "reason": "Extension point for ++ RPC method names; empty since the merge-access RPC was removed.",
           "fingerprint": "sha256:1239eac6b52a0bd1"
         },
         {

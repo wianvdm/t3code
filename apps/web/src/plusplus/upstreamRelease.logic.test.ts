@@ -1,6 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   pickForkProject,
@@ -114,5 +114,14 @@ describe("pickUpstreamMergeProject", () => {
       environmentId: "env-local",
       projectId: "proj-fork",
     });
+  });
+
+  it("rejects the fork checkout in an unsupported production build", () => {
+    vi.stubEnv("DEV", false);
+    try {
+      expect(pickUpstreamMergeProject([forkProject])).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
