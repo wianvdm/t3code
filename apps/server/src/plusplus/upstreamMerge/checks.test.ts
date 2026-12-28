@@ -1084,6 +1084,33 @@ const readCommit = Effect.fnUntraced(function* ({ git }: Fixture) {
 const startPass = ({ store }: Fixture) =>
   store.change(RUN_ID, {}, (current) => ({ ...current, status: "running" }));
 
+/** As the service runs the commit step: after Continue, a pass or a restart. */
+const commitStep = Effect.fnUntraced(function* ({ checks, store }: Fixture) {
+  const running = yield* store.change(RUN_ID, {}, (current) => ({
+    ...Struct.omit(current, ["stop"]),
+    step: "commit",
+    status: "running",
+  }));
+  return yield* checks.commit(running);
+});
+
+/** Saves the stop, takes over what the branch holds, and walks on to a finished commit step. */
+const adoptAndCommit = Effect.fnUntraced(function* (fixture: Fixture, outcome: Outcome) {
+  if (!("stopped" in outcome)) throw new Error("the commit step did not stop");
+  expect(outcome.stopped).toMatchObject({ step: "commit", code: "git", action: "retry" });
+  const stopped = yield* fixture.store.change(RUN_ID, {}, (current) => ({
+    ...current,
+    status: "stopped",
+    stop: outcome.stopped,
+  }));
+  const adopted = yield* adopt(stopped, yield* readCommit(fixture));
+  expect(adopted).toMatchObject({ step: "checks", status: "waiting" });
+  const passed = yield* fixture.checks.run(yield* startPass(fixture));
+  expect(passed).toMatchObject({ patch: { checks: { state: "passed" } } });
+  yield* fixture.settle(passed);
+  expect(yield* commitStep(fixture)).toMatchObject({ next: "commit", status: "waiting" });
+});
+
 const amendByHand = ({ git, write }: Fixture) =>
   write("fork.txt", OWN).pipe(
     Effect.andThen(git("commit", "--quiet", "--all", "--amend", "--no-edit")),
@@ -1161,7 +1188,7 @@ describe("a commit the user made in the merge folder", () => {
     withDecisions(
       Effect.fnUntraced(function* (fixture) {
         const { checks, git, write } = fixture;
-        yield* commitDecided(fixture);
+        const run = yield* commitDecided(fixture);
         let own = "";
         // The pass stages a file it regenerated, after the user amended.
         fixture.behave({
@@ -1175,12 +1202,35 @@ describe("a commit the user made in the merge folder", () => {
                 }),
         });
         const passed = yield* checks.run(yield* startPass(fixture));
+        yield* fixture.settle(passed);
 
-        const outcome = yield* checks.commit(yield* fixture.settle(passed));
+        const outcome = yield* commitStep(fixture);
 
-        expect(outcome).toMatchObject({ stopped: { code: "git", action: "retry" } });
         expect(yield* git("rev-parse", "HEAD")).toBe(own);
         expect(yield* fixture.read("fork.txt")).toBe(OWN);
+        fixture.behave({});
+        yield* adoptAndCommit(fixture, outcome);
+        expect(yield* git("show", "HEAD:fork.txt")).toBe(OWN.trim());
+        expect(yield* git("show", "HEAD:regenerated.txt")).toBe("regenerated");
+        expect(yield* git("status", "--porcelain")).toBe("");
+        expect(yield* git("rev-parse", "HEAD^1", "HEAD^2")).toBe(run.commit!.parents.join("\n"));
+      }),
+    ),
+  );
+
+  it.live("is taken over when an amend moved HEAD and was killed before it was saved", () =>
+    withDecisions(
+      Effect.fnUntraced(function* (fixture) {
+        const { git, write } = fixture;
+        yield* commitDecided(fixture);
+        yield* write("fork.txt", OWN);
+        yield* git("commit", "--quiet", "--all", "--amend", "--no-edit");
+        const amended = yield* git("rev-parse", "HEAD");
+
+        yield* adoptAndCommit(fixture, yield* commitStep(fixture));
+
+        yield* expectUntouched(fixture, amended);
+        expect((yield* fixture.store.get(RUN_ID).pipe(Effect.orDie)).commit?.sha).toBe(amended);
       }),
     ),
   );

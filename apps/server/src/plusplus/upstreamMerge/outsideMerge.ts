@@ -44,8 +44,8 @@ const isIdle = (run: Run) =>
 
 const canLand = (run: Run) => hasIdleStatus(run) && run.ai?.state !== "working";
 
-const isCommitRecovery = (run: Run) =>
-  run.step === "commit" && (run.status === "stopped" || run.status === "interrupted");
+/** Continue recovers an interrupted commit step, or stops it, and a stopped one is taken over. */
+const isCommitRecovery = (run: Run) => run.step === "commit" && run.status === "interrupted";
 
 const canAdopt = (run: Run) =>
   isIdle(run) &&

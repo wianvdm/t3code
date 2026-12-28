@@ -549,9 +549,11 @@ describe("outsideMerge recognition", () => {
     expect(adoptable(run, observationOf({ localCommit: unknown("not read") }))).toBeNull();
   });
 
-  it("leaves a stopped or interrupted commit step for ChecksModule.commit", () => {
+  it("takes over a stopped commit step and leaves an interrupted one for Continue", () => {
     const observation = observationOf({ localCommit: known(commitOf()) });
-    expect(adoptable(runOf({ step: "commit", status: "stopped" }), observation)).toBeNull();
+    expect(adoptable(runOf({ step: "commit", status: "stopped" }), observation)).toEqual(
+      commitOf(),
+    );
     expect(adoptable(runOf({ step: "commit", status: "interrupted" }), observation)).toBeNull();
     expect(adoptable(runOf({ step: "commit", status: "waiting" }), observation)).toEqual(
       commitOf(),
