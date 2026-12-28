@@ -12,6 +12,7 @@ import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../tes
 import { render, stubGlobal } from "../../../test/render";
 import { useProjects } from "../facade";
 import { mergeFixtures } from "../upstreamMerge/mergeFixtures";
+import { AboutSettingsPanel } from "../../components/settings/SettingsPanels";
 import { AboutUpstreamSlot, runManualUpstreamCheck } from "./AboutUpstreamSlot";
 
 vi.mock(
@@ -39,7 +40,7 @@ function ProjectCount() {
   return <output aria-label="project count">{useProjects().length}</output>;
 }
 
-async function setup(fork = true) {
+async function setup(fork = true, panel = false) {
   appAtomRegistry.reset();
   const stack = new AsyncDisposableStack();
   stack.defer(() => appAtomRegistry.reset());
@@ -74,7 +75,7 @@ async function setup(fork = true) {
     await render(
       <AppAtomRegistryProvider>
         <ProjectCount />
-        <AboutUpstreamSlot />
+        {panel ? <AboutSettingsPanel /> : <AboutUpstreamSlot />}
       </AppAtomRegistryProvider>,
     ),
   );
@@ -84,6 +85,12 @@ async function setup(fork = true) {
 
 it("renders the merge settings without the preview key", async () => {
   await using _app = await setup();
+
+  await expect.element(page.getByText("Your fork is up to date with v9.8.0.")).toBeVisible();
+});
+
+it("shows the upstream release block in the plain browser About panel", async () => {
+  await using _app = await setup(true, true);
 
   await expect.element(page.getByText("Your fork is up to date with v9.8.0.")).toBeVisible();
 });

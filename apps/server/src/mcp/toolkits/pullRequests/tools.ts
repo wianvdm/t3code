@@ -35,6 +35,7 @@ import * as ToolFailures from "../../ToolFailures.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as GitManager from "../../../git/GitManager.ts";
+import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
@@ -824,7 +825,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
   }),
   success: CreatePullRequestResult,
   failure: PullRequestToolError,
-  dependencies: [...forgeDependencies, GitManager.GitManager],
+  dependencies: [...forgeDependencies, GitManager.GitManager, GitVcsDriver.GitVcsDriver],
 })
   .annotate(Tool.Title, "Create pull request")
   .annotate(Tool.Readonly, false)

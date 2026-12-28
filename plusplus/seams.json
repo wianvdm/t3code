@@ -4341,6 +4341,110 @@
       "legacy": true,
       "reason": "++ service fixture: Four shared MCP thread-toolkit layers provide Layer.mock(ThreadHandoverService)({}), required by the ++ thread toolkit even where handover is not invoked."
     },
+    "apps/server/src/mcp/toolkits/pullRequests/handlers.ts": {
+      "delta": [3, 0],
+      "seams": [
+        {
+          "id": "upstream-sync.agent-pull-request-guard-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../../plusplus/upstreamMerge/agentPullRequestGuard.ts",
+            "names": ["AgentPullRequestGuard"],
+            "statement": "import * as AgentPullRequestGuard from \"../../../plusplus/upstreamMerge/agentPullRequestGuard.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../../../pullRequest/PullRequestWatchService.ts"
+            }
+          },
+          "reason": "Only the merge page may push, open or merge an upstream-sync pull request.",
+          "fingerprint": "sha256:7ad79a76cee5d89c"
+        },
+        {
+          "id": "upstream-sync.agent-pull-request-guard-create",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* AgentPullRequestGuard.create({ git, project, cwd, head: input.head });",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "VariableDeclaration",
+              "text": "cwd = yield* pullRequestCwd(thread, project)"
+            }
+          },
+          "reason": "The guard runs before GitManager.createPullRequest, which can push and ask about hooks.",
+          "fingerprint": "sha256:dc15cef8004026ee"
+        },
+        {
+          "id": "upstream-sync.agent-pull-request-guard-merge",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* AgentPullRequestGuard.merge({ pullRequests, ref, input });",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "VariableDeclaration",
+              "text": "mergeLandsStack(ref)"
+            }
+          },
+          "reason": "The guard reads the fresh target and any layers the requested or host-defined merge can land.",
+          "fingerprint": "sha256:7646152a1c573f88"
+        }
+      ]
+    },
+    "apps/server/src/mcp/toolkits/pullRequests/tools.ts": {
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "upstream-sync.agent-pull-request-guard-driver-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../../vcs/GitVcsDriver.ts",
+            "names": ["GitVcsDriver"],
+            "statement": "import * as GitVcsDriver from \"../../../vcs/GitVcsDriver.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../../../git/GitManager.ts"
+            }
+          },
+          "reason": "The create guard reads the local branch's upstream through the same driver GitManager uses.",
+          "fingerprint": "sha256:b28c36fe03cdbed0"
+        },
+        {
+          "id": "upstream-sync.agent-pull-request-guard-driver-dependency",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "[...forgeDependencies, GitManager.GitManager, GitVcsDriver.GitVcsDriver]"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "CreatePullRequestTool",
+              "kind": "ArrayLiteralExpression",
+              "text": "forgeDependencies"
+            }
+          },
+          "reason": "The guard's driver must be in the tool's handler context; no separate statement can declare it.",
+          "issue": 168,
+          "permanent": true,
+          "fingerprint": "sha256:7365a6b9869a3f33"
+        }
+      ]
+    },
     "apps/server/src/observability/RpcInstrumentation.ts": {
       "delta": [2, 0],
       "seams": [
@@ -7166,7 +7270,7 @@
       ]
     },
     "apps/web/src/components/settings/SettingsPanels.tsx": {
-      "delta": [28, 23],
+      "delta": [29, 23],
       "seams": [
         {
           "id": "upstream-sync.about-release-import",
@@ -7221,6 +7325,25 @@
           "issue": 178,
           "permanent": true,
           "fingerprint": "sha256:c5f4deeefc71c3a9"
+        },
+        {
+          "id": "upstream-sync.about-release-browser-mount",
+          "feature": "upstream-sync",
+          "mechanism": "mount",
+          "op": {
+            "kind": "addJsxChild",
+            "text": "<AboutUpstreamSlot />",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AboutSettingsPanel",
+              "kind": "JsxSelfClosingElement",
+              "text": "id={setting(\"app-version\").id}"
+            }
+          },
+          "reason": "Plain browser and own-server Settings need the same upstream release controls as Electron and hosted channels.",
+          "fingerprint": "sha256:c0073623d38951c4"
         }
       ]
     },
