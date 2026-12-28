@@ -757,6 +757,96 @@ const failedOn = (paths: ReadonlyArray<string>): Partial<Run> => ({
 });
 
 describe("saveFix", () => {
+  it.live("refuses a save whose text UTF-8 cannot carry, before changing anything", () =>
+    withChecks(({ checks, create, store, folder, git, read }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const run = yield* create(failedOn(["fork.txt"]));
+        const originalBlob = yield* store.putBlob(
+          RUN_ID,
+          new TextEncoder().encode("original blob"),
+        );
+        const blobs = path.join(
+          path.dirname(folder),
+          "userdata",
+          "plusplus",
+          "upstream-merge",
+          "runs",
+          RUN_ID,
+          "blobs",
+        );
+        const blobsBefore = yield* fileSystem.readDirectory(blobs);
+
+        const failure = yield* checks
+          .saveFix(run, [
+            { path: "fork.txt", text: "valid fix\n" },
+            { path: "upstream.txt", text: "broken \uD800 text\n" },
+          ])
+          .pipe(Effect.flip);
+
+        expect(failure.code).toBe("invalid_state");
+        expect(failure.message).toBe("upstream.txt contains text that UTF-8 cannot carry.");
+        expect(yield* store.get(RUN_ID)).toEqual(run);
+        expect(yield* fileSystem.readDirectory(blobs)).toEqual(blobsBefore);
+        expect(new TextDecoder().decode(yield* store.getBlob(RUN_ID, originalBlob))).toBe(
+          "original blob",
+        );
+        expect(yield* read("fork.txt")).toBe("fork.txt\n");
+        expect(yield* read("upstream.txt")).toBe("upstream.txt\n");
+        expect(yield* git("show", ":fork.txt")).toBe("fork.txt");
+        expect(yield* git("show", ":upstream.txt")).toBe("upstream.txt");
+      }),
+    ),
+  );
+
+  it.live("refuses a save when the file on disk is not UTF-8, before changing anything", () =>
+    withChecks(({ checks, create, store, folder, git, read }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const invalid = Uint8Array.of(0x75, 0x70, 0x80, 0x0a);
+        yield* fileSystem.writeFile(path.join(folder, "upstream.txt"), invalid);
+        const run = yield* create(failedOn(["fork.txt"]));
+        const originalBlob = yield* store.putBlob(
+          RUN_ID,
+          new TextEncoder().encode("original blob"),
+        );
+        const blobs = path.join(
+          path.dirname(folder),
+          "userdata",
+          "plusplus",
+          "upstream-merge",
+          "runs",
+          RUN_ID,
+          "blobs",
+        );
+        const blobsBefore = yield* fileSystem.readDirectory(blobs);
+
+        const failure = yield* checks
+          .saveFix(run, [
+            { path: "fork.txt", text: "valid fix\n" },
+            { path: "upstream.txt", text: "valid upstream fix\n" },
+          ])
+          .pipe(Effect.flip);
+
+        expect(failure.code).toBe("invalid_state");
+        expect(failure.message).toBe("upstream.txt is not valid UTF-8; edit it outside the app.");
+        expect(yield* store.get(RUN_ID)).toEqual(run);
+        expect(yield* fileSystem.readDirectory(blobs)).toEqual(blobsBefore);
+        expect(new TextDecoder().decode(yield* store.getBlob(RUN_ID, originalBlob))).toBe(
+          "original blob",
+        );
+        expect(yield* read("fork.txt")).toBe("fork.txt\n");
+        expect(Array.from(yield* fileSystem.readFile(path.join(folder, "upstream.txt")))).toEqual(
+          Array.from(invalid),
+        );
+        expect(yield* git("show", ":fork.txt")).toBe("fork.txt");
+        expect(yield* git("show", ":upstream.txt")).toBe("upstream.txt");
+      }),
+    ),
+  );
+
   it.live("saves a cut fix as decided and not checked, so it can be repeated", () =>
     withChecks(({ checks, create, store, folder, git, read }) =>
       Effect.gen(function* () {
@@ -832,25 +922,33 @@ describe("saveFix", () => {
   );
 
   it.live("stages the fixes and makes the fix of a locked file its result", () =>
-    withChecks(({ checks, create, store, git, read }) =>
+    withChecks(({ checks, create, store, folder, git, read }) =>
       Effect.gen(function* () {
-        const run = yield* create(failedOn(["fork.txt"]));
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const fixedUpstream = "\uFEFFfixed upstream \uFFFD\n";
+        const run = yield* create(failedOn(["fork.txt", "new.txt"]));
 
         const saved = yield* checks.saveFix(run, [
-          { path: "upstream.txt", text: "fixed upstream\n" },
+          { path: "upstream.txt", text: fixedUpstream },
           { path: "fork.txt", text: "fixed fork\n" },
+          { path: "new.txt", text: "new file\n" },
         ]);
 
+        const upstream = yield* fileSystem.readFile(path.join(folder, "upstream.txt"));
+        expect(new TextDecoder("utf-8", { ignoreBOM: true }).decode(upstream)).toBe(fixedUpstream);
         expect(yield* read("fork.txt")).toBe("fixed fork\n");
-        expect(yield* git("show", ":upstream.txt")).toBe("fixed upstream");
+        expect(yield* read("new.txt")).toBe("new file\n");
+        expect(yield* git("show", ":upstream.txt")).toBe(fixedUpstream.trim());
         expect(yield* git("show", ":fork.txt")).toBe("fixed fork");
+        expect(yield* git("show", ":new.txt")).toBe("new file");
         const [item] = saved.items;
         expect(item).toMatchObject({
           revision: 4,
           decision: { by: "you", choice: "custom" },
         });
         const result = yield* store.getBlob(RUN_ID, item!.decision!.result!);
-        expect(new TextDecoder().decode(result)).toBe("fixed upstream\n");
+        expect(new TextDecoder("utf-8", { ignoreBOM: true }).decode(result)).toBe(fixedUpstream);
       }),
     ),
   );

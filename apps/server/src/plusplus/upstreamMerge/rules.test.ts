@@ -103,7 +103,7 @@ const UNUSABLE: Stop = {
 
 const DECIDE_NEXT = { next: "decide", status: "waiting" };
 
-const foreignStop = (name: string) => ({
+const foreignStop = (name: string): { readonly stopped: Stop } => ({
   stopped: {
     step: "rules",
     code: "folder",
@@ -143,6 +143,7 @@ interface Behaviour {
   /** Runs after the events. */
   readonly script?: ScriptRun;
   readonly folderStop?: Stop;
+  readonly removeStop?: Stop;
   /** Takes the place of a git command of the module; undefined lets it run. */
   readonly git?: (input: GitInput) => GitRun | undefined;
   readonly reapply?: (run: Run) => Effect.Effect<Run, MergeFailure>;
@@ -282,6 +283,9 @@ const withRules = <A, E, R>(
             remove: (_run, reason) =>
               Effect.gen(function* () {
                 yield* record(`remove ${reason}`);
+                if (behaviour.removeStop !== undefined) {
+                  return { stopped: behaviour.removeStop } as const;
+                }
                 if (yield* fileSystem.exists(folder)) {
                   yield* gitIn(fork, "worktree", "remove", "--force", "--force", folder);
                   yield* gitIn(fork, "branch", "-D", branch);
@@ -731,21 +735,20 @@ describe("rebuild", () => {
       ),
   );
 
-  it.live.each(FOREIGN_NAMES)(
-    "never hands a foreign %s to the removal, and keeps the choices",
-    (kind) =>
-      withRules(
-        Effect.fnUntraced(function* (test) {
-          const removing = yield* test.create(REBUILDING);
-          const name = yield* test.makeForeign(kind);
+  it.live.each(FOREIGN_NAMES)("hands a foreign %s to the removal, and keeps the choices", (kind) =>
+    withRules(
+      Effect.fnUntraced(function* (test) {
+        const removing = yield* test.create(REBUILDING);
+        const name = yield* test.makeForeign(kind);
+        test.behave({ removeStop: foreignStop(name).stopped });
 
-          const outcome = yield* test.rules.rebuild(removing);
+        const outcome = yield* test.rules.rebuild(removing);
 
-          expect(test.calls).toEqual([]);
-          expect(outcome).toEqual(foreignStop(name));
-          expect((yield* test.store.get(RUN_ID)).items).toEqual(removing.items);
-        }),
-      ),
+        expect(test.calls).toEqual(["remove rebuild"]);
+        expect(outcome).toEqual(foreignStop(name));
+        expect((yield* test.store.get(RUN_ID)).items).toEqual(removing.items);
+      }),
+    ),
   );
 
   it.live("removes nothing when the new main shares no history with the release", () =>

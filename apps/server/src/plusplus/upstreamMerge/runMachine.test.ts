@@ -646,13 +646,27 @@ describe("state changes", () => {
     const run = at("ship", "stopped", { stop, commit, checks: passed, ship: before });
     const rebuilding = acceptCommand(command("rebuild"), run, NOW);
     expect(rebuilding.ship).toEqual(after);
-    expect(rebuilding).not.toHaveProperty("commit");
+    expect(rebuilding.commit).toEqual(commit);
     expect(rebuilding.checks.state).toBe("not-run");
     if (after === undefined) return;
 
     const committed = { ...rebuilding, step: "commit", status: "waiting", commit } as const;
     expect(acceptCommand(command("continueToShip"), committed, NOW).ship).toEqual(after);
     expect(checkRunCommand(command("discard"), committed)?.code).toBe("invalid_state");
+  });
+
+  it("forgets the old commit when a rebuild finds the release landed elsewhere", () => {
+    const rebuilding = at("ship", "removing", {
+      commit,
+      removal: { ...removal, reason: "rebuild" },
+    });
+    const landed = applyOutcome(
+      rebuilding,
+      { next: "land", status: "done", patch: { outside: true } },
+      NOW,
+    );
+    expect(landed).not.toHaveProperty("commit");
+    expect(landed.outside).toBe(true);
   });
 
   it("applies outcomes, dropping what stopped the run", () => {

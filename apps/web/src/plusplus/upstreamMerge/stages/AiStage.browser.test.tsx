@@ -19,7 +19,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -152,11 +152,25 @@ function mergeServer(first: Run) {
     });
     return { runId: current.runId, revision: current.revision };
   };
+  /** A whole-file text the server holds, by this client's write or another's. */
+  const keep = (path: string, result: string) => {
+    content = { ...contentFor(path), result };
+    push({
+      items: current.items.map((item) =>
+        item.path === path ? { ...item, draft: "sha-kept", revision: item.revision + 1 } : item,
+      ),
+    });
+    return { runId: current.runId, revision: current.revision };
+  };
   return {
     runId: first.runId,
     subscribe,
     push,
     save,
+    keep,
+    setContent: (next: ItemContent) => {
+      content = next;
+    },
     content: () => content,
     answer: () => ({ runId: current.runId, revision: current.revision }),
   };
@@ -624,4 +638,49 @@ it("lists at most five last decided items, AI's first, with who decided and the 
   expect(rows()[0]?.textContent).toContain("AI");
   expect(rows()[0]?.textContent).toContain("Locked");
   expect(rows()[2]?.textContent).toContain("You");
+});
+
+it("offers no hand-over to AI on an item that is yours to decide", async () => {
+  await using app = await setup({ items: [yoursUndecided], ai: ai("working") });
+
+  await expect.element(button("Place my change by hand")).toBeVisible();
+  await expect.element(button("Let AI place my change")).not.toBeInTheDocument();
+
+  const noRebuild: Item = { ...fixtureItem("src/generated/manual.ts"), assigned: "you" };
+  app.server.setContent(contentFor(noRebuild.path));
+  app.server.push({ items: [noRebuild] });
+  await expect.element(button("Merge it by hand")).toBeVisible();
+  await expect.element(page.getByText("let AI merge it", { exact: false })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByText("There are no two sides to pick from.", { exact: false }))
+    .toBeVisible();
+});
+
+it("lets go of an emptied hand-placed file once the server holds it", async () => {
+  const item = fixtureItem("src/no-excerpt.ts");
+  await using app = await setup({ items: [], ai: ai("working") });
+  app.server.setContent({ ...contentFor(item.path), result: null });
+  const writes = app.sent(UPSTREAM_MERGE_WS_METHODS.decide, () =>
+    Effect.sync(() => app.server.keep(item.path, "")),
+  );
+  app.server.push({ items: [item] });
+  const editor = page.getByRole("textbox", { name: "Your fork's lines in the rewritten code" });
+
+  await button("Place my change by hand").click();
+  await editor.fill("typed");
+  await editor.fill("");
+  await userEvent.tab();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+
+  app.server.push(stopped);
+  await expect.element(text("error: AI ended early")).toBeVisible();
+  await expect
+    .element(page.getByText(`${item.path} has text that is not saved.`, { exact: false }))
+    .not.toBeInTheDocument();
+
+  app.server.push({ status: "waiting", ai: ai("working") });
+  await expect.element(editor).toHaveValue("");
+  app.server.keep(item.path, "from AI");
+  await expect.element(editor).toHaveValue("from AI");
+  expect(writes).toHaveLength(1);
 });

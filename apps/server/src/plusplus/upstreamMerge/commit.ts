@@ -24,6 +24,7 @@ const MERGE_STATE_FILES = ["MERGE_MODE", "MERGE_MSG", "MERGE_HEAD"];
 
 type GitServices = GitVcsDriver.GitVcsDriver | FileSystem.FileSystem | Path.Path;
 type CommitServices = GitServices | RunStore | Script;
+type RunCommit = NonNullable<Run["commit"]>;
 
 const operationFailed = (cause: { readonly message: string }) =>
   new MergeFailure({ code: "operation_failed", message: cause.message });
@@ -173,12 +174,12 @@ const pushAgain = ({ ship }: Run, sha: string): Partial<Run> => {
   return { ship: { ...ship, stage: "push-fix", requiredChecks: [] } };
 };
 
-const commitPatch = (run: Run, commit: MergeCommit): Partial<Run> => ({
+const commitPatch = (run: Run, commit: RunCommit): Partial<Run> => ({
   commit,
   ...pushAgain(run, commit.sha),
 });
 
-const committedOutcome = (run: Run, commit: MergeCommit): Outcome => {
+const committedOutcome = (run: Run, commit: RunCommit): Outcome => {
   if (!isMergeOfPins(run.pins, commit.parents)) {
     return rebuildStop(run, `The commit ${commit.sha} does not merge this release into its base.`);
   }
@@ -192,6 +193,16 @@ const readMergeCommit = Effect.fn("upstreamMerge.commit.readMergeCommit")(functi
   const { tree } = yield* readRawCommit(run.worktreePath, sha);
   const parents = [run.pins.baseSha, run.pins.upstreamSha] as const;
   return { sha, parents, tree } satisfies MergeCommit;
+});
+
+const foundCommit = (run: Run, commit: MergeCommit): RunCommit => {
+  const byUser = run.commit?.sha === commit.sha ? run.commit.byUser : true;
+  return { ...commit, ...(byUser === true ? { byUser: true as const } : {}) };
+};
+
+const amendedCommit = (run: Run, commit: MergeCommit): RunCommit => ({
+  ...commit,
+  ...(run.commit?.byUser === true ? { byUser: true as const } : {}),
 });
 
 /** A merge commit made or amended outside the app stays, and the checks judge it again. */
@@ -210,7 +221,7 @@ const backToChecks = Effect.fn("upstreamMerge.commit.backToChecks")(function* (
   if (!isMergeOfPins(run.pins, parents)) {
     return { next: "checks", status: "waiting", patch: { checks } } satisfies Outcome;
   }
-  const commit = yield* readMergeCommit(run, sha);
+  const commit = foundCommit(run, yield* readMergeCommit(run, sha));
   return { next: "checks", status: "waiting", patch: { checks, commit } } satisfies Outcome;
 });
 
@@ -246,7 +257,7 @@ const readChanges = Effect.fn("upstreamMerge.commit.readChanges")(function* (
  */
 const clearMergeState = Effect.fn("upstreamMerge.commit.clearMergeState")(function* (
   run: Run,
-  commit: MergeCommit,
+  commit: RunCommit,
 ) {
   const store = yield* RunStore;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -276,7 +287,7 @@ const clearMergeState = Effect.fn("upstreamMerge.commit.clearMergeState")(functi
 
 const settleCommit = Effect.fn("upstreamMerge.commit.settleCommit")(function* (
   run: Run,
-  commit: MergeCommit,
+  commit: RunCommit,
 ) {
   const isUnfinished =
     isMergeOfPins(run.pins, commit.parents) &&
@@ -292,7 +303,7 @@ const finishMerge = Effect.fn("upstreamMerge.commit.finishMerge")(function* (
   // git refuses to amend while MERGE_HEAD exists.
   if (amend && (yield* readMergeHeads(run.worktreePath)).length > 0) {
     const { sha } = yield* readHead(run.worktreePath);
-    return yield* clearMergeState(run, yield* readMergeCommit(run, sha));
+    return yield* clearMergeState(run, foundCommit(run, yield* readMergeCommit(run, sha)));
   }
   // Read again: an amend may replace only the commit this run recorded.
   if (amend) {
@@ -302,7 +313,14 @@ const finishMerge = Effect.fn("upstreamMerge.commit.finishMerge")(function* (
   const args = [...finishArguments(run), ...(amend ? ["--amend"] : [])];
   const { commit, refused } = yield* runFinish(run, args);
   if (refused !== undefined) return yield* backToChecks(run, refused);
-  if (commit !== undefined) return yield* settleCommit(run, commit);
+  if (commit !== undefined) {
+    const saved = amend
+      ? amendedCommit(run, commit)
+      : subject === "committed"
+        ? foundCommit(run, commit)
+        : commit;
+    return yield* settleCommit(run, saved);
+  }
   return yield* retryStop(run, {
     code: "tool",
     lines: ["The script ended without making or finding the merge commit."],

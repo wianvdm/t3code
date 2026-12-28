@@ -84,7 +84,10 @@ function Content(input: ContentProps) {
     content,
     draft: resolver.drafts[path] ?? EMPTY_DRAFT,
   });
-  const options = choiceOptions(item, content, gt);
+  // The server takes a file left for AI only while the user decides.
+  const options = choiceOptions(item, content, gt).filter(
+    (option) => option.choice !== "ai" || run.step === "decide",
+  );
   const props: ViewProps = {
     run,
     resolved,

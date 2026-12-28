@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Windows folder identity requires bigint file ids.
+import * as NodeFS from "node:fs";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   MergeFailure,
@@ -9,6 +12,7 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -22,6 +26,7 @@ import { ProjectService } from "../facade.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import * as Leftovers from "./leftovers.ts";
 import { MergeConfig } from "./mergeConfig.ts";
+import { findOwnFolder } from "./folder.ts";
 import { foreignNamesStop, readMergeNames } from "./setup.ts";
 import { CleanupModule, type Leftover, type Outcome, RunStore } from "./modules.ts";
 
@@ -32,6 +37,87 @@ const RENAME_RETRY = Schedule.spaced("100 millis").pipe(Schedule.upTo({ duration
 const BARE_WORKER_ASIDE = /^\.removing-[a-zA-Z0-9]{6}$/u;
 const RUN_ASIDE = /^\.removing-[a-zA-Z0-9_-]+$/u;
 const CONDEMNED_ASIDE = /^\.removing-[a-zA-Z0-9_-]+(?:\.removing-[a-zA-Z0-9]{6})+$/u;
+const FOLDER_IDENTITY_FILE = "upstream-merge-folder-identity";
+
+const FolderIdentity = Schema.Struct({
+  device: Schema.String,
+  fileId: Schema.String.check(Schema.isPattern(/^[1-9]\d*$/u)),
+  createdAtNs: Schema.String.check(Schema.isPattern(/^-?\d+$/u)),
+});
+type FolderIdentity = typeof FolderIdentity.Type;
+const FolderIdentityJson = Schema.fromJsonString(FolderIdentity);
+const encodeFolderIdentity = Schema.encodeSync(FolderIdentityJson);
+const decodeFolderIdentity = Schema.decodeUnknownOption(FolderIdentityJson);
+
+const isMissing = (cause: unknown) =>
+  typeof cause === "object" &&
+  cause !== null &&
+  "code" in cause &&
+  (cause.code === "ENOENT" || cause.code === "ENOTDIR");
+
+const missingAsNull = <A>(read: () => A): A | null => {
+  try {
+    return read();
+  } catch (cause) {
+    if (isMissing(cause)) return null;
+    throw cause;
+  }
+};
+
+const lstat = (target: string) => missingAsNull(() => NodeFS.lstatSync(target));
+
+const folderIdentity = (
+  target: string,
+  readStat: (target: string) => NodeFS.BigIntStats,
+): FolderIdentity | null => {
+  if (lstat(target)?.isSymbolicLink() === true) return null;
+  const stats = missingAsNull(() => readStat(target));
+  if (stats === null || !stats.isDirectory() || stats.ino === 0n) return null;
+  return {
+    device: stats.dev.toString(),
+    fileId: stats.ino.toString(),
+    createdAtNs: stats.birthtimeNs.toString(),
+  };
+};
+
+export const readFolderIdentity = (
+  target: string,
+  readStat: (target: string) => NodeFS.BigIntStats = (value) =>
+    NodeFS.statSync(value, { bigint: true }),
+): FolderIdentity | null => {
+  try {
+    return folderIdentity(target, readStat);
+  } catch {
+    return null;
+  }
+};
+
+const readRecordedIdentity = (target: string): FolderIdentity | null => {
+  const text = missingAsNull(() => NodeFS.readFileSync(target, "utf8"));
+  if (text === null) return null;
+  const decoded = decodeFolderIdentity(text);
+  return Option.isSome(decoded) ? decoded.value : null;
+};
+
+const workerAsideNames = (parent: string, base: string) => {
+  const prefix = `${base}.removing-`;
+  return missingAsNull(() =>
+    NodeFS.readdirSync(parent).filter(
+      (name) => name.startsWith(prefix) && BARE_WORKER_ASIDE.test(name.slice(base.length)),
+    ),
+  );
+};
+
+const readGitDirTarget = (source: string) => {
+  const contents = missingAsNull(() => NodeFS.readFileSync(source, "utf8"));
+  if (contents === null || !contents.startsWith("gitdir: ")) return null;
+  return contents.slice("gitdir: ".length).replace(/[\r\n]+$/u, "") || null;
+};
+
+const sameIdentity = (left: FolderIdentity, right: FolderIdentity) =>
+  left.device === right.device &&
+  left.fileId === right.fileId &&
+  left.createdAtNs === right.createdAtNs;
 
 class StageFailure extends Schema.TaggedError<StageFailure>()("StageFailure", {
   code: Schema.Literals(["folder", "git", "ai", "timeout"]),
@@ -202,7 +288,9 @@ const make = Effect.gen(function* () {
               cause._tag === "ProcessTimeoutError"
                 ? [`Removing '${target}' timed out after 15 minutes. Retry to finish it.`]
                 : errorLines(cause),
-              quotedPath(errorText(cause)) ?? target,
+              cause._tag === "ProcessTimeoutError"
+                ? target
+                : (quotedPath(errorText(cause)) ?? target),
             ),
           ),
         ),
@@ -211,6 +299,14 @@ const make = Effect.gen(function* () {
     const lines = outputLines(result);
     return yield* stageFailure("folder", lines, quotedPath(lines.join("\n")) ?? target);
   });
+
+  const removeWithWorkerAndWait = (target: string, timeout: Duration.Duration) =>
+    Effect.uninterruptible(
+      removeWithWorker(target, timeout).pipe(
+        Effect.forkIn(scope, { startImmediately: true }),
+        Effect.flatMap((fiber) => Fiber.join(fiber)),
+      ),
+    );
 
   const deletionKey = (target: string) => {
     const resolved = path.resolve(target);
@@ -324,6 +420,44 @@ const make = Effect.gen(function* () {
     return renamed;
   });
 
+  const recordFolderIdentity = Effect.fnUntraced(function* (run: Run) {
+    const own = yield* findOwnFolder(run).pipe(
+      Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError((cause) =>
+        causedFailure(
+          cause,
+          stageFailure(
+            "folder",
+            [`Could not find the merge folder identity: ${errorText(cause)}`],
+            run.worktreePath,
+          ),
+        ),
+      ),
+    );
+    if (own === null) return;
+    const identity = readFolderIdentity(run.worktreePath);
+    if (identity === null) return;
+    yield* fileSystem
+      .writeFileString(
+        path.join(own.gitDir, FOLDER_IDENTITY_FILE),
+        `${encodeFolderIdentity(identity)}\n`,
+      )
+      .pipe(
+        Effect.mapError((cause) =>
+          causedFailure(
+            cause,
+            stageFailure(
+              "folder",
+              [`Could not record the merge folder identity: ${errorText(cause)}`],
+              run.worktreePath,
+            ),
+          ),
+        ),
+      );
+  });
+
   const folderStage = Effect.fnUntraced(function* (
     run: Run,
     folder: Leftovers.MergeFolder,
@@ -331,6 +465,7 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<void, StageFailure> {
     const registration = yield* currentRegistration(folder);
     if (reason === "close") yield* requireClose(folder);
+    if (reason === "rebuild") yield* requireRebuildCommits(run, folder);
     let renameFailed = false;
     if (yield* pathExists(folder.path)) {
       const renamed = yield* Effect.uninterruptible(renameAside(folder, run.runId));
@@ -339,6 +474,7 @@ const make = Effect.gen(function* () {
     if (renameFailed) {
       if (reason === "close") yield* requireClose(folder);
       if (yield* pathExists(folder.path)) {
+        yield* recordFolderIdentity(run);
         yield* removeWithWorker(folder.path, FOREGROUND_WORKER_TIMEOUT);
       }
     }
@@ -350,6 +486,7 @@ const make = Effect.gen(function* () {
       );
     }
     if (reason === "close") yield* requireCloseCommits(folder);
+    if (reason === "rebuild") yield* requireRebuildCommits(run, folder);
     yield* dropRegistration(folder, registration);
   });
 
@@ -401,7 +538,7 @@ const make = Effect.gen(function* () {
       const checkout = yield* branchCheckout(folder);
       if (checkout !== null) {
         return yield* stageFailure("git", [
-          `The branch is checked out at '${checkout}'; switch branch there and try again. Or, if that folder no longer exists, run 'git worktree remove --force ${checkout}'.`,
+          `The branch is checked out at '${checkout}'; switch branch there and try again. If it is locked, first run: git worktree unlock "${checkout}". Or, if that folder no longer exists, run: git worktree remove --force "${checkout}".`,
         ]);
       }
     }
@@ -431,6 +568,23 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<void, StageFailure> {
     yield* deleteRefs(folder, { tip: yield* requireCloseCommits(folder) });
   });
+
+  const rebuildBranch = Effect.fnUntraced(function* (
+    run: Run,
+    folder: Leftovers.MergeFolder,
+  ): Effect.fn.Return<void, StageFailure> {
+    yield* deleteRefs(folder, { tip: yield* requireRebuildCommits(run, folder) });
+  });
+
+  const deleteBranch = (
+    run: Run,
+    folder: Leftovers.MergeFolder,
+    reason: RemovalReason,
+  ): Effect.Effect<void, StageFailure> => {
+    if (reason === "close") return closeBranch(folder);
+    if (reason === "rebuild") return rebuildBranch(run, folder);
+    return deleteRefs(folder);
+  };
 
   const verify = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
@@ -496,6 +650,7 @@ const make = Effect.gen(function* () {
   const containedElsewhere = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
     sha: string,
+    excludedRef?: string,
   ): Effect.fn.Return<boolean, StageFailure> {
     const result = yield* execute(folder, [
       "for-each-ref",
@@ -508,6 +663,7 @@ const make = Effect.gen(function* () {
     ]);
     if (result.exitCode !== 0) return yield* stageFailure("git", outputLines(result));
     const excluded = new Set([`refs/heads/${folder.branch}`, folder.tagRef]);
+    if (excludedRef !== undefined) excluded.add(excludedRef);
     return result.stdout
       .split(/\r?\n/u)
       .some((ref) => ref.trim() !== "" && !excluded.has(ref.trim()));
@@ -636,6 +792,83 @@ const make = Effect.gen(function* () {
     ]);
   });
 
+  const restoreInterruptedGit = Effect.fnUntraced(function* (run: Run) {
+    const candidate = yield* Effect.try({
+      try: () => {
+        const identity = folderIdentity(run.worktreePath, (target) =>
+          NodeFS.statSync(target, { bigint: true }),
+        );
+        if (identity === null) return null;
+        const target = path.join(run.worktreePath, ".git");
+        if (lstat(target) !== null) return null;
+        const parent = path.dirname(run.worktreePath);
+        const base = path.basename(run.worktreePath);
+        const names = workerAsideNames(parent, base);
+        if (names === null) return null;
+        const candidates: Array<{ readonly aside: string; readonly source: string }> = [];
+        for (const name of names) {
+          const aside = path.join(parent, name);
+          const asideInfo = lstat(aside);
+          if (asideInfo === null || asideInfo.isSymbolicLink()) return null;
+          if (!asideInfo.isDirectory()) continue;
+          const source = path.join(aside, ".git");
+          const sourceInfo = lstat(source);
+          if (sourceInfo === null) continue;
+          if (!sourceInfo.isFile() || sourceInfo.isSymbolicLink()) return null;
+          candidates.push({ aside, source });
+        }
+        if (candidates.length !== 1) return null;
+        const found = candidates[0]!;
+        const targetDir = readGitDirTarget(found.source);
+        if (targetDir === null) return null;
+        const gitDir = path.resolve(found.aside, targetDir);
+        const recorded = readRecordedIdentity(path.join(gitDir, FOLDER_IDENTITY_FILE));
+        return recorded !== null && sameIdentity(recorded, identity) ? { ...found, target } : null;
+      },
+      catch: (cause) =>
+        causedFailure(
+          cause,
+          stageFailure(
+            "folder",
+            [`Could not inspect the interrupted merge state: ${errorText(cause)}`],
+            quotedPath(errorText(cause)) ?? run.worktreePath,
+          ),
+        ),
+    });
+    if (candidate === null) return null;
+    yield* fileSystem
+      .rename(candidate.source, candidate.target)
+      .pipe(
+        Effect.mapError((cause) =>
+          causedFailure(
+            cause,
+            stageFailure(
+              "folder",
+              [
+                `Could not restore '${candidate.source}' to '${candidate.target}': ${errorText(cause)}`,
+              ],
+              candidate.source,
+            ),
+          ),
+        ),
+      );
+    return candidate;
+  });
+
+  const undoRestoredGit = (restored: { readonly source: string; readonly target: string }) =>
+    fileSystem
+      .rename(restored.target, restored.source)
+      .pipe(
+        Effect.mapError((cause) =>
+          causedFailure(
+            cause,
+            stageFailure("folder", [
+              `Could not restore the interrupted merge state: ${errorText(cause)}`,
+            ]),
+          ),
+        ),
+      );
+
   const guard = Effect.fnUntraced(function* (
     run: Run,
     reason: RemovalReason,
@@ -666,12 +899,15 @@ const make = Effect.gen(function* () {
         "The branch is already pushed. Close its pull request before discarding the merge.",
       ]);
     }
+    const restored = yield* restoreInterruptedGit(run);
     const names = yield* readMergeNames(run).pipe(
       Effect.provideService(GitVcsDriver.GitVcsDriver, git),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.mapError((cause) => causedFailure(cause, stageFailure("folder", [cause.message]))),
+      Effect.tapError(() => (restored === null ? Effect.void : undoRestoredGit(restored))),
     );
+    if (restored !== null && names.folder === "foreign") yield* undoRestoredGit(restored);
     if (names.folder === "foreign" || names.branch === "foreign") {
       if (reason === "rebuild") {
         return { outcome: { stopped: foreignNamesStop(run, names)! } };
@@ -731,7 +967,11 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<Outcome, MergeFailure> {
     const fresh = yield* store.get(input.runId);
     const guarded = yield* Effect.result(guard(fresh, reason));
-    if (Result.isFailure(guarded)) return stopAt(fresh, guarded.failure);
+    if (Result.isFailure(guarded)) {
+      const { failure } = guarded;
+      if (failure.lockedPath !== undefined) yield* saveLockedPath(fresh, failure.lockedPath);
+      return stopAt(fresh, failure);
+    }
     if ("outcome" in guarded.success) return guarded.success.outcome;
     const folder = guarded.success;
 
@@ -745,15 +985,17 @@ const make = Effect.gen(function* () {
     const folderResult = yield* runStage(current, "folder", folderStage(current, folder, reason));
     if (folderResult !== null) return folderResult;
     current = yield* store.get(current.runId);
-    const branchResult = yield* runStage(
-      current,
-      "branch",
-      reason === "close" ? closeBranch(folder) : deleteRefs(folder),
-    );
+    const branchResult = yield* runStage(current, "branch", deleteBranch(current, folder, reason));
     if (branchResult !== null) return branchResult;
     current = yield* store.get(current.runId);
     const verified = yield* runStage(current, "verify", verify(folder));
     if (verified !== null) return verified;
+    if (reason === "rebuild") {
+      yield* store.change(current.runId, { status: ["removing"] }, (saved) => {
+        const { commit: _commit, ...withoutCommit } = saved;
+        return withoutCommit;
+      });
+    }
     yield* scanForDeletes(folder.checkout);
     return reason === "rebuild"
       ? { next: "rules", status: "removing" }
@@ -807,19 +1049,31 @@ const make = Effect.gen(function* () {
     return { branch, tip, head: worktreeHead };
   });
 
-  const closeLooseCommits = Effect.fnUntraced(function* (folder: Leftovers.MergeFolder) {
+  const closeLooseCommits = Effect.fnUntraced(function* (
+    folder: Leftovers.MergeFolder,
+    expendable: ReadonlySet<string> = new Set(),
+    excludedRef?: string,
+  ) {
     const loose = yield* looseCommits(folder);
     const commits: string[] = [];
     for (const sha of [loose.tip, loose.head]) {
-      if (sha !== null && !(yield* containedElsewhere(folder, sha))) commits.push(sha);
+      if (
+        sha !== null &&
+        !expendable.has(sha) &&
+        !(yield* containedElsewhere(folder, sha, excludedRef))
+      ) {
+        commits.push(sha);
+      }
     }
     return { commits, branch: loose.branch };
   });
 
   const requireCloseCommits = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
+    expendable: ReadonlySet<string> = new Set(),
+    excludedRef?: string,
   ): Effect.fn.Return<string | null, StageFailure> {
-    const { commits, branch } = yield* closeLooseCommits(folder);
+    const { commits, branch } = yield* closeLooseCommits(folder, expendable, excludedRef);
     if (commits.length === 0) return branch;
     return yield* stageFailure(
       "git",
@@ -828,6 +1082,20 @@ const make = Effect.gen(function* () {
           `Commit '${sha}' would be lost. Put it on another branch with 'git branch keep-${index + 1} ${sha}', then try again.`,
       ),
     );
+  });
+
+  const requireRebuildCommits = Effect.fnUntraced(function* (
+    run: Run,
+    folder: Leftovers.MergeFolder,
+  ) {
+    const expendable = new Set(
+      [
+        run.commit?.byUser === true ? undefined : run.commit?.sha,
+        run.pins.baseSha,
+        run.pins.upstreamSha,
+      ].filter((sha): sha is string => sha !== undefined),
+    );
+    return yield* requireCloseCommits(folder, expendable, `refs/remotes/origin/${folder.branch}`);
   });
 
   const clearWork = Effect.fnUntraced(function* (
@@ -840,7 +1108,7 @@ const make = Effect.gen(function* () {
     }
     const registration = yield* currentRegistration(folder);
     if (yield* pathExists(folder.path)) {
-      yield* removeWithWorker(folder.path, FOREGROUND_WORKER_TIMEOUT);
+      yield* removeWithWorkerAndWait(folder.path, FOREGROUND_WORKER_TIMEOUT);
     }
     yield* dropRegistration(folder, registration);
     if (expected?.tip != null) {

@@ -1,3 +1,5 @@
+import * as NodeBuffer from "node:buffer";
+
 import {
   type Check,
   type Checks,
@@ -542,6 +544,23 @@ const requireWritable = Effect.fn("ChecksModule.requireWritable")(function* (
   if (yield* isIgnored(run, file)) return yield* refused(file, "is ignored by git.");
 });
 
+const requireUtf8 = Effect.fn("ChecksModule.requireUtf8")(function* (run: Run, fix: FixedFile) {
+  const encoded = new TextEncoder().encode(fix.text);
+  const decoded = new TextDecoder("utf-8", { ignoreBOM: true }).decode(encoded);
+  if (decoded !== fix.text) {
+    return yield* refused(fix.path, "contains text that UTF-8 cannot carry.");
+  }
+
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const target = path.join(run.worktreePath, fix.path);
+  if (Option.isNone(yield* exists(target))) return;
+  const bytes = yield* fs.readFile(target).pipe(Effect.mapError(operationFailed));
+  if (!NodeBuffer.isUtf8(bytes)) {
+    return yield* refused(fix.path, "is not valid UTF-8; edit it outside the app.");
+  }
+});
+
 const writeFix = Effect.fn("ChecksModule.writeFix")(function* (run: Run, fix: FixedFile) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -600,7 +619,10 @@ const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
     const message = refusal.stopped.lines.join(" ");
     return yield* new MergeFailure({ code: "stale", message });
   }
-  for (const file of files) yield* requireWritable(run, file.path);
+  for (const file of files) {
+    yield* requireWritable(run, file.path);
+    yield* requireUtf8(run, file);
+  }
   const results = yield* storeResults(run, files);
   const at = yield* currentTime;
   const store = yield* RunStore;

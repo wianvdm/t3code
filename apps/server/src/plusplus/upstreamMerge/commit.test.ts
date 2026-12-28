@@ -255,8 +255,9 @@ describe("commitMerge on a merge git left unfinished", () => {
         const commit = yield* leaveUnfinished(test);
 
         const outcome = yield* commitMerge(makeRun(test));
+        const found = { ...commit, byUser: true as const };
 
-        expect(outcome).toEqual({ next: "commit", status: "waiting", patch: { commit } });
+        expect(outcome).toEqual({ next: "commit", status: "waiting", patch: { commit: found } });
         expect(yield* test.git("rev-parse", "HEAD")).toBe(commit.sha);
         expect(yield* remainingMergeState(test)).toEqual([]);
       }),
@@ -277,10 +278,12 @@ describe("commitMerge on a merge git left unfinished", () => {
         );
         const saved = yield* store.get("run-1");
         expect(exit._tag).toBe("Failure");
-        expect(saved.commit).toEqual(commit);
+        expect(saved.commit).toEqual({ ...commit, byUser: true });
         expect(yield* remainingMergeState(test)).toEqual(MERGE_STATE_FILES);
 
-        expect(yield* commitMerge(saved)).toMatchObject({ patch: { commit } });
+        expect(yield* commitMerge(saved)).toMatchObject({
+          patch: { commit: { ...commit, byUser: true } },
+        });
         expect(yield* remainingMergeState(test)).toEqual([]);
       }),
     ),
@@ -303,7 +306,7 @@ describe("commitMerge on a merge git left unfinished", () => {
           stopped: { step: "commit", code: "folder", action: "retry" },
         });
         expect(yield* test.readOutput("commit")).toContain(name);
-        expect((yield* store.get("run-1")).commit).toEqual(commit);
+        expect((yield* store.get("run-1")).commit).toEqual({ ...commit, byUser: true });
         expect(yield* remainingMergeState(test)).toEqual(MERGE_STATE_FILES);
         expect(yield* fileSystem.readFileString(file)).toBe("work\n");
         expect(yield* test.git("rev-parse", "HEAD")).toBe(commit.sha);
@@ -345,9 +348,29 @@ describe("commitMerge", () => {
 
         // As after a restart: MERGE_HEAD is gone and the run has not saved the commit.
         const repeat = yield* commitMerge(makeRun(test));
-        expect(repeat).toEqual(first);
+        expect(repeat).toEqual({
+          ...first,
+          patch: { commit: { ...commit, byUser: true } },
+        });
         expect(yield* test.git("rev-list", "--count", "HEAD")).toBe("4");
         expect(test.script.calls.map((args) => args.includes("--amend"))).toEqual([false, false]);
+      }),
+    ),
+  );
+
+  it.live("repeats the app's own recorded commit without marking it as the user's", () =>
+    withMerge(
+      Effect.fnUntraced(function* (test) {
+        yield* test.git("commit", "--quiet", "--no-edit");
+        const commit = yield* committedPatch(test);
+        yield* test.script.verify;
+
+        expect(yield* commitMerge(makeRun(test, { commit }))).toEqual({
+          next: "commit",
+          status: "waiting",
+          patch: { commit },
+        });
+        expect(test.script.calls.map((args) => args.includes("--amend"))).toEqual([false]);
       }),
     ),
   );
@@ -367,7 +390,10 @@ describe("commitMerge", () => {
         expect(outcome).toEqual({
           next: "checks",
           status: "waiting",
-          patch: { checks: { state: "not-run", results: [], fixed }, commit: outside },
+          patch: {
+            checks: { state: "not-run", results: [], fixed },
+            commit: { ...outside, byUser: true },
+          },
         });
         expect(yield* test.git("rev-parse", "HEAD")).toBe(outside.sha);
         expect(yield* test.readOutput("checks")).toContain(NOT_VERIFIED);
@@ -403,6 +429,27 @@ describe("commitMerge", () => {
           next: "commit",
           status: "waiting",
           patch: { commit: yield* committedPatch(test) },
+        });
+      }),
+    ),
+  );
+
+  it.live("keeps the user's mark when the app amends their commit", () =>
+    withMerge(
+      Effect.fnUntraced(function* (test) {
+        yield* test.git("commit", "--quiet", "--no-edit");
+        const original = yield* committedPatch(test);
+        yield* test.stage("fork.txt", "fixed by the app\n");
+        yield* test.script.verify;
+
+        const outcome = yield* commitMerge(
+          makeRun(test, { commit: { ...original, byUser: true } }),
+        );
+
+        expect(outcome).toEqual({
+          next: "commit",
+          status: "waiting",
+          patch: { commit: { ...(yield* committedPatch(test)), byUser: true } },
         });
       }),
     ),

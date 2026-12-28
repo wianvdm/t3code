@@ -407,13 +407,12 @@ const make = Effect.gen(function* () {
       return { next: "land", status: "done", patch: { outside: true } } satisfies Outcome;
     }
 
-    const foreign = yield* findForeignNames(current);
-    if (foreign !== null) return { stopped: foreign };
     yield* saveProgress(current, { label: "Removing the old merge folder" });
     const removed = yield* cleanup.remove(current, "rebuild");
     if ("stopped" in removed) return removed;
 
-    const result = yield* applyRules({ ...current, step: "rules", pins });
+    const afterRemoval = yield* store.get(current.runId);
+    const result = yield* applyRules({ ...afterRemoval, step: "rules", pins });
     if ("stopped" in result) return result;
     const saved = yield* store.change(current.runId, allowedNow(current), (latest) => ({
       ...latest,

@@ -687,7 +687,7 @@ describe("outsideMerge adoption", () => {
         const adopted = yield* adopt(run, repository.commit);
 
         expect(adopted).toMatchObject({
-          commit: repository.commit,
+          commit: { ...repository.commit, byUser: true },
           step: "checks",
           status: "waiting",
           checks: { state: "not-run", results: [] },
