@@ -13,9 +13,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { GitVcsDriver } from "../facade.server.ts";
+import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import { isMergeOfPins, runGit } from "./checkList.ts";
 import type { Observation } from "./facts.ts";
+import { loadItems, type LoadedItem, skippedIn } from "./itemContent.ts";
+import { upstreamLabels } from "./mergeResult.ts";
 import { RunStore } from "./modules.ts";
 
 const LANDED_ACTIVITY = "The release is reachable from the base; the merge is finished.";
@@ -26,6 +28,8 @@ const PATHS_PER_BATCH = 200;
 const PATH_ARGUMENT_BUDGET = 20_000;
 const BLOB_CONCURRENCY = 4;
 const SHORT_COMMIT_LENGTH = 7;
+const SKIPPED_READ_WARNING =
+  "The upstream changes skipped by the outside merge could not be read; the pull request body may not list them.";
 
 const operationFailed = (cause: { readonly message: string }) =>
   new MergeFailure({ code: "operation_failed", message: cause.message });
@@ -211,14 +215,20 @@ interface ReadResultInput {
   readonly temporary: string;
 }
 
+interface CommittedContent {
+  readonly result: Sha | null;
+  readonly bytes: Uint8Array | null;
+}
+
 const readResult = Effect.fn("upstreamMerge.outsideMerge.readResult")(function* (
   run: Run,
   input: ReadResultInput,
 ) {
-  if (input.entry === null) return null;
+  if (input.entry === null) return { result: null, bytes: null } satisfies CommittedContent;
   const store = yield* RunStore;
   const bytes = yield* readBytes({ ...input, entry: input.entry });
-  return yield* store.putBlob(run.runId, bytes);
+  const result = yield* store.putBlob(run.runId, bytes);
+  return { result, bytes } satisfies CommittedContent;
 });
 
 const readResults = Effect.fn("upstreamMerge.outsideMerge.readResults")(function* (
@@ -243,12 +253,47 @@ const readResults = Effect.fn("upstreamMerge.outsideMerge.readResults")(function
         (entry) => readResult(run, { entry, gitDir, temporary }),
         { concurrency: BLOB_CONCURRENCY },
       );
-      return new Map(run.items.map((item, index) => [item.path, results[index] ?? null]));
+      return new Map(
+        run.items.map((item, index) => [
+          item.path,
+          results[index] ?? { result: null, bytes: null },
+        ]),
+      );
     }),
   );
 });
 
-const decisionFor = (run: Run, item: Item, result: Sha | null, at: string): ItemDecision => {
+const equalBytes = (left: Uint8Array | null, right: Uint8Array | null) => {
+  if (left === null || right === null) return left === right;
+  return left.byteLength === right.byteLength && left.every((byte, index) => byte === right[index]);
+};
+
+const skippedFor = (loaded: LoadedItem, bytes: Uint8Array | null) => {
+  if (equalBytes(bytes, loaded.sides.upstream)) return undefined;
+  if (equalBytes(bytes, loaded.sides.ours)) {
+    return {
+      whole: true,
+      labels: loaded.kind === "text" ? upstreamLabels(loaded.segments) : [],
+    };
+  }
+  return skippedIn(loaded, bytes);
+};
+
+interface AdoptionReadings {
+  readonly contents: ReadonlyMap<string, CommittedContent>;
+  readonly loaded: ReadonlyArray<LoadedItem> | null;
+}
+
+interface DecisionInput {
+  readonly run: Run;
+  readonly item: Item;
+  readonly content: CommittedContent;
+  readonly loaded: LoadedItem | undefined;
+  readonly at: string;
+}
+
+const decisionFor = ({ run, item, content, loaded, at }: DecisionInput): ItemDecision => {
+  const { result } = content;
   if (
     item.decision !== undefined &&
     item.decision.choice !== "rebuild" &&
@@ -256,22 +301,26 @@ const decisionFor = (run: Run, item: Item, result: Sha | null, at: string): Item
   ) {
     return item.decision;
   }
+  const skipped = loaded === undefined ? undefined : skippedFor(loaded, content.bytes);
   return {
     by: run.ai !== undefined && item.assigned !== "you" ? "ai" : "you",
     choice: "custom",
     result,
     at,
+    ...(skipped === undefined ? {} : { skipped }),
   };
 };
 
-const updateItems = (
-  run: Run,
-  results: ReadonlyMap<string, Sha | null>,
-  at: string,
-): ReadonlyArray<Item> =>
-  run.items.map((item) => {
-    const result = results.get(item.path) ?? null;
-    const decision = decisionFor(run, item, result, at);
+const updateItems = (run: Run, readings: AdoptionReadings, at: string): ReadonlyArray<Item> =>
+  run.items.map((item, index) => {
+    const content = readings.contents.get(item.path) ?? { result: null, bytes: null };
+    const decision = decisionFor({
+      run,
+      item,
+      content,
+      loaded: readings.loaded?.[index],
+      at,
+    });
     const replaced = decision !== item.decision;
     const changed =
       replaced || item.locked !== true || item.draft !== undefined || item.assigned !== undefined;
@@ -312,14 +361,22 @@ export const adopt: (
 ) => Effect.Effect<
   Run,
   MergeFailure,
-  RunStore | GitVcsDriver.GitVcsDriver | FileSystem.FileSystem | Path.Path
+  | RunStore
+  | GitVcsDriver.GitVcsDriver
+  | ProcessRunner.ProcessRunner
+  | FileSystem.FileSystem
+  | Path.Path
 > = Effect.fn("upstreamMerge.outsideMerge.adopt")(function* (run, commit) {
   if (!canAdopt(run)) return run;
   if (run.commit?.sha === commit.sha) return run;
   if (!isMergeOfPins(run.pins, commit.parents)) return run;
-  const results = yield* readResults(run, commit);
+  const contents = yield* readResults(run, commit);
+  const reading = yield* loadItems(run, run.items).pipe(
+    Effect.map((loaded) => ({ loaded, failed: false }) as const),
+    Effect.orElseSucceed(() => ({ loaded: null, failed: true }) as const),
+  );
   const at = yield* currentTime;
-  const items = updateItems(run, results, at);
+  const items = updateItems(run, { contents, loaded: reading.loaded }, at);
   const store = yield* RunStore;
   return yield* store.change(run.runId, { step: [run.step], status: [run.status] }, (current) => {
     const { stop: _stop, progress: _progress, ship, ...rest } = current;
@@ -340,6 +397,7 @@ export const adopt: (
           by: "app" as const,
           text: `Merge commit ${commit.sha.slice(0, SHORT_COMMIT_LENGTH)} was made outside the app and now goes through the checks.`,
         },
+        ...(reading.failed ? [{ at, by: "app" as const, text: SKIPPED_READ_WARNING }] : []),
       ].slice(-ACTIVITY_LIMIT),
     };
   });

@@ -18,7 +18,7 @@ import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
-import { GitManager, GitVcsDriver, PullRequestService } from "../facade.server.ts";
+import { GitManager, GitVcsDriver, ProcessRunner, PullRequestService } from "../facade.server.ts";
 import {
   type ChecksReading,
   type Observation,
@@ -372,6 +372,9 @@ const layerFor = (world: World) =>
         gitFake(world),
         gitManagerFake(world),
         pullRequestFake(world),
+        fakeOf(ProcessRunner.ProcessRunner, {
+          run: () => Effect.die("Unexpected process in ship test"),
+        }),
         FileSystem.layerNoop({}),
         Path.layer,
       ),

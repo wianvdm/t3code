@@ -52,6 +52,7 @@ import {
 import * as ServerConfig from "../../config.ts";
 import * as GitManager from "../../git/GitManager.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProcessRunner from "../../processRunner.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../../project/ProjectSetupScriptRunner.ts";
@@ -1186,6 +1187,7 @@ const layerWorld = (host: Host) =>
           : Layer.succeed(GitManager.GitManager, host.manager),
         layerRegistryFake(host),
         layerDriver(host),
+        ProcessRunner.layer,
         Layer.succeed(MergeConfig, { tag: TAG, baseBranch: "main", error: null }),
         Layer.succeed(UpstreamMergeAccessState, { access: Effect.succeed("allowed" as const) }),
         Layer.succeed(ProjectService.ProjectService, {
@@ -1197,6 +1199,7 @@ const layerWorld = (host: Host) =>
       ),
     ),
     Layer.provideMerge(layerStore(host.path.join(host.root, "state"))),
+    Layer.provideMerge(NodeServices.layer),
     Layer.provide(SecureRandom.layerWebCrypto),
   );
 
@@ -2500,6 +2503,52 @@ describe.concurrent("shipping", () => {
     );
 
     it.effect.each(MEMORY_PARTS.slice(3, 4))(MEMORY_TITLE, tryInMemory);
+
+    it.effect("a verified local merge made elsewhere is adopted for fresh checks", () =>
+      inWorld((app) =>
+        Effect.gen(function* () {
+          const { host } = app;
+          yield* reach(app, "merge");
+          const outsideSha = yield* host.git(host.checkout, [
+            "commit-tree",
+            host.commit.tree,
+            "-p",
+            host.pins.baseSha,
+            "-p",
+            host.pins.upstreamSha,
+            "-m",
+            "outside merge",
+          ]);
+          yield* host.git(host.checkout, ["update-ref", BRANCH_REF, outsideSha]);
+          const theirs = yield* host.git(host.checkout, [
+            "rev-parse",
+            `${host.pins.upstreamSha}:upstream.txt`,
+          ]);
+          yield* app.store.change(RUN_ID, {}, (current) => ({
+            ...current,
+            items: [
+              {
+                path: "upstream.txt",
+                kind: "needs-place",
+                area: "server",
+                title: "upstream.txt",
+                summary: "Upstream addition",
+                inputs: { base: null, ours: null, theirs },
+                changes: [],
+                revision: 0,
+              },
+            ],
+          }));
+          yield* refresh(app);
+          const run = yield* current(app);
+          expect(run).toMatchObject({ step: "checks", status: "waiting" });
+          expect(run.commit?.sha).toBe(outsideSha);
+          expect(run.items[0]?.decision).toMatchObject({ choice: "custom" });
+          expect(run.items[0]?.decision?.result).not.toBeNull();
+          yield* expectWrites(app, WRITES_AFTER.create);
+        }),
+      ),
+    );
 
     it.effect("a merge made outside the app is done, without a write of its own", () =>
       inWorld((app) =>

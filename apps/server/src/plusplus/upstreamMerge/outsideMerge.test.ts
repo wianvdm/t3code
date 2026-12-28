@@ -17,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import { LOCKFILE_PATH } from "../../../../../scripts/upstreamSync/core.ts";
+import { parseTreeBlobs } from "../../../../../scripts/upstreamSync/parsers.ts";
 import * as ServerConfig from "../../config.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
@@ -28,6 +29,7 @@ import * as LegacyRuns from "./legacyRuns.ts";
 import { DecisionsModule, RunStore, Script } from "./modules.ts";
 import { adopt, adoptable, landedPatch, outsideNotes } from "./outsideMerge.ts";
 import * as Process from "./process.ts";
+import { pullRequestBody } from "./pullRequestBody.ts";
 import { checkRunCommand, createRun } from "./runMachine.ts";
 import * as Store from "./runStore.ts";
 
@@ -41,6 +43,7 @@ const BINARY = new Uint8Array([0, 255, 1, 65, 10, 128]);
 const MANIFEST = "packages/area/package.json";
 const OUTSIDE_MANIFEST = '{"name":"@demo/area","version":"outside"}\n';
 const REBUILT_LOCKFILE = "lockfileVersion: '9.0'\nsettings: rebuilt\n";
+const UPSTREAM_BINARY = new Uint8Array([0, 85, 2]);
 
 const inheritedEnvironment = HostProcess.Environment.defaultValue();
 const layerGit = GitVcsDriver.layer.pipe(
@@ -105,7 +108,7 @@ const layerDecisions = (root: string) =>
   Decisions.layer.pipe(
     Layer.provideMerge(layerStore(root)),
     Layer.provide(layerRebuildScript),
-    Layer.provide(ProcessRunner.layer),
+    Layer.provideMerge(ProcessRunner.layer),
   );
 
 const runOf = (overrides: Partial<Run> = {}): Run => ({
@@ -188,7 +191,7 @@ const makeRepository = Effect.gen(function* () {
   yield* git(fork, ["config", "commit.gpgsign", "false"]);
   yield* fs.makeDirectory(path.join(fork, "packages", "area"), { recursive: true });
   yield* write(".gitattributes", "binary.dat text eol=crlf ident\n");
-  yield* write("changed.txt", "common\n");
+  yield* write("changed.txt", "first base\nsecond base\n");
   yield* write("deleted.txt", "delete me\n");
   yield* write("same.txt", "same\n");
   yield* write("binary.dat", new Uint8Array([0, 65]));
@@ -200,19 +203,29 @@ const makeRepository = Effect.gen(function* () {
 
   yield* git(fork, ["checkout", "--quiet", "-b", "release"]);
   yield* write("upstream.txt", "upstream\n");
-  yield* git(fork, ["add", "upstream.txt"]);
+  yield* write("changed.txt", "first upstream\nsecond upstream\n");
+  yield* write("deleted.txt", "upstream delete\n");
+  yield* write("binary.dat", UPSTREAM_BINARY);
+  yield* git(fork, ["add", "."]);
   yield* git(fork, ["commit", "--quiet", "-m", TAG]);
   const upstreamSha = yield* git(fork, ["rev-parse", "HEAD"]);
 
   yield* git(fork, ["checkout", "--quiet", "main"]);
-  yield* write("changed.txt", "base\n");
-  yield* git(fork, ["add", "changed.txt"]);
+  yield* write("changed.txt", "first fork\nsecond base\n");
+  yield* write("binary.dat", BINARY);
+  yield* git(fork, ["add", "."]);
   yield* git(fork, ["commit", "--quiet", "-m", "fork"]);
   const baseSha = yield* git(fork, ["rev-parse", "HEAD"]);
   const branch = `sync/upstream-${TAG}`;
   yield* git(fork, ["checkout", "--quiet", "-b", branch]);
-  yield* git(fork, ["merge", "--quiet", "--no-ff", "--no-commit", "release"]);
-  yield* write("changed.txt", "outside\n");
+  const merged = yield* driver.execute({
+    operation: "outsideMerge.test.merge",
+    cwd: fork,
+    args: ["merge", "--quiet", "--no-ff", "--no-commit", "release"],
+    allowNonZeroExit: true,
+  });
+  expect(merged.exitCode).toBe(1);
+  yield* write("changed.txt", "first fork\nsecond upstream\n");
   yield* write("binary.dat", BINARY);
   yield* write(MANIFEST, OUTSIDE_MANIFEST);
   yield* fs.remove(path.join(fork, "deleted.txt")).pipe(Effect.orDie);
@@ -226,17 +239,51 @@ const makeRepository = Effect.gen(function* () {
   expect(yield* fs.exists(path.join(fork, ".git", "MERGE_HEAD"))).toBe(false);
   yield* git(fork, ["remote", "add", "origin", origin]);
   yield* git(fork, ["push", "--quiet", "origin", "main"]);
+  const [mergeBaseTree, baseTree, upstreamTree] = yield* Effect.all(
+    [
+      git(fork, ["ls-tree", "-r", "-z", mergeBaseSha]).pipe(Effect.map(parseTreeBlobs)),
+      git(fork, ["ls-tree", "-r", "-z", baseSha]).pipe(Effect.map(parseTreeBlobs)),
+      git(fork, ["ls-tree", "-r", "-z", upstreamSha]).pipe(Effect.map(parseTreeBlobs)),
+    ],
+    { concurrency: 3 },
+  );
+  const paths = [
+    "changed.txt",
+    "deleted.txt",
+    "same.txt",
+    "binary.dat",
+    "upstream.txt",
+    MANIFEST,
+    LOCKFILE_PATH,
+  ];
+  const inputs = new Map(
+    paths.map((file) => [
+      file,
+      {
+        base: mergeBaseTree.get(file) ?? null,
+        ours: baseTree.get(file) ?? null,
+        theirs: upstreamTree.get(file) ?? null,
+      },
+    ]),
+  );
 
   return {
     fork,
     root,
     git,
+    inputs,
     pins: { baseSha, upstreamSha, mergeBaseSha },
     commit: { sha, parents: [baseSha, upstreamSha], tree } as const,
   };
 });
 
 type Repository = Effect.Success<typeof makeRepository>;
+
+const realItem = (repository: Repository, path: string, overrides: Partial<Item> = {}): Item =>
+  itemOf(path, {
+    inputs: repository.inputs.get(path) ?? { base: null, ours: null, theirs: null },
+    ...overrides,
+  });
 
 const withWorld = <A, E, R>(
   body: (world: {
@@ -277,19 +324,19 @@ const withWorld = <A, E, R>(
           pins: repository.pins,
           commit: commitOf("previous-sha"),
           items: [
-            itemOf("changed.txt", {
+            realItem(repository, "changed.txt", {
               decision: oldDecision,
               draft: oldResult,
               assigned: "ai",
               revision: 2,
             }),
-            itemOf("deleted.txt", {
+            realItem(repository, "deleted.txt", {
               decision: oldDecision,
               assigned: "you",
               revision: 3,
             }),
-            itemOf("binary.dat", { decision: oldDecision, assigned: "ai" }),
-            itemOf("same.txt", {
+            realItem(repository, "binary.dat", { decision: oldDecision, assigned: "ai" }),
+            realItem(repository, "same.txt", {
               decision: sameDecision,
               locked: true,
               revision: 4,
@@ -342,6 +389,7 @@ const chosenChanges = (): Item["changes"] => [
 ];
 
 const prepareDecisionRun = Effect.fn("outsideMerge.test.prepareDecisionRun")(function* (
+  repository: Repository,
   run: Run,
   rebuild: boolean,
 ) {
@@ -362,21 +410,24 @@ const prepareDecisionRun = Effect.fn("outsideMerge.test.prepareDecisionRun")(fun
   return yield* store.change(run.runId, {}, (current) => ({
     ...current,
     items: [
-      itemOf(LOCKFILE_PATH, {
+      realItem(repository, LOCKFILE_PATH, {
         kind: "generated",
         canRebuild: true,
         decision: lockfileDecision,
         picks: oldResult,
         changes: chosenChanges(),
       }),
-      itemOf(MANIFEST, {
+      realItem(repository, MANIFEST, {
         decision: oldDecision,
         picks: oldResult,
         changes: chosenChanges(),
       }),
-      itemOf("deleted.txt", { kind: "upstream-deleted", decision: oldDecision }),
-      itemOf("same.txt", { picks: oldResult, changes: chosenChanges() }),
-      itemOf("changed.txt", {
+      realItem(repository, "deleted.txt", {
+        kind: "upstream-deleted",
+        decision: oldDecision,
+      }),
+      realItem(repository, "same.txt", { picks: oldResult, changes: chosenChanges() }),
+      realItem(repository, "changed.txt", {
         decision: oldDecision,
         picks: oldResult,
         changes: chosenChanges(),
@@ -662,7 +713,7 @@ describe("outsideMerge adoption", () => {
           by: "ai",
           choice: "custom",
         });
-        expect(byPath.get("changed.txt")?.decision?.skipped).toBeUndefined();
+        expect(byPath.get("changed.txt")?.decision?.skipped).toMatchObject({ whole: false });
         expect(byPath.get("changed.txt")?.revision).toBe(3);
         expect(byPath.get("deleted.txt")?.decision).toMatchObject({ by: "you", result: null });
         expect(byPath.get("same.txt")?.decision).toEqual(sameDecision);
@@ -672,7 +723,7 @@ describe("outsideMerge adoption", () => {
           RUN_ID,
           byPath.get("changed.txt")!.decision!.result!,
         );
-        expect(new TextDecoder().decode(changedBytes)).toBe("outside\n");
+        expect(new TextDecoder().decode(changedBytes)).toBe("first fork\nsecond upstream\n");
         const binaryBytes = yield* store.getBlob(
           RUN_ID,
           byPath.get("binary.dat")!.decision!.result!,
@@ -683,12 +734,33 @@ describe("outsideMerge adoption", () => {
           repository.commit.sha,
         );
         expect(yield* fs.readFileString(path.join(repository.fork, "changed.txt"))).toBe(
-          "outside\n",
+          "first fork\nsecond upstream\n",
         );
         expect(yield* fs.exists(path.join(repository.fork, ".git", "MERGE_HEAD"))).toBe(false);
 
         const active = { ...run, status: "running" } as const;
         expect(yield* adopt(active, repository.commit)).toBe(active);
+      }),
+    ),
+  );
+
+  it.live("records omitted upstream changes in the pull request body", () =>
+    withWorld(({ repository, run }) =>
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const withUpstream = yield* store.change(run.runId, {}, (current) => ({
+          ...current,
+          items: [...current.items, realItem(repository, "upstream.txt")],
+        }));
+        const adopted = yield* adopt(withUpstream, repository.commit);
+        const body = pullRequestBody({ ...adopted, commit: adopted.commit! });
+        expect(body).toContain("`changed.txt`:");
+        expect(body).toContain("`deleted.txt`:");
+        expect(body).toContain("`binary.dat`: whole file");
+        expect(body).not.toContain("`upstream.txt`:");
+        expect(
+          adopted.items.find((item) => item.path === "upstream.txt")?.decision?.skipped,
+        ).toBeUndefined();
       }),
     ),
   );
@@ -764,7 +836,7 @@ describe("outsideMerge adoption", () => {
   it.live("clears saved picks and change selections for replaced decisions", () =>
     withWorld(({ repository, run, decisions }) =>
       Effect.gen(function* () {
-        const prepared = yield* prepareDecisionRun(run, false);
+        const prepared = yield* prepareDecisionRun(repository, run, false);
         const before = yield* folderSnapshot(repository);
         const adopted = yield* adopt(prepared, repository.commit);
         expect(yield* folderSnapshot(repository)).toEqual(before);
@@ -783,7 +855,7 @@ describe("outsideMerge adoption", () => {
   it.live("keeps an outside lockfile deletion through the real decision lock", () =>
     withWorld(({ repository, run, decisions }) =>
       Effect.gen(function* () {
-        const prepared = yield* prepareDecisionRun(run, true);
+        const prepared = yield* prepareDecisionRun(repository, run, true);
         const before = yield* folderSnapshot(repository);
         const adopted = yield* adopt(prepared, repository.commit);
         expect(yield* folderSnapshot(repository)).toEqual(before);

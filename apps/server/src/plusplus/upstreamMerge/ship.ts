@@ -22,7 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 
-import { GitManager, GitVcsDriver, PullRequestService } from "../facade.server.ts";
+import { GitManager, GitVcsDriver, ProcessRunner, PullRequestService } from "../facade.server.ts";
 import { capFindings, runGit } from "./checkList.ts";
 import {
   factsOf,
@@ -76,6 +76,7 @@ type ShipServices =
   | GitVcsDriver.GitVcsDriver
   | GitManager.GitManager
   | PullRequestService.PullRequestService
+  | ProcessRunner.ProcessRunner
   | FileSystem.FileSystem
   | Path.Path;
 
