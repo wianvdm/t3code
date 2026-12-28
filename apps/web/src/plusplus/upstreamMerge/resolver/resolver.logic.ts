@@ -144,6 +144,17 @@ function deletedOptions(gt: Translate): ChoiceOption[] {
   ];
 }
 
+/** A fork test too large or binary to re-apply takes the fork's whole file. */
+function keepForkFile(gt: Translate): ChoiceOption {
+  return makeOption({
+    slot: "ours",
+    choice: "ours",
+    label: gt`Keep my file`,
+    help: gt`Your fork keeps its version. Git still records the whole release as merged and will not offer this skipped upstream change again.`,
+    warning: skipWarning(gt),
+  });
+}
+
 function allChoiceOptions(item: Item, gt: Translate): ChoiceOption[] {
   if (isDeleted(item)) return deletedOptions(gt);
   if (item.kind === "both-changed") {
@@ -262,7 +273,10 @@ export function choiceOptions(
 ): ChoiceOption[] {
   const options = allChoiceOptions(item, gt);
   if (limits?.binary !== true && limits?.tooLarge !== true) return options;
-  return options.filter((entry) => entry.choice !== "both" && entry.choice !== "by-hand");
+  return options.flatMap((entry) => {
+    if (entry.choice === "reapply") return [keepForkFile(gt)];
+    return entry.choice === "both" || entry.choice === "by-hand" ? [] : [entry];
+  });
 }
 
 export function kindOptions(
@@ -289,6 +303,8 @@ export function choiceLabel(item: Item, gt: Translate): string | null {
     }
     return gt`Custom line selection`;
   }
+  // Only a file that cannot be re-applied is saved as "ours", and the lists hold no content to say so.
+  if (item.kind === "fork-test" && decision.choice === "ours") return keepForkFile(gt).label;
   return (
     choiceOptions(item, null, gt).find((option) => option.choice === decision.choice)?.label ?? null
   );

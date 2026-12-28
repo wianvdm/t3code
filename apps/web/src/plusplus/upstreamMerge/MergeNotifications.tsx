@@ -48,7 +48,12 @@ interface Notice {
 /** Changes when the run starts to need the user for something else, and only then. */
 function attentionKey(run: Run | null, screen: ScreenName): string | null {
   // A seen result flips back here when a newer release is skipped; it was already announced.
-  if (run === null || run.seenAt !== undefined || !ATTENTION_SCREENS.has(screen)) return null;
+  if (run === null || run.seenAt !== undefined) return null;
+  if (screen === "checks" && run.step === "ai" && run.status === "waiting") {
+    const aiTookPart = run.ai !== undefined || run.items.some((item) => item.decision?.by === "ai");
+    return aiTookPart ? `${run.runId}:ai-checks` : null;
+  }
+  if (!ATTENTION_SCREENS.has(screen)) return null;
   // Rules can finish with nothing left, and a user can undo their last choice: one call for both.
   const call = screen === "self-decide" ? "decide" : screen;
   const request = run.ai?.requests.find((entry) => entry.answer === undefined);

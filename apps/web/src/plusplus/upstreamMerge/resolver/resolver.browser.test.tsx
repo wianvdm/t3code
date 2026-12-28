@@ -487,12 +487,18 @@ function decisionsAfter(
   return next;
 }
 
+type AppliedItem = {
+  readonly item: Partial<Item> & Pick<Item, "kind">;
+  readonly changes: ReadonlyArray<ChangeContent>;
+  /** Content the server does not serve line by line. */
+  readonly limits?: Partial<Pick<ItemContent, "binary" | "tooLarge">>;
+};
+
+// Each applying server needs a run of its own: the resolver keeps drafts per run.
+let appliedRuns = 0;
+
 /** A server that applies what was sent, pushes the new revision and serves the saved picks. */
-async function setupApplying(
-  kind: Partial<Item> & Pick<Item, "kind">,
-  changes: ReadonlyArray<ChangeContent>,
-  view: ViewMode,
-) {
+async function setupApplying({ item: kind, changes, limits }: AppliedItem, view: ViewMode) {
   const project = fakeProject();
   const path = `src/applied/${kind.kind}-${changes.length}.ts`;
   const title = "Applied item";
@@ -504,7 +510,8 @@ async function setupApplying(
     changes: changes.map(({ id, label, line }) => ({ id, label, line })),
   };
   let saved = new Map<string, ChangeDecision>();
-  const runId = `run-applied-${view}-${kind.kind}-${kind.canRebuild ?? "any"}-${changes.length}`;
+  appliedRuns += 1;
+  const runId = `run-applied-${appliedRuns}`;
   let run = makeDecideRun({ runId, projectId: project.id, items: [item] });
   const queues = new Set<Queue.Queue<ReturnType<typeof decideSnapshot>>>();
   const decisions: Decision[] = [];
@@ -530,6 +537,7 @@ async function setupApplying(
     result: null,
     binary: false,
     tooLarge: false,
+    ...limits,
     changes: changes.map((change) => {
       const picks = saved.get(change.id);
       if (picks?.choice !== "custom") return change;
@@ -691,10 +699,29 @@ const chooseRebuild: Step = async (app) => {
   await expect.element(button("Use these lines")).not.toBeInTheDocument();
 };
 
-type Row = {
+/** A choice for a file with no lines to show: the pressed button and what was sent must agree. */
+const chooseWholeFile =
+  (label: string, decision: Decision): Step =>
+  async (app) => {
+    const count = app.decisions.length;
+    await button(label).click();
+    await sent(app, count + 1);
+    expect(app.decisions.at(-1)).toEqual(decision);
+    await expect.element(page.getByRole("heading", { name: app.title() })).toBeVisible();
+    await expect.element(button(label)).toHaveAttribute("aria-pressed", "true");
+  };
+
+const offersNoReapply: Step = async (_app, view) => {
+  await expect.element(button("Keep my file")).toBeVisible();
+  await expect.element(button("Re-apply my edit")).not.toBeInTheDocument();
+  if (view !== "one-at-a-time") return;
+  const bulk = page.getByRole("region", { name: "Settle similar undecided items" });
+  await expect.element(bulk.getByText(/: 1 undecided items can change\./)).toBeVisible();
+  await expect.element(bulk.getByRole("button", { name: "Keep my file" })).not.toBeInTheDocument();
+};
+
+type Row = AppliedItem & {
   readonly name: string;
-  readonly item: Partial<Item> & Pick<Item, "kind">;
-  readonly changes: ReadonlyArray<ChangeContent>;
   readonly steps: ReadonlyArray<Step>;
 };
 
@@ -738,6 +765,18 @@ const APPLIED_ROWS: ReadonlyArray<Row> = [
     ],
   },
   {
+    name: "a fork test too large to re-apply",
+    item: { kind: "fork-test" },
+    changes: [],
+    limits: { tooLarge: true },
+    steps: [
+      offersNoReapply,
+      chooseWholeFile("Keep my file", { choice: "ours" }),
+      chooseWholeFile("Use upstream's file, drop my edit", { choice: "upstream" }),
+      chooseWholeFile("Leave for AI", { leaveForAi: true }),
+    ],
+  },
+  {
     name: "a change that needs a new place",
     item: { kind: "needs-place" },
     changes: TWO_CHANGES,
@@ -765,8 +804,34 @@ const APPLIED_ROWS: ReadonlyArray<Row> = [
 const APPLIED = views.flatMap((view) => APPLIED_ROWS.map((row) => ({ ...row, view })));
 
 it.each(APPLIED)("shows what each choice saves for $name in $view", async (row) => {
-  await using app = await setupApplying(row.item, row.changes, row.view);
+  await using app = await setupApplying(row, row.view);
   for (const step of row.steps) await step(app, row.view);
+});
+
+it("warns over deleted lines while partly ticked or typed fork lines stay", async () => {
+  const changes = [
+    changeContent("change-1", "Deleting change", { upstream: [], ours: ["one", "two"] }),
+  ];
+  await using app = await setupApplying(
+    { item: { kind: "both-changed" }, changes },
+    "side-by-side",
+  );
+  const warning = page.getByText(
+    "Git still records the whole release as merged and will not offer this skipped upstream change again.",
+    { exact: true },
+  );
+  await page
+    .getByRole("checkbox", { name: "Choose Your fork line 1 of Deleting change", exact: true })
+    .click();
+  await sent(app, 1);
+  await showsWhatWasSaved(app);
+  await expect.element(warning).toBeVisible();
+
+  await page.getByRole("textbox", { name: "Lines that will be saved" }).fill("typed");
+  await userEvent.tab();
+  await sent(app, 2);
+  await showsWhatWasSaved(app);
+  await expect.element(warning).toBeVisible();
 });
 
 it.each([

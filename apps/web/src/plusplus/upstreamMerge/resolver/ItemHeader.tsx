@@ -175,9 +175,12 @@ export function ItemChoices(props: ItemChoicesProps) {
   const gt = useGT();
   const { item, totalChanges } = resolved;
   const editable = resolver.allowed && isEditable(run, item);
+  const notPermitted = resolver.denied
+    ? gt`You do not have permission to decide these items.`
+    : null;
   // A whole choice would rewrite a change that is already locked.
   const wholeDisabled = !editable || item.changes.some((change) => change.locked);
-  const refusal = refusalText(run, item, gt);
+  const refusal = refusalText(run, item, gt) ?? notPermitted;
   const partlyLocked = item.locked !== true && item.changes.some((change) => change.locked);
   const canFinish =
     editable && run.step === "ai" && resolved.decidedBy === "you" && !resolved.locked;
@@ -229,7 +232,11 @@ export function ItemChoices(props: ItemChoicesProps) {
         </p>
       )}
       {canFinish ? (
-        <Button size="sm" disabled={resolver.saving} onClick={() => resolver.finish(item)}>
+        <Button
+          size="sm"
+          disabled={resolver.saving || resolver.isFinishing(item.path)}
+          onClick={() => resolver.finish(item)}
+        >
           {gt`Done with this item`}
         </Button>
       ) : null}

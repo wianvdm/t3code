@@ -177,6 +177,38 @@ const expectations = {
     false,
     "AI is working. 2 items left for AI.",
   ],
+  "ai-two-requests": [
+    "ai-question",
+    "waiting",
+    "Merge v9.9.0",
+    "Waiting for you: 1 question",
+    false,
+    "AI has a question.",
+  ],
+  "ai-answered": [
+    "checks",
+    "ready",
+    "Merge v9.9.0",
+    "Ready for the checks",
+    false,
+    "Every item is decided.",
+  ],
+  "ai-working-resumed": [
+    "ai-working",
+    "working",
+    "Merge v9.9.0",
+    "2 left for AI",
+    false,
+    "AI is working. 2 items left for AI.",
+  ],
+  "ai-yours-only": [
+    "yours-to-decide",
+    "waiting",
+    "Merge v9.9.0",
+    "Waiting for you: 1 item",
+    false,
+    "One item is yours to decide.",
+  ],
   "ai-reopen": [
     "ai-reopen",
     "waiting",
@@ -242,6 +274,30 @@ const expectations = {
     "AI is fixing 2 checks",
   ],
   "checks-pass": ["checks-pass", "ready", "Merge v9.9.0", "Checks pass", false, "All checks pass."],
+  "checks-findings": [
+    "checks-failed",
+    "failed",
+    "Merge v9.9.0",
+    "2 checks failed",
+    false,
+    "2 checks failed.",
+  ],
+  "checks-pass-warning": [
+    "checks-pass",
+    "ready",
+    "Merge v9.9.0",
+    "Checks pass",
+    false,
+    "All checks pass.",
+  ],
+  "checks-pass-fixed": [
+    "checks-pass",
+    "ready",
+    "Merge v9.9.0",
+    "Checks pass",
+    false,
+    "All checks pass.",
+  ],
   complete: [
     "complete",
     "ready",
@@ -308,6 +364,62 @@ const expectations = {
     false,
     "2 checks failed on the pull request",
   ],
+  "ci-findings": [
+    "ci-failed",
+    "failed",
+    "Merge v9.9.0",
+    "2 checks failed on the pull request",
+    false,
+    "2 checks failed on the pull request",
+  ],
+  "push-fix": [
+    "ship-push",
+    "ready",
+    "Merge v9.9.0",
+    "Ready to push",
+    false,
+    "The merge commit is ready.",
+  ],
+  "ship-push-warnings": [
+    "ship-pr",
+    "ready",
+    "Merge v9.9.0",
+    "Ready for a PR",
+    false,
+    "The branch is pushed.",
+  ],
+  "ship-ci-warnings": [
+    "ship-ci",
+    "working",
+    "Merge v9.9.0",
+    "CI is running",
+    false,
+    "PR #42 is open and CI is running.",
+  ],
+  "ship-budget-label": [
+    "ci-failed",
+    "failed",
+    "Merge v9.9.0",
+    "1 check failed on the pull request",
+    false,
+    "1 check failed on the pull request",
+  ],
+  "ship-merge-missing-check": [
+    "ship-merge",
+    "ready",
+    "Merge v9.9.0",
+    "Ready to merge",
+    false,
+    "CI is green.",
+  ],
+  "ship-merge-other-sha": [
+    "ship-merge",
+    "ready",
+    "Merge v9.9.0",
+    "Ready to merge",
+    false,
+    "CI is green.",
+  ],
   "ship-merge": ["ship-merge", "ready", "Merge v9.9.0", "Ready to merge", false, "CI is green."],
   "merge-refused": [
     "merge-refused",
@@ -333,6 +445,14 @@ const expectations = {
     false,
     "v9.9.0 is merged into main.",
   ],
+  "merged-newer": [
+    "merged",
+    "done",
+    "Merge v9.9.0",
+    "Merged into main",
+    false,
+    "v9.9.0 is merged into main.",
+  ],
   "self-merged": [
     "self-merged",
     "done",
@@ -349,6 +469,14 @@ const expectations = {
     false,
     "v9.9.0 was merged into main outside the app.",
   ],
+  "outside-no-pr": [
+    "outside",
+    "done",
+    "Merge v9.9.0",
+    "Merged into main",
+    false,
+    "v9.9.0 was merged into main outside the app.",
+  ],
   stopped: ["stopped", "failed", "Merge v9.9.0", "Stopped: Rules", false, "Rules stopped."],
   resume: [
     "resume",
@@ -358,7 +486,47 @@ const expectations = {
     false,
     "The app restarted during Checks.",
   ],
+  "resume-rules": [
+    "resume",
+    "ready",
+    "Merge v9.9.0",
+    "Stopped, ready to continue",
+    false,
+    "The app restarted during Rules.",
+  ],
+  "resume-checks": [
+    "resume",
+    "ready",
+    "Merge v9.9.0",
+    "Stopped, ready to continue",
+    false,
+    "The app restarted during Checks.",
+  ],
+  "resume-ship": [
+    "resume",
+    "ready",
+    "Merge v9.9.0",
+    "Stopped, ready to continue",
+    false,
+    "The app restarted during Push and PR.",
+  ],
   discard: [
+    "discard",
+    "waiting",
+    "Merge v9.9.0",
+    "Discard?",
+    false,
+    "Discard this merge? Nothing is removed until you confirm.",
+  ],
+  "discard-with-commit": [
+    "discard",
+    "waiting",
+    "Merge v9.9.0",
+    "Discard?",
+    false,
+    "Discard this merge? Nothing is removed until you confirm.",
+  ],
+  "discard-pr-closed": [
     "discard",
     "waiting",
     "Merge v9.9.0",
@@ -382,11 +550,51 @@ const expectations = {
     false,
     "The merge is discarded. Main was never changed.",
   ],
+  "removing-stop-work": [
+    "discard-removing",
+    "working",
+    "Merge v9.9.0",
+    "Removing the folder",
+    false,
+    "The merge folder is being removed.",
+  ],
+  "removing-folder": [
+    "discard-removing",
+    "working",
+    "Merge v9.9.0",
+    "Removing the folder",
+    false,
+    "The merge folder is being removed.",
+  ],
+  "removing-branch": [
+    "discard-removing",
+    "working",
+    "Merge v9.9.0",
+    "Removing the folder",
+    false,
+    "The merge folder is being removed.",
+  ],
+  "removing-verify": [
+    "discard-removing",
+    "working",
+    "Merge v9.9.0",
+    "Removing the folder",
+    false,
+    "The merge folder is being removed.",
+  ],
+  "removal-locked": [
+    "removal-failed",
+    "failed",
+    "Merge v9.9.0",
+    "Stopped: Removal",
+    false,
+    "The folder could not be removed.",
+  ],
   "removal-failed": [
     "removal-failed",
     "failed",
     "Merge v9.9.0",
-    "Stopped: Your decisions",
+    "Stopped: Removal",
     false,
     "The folder could not be removed.",
   ],
@@ -758,10 +966,10 @@ describe("counts and steps", () => {
     const result = mergeView(source(running), null, gt);
     expect(result.headline).toBe("Rules are checking files.");
     expect(result.steps[0]?.detail).toBe("Checking files");
-    for (const name of ["rules", "stopped"] as const) {
-      expect(mergeFixtures[name].snapshot.run?.files).toBeUndefined();
-      expect(view(name).steps[0]?.detail).toBe("Checking files");
-    }
+    expect(mergeFixtures.rules.snapshot.run?.files).toBeUndefined();
+    expect(view("rules").steps[0]?.detail).toBe("Checking files");
+    expect(mergeFixtures.stopped.snapshot.run?.files).toBeUndefined();
+    expect(view("stopped").steps[0]?.detail).toBeNull();
   });
 
   it("maps a waiting AI step with no work left to the checks", () => {
@@ -879,6 +1087,38 @@ describe("counts and steps", () => {
     expect(steps[5]?.detail).toBeNull();
   });
 
+  it("says what the checks are doing instead of offering them again", () => {
+    expect(view("checks").steps[3]?.detail).toBe("Ready to run");
+    expect(view("checks-running").steps[3]?.detail).toBe("Running");
+    expect(view("ai-fixing-checks").steps[3]?.detail).toBe("AI is fixing them");
+  });
+
+  it("offers no merge in the step detail once the pull request is merged", () => {
+    const merged = updatedRunFixture(mergeFixtures["ship-merge"], (run) => ({
+      ...run,
+      ship: { ...run.ship!, mergedAt: run.updatedAt },
+    }));
+    expect(mergeView(source(merged), null, gt).steps[6]?.detail).toBeNull();
+  });
+
+  it("keeps the checked file count unless the rules step itself halted", () => {
+    for (const status of ["stopped", "interrupted"] as const) {
+      const fixture = updatedRunFixture(mergeFixtures["self-checks"], (run) => ({
+        ...run,
+        status,
+      }));
+      expect(mergeView(source(fixture), null, gt).steps[0]?.detail).toBe("12 files checked");
+    }
+  });
+
+  it("says a failed close stopped while closing", () => {
+    const fixture = updatedRunFixture(mergeFixtures["removal-failed"], (run) => ({
+      ...run,
+      removal: { ...run.removal!, reason: "close" },
+    }));
+    expect(mergeView(source(fixture), null, gt).button?.detail).toBe("Stopped: Closing");
+  });
+
   it("shortens commit ids in the step detail", () => {
     const fixture = updatedRunFixture(mergeFixtures.complete, (run) => {
       if (run.commit === undefined) throw new Error("Complete fixture needs a commit");
@@ -950,7 +1190,7 @@ describe("counts and steps", () => {
       screen: "ship-merge",
       currentStep: { number: 7, name: "Merge into main" },
     });
-    expect(view("ship-merge").steps[6]?.detail).toBeNull();
+    expect(view("ship-merge").steps[6]?.detail).toBe("Ready to merge");
     const mainMoved = updatedRunFixture(mergeFixtures["ship-merge"], (run) => {
       if (run.ship === undefined) throw new Error("Ship fixture needs shipping state");
       return { ...run, ship: { ...run.ship, stage: "main-moved" } };
@@ -960,6 +1200,7 @@ describe("counts and steps", () => {
       currentStep: { number: 7, name: "Merge into main" },
     });
     expect(mergeView(source(mainMoved), null, gt).steps[6]?.detail).toBeNull();
+    expect(view("merge-refused").steps[6]?.detail).toBeNull();
     expect(
       view("ship-merge")
         .steps.slice(5)
@@ -1028,6 +1269,50 @@ describe("counts and steps", () => {
     });
   });
 
+  it("shows what AI asks while it fixes checks or CI, at the step it asks from", () => {
+    const requests = [
+      { fixture: "ai-question", headline: "AI has a question." },
+      { fixture: "ai-reopen", headline: "AI asks to reopen one of your choices." },
+    ] as const;
+    const steps = [
+      { fixture: "checks-failed", purpose: "checks", number: 4, name: "Checks" },
+      { fixture: "ci-failed", purpose: "ci", number: 6, name: "Push and PR" },
+    ] as const;
+    for (const asked of requests) {
+      const ai = mergeFixtures[asked.fixture].snapshot.run?.ai;
+      if (ai === undefined) throw new Error("AI fixture needs AI state");
+      for (const step of steps) {
+        const fixing = updatedRunFixture(mergeFixtures[step.fixture], (run) => ({
+          ...run,
+          ai: { ...ai, purpose: step.purpose },
+        }));
+        expect(mergeView(source(fixing), null, gt)).toMatchObject({
+          screen: asked.fixture,
+          tone: "waiting",
+          headline: asked.headline,
+          currentStep: { number: step.number, name: step.name },
+        });
+      }
+    }
+  });
+
+  it("names the removal, not the step it came from, after a restart", () => {
+    const interrupted = (reason: "discard" | "close") =>
+      updatedRunFixture(mergeFixtures["resume-checks"], (run) => ({
+        ...run,
+        removal: { reason, stage: "folder", from: { step: "checks", status: "running" } },
+      }));
+    expect(mergeView(source(interrupted("discard")), null, gt)).toMatchObject({
+      screen: "resume",
+      headline: "The app restarted during the removal.",
+      canDiscard: false,
+    });
+    expect(mergeView(source(interrupted("close")), null, gt)).toMatchObject({
+      screen: "resume",
+      headline: "The app restarted while closing the merge.",
+    });
+  });
+
   it("reports the checks AI fixed after the checks pass", () => {
     const ai = mergeFixtures["ai-fixing-checks"].snapshot.run?.ai;
     const items = mergeFixtures["self-checks"].snapshot.run?.items;
@@ -1053,6 +1338,50 @@ describe("counts and steps", () => {
     }
   });
 
+  it("maps settled AI work and unusual shipping states without losing their meaning", () => {
+    const runningFix = updatedRunFixture(mergeFixtures["ci-failed"], (run) => ({
+      ...run,
+      checks: { ...run.checks, state: "running" },
+    }));
+    expect(mergeView(source(runningFix), null, gt)).toMatchObject({
+      screen: "checks-running",
+      tone: "working",
+      headline: "Checks are running",
+    });
+
+    const stoppedCi = updatedRunFixture(mergeFixtures["ci-failed"], (run) => ({
+      ...run,
+      status: "stopped",
+      stop: {
+        step: "ship",
+        code: "tool",
+        lines: ["error: the check runner stopped"],
+        action: "retry",
+        hasOutput: false,
+      },
+    }));
+    expect(mergeView(source(stoppedCi), null, gt)).toMatchObject({
+      screen: "ci-failed",
+      tone: "failed",
+      headline: "error: the check runner stopped",
+    });
+
+    const resumeShip = updatedRunFixture(mergeFixtures["ship-ci"], (run) => ({
+      ...run,
+      status: "interrupted",
+    }));
+    expect(mergeView(source(resumeShip), null, gt)).toMatchObject({
+      screen: "resume",
+      headline: "The app restarted during Push and PR.",
+      currentStep: { number: 6, name: "Push and PR" },
+    });
+  });
+
+  it("removes the step list only after a discard is verified", () => {
+    expect(view("discard-gone")).toMatchObject({ steps: [], currentStep: null, countsLine: null });
+    expect(view("discard-removing").steps).toHaveLength(7);
+  });
+
   it("keeps merge into main done while a close removal runs", () => {
     const closing = updatedRunFixture(mergeFixtures.merged, (run) => ({
       ...run,
@@ -1063,10 +1392,26 @@ describe("counts and steps", () => {
         from: { step: "land", status: "done" },
       },
     }));
+    expect(mergeView(source(closing), null, gt)).toMatchObject({
+      screen: "discard-removing",
+      tone: "working",
+      headline: "The merge folder is being removed.",
+      button: { label: "Merge v9.9.0", detail: "Removing the folder", badge: false },
+    });
     expect(mergeView(source(closing), null, gt).steps[6]).toMatchObject({
       state: "done",
       detail: "v9.9.0 is in main",
     });
+
+    const failed = updatedRunFixture(closing, (run) => {
+      if (run.removal === undefined) throw new Error("Closing fixture needs removal state");
+      return { ...run, removal: { ...run.removal, error: "The folder is locked." } };
+    });
+    expect(mergeView(source(failed), null, gt)).toMatchObject({
+      screen: "removal-failed",
+      headline: "The folder could not be removed.",
+    });
+    expect(mergeView(source(failed), null, gt).headline).not.toContain("discard");
   });
 
   it("does not claim an outside run was entirely decided without user decisions", () => {

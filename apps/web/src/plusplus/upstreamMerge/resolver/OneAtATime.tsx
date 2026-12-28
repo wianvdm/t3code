@@ -55,8 +55,12 @@ export function OneAtATime(props: OneAtATimeProps) {
   const previous = index > 0 ? queue[index - 1] : undefined;
   const next = index >= 0 ? queue[index + 1] : undefined;
   const keyed = options.map((option) => option.slot);
+  // A fork test offers "ours" only for its own unreadable file, never for similar items.
   const bulkOptions = options.filter(
-    (option) => option.slot !== "ai" && option.choice !== "by-hand",
+    (option) =>
+      option.slot !== "ai" &&
+      option.choice !== "by-hand" &&
+      !(item.kind === "fork-test" && option.choice === "ours"),
   );
   const scope = { ...ALL_ITEMS, kind: item.kind };
   const bulk = bulkOptions.map((option) => ({

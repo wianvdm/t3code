@@ -87,3 +87,23 @@ export function mergeSastDate(value: string, locale: string): string {
     timeZone: "Africa/Johannesburg",
   }).format(new Date(value));
 }
+
+export function mergeSastTime(value: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: "Africa/Johannesburg",
+  }).format(new Date(value));
+}
+
+export function mergeCountWord(count: number, gt: Translate): string {
+  return gt`${plural(
+    { count },
+    {
+      one: "it",
+      "=2": "both",
+      other: part`all ${{ count }}`,
+    },
+  )}`;
+}

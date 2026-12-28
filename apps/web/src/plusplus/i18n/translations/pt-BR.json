@@ -212,6 +212,151 @@
   "e26f0c9b1a738c51": "Menos filtros",
   "2587d509ab533f80": "Mais filtros",
   "538a7439b6b10f41": "Nada corresponde a estes filtros.",
+  "c98bf558c4ff405c": "Lido do repositório",
+  "c346049e473b5127": "Não há mais conflitos",
+  "28f960f10eccdde2": "Verificações passaram",
+  "623f1af6870159ee": "O segundo pai do commit de merge é a tag upstream",
+  "dcb161bc17fcd7df": "Push da branch feito",
+  "96d6e664ee9ed6b3": "PR aberto",
+  "4ebd6f217417201f": "CI verde",
+  "725492ce06defc06": "Tag acessível a partir de origin/main",
+  "01f5ee762cb57fa6": "Será contado quando as regras tiverem verificado todos os arquivos.",
+  "f5d6a125ffd95b32": [
+    ["undecided"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "está indeciso",
+        "other": "estão indecisos"
+      }
+    ],
+    ". ",
+    ["forAi"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "está para a IA",
+        "other": "estão para a IA"
+      }
+    ],
+    "."
+  ],
+  "dea51e67a3a4c2c3": ["Pendentes para a IA ou aguardando você: ", ["left"], "."],
+  "111ff593229d9960": "O resultado de cada verificação será lido.",
+  "14f94abc71407f4c": [
+    ["checks"],
+    " falharam. Elas são mostradas juntas para que possam ser corrigidas em uma única etapa."
+  ],
+  "cf1dec186dbbaba5": "Os dois pais serão lidos do git quando o commit de merge existir.",
+  "d916ea6c5b97b9bf": "A branch de merge será lida de origin.",
+  "f9de8e64a0fa601d": "A lista de pull requests será lida.",
+  "5cddcf82c169e6e5": "As verificações do pull request serão lidas.",
+  "bede2c6a0ad1153a": ["Será verificado se origin/main alcança ", ["tag"], "."],
+  "a2ddee5fbc8a79a6": ["Todos os ", ["total"], " têm um resultado registrado."],
+  "76022d064da7e7d3": "Toda a lista de verificações passa.",
+  "5a07bbe12745bf08": [["sha"], " tem os pais ", ["forkSha"], " e ", ["upSha"], "."],
+  "e451dea33d9a76ba": "A branch de merge está em origin.",
+  "7db09bd5999acbcc": ["O PR #", ["pr"], " foi aberto."],
+  "1429c98c2ef6af77": ["O PR #", ["pr"], " está aberto."],
+  "980d5a64b8a3d250": "As verificações obrigatórias passam no pull request.",
+  "239ac9e769d16a1d": ["O Git alcança ", ["tag"], " a partir de origin/main."],
+  "6488a89429ce671f": "Sim",
+  "1168d0b54232a485": "Falhou",
+  "6f1b661d2c2cb538": "Desconhecido",
+  "216cb13e51775c2c": "Ainda não",
+  "85f11a02707e14fa": ["Linha ", ["line"]],
+  "251d16c3adfe2fa1": ["Conteúdo de ", ["path"]],
+  "6241d0f12b0f377d": "Este é um arquivo binário, portanto não pode ser editado aqui.",
+  "138dd53ba33c7d67": "Este arquivo é grande demais para ser editado aqui.",
+  "44d4daceb5112eeb": "Não há texto do arquivo para editar aqui.",
+  "5eaca96f6c8b7914": "Só você pode fazer isso.",
+  "a807c540eadaca0f": "Corrija este primeiro.",
+  "cea7bdea4a0796d0": "Corrija-o abaixo.",
+  "befbb80a964c650c": "Peça à IA para corrigi-lo.",
+  "8145ea3f7a01b052": "Na fila",
+  "75a497b90e7a8b35": "Em execução",
+  "327258fbc950daa0": "Aprovada",
+  "a9c43694bcaed5c3": "Falhou",
+  "65e58e63603ef60c": "Ignorada",
+  "b08d76138a9ffcfe": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " segundo"],
+        "other": [["count"], " segundos"]
+      }
+    ]
+  ],
+  "cf569fa5c17be3bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " minuto"],
+        "other": [["count"], " minutos"]
+      }
+    ]
+  ],
+  "86df38dc79ddadb3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hora"],
+        "other": [["count"], " horas"]
+      }
+    ]
+  ],
+  "cf7c178b824576a8": "Nenhuma verificação menciona este arquivo agora. Seu texto foi mantido.",
+  "c3ca2bccdc0ba62c": "Este arquivo mudou depois que você começou a digitar. Seu texto foi mantido e, ao salvá-lo, o arquivo será substituído.",
+  "185df133509b421e": "Mostrar o arquivo como está agora",
+  "d2b1c9df903062e9": "Usar o arquivo como está agora",
+  "15720e6af3063557": "Não foi possível carregar o arquivo.",
+  "04e0d033d62c665e": "Carregando o arquivo…",
+  "22f8e277d8037af4": "Peça à IA para corrigi-lo.",
+  "8ea7ea40f61d0310": "Seu texto foi mantido aqui, mas não será salvo.",
+  "011730dc89413451": "Este arquivo não é um dos itens do merge, portanto não pode ser editado aqui.",
+  "0d3b3b85cf66401f": "Abrir o log",
+  "d5e7eb773d1561a4": "Enviar a correção",
+  "a6a96c759ce5c9fc": "Enviar a branch",
+  "feb0d1422cd559af": "Enviando a correção…",
+  "166c7e94df7b1cb6": "Enviando a branch…",
+  "22a1561e97bdd750": "Abrir o pull request",
+  "c4669bfdb40ba8d1": "Abrindo o pull request…",
+  "4b6f20b50be0e4d7": "Fazer merge na main",
+  "1bde6b4f304692f6": "Fazendo merge na main…",
+  "aaa9b8709450cb4d": "Concluir o merge localmente",
+  "2df319f1717f1299": "Concluindo o merge…",
+  "d48c5111e4e1e36e": "Continuar para push e PR",
+  "d4a6dda40fa4038d": "Continuando…",
+  "c2945c279877b037": "Executar as verificações",
+  "37d8dc07a198e836": "Iniciando as verificações…",
+  "5d4b16777d8d0444": "Cancelando…",
+  "c97bc020771aefac": "Perguntando à IA…",
+  "8ab071d10c3f2b82": "Decida o restante você mesmo",
+  "e40380d27c80490f": "Retomando…",
+  "055fd8f6555afc7e": "Refazer o merge",
+  "be9195b368e24871": "Refazendo o merge…",
+  "63b7bff1aef9c1b2": "Fechar este merge",
+  "bdeda96a11a3c51a": "Fechando o merge…",
+  "8af93916990d4716": "Descartar o trabalho do merge",
+  "9a55179b52dd022d": "Descartando…",
+  "8c3ef1166ef00d87": "Copiar a mensagem",
+  "5463f4111daacdc0": "O pull request recebeu merge. Em seguida, origin/main é lido.",
+  "fb47920767b7e236": "O merge só é oferecido quando o CI está verde.",
+  "7defafaba0f5469d": "O commit enviado não é o commit de merge local.",
+  "af2ffb8f3b9af6be": "Pedir à IA para corrigi-lo",
+  "dfa68a20b0133582": "Pedir à IA para corrigir ambos",
+  "b9ee750a4f4d4056": ["Pedir à IA para corrigir todos os ", ["count"]],
+  "4559cdcafac8e5c8": ["A verificação ", ["name"], " não informou um resultado."],
+  "f0760b48743394eb": ["A verificação ", ["name"], " foi ignorada."],
+  "0474eb6b3d2a9055": ["A verificação ", ["name"], " falhou."],
+  "247163f1533c6e71": "A branch mudou. Esta página mostra o novo estado.",
   "a03e9995af0c2907": ["Abrir merge do upstream: ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "Novo",
   "5dc761fa370c125b": "Merge do upstream",
@@ -236,8 +381,6 @@
   "b30e2db3051c18a1": "A pasta do merge está sendo removida.",
   "38da0a9a31428de0": "O merge foi descartado. A main nunca foi alterada.",
   "51343ab00f101e71": "Parado, pronto para continuar",
-  "b42186145daec77f": "O app foi reiniciado enquanto a IA trabalhava. Todas as decisões tomadas até agora foram salvas.",
-  "7eef607700d432dd": ["O app foi reiniciado durante a etapa ", ["step"], "."],
   "7a07acc8ff4ed932": "Continue de onde parou.",
   "26816359581a73fa": "Regras em execução",
   "d644e135d19539f5": "Concluindo o merge localmente",
@@ -261,12 +404,15 @@
   "00bbfdf5e258e2a7": "Suas decisões",
   "400332c710cab6ac": "Verificações",
   "dcf3017c7b2e7acd": "Push e PR",
-  "4b6f20b50be0e4d7": "Fazer merge na main",
   "f7513e9f9417793c": ["Verificando se ", ["tag"], " pode ser mesclada."],
   "520f3f306cdb41c7": ["Não foi possível verificar ", ["tag"], "."],
   "19ca3dc9a3ba45cb": [["tag"], " foi lançada, mas ainda não pode começar."],
   "b2e3dc5ed20d576c": [["tag"], " está aqui quando você quiser."],
   "7b1e5d0d84aab480": [["tag"], " foi lançada."],
+  "7a0ced604faefbc4": "O app foi reiniciado enquanto o merge era fechado.",
+  "44820c1092cdf376": "O app foi reiniciado durante a remoção.",
+  "b42186145daec77f": "O app foi reiniciado enquanto a IA trabalhava. Todas as decisões tomadas até agora foram salvas.",
+  "7eef607700d432dd": ["O app foi reiniciado durante a etapa ", ["step"], "."],
   "486c656388ba945a": ["A IA parou. Restantes: ", ["items"], "."],
   "e290961a06d058a6": ["Etapa parada: ", ["step"], "."],
   "f023e4e734122b4b": "Merge feito na main",
@@ -332,21 +478,20 @@
     ["forAi"],
     " para a IA."
   ],
-  "304575dd541c1184": ["A IA está corrigindo ", ["checks"]],
-  "7be0698f538bc669": "Verificações em execução",
-  "f79d21d0e4104fa0": [["checks"], " com falha"],
-  "2b9bb9a723bf910c": [["checks"], " com falha."],
-  "e27c4baab63adf88": "Corrija-as aqui ou deixe a IA fazer isso.",
-  "28f960f10eccdde2": "Verificações passaram",
-  "a85437ff6c2e58fc": "Todas as verificações passaram.",
-  "6c7884150669510b": "Conclua o merge nesta máquina.",
-  "59a3609305e649fb": "Todos os itens estão decididos.",
-  "d80a0d5f7e2adb32": "Execute as verificações a seguir.",
   "b648a9ea50e44805": "Aguardando você: 1 pergunta",
   "249e62b6d3e4c1fa": "A IA tem uma pergunta.",
   "a8b773e508c6562d": "Aguardando você: 1 escolha",
   "ee950b85d77c3126": "A IA pede para reabrir uma das suas escolhas.",
   "b768a9f1b70f4b0c": [["reason"], " (", ["path"], ")"],
+  "304575dd541c1184": ["A IA está corrigindo ", ["checks"]],
+  "7be0698f538bc669": "Verificações em execução",
+  "f79d21d0e4104fa0": [["checks"], " com falha"],
+  "2b9bb9a723bf910c": [["checks"], " com falha."],
+  "e27c4baab63adf88": "Corrija-as aqui ou deixe a IA fazer isso.",
+  "a85437ff6c2e58fc": "Todas as verificações passaram.",
+  "6c7884150669510b": "Conclua o merge nesta máquina.",
+  "59a3609305e649fb": "Todos os itens estão decididos.",
+  "d80a0d5f7e2adb32": "Execute as verificações a seguir.",
   "e3610934b01c1d58": ["Aguardando você: ", ["items"]],
   "26e1cca34758525b": "A IA continua trabalhando. Você deve decidir um item.",
   "3e90354a08651544": "Você deve decidir um item.",
@@ -387,7 +532,6 @@
   "3c915eab756904dd": ["PR #", ["pr"], ", CI em execução"],
   "abe440421b74b331": ["PR #", ["pr"], ", CI verde"],
   "a55ddc582e8fb994": ["PR nº ", ["pr"]],
-  "dcb161bc17fcd7df": "Push da branch feito",
   "b4a19585a4d29312": [["tag"], " está na main"],
   "d2168a5a36c2513b": [["tag"], " disponível"],
   "92f9f60957f285e0": [["tag"], " lançada"],
@@ -463,7 +607,6 @@
       }
     ]
   ],
-  "5d4b16777d8d0444": "Cancelando…",
   "837c1b7c9f8e221f": [
     "Estimativa de um merge de teste: o Git tentou o merge em cerca de ",
     ["duration"],
@@ -481,6 +624,33 @@
   "2614ab7672770705": "Ignorando…",
   "723ad4d72ba60652": "Ignorar esta versão",
   "09cdd20ef79e5ff3": "Menos",
+  "cf3d25aab107d28a": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Entregar ", ["leftLabel"], " item sem decisão à IA"],
+        "other": ["Entregar ", ["leftLabel"], " itens sem decisão à IA"]
+      }
+    ]
+  ],
+  "d6af2b0dce622edf": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Entregar ", ["leftLabel"], " item à IA"],
+        "other": ["Entregar ", ["leftLabel"], " itens à IA"]
+      }
+    ]
+  ],
+  "af02b694bded82de": "Deixar a IA continuar",
+  "3f26df4c4183171b": "Tentando novamente…",
+  "9e4dae5b67d34307": "Executar as verificações novamente",
+  "6bc60f6b338b150f": "Pedir à IA para corrigi-los",
+  "530dcd9fdda2cbe3": "Você perde suas escolhas, o trabalho da IA e a pasta de merge. main não é alterada.",
+  "6ace583832bdace3": "Você perde suas escolhas e a pasta de merge. main não é alterada.",
+  "b1301576431c5f15": ["O commit de merge local ", ["sha"], " também é perdido."],
   "642880ce60fbcc01": ["Etapa ", ["number"], " de 7: ", ["name"]],
   "59b59c2eedcad43c": [["tag"], " também foi lançada. Você pode fazer o merge dela depois desta."],
   "12cf5f509ef4466c": "Parte do histórico que você compartilha com o upstream está ausente aqui, então o Git recusa o merge.",
@@ -489,36 +659,12 @@
   "2bc5607477e9be51": "Removendo a pasta antiga",
   "b95e54f164c8e223": "Obter o histórico ausente",
   "3053ddc9e5de43e9": "Remover a pasta antiga",
-  "b08d76138a9ffcfe": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " segundo"],
-        "other": [["count"], " segundos"]
-      }
-    ]
-  ],
-  "cf569fa5c17be3bc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " minuto"],
-        "other": [["count"], " minutos"]
-      }
-    ]
-  ],
-  "86df38dc79ddadb3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " hora"],
-        "other": [["count"], " horas"]
-      }
-    ]
-  ],
+  "f887e96db8cc2906": "Corrigir aqui",
+  "f3d727789785394e": "Corrigir ambos aqui",
+  "ab0ee5d40b430924": ["Corrigir todos os ", ["count"], " aqui"],
+  "7df8621bbbe72b37": "Continuar este merge",
+  "64c760b379143601": "Continuar o fechamento",
+  "7eb75299cd19f626": "Continuar a remoção",
   "43b6273a36bbbd78": "Reconectando…",
   "163b7f60f07e16a1": "Não foi possível verificar seu acesso ao GitHub.",
   "ee83046f685f2a5c": "Lançada",
@@ -529,12 +675,26 @@
   "06b0cb6f36dbf787": "É possível fazer o merge?",
   "069e0ccac0aff159": "Devo fazer o merge agora?",
   "9403b3467f339ca4": "Sim, nada está no caminho",
-  "216cb13e51775c2c": "Ainda não",
   "fb04df6d7a221347": "Começar não muda nada em main.",
   "193634bb91a8b327": "Os arquivos mudaram. Verifique a nova lista antes de confirmar novamente.",
   "91df64e9a35702c5": "Confirme novamente para remover a pasta e estes arquivos.",
   "0bc38a22124851a3": "«Agora não» mantém tudo aqui. «Ignorar» não avisa até uma versão mais recente.",
   "af83fa66360fb673": "«Ignorar» não avisa até uma versão mais recente.",
+  "89852cf4644f31a8": "Commit de merge",
+  "b08d1ce813841a89": "Abre a página de merge, onde você o confirma.",
+  "86b4fc790e61f9a8": "Continuar para as verificações",
+  "82092da2a7252249": "Você decide",
+  "7314ac90e0551793": "Decidir na página",
+  "21c6a6f1d9ae481b": "Isso cria uma thread de merge.",
+  "b0fa37a7c2900fc3": "Para parar agora, exclua a branch no GitHub.",
+  "cb0789dd348acb6e": "Para parar agora, feche o pull request no GitHub.",
+  "d86031df14db5943": "Corrigir aqui",
+  "2e6488b18729b33e": "Restaura o estado normal do botão e arquiva a thread de merge, se houver uma.",
+  "dfb480218048edef": "Manter este merge",
+  "2863d854a35ff41b": "Iniciar continua indisponível até a pasta ser removida.",
+  "5ae8880dc984dbb5": "Descartar merge",
+  "82396afc477ba521": "Copiar",
+  "76c1ac49c69ef7f9": "Abrir thread de IA",
   "aeaff4a195d3748f": "Abrir página do merge",
   "733cd18990f7105e": "Descartar…",
   "8a532ea41e93e764": "Carregando o merge…",
@@ -546,7 +706,26 @@
   "b6755c0d94f6f04b": ["Não foi possível acessar o GitHub. ", ["reason"]],
   "446d681828f8ad80": [["tag"], " foi mesclada. Seu fork está atualizado."],
   "e5b6cc4e3b95ea69": ["Seu fork está atualizado com ", ["tag"], "."],
+  "9cef90786d42419b": "O servidor não enviou nenhum merge após a reconexão.",
   "176fe5038ccf3bd1": "Abrir merge do upstream",
+  "33f8ae6ae924b037": "A IA tem uma pergunta",
+  "afa3cc749d897a20": "A IA pede para reabrir uma de suas escolhas",
+  "0a36da2fb1553ed5": ["1 de ", ["total"]],
+  "1e2c5a4f9df9bebf": ["Sua resposta a “", ["question"], "” não foi aceita: ", ["message"]],
+  "9a70883ac25d61fc": ["Solicitação de reabertura respondida: ", ["outcome"]],
+  "8add4081e25298b3": "Respondida",
+  "bff393ac9c6ec264": ["Deixe ", ["file"], " comigo"],
+  "25910e1cbdc2eb63": "Deixar a IA decidir",
+  "671352b233df5244": "Manter minha escolha",
+  "abdbebadd78ae171": "Decidir novamente eu mesmo",
+  "1e570877af75c31a": "A IA decide",
+  "27b2fb5c42ba7a93": "sua escolha permanece bloqueada. A IA trabalha em torno dela. Se algo quebrar, as verificações mostrarão.",
+  "bcc049b329d748cb": "sua escolha permanece",
+  "a929d0274ed41849": "você decidiu, bloqueado novamente",
+  "009fe56a51e308b2": "você decide",
+  "0903b48fb1323e9d": "Responder na thread",
+  "43ecb94ff7112477": "Todas as outras escolhas permanecem bloqueadas.",
+  "425fe9f5c4e7e27c": "Perguntas e respostas da IA",
   "c6a6b8fd16c8dd31": "Mudanças do upstream ignoradas",
   "42680e9ecc63ed94": "Seu resultado deixa de fora a mudança do upstream.",
   "056d3c23e2fc29cf": [
@@ -603,13 +782,17 @@
   "23553f5d808f82a7": "Todas as etapas",
   "f760578595b9525d": "Ocultar detalhes da etapa",
   "64853758efae5411": "Mostrar detalhes da etapa",
+  "bd1b3ad128e7c566": "Agora:",
+  "e3bfda62f7e6dbd6": "Abrir na página",
+  "dbfd7e995905268d": "As perguntas são respondidas no painel, na página ou aqui.",
   "5daaf3ff63fbd978": "Breadcrumb do merge do upstream",
+  "d1587e189544fa51": "Status do merge",
   "323615eb78ec9301": "Abrir no gerenciador de arquivos",
   "e1609479ef833e4e": "Conflitos",
   "9a140350034e3b16": "Merge do upstream",
   "9128db4bc19102f9": "Voltar à fase",
   "6d7ada707cae4c31": "Conflitos",
-  "76c1ac49c69ef7f9": "Abrir thread de IA",
+  "56d6ba42219a954a": "A branch já foi enviada. Feche-a no GitHub.",
   "2da45002bdd3dea9": "Comece o merge primeiro. Ainda não há nada para mostrar.",
   "fb07544e6bc4977f": "Fases",
   "98f35a7d90093a57": "Não foi possível copiar o comando.",
@@ -709,6 +892,7 @@
   "fad31d8861abe682": "Este arquivo não tem etapa de regeração. Faça o merge à mão ou deixe a IA fazer.",
   "49c6777ac4ece335": "Não há dois lados para escolher. Escolha o que deve acontecer com este arquivo.",
   "dabe3b528411192f": "Seleção de linhas personalizada. Edite o resultado ou mude as linhas selecionadas.",
+  "8fab59b744b3946b": "Você não tem permissão para decidir estes itens.",
   "0d4814684b05d3ac": [
     "Estes botões decidem todas as ",
     ["count"],
@@ -757,6 +941,124 @@
   "5447a3136c11d619": ["Escolher a linha ", ["line"], " de ", ["side"], " em ", ["change"]],
   "52c6689700735f97": "Escolher este lado inteiro",
   "7070235ea2a5f4a6": "Isto não foi salvo. Tente novamente.",
+  "748a4e89aaaba003": "Progresso da IA, pausado",
+  "87c763634f116448": "Progresso da IA",
+  "eb8415541c8d9d25": "Parcela concluída pela IA",
+  "b9b5a998dd3ceb2e": "Ler suas escolhas salvas",
+  "fcd6a91b9d73ce6b": [["you"], " mantidos como você os definiu"],
+  "ae139c6ab07b8128": "Decidir o restante",
+  "0727fd2c95435d88": "Última decisão",
+  "e36e499d21c3eda0": "O que vem a seguir",
+  "951e01ae5e0edbc9": ["A IA decide os ", ["items"], " restantes"],
+  "1a2be055e430a08c": "Ela pergunta aqui se tiver uma dúvida.",
+  "26e22bd81ee040d3": "Todas as verificações são executadas ao mesmo tempo",
+  "f4778a8297aa2aab": "Todas as falhas são mostradas juntas.",
+  "452460b679955d1f": "Commit de merge, depois push e PR",
+  "21e2edf52fd38784": "O merge é oferecido quando o CI está verde.",
+  "e9f09235ba442478": [["path"], " não está salvo. Abra e tente de novo."],
+  "25c707d1606c124c": ["Concluído com ", ["file"]],
+  "8f57af870f42ebb3": ["Decida ", ["file"]],
+  "107da3352b66689c": "Você decide",
+  "ccc251946010f465": ["Abrir ", ["path"]],
+  "1efb920411b567a1": [
+    ["path"],
+    " tem texto não salvo. Ele é mantido aqui: verifique-o se retomar os itens."
+  ],
+  "46e954cf7e4ec256": "Saída completa",
+  "86b0f53716f720b2": "IA: aguardando você",
+  "c6ebf82a9b6f4f29": "IA: trabalhando no restante",
+  "298c7fb779b39163": "Retomado do trabalho salvo. Nada é refeito.",
+  "ad409f356e93201e": "Perguntas e solicitações de reabertura podem ser respondidas aqui.",
+  "edbf83b9a7fbd5f8": "Você manteve este. Decida-o antes de executar as verificações.",
+  "9134a0c4957d9d5d": "Não foi possível ler a saída completa.",
+  "987ba459c4ef0af3": "Mostrar saída completa",
+  "ec76d4ea1679d1db": "Todas as verificações são executadas em uma única etapa e todas as falhas aparecem ao mesmo tempo.",
+  "a6fda38751532229": "O que é executado",
+  "cec4ec7d0875a970": "Tipos e lint",
+  "6bf9e5baf12bbf57": "Cada pacote alterado.",
+  "b8a0c02f35d8ca60": "Testes",
+  "f7eb1f4e8bfb6833": "Incluindo os que seu fork adicionou.",
+  "ba4c845f228059b9": "Lockfile e arquivos gerados",
+  "9f6553881a5f0e83": "Reconstruídos a partir dos códigos-fonte do merge.",
+  "9bac6872eefe14d7": "Resultados das verificações",
+  "b5ec1dababd82d22": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " novo problema encontrado pelas verificações"],
+        "other": [["count"], " novos problemas encontrados pelas verificações"]
+      }
+    ]
+  ],
+  "e7569d99f791817d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " item está decidido. Ele foi encontrado pelas verificações, não estava pendente."
+        ],
+        "other": [
+          "Todos os ",
+          ["count"],
+          " itens estão decididos. Eles foram encontrados pelas verificações, não estavam pendentes."
+        ]
+      }
+    ]
+  ],
+  "aa2880292c8f8b7d": ["Corrigir ", ["files"], " executa as verificações novamente."],
+  "0a54dec7deb98e83": ["Corrigir ", ["files"], " aqui"],
+  "e9a2697d396f29ca": "Salvando a correção…",
+  "1b2be4857dbbc06a": "Todas as verificações passam",
+  "1365432e82daa9fb": [
+    [
+      "count",
+      "plural",
+      {
+        "=2": "ambos",
+        "one": "este",
+        "other": ["todos os ", ["count"]]
+      }
+    ]
+  ],
+  "6c3f22169015485c": ["A IA corrigiu ", ["checks"], "."],
+  "a3508a921b251522": ["Você corrigiu ", ["checks"], "."],
+  "cd24dc0dbcdd9bba": "Não havia nada para corrigir.",
+  "0d8179d1cdcf78cc": ["Commit completo ", ["sha"], " com os pais ", ["forkSha"], " e ", ["upSha"]],
+  "49e40152392351ad": [
+    "Pais: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (seu fork),",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ")."
+  ],
+  "f8ad182cb332d623": "Enviar a branch de merge",
+  "d7b79c0a5b9d94e8": "Abrir o pull request",
+  "e5dc54c3495e8371": "CI do pull request",
+  "994be238678d44f4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " acessível a partir de origin/main"
+  ],
+  "4ea975e9b6be14b1": "Ainda não.",
+  "43e502e352668a3a": "Merge feito localmente",
+  "897c0db5aae1bd0f": "Lido do repositório.",
   "ed9d5c34eecbb7ff": [
     [
       "fileCount",
@@ -786,27 +1088,6 @@
   "f3c1e1569d194fdb": "No próprio código",
   "1632a8363b6f3ebb": "Um por vez",
   "b05df641ed6ace5d": "Forma de decidir",
-  "cf3d25aab107d28a": [
-    [
-      "leftCount",
-      "plural",
-      {
-        "one": ["Entregar ", ["leftLabel"], " item sem decisão à IA"],
-        "other": ["Entregar ", ["leftLabel"], " itens sem decisão à IA"]
-      }
-    ]
-  ],
-  "d6af2b0dce622edf": [
-    [
-      "leftCount",
-      "plural",
-      {
-        "one": ["Entregar ", ["leftLabel"], " item à IA"],
-        "other": ["Entregar ", ["leftLabel"], " itens à IA"]
-      }
-    ]
-  ],
-  "e9f09235ba442478": [["path"], " não está salvo. Abra e tente de novo."],
   "30cbedc5bed263e2": "Itens decididos",
   "06e926e81a6a45f0": [["decided"], " de ", ["total"]],
   "fb6530b558d60744": [
@@ -846,11 +1127,86 @@
   ],
   "a729b9e85ec407a7": "Salvando suas escolhas…",
   "1bdc79c93ee90d95": "Suas escolhas são bloqueadas quando você continuar.",
-  "86b4fc790e61f9a8": "Continuar para as verificações",
   "26939cf98bac6cd2": "Suas decisões",
-  "9a55179b52dd022d": "Descartando…",
-  "dfb480218048edef": "Manter este merge",
-  "5e1fe35ea6a98807": "Descartar o trabalho do merge",
+  "55dfbb9dc58c15ea": "O que será perdido",
+  "ec370fe53e4657dd": "Você teria que decidi-los novamente.",
+  "cb971fbea232a7e8": "A pasta de merge e sua branch",
+  "42c475c828442faa": "O commit de merge local",
+  "245f90f0cd51c2af": "Descartar este merge?",
+  "92801931e19c49e5": "Você perde o trabalho deste merge",
+  "0594956a755761a1": "Seu fork e o upstream permanecem como estão.",
+  "d69191f88aa6fda0": "A remoção parou.",
+  "dd761b3e8b808c17": "Fechando o merge",
+  "0a3a60fb2b545ce6": "Removendo o merge",
+  "382d4e09f5cce812": [
+    ["done"],
+    " de 4 etapas concluídas. A pasta e a branch de merge estão sendo removidas. Iniciar continua indisponível até que ambas sejam verificadas e removidas."
+  ],
+  "ea39e4eb10d28514": [
+    ["done"],
+    " de 4 etapas concluídas. Iniciar continua indisponível até que a pasta seja verificada e removida."
+  ],
+  "e04f13145dc71ca0": "Etapas",
+  "7723db54b2920cf2": "O merge foi removido",
+  "5564e26ce272ad2e": "Verificado no disco e no git.",
+  "3f23a197ee64795d": "Remoção verificada",
+  "73449596328a6c6e": "Pasta de merge não encontrada",
+  "7e6320f223f30127": "Branch de merge não encontrada",
+  "42d49b81d98e6f9e": "Seu fork está inalterado",
+  "6ae6ca9e165f7c6e": "Nada foi enviado por esta remoção.",
+  "ba0aa40c71da4a9e": "Descartar merge",
+  "d787f891a382e1eb": "Nada será removido até você confirmar.",
+  "4782ac66b7c7e352": "Iniciar continua indisponível até a pasta ser removida.",
+  "0a9a614cac0f9559": "A pasta e a branch foram removidas, com verificação no disco e no git.",
+  "9210092f160edff6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " escolha que você fez"],
+        "other": [["count"], " escolhas que você fez"]
+      }
+    ]
+  ],
+  "b594287e90634521": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item concluído pela IA"],
+        "other": [["count"], " itens concluídos pela IA"]
+      }
+    ]
+  ],
+  "5ef1273e708706f8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " estava indeciso."],
+        "other": [["count"], " estavam indecisos."]
+      }
+    ]
+  ],
+  "7abfd249482c2e20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ainda estava reservado para a IA."],
+        "other": [["count"], " ainda estavam reservados para a IA."]
+      }
+    ]
+  ],
+  "06951e48ce09f819": "Parar o trabalho da IA",
+  "f345dba7a3e37cec": "Parar o trabalho do merge",
+  "dbc9057bb9b7b844": "Remover a pasta de merge",
+  "e44f4166fb850f9a": "Remover a branch de merge",
+  "60d03c5e1ba88258": "Verificar se ambas foram removidas",
+  "59316986da323e21": "Nenhuma outra alteração é gravada.",
+  "1567268399b062da": "Isso pode levar vários minutos.",
+  "f293bc0e04580674": "Depois da pasta.",
+  "75b380e3d762d952": "Lido do disco e do git.",
   "63ae373017c8c382": [
     [
       "count",
@@ -896,6 +1252,52 @@
   "6335536b19b2e555": "Carregando os modelos…",
   "bb169627f95180dd": "Nem todas as escolhas foram salvas. Continue decidindo para enviá-las de novo.",
   "db06b642b96e3965": "Continuar decidindo",
+  "02ea9bb5de959fe6": "Testes de conclusão",
+  "ef7afce4d81e2a70": "Você decidiu tudo sozinho",
+  "0dcde54c0d00f971": [
+    "Todas as ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " decisões são suas."
+  ],
+  "1ceabf27fd160e00": "Merge feito na main",
+  "497c71c3d46c2dee": "Encontrado no repositório. Os mesmos sete testes se aplicam a um merge concluído em outro lugar.",
+  "4a05ab3c59ea2c23": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " é acessível a partir de origin/main. Lido do repositório."
+  ],
+  "647532f01386ab23": "Concluído fora do app",
+  "141adb4480bb235c": "Reconhecido no repositório, não em um relatório.",
+  "b47db4752556024c": "Pronto para retomar",
+  "8af9c591b62dfbb1": "Etapa interrompida",
+  "5a5d77205a79efb1": "Remoção",
+  "e535e8986586122c": "A remoção está pausada",
+  "d8c5287d7ac35be1": "Ele continua quando você retomar.",
+  "a767cc23811dbb44": "suas escolhas foram mantidas",
+  "ae08025d07253efb": "resultados mantidos",
+  "87a237c706c51be8": "resultados da IA mantidos",
+  "36f35e2c1d576d2d": "restantes para a IA",
+  "dd393bc7aa2db169": "ainda não decidido",
+  "5b78dcc19051c14a": "Seu merge está salvo nesta página.",
+  "1fd12c161f4ca2f1": "O app foi reiniciado aqui. O trabalho salvo foi mantido.",
+  "d64fb999476e0e5e": "As regras começam novamente a partir do estado salvo.",
+  "af4483d38f4100cd": "A pasta de merge está intacta",
+  "dc32e26df2fa15a9": "Escolhas e bloqueios restaurados",
+  "ca4ee10c377aeae2": "Nada é refeito.",
+  "a503a4eee15b2157": "O trabalho do merge está pausado",
+  "5e02b585df99417b": "O trabalho da IA está pausado",
+  "07c4cb884e0a3aba": "Antes de continuar o envio",
+  "b140b1fdb27dad2f": "Continuando este merge…",
+  "ed78aff46f60fb4e": "Merge pausado",
+  "fa3465db88d4c61b": "O app foi reiniciado durante a remoção.",
+  "ff5132ab4a9161de": "O app foi reiniciado durante o trabalho da IA. Nada foi perdido.",
+  "663f7c6660c29ca5": ["O app foi reiniciado durante ", ["step"], ". Nada foi perdido."],
+  "942ebadd213a1dd1": "Origin e GitHub são lidos novamente primeiro.",
   "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": [["done"], " de ", ["total"], " arquivos verificados"],
   "341f4e7d42c9dc9b": ["de ", ["total"], " arquivos verificados"],
@@ -910,10 +1312,61 @@
   "80ac6c53dfa75b1f": "Preparar a pasta do merge",
   "45397d1d786b5fed": "Verificar arquivos com regras",
   "2b9843b0a636d593": "O progresso é salvo à medida que avança.",
-  "46e954cf7e4ec256": "Saída completa",
-  "be9195b368e24871": "Refazendo o merge…",
-  "055fd8f6555afc7e": "Refazer o merge",
-  "3f26df4c4183171b": "Tentando novamente…",
-  "9134a0c4957d9d5d": "Não foi possível ler a saída completa.",
-  "987ba459c4ef0af3": "Mostrar saída completa"
+  "0acf0405b4b0d472": "Salvando as correções…",
+  "6e5e4290f758924d": [["branch"], " é enviada para origin."],
+  "bddc52c2282c9e4d": "O pull request está aberto.",
+  "2eef7ece864d4a1a": ["PR #", ["pr"], " aberto."],
+  "5bfa8615a9392ca5": ["PR #", ["pr"], " aberto às ", ["time"], " SAST."],
+  "a08eebf9d74705d5": "O pull request recebeu merge.",
+  "5eec9bdfbce3cdd9": ["Merge feito às ", ["time"], " SAST."],
+  "65d6263e80f0768f": [
+    "Merge feito às ",
+    ["time"],
+    " SAST, ",
+    ["duration"],
+    " depois da abertura."
+  ],
+  "d914569349a71e30": "Aguardar o CI",
+  "f94c00d200e17492": "Fazer merge do pull request",
+  "04014687ccb0d308": "Próximo. Depois, a branch é lida de origin.",
+  "10a9093209d60dfa": "Próximo. Depois, o pull request é lido do GitHub.",
+  "7421cea9475002b6": "Próximo. Os resultados das verificações são lidos; o merge só é oferecido quando o CI está verde.",
+  "df13bad41e12616c": [
+    "Próximo. Depois, origin/main é lido para ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "39cef111bbe3df23": "Não é possível tentar novamente. Descarte o merge para recomeçar.",
+  "2a0c89a59c6e3ac5": "Não é possível tentar novamente. Conclua o merge fora do app; o resultado é lido do repositório.",
+  "9be6ac8de6cf111b": "Resultados do CI",
+  "93651d9d4d899c80": "Salvar uma correção executa as verificações novamente.",
+  "4922e4aadd57f471": [
+    "Substitui ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " em origin por ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "3da6b4d67821f254": "Suas escolhas são mantidas.",
+  "74ed85882802b6dc": "Descartar é permitido novamente.",
+  "7822922e77a64172": "Fazer merge na main",
+  "5eab2498d6247cbe": "Push e PR",
+  "3faa80ad973c069c": "Cada etapa é lida novamente antes de a próxima ser oferecida.",
+  "4f730f6e0f077117": "Etapas",
+  "da0e92b34164f71e": "Concluído",
+  "2d2cf6071959af1e": "Falhou",
+  "da2078bdbb726ad5": "Perdido",
+  "e68059e8486305b5": "Aguardando",
+  "0bc5b68eede403e5": "Em andamento",
+  "ca339d818328f2a1": "Não iniciado",
+  "9e9d9d4664a5d001": "Copiar"
 }

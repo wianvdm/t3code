@@ -1,12 +1,18 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
-import { request, type EnvironmentRpcInput } from "@t3tools/client-runtime/rpc";
+import {
+  request,
+  subscribeDynamicWithSession,
+  type EnvironmentRpcInput,
+  type RpcSession,
+} from "@t3tools/client-runtime/rpc";
 import {
   createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-  createEnvironmentRpcSubscriptionAtomFamily,
+  createEnvironmentSubscriptionAtomFamily,
   environmentConnectionAtom,
+  environmentSessionGenerationAtom,
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -15,6 +21,7 @@ import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 import {
   applyChanged,
   MergeFailure,
+  RunRevision,
   UPSTREAM_MERGE_WS_METHODS,
   type ItemContent,
   type ItemInput,
@@ -24,6 +31,7 @@ import {
   type StopOutput,
   type SubscriptionEvent,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -43,6 +51,8 @@ import {
 
 const PREVIEW_STORAGE_KEY = "t3code:upstream-merge-preview";
 const LABEL = "environment-data:plusplus:upstream-merge";
+const SNAPSHOT_DEADLINE = "30 seconds";
+const NO_SNAPSHOT = "The server sent no merge after reconnecting.";
 
 export type MergeCommandName = Exclude<
   keyof typeof UPSTREAM_MERGE_WS_METHODS,
@@ -61,8 +71,14 @@ export interface MergeCommand<Name extends MergeCommandName> {
     readonly message: string;
     readonly input: PayloadOf<Name>;
   } | null;
-  /** True on success. A call while the command is pending is dropped. */
-  readonly run: (input: PayloadOf<Name>) => Promise<boolean>;
+  /**
+   * True on success. A call while the command is pending is dropped. A run command also reports the
+   * revision it was answered with.
+   */
+  readonly run: (
+    input: PayloadOf<Name>,
+    onAnswered?: (revision: number) => void,
+  ) => Promise<boolean>;
 }
 
 export interface MergeHandle {
@@ -90,11 +106,13 @@ interface ReviewRequest {
 interface CommandTarget<Name extends MergeCommandName> {
   readonly name: Name;
   readonly environmentId: EnvironmentId;
+  readonly onAnswered?: ((revision: number) => void) | undefined;
 }
 
 const IDLE_COMMAND: CommandState = { pending: false, error: null };
 
 const isMergeFailure = Schema.is(MergeFailure);
+const isRunRevision = Schema.is(RunRevision);
 
 function errorMessage(result: Parameters<typeof squashAtomCommandFailure>[0]): string {
   const error = squashAtomCommandFailure(result);
@@ -114,18 +132,37 @@ function commandError(
   };
 }
 
+/** The snapshot and the session that sent it, which tells an old one from a fresh one. */
+interface Held {
+  readonly session: RpcSession;
+  readonly snapshot: Snapshot;
+}
+
+/** Null at a gap. A new session starts over with a snapshot. */
+const nextHeld = (
+  held: Held | null,
+  [session, event]: readonly [RpcSession, SubscriptionEvent],
+): Held | null => {
+  if (event._tag === "snapshot") return { session, snapshot: event };
+  if (held?.session !== session) return null;
+  const snapshot = applyChanged(held.snapshot, event);
+  return snapshot === null ? null : { session, snapshot };
+};
+
 /** Ends the stream at a gap and subscribes again, which starts with a fresh snapshot. */
-const foldUntilGap = <E, R>(events: Stream.Stream<SubscriptionEvent, E, R>) =>
+const foldUntilGap = <E, R>(
+  events: Stream.Stream<readonly [RpcSession, SubscriptionEvent], E, R>,
+) =>
   events.pipe(
     Stream.mapAccum(
-      () => null as Snapshot | null,
+      () => null as Held | null,
       (current, event) => {
-        const next = event._tag === "snapshot" ? event : current && applyChanged(current, event);
+        const next = nextHeld(current, event);
         return [next, [next]] as const;
       },
     ),
-    Stream.takeUntil((snapshot) => snapshot === null),
-    Stream.filter((snapshot) => snapshot !== null),
+    Stream.takeUntil((held) => held === null),
+    Stream.filter((held) => held !== null),
     Stream.forever,
   );
 
@@ -133,13 +170,26 @@ const foldUntilGap = <E, R>(events: Stream.Stream<SubscriptionEvent, E, R>) =>
 export function createUpstreamMergeAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
 ) {
-  const subscription = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+  const subscription = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: `${LABEL}:subscribe`,
-    tag: UPSTREAM_MERGE_WS_METHODS.subscribe,
-    transform: foldUntilGap,
+    subscribe: (input: ProjectInput) =>
+      foldUntilGap(
+        subscribeDynamicWithSession(UPSTREAM_MERGE_WS_METHODS.subscribe, () =>
+          Effect.succeed(input),
+        ),
+      ),
   });
   const subscriptionFor = ({ environmentId, projectId }: ScopedProjectRef) =>
     subscription({ environmentId, input: { projectId } });
+
+  // A server that takes the new session and never answers must not read as reconnecting for ever.
+  // Every new session starts the wait again.
+  const snapshotOverdue = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom((get) => {
+      get(environmentSessionGenerationAtom(runtime, environmentId));
+      return Effect.sleep(SNAPSHOT_DEADLINE);
+    }),
+  );
 
   const projectSource = (ref: ScopedProjectRef) =>
     Atom.make((get): MergeSource => {
@@ -147,14 +197,24 @@ export function createUpstreamMergeAtoms<R, E>(
       if (AsyncResult.isFailure(result) && !result.waiting) {
         return { state: "failed", error: errorMessage(result) };
       }
-      const snapshot = Option.getOrNull(AsyncResult.value(result));
-      if (snapshot === null) return { state: "loading" };
+      const held = Option.getOrNull(AsyncResult.value(result));
+      if (held === null) return { state: "loading" };
+      const { snapshot } = held;
       const connection = AsyncResult.getOrElse(
         get(environmentConnectionAtom(runtime, ref.environmentId)),
         () => null,
       );
-      const reconnecting = connection !== null && connection[0].phase !== "connected";
-      return { state: "ready", snapshot, reconnecting };
+      if (connection === null) return { state: "ready", snapshot, reconnecting: false };
+      const [{ phase }, session] = connection;
+      if (phase !== "connected") return { state: "ready", snapshot, reconnecting: true };
+      if (Option.getOrNull(session) === held.session) {
+        return { state: "ready", snapshot, reconnecting: false };
+      }
+      const overdue = get(snapshotOverdue(ref.environmentId));
+      if (AsyncResult.isSuccess(overdue) && !overdue.waiting) {
+        return { state: "failed", error: NO_SNAPSHOT };
+      }
+      return { state: "ready", snapshot, reconnecting: true };
     });
   const sourceKey = (ref: ScopedProjectRef) =>
     `${encodeURIComponent(ref.environmentId)}:${encodeURIComponent(ref.projectId)}`;
@@ -234,7 +294,7 @@ export function createUpstreamMergeAtoms<R, E>(
 
   const run = async <Name extends MergeCommandName>(
     registry: AtomRegistry.AtomRegistry,
-    { name, environmentId }: CommandTarget<Name>,
+    { name, environmentId, onAnswered }: CommandTarget<Name>,
     input: PayloadOf<Name>,
   ): Promise<boolean> => {
     const stateKey = `${environmentId}:${name}`;
@@ -256,11 +316,10 @@ export function createUpstreamMergeAtoms<R, E>(
     if (error === null) stateErrors.delete(targetKey);
     else stateErrors.set(targetKey, error);
     registry.set(state, { pending: pendingCount > 0, error: newestError(stateKey) });
-    const succeeded = AsyncResult.isSuccess(result);
-    if (succeeded && (name === "start" || name === "discard" || name === "handToAi")) {
-      registry.set(review, null);
-    }
-    return succeeded;
+    if (!AsyncResult.isSuccess(result)) return false;
+    if (name === "start" || name === "discard" || name === "handToAi") registry.set(review, null);
+    if (isRunRevision(result.value)) onAnswered?.(result.value.revision);
+    return true;
   };
 
   const stopOutput = createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -287,8 +346,10 @@ export function createUpstreamMergeAtoms<R, E>(
     source,
     reviewFor: (ref: ScopedProjectRef | null) =>
       reviewSelections(ref === null ? "" : sourceKey(ref)),
-    retry: (registry: AtomRegistry.AtomRegistry, ref: ScopedProjectRef) =>
-      registry.refresh(subscriptionFor(ref)),
+    retry: (registry: AtomRegistry.AtomRegistry, ref: ScopedProjectRef) => {
+      registry.refresh(snapshotOverdue(ref.environmentId));
+      registry.refresh(subscriptionFor(ref));
+    },
     allowed: (name: MergeCommandName, environmentId: EnvironmentId | null) =>
       cachedCommand(name).permissionAtom(environmentId),
     review,
@@ -325,7 +386,11 @@ function useMergeProject(): ScopedProjectRef | null {
 export function useMerge(): MergeHandle {
   const gt = useGT();
   const projectRef = useMergeProject();
-  const source = useAtomValue(mergeAtoms.source(projectRef));
+  const loaded = useAtomValue(mergeAtoms.source(projectRef));
+  const source: MergeSource =
+    loaded.state === "failed" && loaded.error === NO_SNAPSHOT
+      ? { state: "failed", error: gt`The server sent no merge after reconnecting.` }
+      : loaded;
   const review = useAtomValue(mergeAtoms.reviewFor(projectRef));
   return {
     projectRef,
@@ -357,10 +422,10 @@ export function useMergeCommand<Name extends MergeCommandName>(name: Name): Merg
   const environmentId = useMergeProject()?.environmentId ?? null;
   const allowed = useAtomValue(mergeAtoms.allowed(name, environmentId));
   const state = useAtomValue(mergeAtoms.commandState(name, environmentId));
-  const run = (input: PayloadOf<Name>) =>
+  const run: MergeCommand<Name>["run"] = (input, onAnswered) =>
     environmentId === null
       ? Promise.resolve(false)
-      : mergeAtoms.run(registry, { name, environmentId }, input);
+      : mergeAtoms.run(registry, { name, environmentId, onAnswered }, input);
   return {
     allowed,
     pending: state.pending,

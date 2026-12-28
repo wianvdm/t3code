@@ -149,6 +149,7 @@ function heldFailure(stack: AsyncDisposableStack, method: string) {
 }
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
+const threadLink = () => page.getByRole("link", { name: "Open AI thread" }).first();
 
 it("keeps loading, access-unknown and no-run states distinct", async () => {
   await using loading = await setup(mergeFixtures.idle.snapshot, () => Stream.never);
@@ -452,14 +453,14 @@ it("keeps a seen done run's own headline and steps when a newer release is offer
     run: { ...run, seenAt: run.updatedAt },
   });
 
-  await expect.element(page.getByText("v9.9.0 is merged into main.")).toBeVisible();
+  await expect.element(page.getByText("v9.9.0 is merged into main.").last()).toBeVisible();
   await expect.element(page.getByRole("navigation", { name: "Merge steps" })).toBeVisible();
   await expect.element(page.getByText("v9.10.0 is out.")).not.toBeInTheDocument();
 });
 
 it("marks a done run seen once on a real StrictMode page leave", async () => {
   await using app = await setup(mergeFixtures.merged.snapshot, undefined, { strictMode: true });
-  await expect.element(page.getByText("v9.9.0 is merged into main.")).toBeVisible();
+  await expect.element(page.getByText("v9.9.0 is merged into main.").last()).toBeVisible();
   expect(app.seen).toEqual([]);
   await app.screen.unmount();
   await vi.waitFor(() => expect(app.seen).toEqual([{ runId: "run-1" }]));
@@ -557,12 +558,132 @@ it("shows neither elapsed time nor finished rows while rebuilding", async () => 
   await expect.element(page.getByText("Set up the merge folder")).not.toBeInTheDocument();
 });
 
+it("does not report a done run that access rules keep off the page", async () => {
+  await using app = await setup({ ...mergeFixtures.merged.snapshot, access: "denied" });
+  await expect
+    .element(page.getByText("Upstream merge is not available for this checkout."))
+    .toBeVisible();
+
+  await app.screen.unmount();
+  await Promise.resolve();
+  expect(app.seen).toEqual([]);
+});
+
+it("moves focus to the new stage when the focused action disappears", async () => {
+  const { snapshot } = mergeFixtures.stopped;
+  const server = movingSubscription(snapshot);
+  await using app = await setup(snapshot, server.subscription);
+  successfulCommand(app.stack, UPSTREAM_MERGE_WS_METHODS.continueRun);
+
+  await button("Try again").click();
+  server.push(mergeFixtures.rules.snapshot);
+
+  await expect.element(page.getByRole("heading", { name: "Rules: checking files" })).toHaveFocus();
+});
+
+it("moves focus to a stage heading that is not focusable on its own", async () => {
+  const { snapshot } = mergeFixtures.checks;
+  const server = movingSubscription(snapshot);
+  await using _app = await setup(snapshot, server.subscription);
+  await expect.element(button("Run the checks")).toBeVisible();
+  button("Run the checks").element().focus();
+
+  server.push(mergeFixtures.stopped.snapshot);
+
+  await expect.element(page.getByRole("heading", { name: "Rules stopped." })).toHaveFocus();
+});
+
+it("keeps answered AI questions on the checks screens", async () => {
+  const { snapshot } = mergeFixtures["checks-pass"];
+  const ai = mergeFixtures["ai-answered"].snapshot.run!.ai!;
+  await using _app = await setup({
+    ...snapshot,
+    run: { ...snapshot.run!, ai: { ...ai, purpose: "checks" } },
+  });
+
+  await page.getByText("AI questions and answers").click();
+
+  await expect.element(page.getByText("Yes, use upstream's")).toBeVisible();
+});
+
+it("politely announces waiting, failed and done headlines", async () => {
+  const { snapshot } = mergeFixtures.stopped;
+  const server = movingSubscription(snapshot);
+  await using _app = await setup(snapshot, server.subscription);
+  const announcement = page.getByRole("status", { name: "Merge status" });
+  await expect.element(announcement).toHaveTextContent("Rules stopped.");
+
+  server.push(mergeFixtures["ai-question"].snapshot);
+  await expect.element(announcement).toHaveTextContent("AI has a question.");
+  server.push(mergeFixtures.merged.snapshot);
+  await expect.element(announcement).toHaveTextContent("v9.9.0 is merged into main.");
+});
+
+it("keeps post-push cleanup guidance and restores Discard only for a closed PR", async () => {
+  await using app = await setup(mergeFixtures["ship-pr"].snapshot);
+  await expect
+    .element(page.getByText("The branch is already pushed. Close it on GitHub instead."))
+    .toBeVisible();
+  await expect.element(button("Discard")).not.toBeInTheDocument();
+  await app.screen.unmount();
+
+  await using _closed = await setup(mergeFixtures["pr-closed"].snapshot);
+  await expect.element(button("Discard")).toBeVisible();
+  await expect
+    .element(page.getByText("The branch is already pushed. Close it on GitHub instead."))
+    .not.toBeInTheDocument();
+});
+
+it("removes both rails after a discard is verified", async () => {
+  await using _app = await setup(mergeFixtures["discard-gone"].snapshot);
+  await expect
+    .element(page.getByRole("navigation", { name: "Merge steps" }))
+    .not.toBeInTheDocument();
+  await expect.element(button("Conflicts")).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("complementary", { name: "Conflicts" }))
+    .not.toBeInTheDocument();
+});
+
+it("stacks without a breakpoint gap at 420, 800 and 801 px", async () => {
+  for (const width of [420, 800, 801]) {
+    await using _app = await setup(mergeFixtures.decide.snapshot);
+    await page.viewport(width, 900);
+    const currentLine = page.getByText("Step 2 of 7 · Your decisions", { exact: true });
+    if (width <= 800) {
+      await expect.element(currentLine).toBeVisible();
+      await button("Conflicts").click();
+    }
+
+    const list = page.getByRole("complementary", { name: "Conflicts" });
+    await expect.element(list).toBeVisible();
+    const listElement = list.element();
+    const listWidth = listElement.getBoundingClientRect().width;
+    const availableWidth = listElement.parentElement!.getBoundingClientRect().width;
+    if (width <= 800) expect(listWidth).toBeCloseTo(availableWidth, 0);
+    else expect(listWidth).toBe(232);
+
+    const steps = page.getByRole("navigation", { name: "Merge steps" });
+    if (width === 801) await expect.element(steps).toBeVisible();
+    if (width === 801) await expect.element(currentLine).not.toBeVisible();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  }
+});
+
+it("wraps header actions instead of overflowing at narrow width", async () => {
+  await using _app = await setup(mergeFixtures["ai-working"].snapshot);
+  await page.viewport(420, 812);
+  const actions = threadLink().element().parentElement!;
+  expect(getComputedStyle(actions).flexWrap).toBe("wrap");
+  expect(actions.scrollWidth).toBeLessThanOrEqual(actions.clientWidth);
+});
+
 it("does not report a result another client has already seen", async () => {
   const { snapshot } = mergeFixtures.merged;
   const run = snapshot.run!;
   const server = movingSubscription(snapshot);
   await using app = await setup(snapshot, server.subscription);
-  await expect.element(page.getByText("v9.9.0 is merged into main.")).toBeVisible();
+  await expect.element(page.getByText("v9.9.0 is merged into main.").last()).toBeVisible();
 
   server.push({
     ...snapshot,
@@ -575,3 +696,111 @@ it("does not report a result another client has already seen", async () => {
 
   await vi.waitFor(() => expect(app.seen).toEqual([{ runId: "run-2" }]));
 });
+
+it("keeps every button inside its card and pairs the cards only when both fit", async () => {
+  for (const width of [801, 1200, 1600]) {
+    await using _app = await setup(mergeFixtures["ship-merge"].snapshot);
+    await page.viewport(width, 900);
+    await expect.element(button("Merge into main")).toBeInTheDocument();
+
+    const merge = button("Merge into main").element();
+    const card = merge.closest("section")!;
+    const box = card.getBoundingClientRect();
+    expect(merge.getBoundingClientRect().left).toBeGreaterThanOrEqual(box.left);
+    expect(merge.getBoundingClientRect().right).toBeLessThanOrEqual(box.right);
+    const beside = card.nextElementSibling!.getBoundingClientRect();
+    if (beside.top === box.top) {
+      expect(Math.min(box.width, beside.width)).toBeGreaterThanOrEqual(280);
+    }
+    if (width === 801) expect(beside.top).toBeGreaterThan(box.bottom);
+  }
+});
+
+it("drops the header Discard while the discard question is open", async () => {
+  const { snapshot } = mergeFixtures.decide;
+  await using _app = await setup(snapshot);
+  await expect.element(button("Discard")).toBeVisible();
+
+  openReview("discard", snapshot.run!.runId);
+
+  await expect.element(button("Discard merge work")).toBeVisible();
+  await expect.element(button("Discard")).not.toBeInTheDocument();
+});
+
+function sidewaysScrollers(): Element[] {
+  return [document.documentElement, ...document.querySelectorAll("*")].filter((element) => {
+    const { overflowX } = getComputedStyle(element);
+    const scrolls = overflowX === "auto" || overflowX === "scroll";
+    return (
+      (scrolls || element === document.documentElement) && element.scrollWidth > element.clientWidth
+    );
+  });
+}
+
+it("never scrolls sideways with skipped changes in the conflict list", async () => {
+  const { snapshot } = mergeFixtures.checks;
+  const run = snapshot.run!;
+  const items = run.items.map((item) =>
+    item.decision === undefined
+      ? item
+      : { ...item, decision: { ...item.decision, skipped: { whole: true, labels: [] } } },
+  );
+  for (const width of [420, 800, 801, 1100]) {
+    await using _app = await setup({ ...snapshot, run: { ...run, items } });
+    await page.viewport(width, 900);
+    if (width <= 800) await button("Conflicts").click();
+    const skipped = page.getByRole("button", { name: /Skipped upstream changes/ });
+    await skipped.click();
+
+    const list = page.getByRole("complementary", { name: "Conflicts" }).element();
+    expect(skipped.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      list.getBoundingClientRect().right,
+    );
+    expect(sidewaysScrollers()).toEqual([]);
+  }
+});
+
+/** The text's contrast on what is painted behind it, through translucent and mixed colours. */
+function contrast(element: Element): number {
+  const context = document.createElement("canvas").getContext("2d")!;
+  const paint = (color: string) => {
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+  };
+  const luminance = (rgb: number[]) => {
+    const [red = 0, green = 0, blue = 0] = rgb.map((channel) => {
+      const share = channel / 255;
+      return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const layers: string[] = [];
+  for (let node: Element | null = element; node !== null; node = node.parentElement) {
+    layers.unshift(getComputedStyle(node).backgroundColor);
+  }
+  paint("white");
+  const background = layers.map(paint).at(-1)!;
+  const text = paint(getComputedStyle(element).color);
+  const [light, dark] = [luminance(text), luminance(background)].toSorted((a, b) => b - a);
+  return (light! + 0.05) / (dark! + 0.05);
+}
+
+it.each(["light", "dark"])(
+  "keeps the current step and the banner readable in %s",
+  async (theme) => {
+    const { snapshot } = mergeFixtures.decide;
+    await using app = await setup(snapshot);
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    app.stack.defer(() => document.documentElement.classList.remove("dark"));
+
+    const detail = page.getByRole("navigation", { name: "Merge steps" }).getByText("1 by you");
+    await expect.element(detail).toBeInTheDocument();
+    expect(contrast(detail.element())).toBeGreaterThanOrEqual(4.5);
+
+    openReview("discard", snapshot.run!.runId);
+    const banner = page.getByText("Nothing is removed until you confirm.", { exact: true });
+    await expect.element(banner).toBeVisible();
+    expect(contrast(banner.element())).toBeGreaterThanOrEqual(4.5);
+  },
+);

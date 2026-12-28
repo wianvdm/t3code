@@ -4,7 +4,11 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  createEnvironmentSessionAtoms,
+  sessionDeniesScope,
+} from "@t3tools/client-runtime/state/session";
+import { clientRpcRequiredScopes, type EnvironmentId } from "@t3tools/contracts";
 import {
   MergeFailure,
   UPSTREAM_MERGE_WS_METHODS,
@@ -54,6 +58,8 @@ type SaveFailure = { readonly code: string; readonly message: string };
 
 export type ResolverHandle = {
   readonly allowed: boolean;
+  /** The host said no. A session still being read is not allowed yet, but not denied either. */
+  readonly denied: boolean;
   readonly drafts: Drafts;
   /** Anything unsent, queued or in flight. A refused save is not: see `failureOf`. */
   readonly saving: boolean;
@@ -78,6 +84,8 @@ export type ResolverHandle = {
   flush(item: Item): void;
   clear(item: Item): void;
   finish(item: Item): void;
+  /** A finish is queued, or answered and not yet shown. */
+  isFinishing(path: string): boolean;
   chooseMany(paths: ReadonlyArray<string>, option: ChoiceOption): void;
   retry(item: Item): void;
 };
@@ -186,6 +194,16 @@ const finishItemCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: `${LABEL}:finish-item`,
   tag: UPSTREAM_MERGE_WS_METHODS.finishItem,
 });
+
+const sessionAtoms = createEnvironmentSessionAtoms(connectionAtomRuntime);
+const decideScopes = clientRpcRequiredScopes(UPSTREAM_MERGE_WS_METHODS.decide, undefined);
+const decideDeniedAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make((get) => {
+    if (environmentId === null) return false;
+    const session = get(sessionAtoms.sessionStateAtom(environmentId));
+    return decideScopes.some((scope) => sessionDeniesScope(session, scope));
+  }),
+);
 
 const isMergeFailure = Schema.is(MergeFailure);
 
@@ -1098,10 +1116,22 @@ function addPick(store: Store, item: Item, pick: LinePick): void {
   }));
 }
 
+/** The awaited answer is dropped only once the run shows the item's new revision. */
+function isFinishing({ queue, inFlight, awaiting }: PathState): boolean {
+  return [...queue, inFlight, awaiting?.write].some((write) => write?.decision === null);
+}
+
+/** A refused finish alone lost no text, so it may simply be asked again. */
+function holdsUnsaved({ failure }: PathState): boolean {
+  if (failure === null) return false;
+  return failure.writes.length === 0 || failure.writes.some((write) => write.decision !== null);
+}
+
 function finish(store: Store, item: Item): void {
   const { path } = note(store, item);
+  const state = stateOf(store, path);
   // Finishing now would lock the item without the text whose save was refused.
-  if (stateOf(store, path).failure !== null) return;
+  if (isFinishing(state) || holdsUnsaved(state)) return;
   flushPath(store, path);
   enqueue(store, path, { decision: null, slot: null, discarded: null });
 }
@@ -1281,6 +1311,7 @@ export function useResolver(run: Run): ResolverHandle {
   const store = storeFor(environmentId, run);
   const paths = useAtomValue(store.paths);
   const allowed = useAtomValue(decideCommand.permissionAtom(environmentId));
+  const denied = useAtomValue(decideDeniedAtom(environmentId));
   const contentPath = contentPathOf(paths, run);
   const content = useItemContent(run, contentPath);
   // A new line pick on the open item changes this, which applies it without new content.
@@ -1303,6 +1334,7 @@ export function useResolver(run: Run): ResolverHandle {
   };
   return {
     allowed,
+    denied,
     drafts: draftsOf(paths),
     saving: Object.values(paths).some(isUnsent),
     failureOf: (path) => {
@@ -1331,6 +1363,7 @@ export function useResolver(run: Run): ResolverHandle {
         decideWhole(store, item, { decision: { clear: true }, slot: null, discarded: null }),
       ),
     finish: (item) => whenAllowed(() => finish(store, item)),
+    isFinishing: (path) => isFinishing(paths[path] ?? IDLE_PATH),
     chooseMany: (selected, option) => whenAllowed(() => void chooseMany(store, selected, option)),
     retry: (item) => whenAllowed(() => retry(store, item)),
   };

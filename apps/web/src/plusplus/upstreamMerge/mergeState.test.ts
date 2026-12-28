@@ -32,7 +32,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { expect } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 
 import { createUpstreamMergeAtoms } from "./mergeState";
 import { mergeFixtures } from "./mergeFixtures";
@@ -40,6 +40,8 @@ import { mergeFixtures } from "./mergeFixtures";
 const ENVIRONMENT_ID = EnvironmentId.make("environment-merge");
 const PROJECT_REF = { environmentId: ENVIRONMENT_ID, projectId: ProjectId.make("project-1") };
 const PROJECT_INPUT = { projectId: PROJECT_REF.projectId };
+/** The wait in `mergeState.ts` for a new session's first snapshot. */
+const SNAPSHOT_DEADLINE_MS = 30_000;
 
 const CONNECTED: SupervisorConnectionState = {
   ...AVAILABLE_CONNECTION_STATE,
@@ -206,30 +208,66 @@ it.effect("applies changes to the snapshot and resubscribes on a gap", () =>
   }),
 );
 
-it.effect("keeps the last snapshot while reconnecting", () =>
+const isReconnecting = (value: { readonly state: string; reconnecting?: boolean }) =>
+  value.state === "ready" && value.reconnecting === true;
+
+type Server = Effect.Success<ReturnType<typeof makeServer>>;
+
+/** Drops the socket and brings up a new session, then returns that session's subscription. */
+const reconnect = Effect.fn("TestUpstreamMerge.reconnect")(function* (server: Server) {
+  const source = server.atoms.source(PROJECT_REF);
+  yield* SubscriptionRef.set(server.sessions, Option.none());
+  const backoff: SupervisorConnectionState = { ...CONNECTED, phase: "backoff" };
+  yield* SubscriptionRef.set(server.state, backoff);
+  yield* until(server.registry, source, isReconnecting);
+  yield* SubscriptionRef.set(server.sessions, Option.some({ ...server.session }));
+  yield* SubscriptionRef.set(server.state, CONNECTED);
+  return yield* Queue.take(server.subscriptions);
+});
+
+/** A mounted source that has shown `v9.8.0`. */
+const loaded = Effect.fn("TestUpstreamMerge.loaded")(function* (server: Server) {
+  const source = server.atoms.source(PROJECT_REF);
+  server.registry.mount(source);
+  yield* Queue.offer(yield* Queue.take(server.subscriptions), snapshot("v9.8.0"));
+  yield* until(server.registry, source, mergedTag("v9.8.0"));
+  return source;
+});
+
+it.effect("keeps the old snapshot marked as reconnecting until the new session sends one", () =>
   Effect.gen(function* () {
     const server = yield* makeServer();
-    const source = server.atoms.source(PROJECT_REF);
-    server.registry.mount(source);
+    const source = yield* loaded(server);
+
+    const next = yield* reconnect(server);
+    expect(server.registry.get(source)).toMatchObject({
+      reconnecting: true,
+      snapshot: { release: { mergedTag: "v9.8.0" } },
+    });
+
+    yield* Queue.offer(next, snapshot("v9.9.0"));
+    const fresh = yield* until(server.registry, source, mergedTag("v9.9.0"));
+    expect(fresh).toMatchObject({ reconnecting: false });
+  }),
+);
+
+it.effect("reports a load failure when the new session never sends a snapshot", () =>
+  Effect.gen(function* () {
+    const server = yield* makeServer();
+    const source = yield* loaded(server);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+    yield* reconnect(server);
+    yield* until(server.registry, source, isReconnecting);
+    yield* Effect.promise(() => vi.advanceTimersByTimeAsync(SNAPSHOT_DEADLINE_MS));
+    yield* until(server.registry, source, (value) => value.state === "failed");
+
+    server.atoms.retry(server.registry, PROJECT_REF);
+    yield* until(server.registry, source, isReconnecting);
     yield* Queue.offer(yield* Queue.take(server.subscriptions), snapshot("v9.9.0"));
-    yield* until(server.registry, source, mergedTag("v9.9.0"));
-
-    yield* SubscriptionRef.set(server.sessions, Option.none());
-    const backoff: SupervisorConnectionState = { ...CONNECTED, phase: "backoff" };
-    yield* SubscriptionRef.set(server.state, backoff);
-    const lost = yield* until(
-      server.registry,
-      source,
-      (value) => value.state === "ready" && value.reconnecting,
-    );
-    expect(lost).toMatchObject({ snapshot: { release: { mergedTag: "v9.9.0" } } });
-
-    yield* SubscriptionRef.set(server.state, CONNECTED);
-    yield* until(
-      server.registry,
-      source,
-      (value) => value.state === "ready" && !value.reconnecting,
-    );
+    const fresh = yield* until(server.registry, source, mergedTag("v9.9.0"));
+    expect(fresh).toMatchObject({ reconnecting: false });
   }),
 );
 

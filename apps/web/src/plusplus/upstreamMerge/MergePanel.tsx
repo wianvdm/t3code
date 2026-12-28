@@ -1,22 +1,57 @@
-import { useLocation } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
+import type { EnvironmentId } from "@t3tools/contracts";
 import type {
   Blocker,
+  Check,
   Release,
+  Run,
   Trial,
   UnreadableFile,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { part, plural, T, useGT, useLocale, Var } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 
-import { Button, cn } from "~/plusplus/facade";
-import { useEffect, useRef, useState } from "react";
+import {
+  buildThreadRouteParams,
+  Button,
+  cn,
+  Tooltip,
+  TooltipPopup,
+  TooltipTrigger,
+} from "~/plusplus/facade";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 
-import { Spinner } from "~/plusplus/facade.upstreamMerge";
+import { Spinner, useCopyToClipboard } from "~/plusplus/facade.upstreamMerge";
+import {
+  ActionButton,
+  ActionErrors,
+  AskAiToFixButton,
+  CancelButton,
+  CloseMergeButton,
+  CommitButton,
+  ContinueRunButton,
+  ContinueToShipButton,
+  DiscardButton,
+  mergeBlockReason,
+  MergeIntoMainButton,
+  OpenPullRequestButton,
+  PushButton,
+  RebuildButton,
+  RunChecksButton,
+  TakeBackButton,
+} from "./MergeActions";
 import type { MergeCommand, MergeHandle } from "./mergeState";
-import { openReview, useMergeCommand, useMergeRetry } from "./mergeState";
+import { closeReview, openReview, useMergeCommand, useMergeRetry } from "./mergeState";
 import { mergeDuration, mergeSastDate, toneDotClass } from "./mergeCopy";
-import type { MergeSource, MergeView, Translate } from "./mergeView.logic";
+import {
+  mergeCounts,
+  type MergeSource,
+  type MergeView,
+  type ScreenName,
+  type Translate,
+} from "./mergeView.logic";
 import { useOpenUpstreamMerge } from "./openUpstreamMerge";
+import { AnsweredRequests, RequestCard } from "./RequestCard";
 
 function UnreadableList({ entries }: { readonly entries: ReadonlyArray<UnreadableFile> }) {
   if (entries.length === 0) return null;
@@ -237,7 +272,7 @@ function FolderConfirmation({
       ref={boxRef}
       role="alert"
       tabIndex={-1}
-      className="space-y-2 rounded-md border border-warning/50 p-3 text-xs outline-none"
+      className="space-y-2 rounded-md border border-warning/50 p-3 text-xs outline-none focus:ring-2 focus:ring-ring focus:ring-inset"
     >
       <p className="font-medium">
         {gt`${plural({ fileCount: blocker.fileCount ?? 0 }, { one: part`${{ fileCount: blocker.fileCount ?? 0 }} file is still in the old folder.`, other: part`${{ fileCount: blocker.fileCount ?? 0 }} files are still in the old folder.` })}`}
@@ -248,7 +283,7 @@ function FolderConfirmation({
         ))}
       </ul>
       {filesChanged ? (
-        <p role="alert">
+        <p>
           <T>The files changed. Check the new list before confirming again.</T>
         </p>
       ) : null}
@@ -578,6 +613,609 @@ function ReleaseOfferState(props: { readonly merge: MergeHandle; readonly onClos
   return <ReleaseOffer {...props} commands={commands} />;
 }
 
+interface ActionsProps {
+  readonly run: Run;
+  readonly view: MergeView;
+  /** Closes the panel on the way to the merge page. */
+  readonly openPage: () => void;
+}
+
+function ButtonRow({ children }: { readonly children: ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-2">{children}</div>;
+}
+
+function Note({ children }: { readonly children: ReactNode }) {
+  return <p className="text-xs text-muted-foreground">{children}</p>;
+}
+
+function CommitSha({ sha }: { readonly sha: string }) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      <T>Merge commit</T>{" "}
+      <Tooltip>
+        <TooltipTrigger render={<code />}>{sha.slice(0, 10)}</TooltipTrigger>
+        <TooltipPopup>{sha}</TooltipPopup>
+      </Tooltip>
+    </p>
+  );
+}
+
+// The panel holds no drafts, so the page's review sends the handoff: it knows what is unsaved.
+function OpensPageNote() {
+  return (
+    <Note>
+      <T>Opens the merge page, where you confirm it.</T>
+    </Note>
+  );
+}
+
+function HandOverActions({ run, view, openPage }: ActionsProps) {
+  const gt = useGT();
+  const number = new Intl.NumberFormat(useLocale());
+  const { left, forAi } = mergeCounts(run);
+  const leftLabel = number.format(left);
+  const label =
+    view.screen === "decide" && forAi === 0
+      ? gt`${plural(
+          { leftCount: left },
+          {
+            one: part`Hand ${{ leftLabel }} undecided item to AI`,
+            other: part`Hand ${{ leftLabel }} undecided items to AI`,
+          },
+        )}`
+      : gt`${plural(
+          { leftCount: left },
+          {
+            one: part`Hand ${{ leftLabel }} item to AI`,
+            other: part`Hand ${{ leftLabel }} items to AI`,
+          },
+        )}`;
+  const review = () => {
+    openReview("handoff", run.runId);
+    openPage();
+  };
+  return (
+    <>
+      <ButtonRow>
+        <Button size="sm" onClick={review}>
+          {label}
+        </Button>
+      </ButtonRow>
+      {view.screen === "handoff" ? <OpensPageNote /> : null}
+    </>
+  );
+}
+
+// Continuing locks every choice, and only the page knows whether one is still unsaved.
+function SelfDecideActions({ openPage }: ActionsProps) {
+  return (
+    <>
+      <ButtonRow>
+        <Button size="sm" onClick={openPage}>
+          <T>Continue to checks</T>
+        </Button>
+      </ButtonRow>
+      <OpensPageNote />
+    </>
+  );
+}
+
+function YoursCard({ view, openPage }: ActionsProps) {
+  return (
+    <section className="space-y-2 rounded-md border border-warning/50 p-3">
+      <h3 className="text-sm font-medium">
+        <T>Yours to decide</T>
+      </h3>
+      <p className="text-sm wrap-anywhere">{view.need}</p>
+      <Button size="sm" onClick={openPage}>
+        <T>Decide it on the page</T>
+      </Button>
+    </section>
+  );
+}
+
+function AiActions(props: ActionsProps) {
+  const { run, view } = props;
+  return (
+    <>
+      <RequestCard run={run} view={view} compact />
+      {view.screen === "yours-to-decide" ? <YoursCard {...props} /> : null}
+      <AnsweredRequests run={run} />
+    </>
+  );
+}
+
+/** The refused steps say why in the headline; the others list it here. */
+function StopLines({ run, view }: ActionsProps) {
+  if (view.screen !== "stopped" && view.screen !== "ai-stopped") return null;
+  const lines = run.stop?.lines ?? [];
+  if (lines.length === 0) return null;
+  return (
+    <p className="rounded-md border border-destructive/40 p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
+      {lines.join("\n")}
+    </p>
+  );
+}
+
+function StoppedActions(props: ActionsProps) {
+  const gt = useGT();
+  const { run, view } = props;
+  const ai = view.screen === "ai-stopped";
+  if (ai && run.ai?.state === "working") return null;
+  return (
+    <>
+      <StopLines {...props} />
+      <ButtonRow>
+        {run.stop?.action === "retry" ? (
+          <ContinueRunButton
+            run={run}
+            view={view}
+            size="sm"
+            label={ai ? gt`Let AI continue` : gt`Try again`}
+            pendingLabel={ai ? gt`Continuing…` : gt`Trying again…`}
+          />
+        ) : null}
+        {run.stop?.action === "rebuild" ? <RebuildButton run={run} view={view} size="sm" /> : null}
+        {ai ? <TakeBackButton run={run} view={view} size="sm" variant="outline" /> : null}
+      </ButtonRow>
+      <ActionErrors names={["continueRun", "takeBack", "rebuild"]} run={run} />
+    </>
+  );
+}
+
+function ReadyChecksActions({ run, view }: ActionsProps) {
+  return (
+    <>
+      <ButtonRow>
+        <RunChecksButton run={run} view={view} size="sm" />
+      </ButtonRow>
+      <ActionErrors names={["runChecks"]} run={run} />
+    </>
+  );
+}
+
+function RunningChecksActions({ run, view }: ActionsProps) {
+  return (
+    <>
+      <ButtonRow>
+        <CancelButton run={run} view={view} size="sm" />
+      </ButtonRow>
+      <ActionErrors names={["cancel"]} run={run} />
+    </>
+  );
+}
+
+function fixHereLabel(count: number, gt: Translate): string {
+  if (count <= 1) return gt`Fix it here`;
+  if (count === 2) return gt`Fix both here`;
+  return gt`Fix all ${{ count }} here`;
+}
+
+function FailedChecksActions({ run, view, openPage }: ActionsProps) {
+  const gt = useGT();
+  const findings = run.checks.results
+    .filter((check) => check.state === "failed")
+    .flatMap((check) => check.findings);
+  const onlyYours = findings.filter((finding) => finding.userOnly === true).length;
+  const count = findings.length - onlyYours;
+  // With nothing but the user's own steps left, neither an editor nor AI can help.
+  const fixable = count > 0 || onlyYours === 0;
+  const self = view.screen === "self-checks";
+  const here = (
+    <Button key="here" size="sm" variant={self ? "default" : "outline"} onClick={openPage}>
+      {fixHereLabel(count, gt)}
+    </Button>
+  );
+  const askAi = (
+    <AskAiToFixButton
+      key="ai"
+      run={run}
+      view={view}
+      size="sm"
+      variant={self ? "outline" : "default"}
+      count={count}
+    />
+  );
+  return (
+    <>
+      <ButtonRow>
+        {fixable ? (self ? [here, askAi] : [askAi, here]) : null}
+        {onlyYours > 0 ? (
+          <RunChecksButton
+            run={run}
+            view={view}
+            size="sm"
+            variant={fixable ? "outline" : "default"}
+            label={gt`Run the checks again`}
+          />
+        ) : null}
+      </ButtonRow>
+      {fixable && run.ai === undefined ? (
+        <Note>
+          <T>This creates a merge thread.</T>
+        </Note>
+      ) : null}
+      <ActionErrors names={["askAiToFix", "runChecks"]} run={run} />
+    </>
+  );
+}
+
+function ChecksPassActions({ run, view }: ActionsProps) {
+  // The same screen while the commit is being made, which has nothing left to press.
+  if (view.tone === "working") return null;
+  return (
+    <>
+      <ButtonRow>
+        <CommitButton run={run} view={view} size="sm" />
+      </ButtonRow>
+      <ActionErrors names={["commit"]} run={run} />
+    </>
+  );
+}
+
+function CompleteActions({ run, view }: ActionsProps) {
+  return (
+    <>
+      <ButtonRow>
+        <ContinueToShipButton run={run} view={view} size="sm" />
+      </ButtonRow>
+      <ActionErrors names={["continueToShip"]} run={run} />
+    </>
+  );
+}
+
+function PushActions({ run, view }: ActionsProps) {
+  return (
+    <>
+      {run.commit === undefined ? null : <CommitSha sha={run.commit.sha} />}
+      <ButtonRow>
+        <PushButton run={run} view={view} size="sm" />
+      </ButtonRow>
+      <ActionErrors names={["push"]} run={run} />
+    </>
+  );
+}
+
+function OpenPullRequestActions({ run, view }: ActionsProps) {
+  return (
+    <>
+      <ButtonRow>
+        <OpenPullRequestButton run={run} view={view} size="sm" />
+      </ButtonRow>
+      {view.screen === "ship-pr" ? (
+        <Note>
+          <T>To stop now, delete the branch on GitHub.</T>
+        </Note>
+      ) : null}
+      <ActionErrors names={["openPullRequest"]} run={run} />
+    </>
+  );
+}
+
+function MergeIntoMainActions({ run, view }: ActionsProps) {
+  const gt = useGT();
+  const reason = mergeBlockReason(run, gt);
+  const sha = run.ship?.pushedSha;
+  return (
+    <>
+      {sha === undefined ? null : <CommitSha sha={sha} />}
+      <ButtonRow>
+        <MergeIntoMainButton run={run} view={view} size="sm" />
+      </ButtonRow>
+      {reason === null ? null : <Note>{reason}</Note>}
+      {view.screen === "ship-ci" ? (
+        <Note>
+          <T>To stop now, close the pull request on GitHub.</T>
+        </Note>
+      ) : null}
+      <ActionErrors names={["mergeIntoMain"]} run={run} />
+    </>
+  );
+}
+
+function FailedCiCheck({ check }: { readonly check: Check }) {
+  if (check.url === undefined) return <li className="wrap-anywhere">{check.label}</li>;
+  return (
+    <li className="wrap-anywhere">
+      <a
+        href={check.url}
+        target="_blank"
+        rel="noreferrer"
+        className="text-info-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        {check.label}
+      </a>
+    </li>
+  );
+}
+
+function CiFailedActions({ run, view, openPage }: ActionsProps) {
+  const gt = useGT();
+  const failed = run.ship?.requiredChecks.filter((check) => check.state === "failed") ?? [];
+  return (
+    <>
+      <ul className="space-y-1 text-sm">
+        {failed.map((check) => (
+          <FailedCiCheck key={check.id} check={check} />
+        ))}
+      </ul>
+      <ButtonRow>
+        <Button size="sm" onClick={openPage}>
+          <T>Fix it here</T>
+        </Button>
+        <ActionButton
+          name="askAiToFix"
+          input={{ runId: run.runId }}
+          run={run}
+          view={view}
+          size="sm"
+          variant="outline"
+          label={gt`Ask AI to fix them`}
+          pendingLabel={gt`Asking AI…`}
+        />
+      </ButtonRow>
+      <ActionErrors names={["askAiToFix"]} run={run} />
+    </>
+  );
+}
+
+function MainMovedActions({ run, view }: ActionsProps) {
+  return (
+    <>
+      <ButtonRow>
+        <RebuildButton run={run} view={view} size="sm" />
+      </ButtonRow>
+      <ActionErrors names={["rebuild"]} run={run} />
+    </>
+  );
+}
+
+function CloseActions({ run, view }: ActionsProps) {
+  return (
+    <>
+      <ButtonRow>
+        <CloseMergeButton run={run} view={view} size="sm" />
+      </ButtonRow>
+      {view.screen === "discard-gone" ? null : (
+        <Note>
+          <T>Puts the button back to rest and archives the merge thread, if there is one.</T>
+        </Note>
+      )}
+      <ActionErrors names={["close"]} run={run} />
+    </>
+  );
+}
+
+function DiscardActions({ run, view }: ActionsProps) {
+  const gt = useGT();
+  const aiWorked = mergeCounts(run).ai > 0 || (run.checks.fixed?.ai ?? 0) > 0;
+  return (
+    <>
+      <div className="space-y-1 rounded-md border border-destructive/50 bg-destructive/5 p-3 text-sm wrap-anywhere">
+        <p>
+          {aiWorked
+            ? gt`You lose your choices, AI's work and the merge folder. main is not touched.`
+            : gt`You lose your choices and the merge folder. main is not touched.`}
+        </p>
+        {run.commit === undefined ? null : (
+          <p>{gt`The local merge commit ${{ sha: run.commit.sha.slice(0, 10) }} is lost too.`}</p>
+        )}
+      </div>
+      <ButtonRow>
+        <DiscardButton run={run} view={view} size="sm" />
+        <Button size="sm" variant="outline" onClick={closeReview}>
+          <T>Keep this merge</T>
+        </Button>
+      </ButtonRow>
+      <ActionErrors names={["discard"]} run={run} />
+    </>
+  );
+}
+
+function RemovingActions() {
+  return (
+    <Note>
+      <T>Start stays unavailable until the folder is gone.</T>
+    </Note>
+  );
+}
+
+function RemovalFailedActions({ run, view }: ActionsProps) {
+  const gt = useGT();
+  const lockedPath = run.removal?.lockedPath;
+  return (
+    <>
+      {lockedPath === undefined ? null : (
+        <code className="block text-xs break-all">{lockedPath}</code>
+      )}
+      <ButtonRow>
+        <ContinueRunButton
+          run={run}
+          view={view}
+          size="sm"
+          label={gt`Try again`}
+          pendingLabel={gt`Trying again…`}
+        />
+      </ButtonRow>
+      <ActionErrors names={["continueRun"]} run={run} />
+    </>
+  );
+}
+
+/** While a removal is under way, continuing carries on with it. */
+function resumeLabel(run: Run, gt: ReturnType<typeof useGT>): string {
+  if (run.removal === undefined) return gt`Continue this merge`;
+  return run.removal.reason === "close" ? gt`Continue closing` : gt`Continue removing`;
+}
+
+function ResumeActions({ run, view, openPage }: ActionsProps) {
+  const gt = useGT();
+  const discard = () => {
+    openReview("discard", run.runId);
+    openPage();
+  };
+  return (
+    <>
+      <ButtonRow>
+        <ContinueRunButton
+          run={run}
+          view={view}
+          size="sm"
+          label={resumeLabel(run, gt)}
+          pendingLabel={gt`Continuing…`}
+        />
+        {view.canDiscard && run.removal === undefined ? (
+          <Button size="sm" variant="ghost" onClick={discard}>
+            <T>Discard merge</T>
+          </Button>
+        ) : null}
+      </ButtonRow>
+      <ActionErrors names={["continueRun"]} run={run} />
+    </>
+  );
+}
+
+const SCREEN_ACTIONS: Readonly<Partial<Record<ScreenName, ComponentType<ActionsProps>>>> = {
+  decide: HandOverActions,
+  handoff: HandOverActions,
+  "self-decide": SelfDecideActions,
+  "ai-question": AiActions,
+  "ai-working": AiActions,
+  "ai-reopen": AiActions,
+  "yours-to-decide": AiActions,
+  "ai-stopped": StoppedActions,
+  stopped: StoppedActions,
+  "push-refused": StoppedActions,
+  "pr-refused": StoppedActions,
+  "merge-refused": StoppedActions,
+  checks: ReadyChecksActions,
+  "checks-running": RunningChecksActions,
+  "checks-failed": FailedChecksActions,
+  "self-checks": FailedChecksActions,
+  "checks-pass": ChecksPassActions,
+  complete: CompleteActions,
+  "self-complete": CompleteActions,
+  "ship-push": PushActions,
+  "self-ship": PushActions,
+  "ship-pr": OpenPullRequestActions,
+  "pr-closed": OpenPullRequestActions,
+  "ship-ci": MergeIntoMainActions,
+  "ship-merge": MergeIntoMainActions,
+  "ci-failed": CiFailedActions,
+  "main-moved": MainMovedActions,
+  merged: CloseActions,
+  "self-merged": CloseActions,
+  outside: CloseActions,
+  "discard-gone": CloseActions,
+  discard: DiscardActions,
+  "discard-removing": RemovingActions,
+  "removal-failed": RemovalFailedActions,
+  resume: ResumeActions,
+};
+
+/** These screens show the need inside their own card. */
+const NEED_IN_ACTIONS: ReadonlySet<ScreenName> = new Set([
+  "ai-question",
+  "ai-reopen",
+  "yours-to-decide",
+]);
+
+/** The steps only the user can take, which the push must not hide. */
+function UserOnlySteps({ run, view }: { readonly run: Run; readonly view: MergeView }) {
+  const { copyToClipboard } = useCopyToClipboard();
+  const over = run.status === "done" || run.status === "removing" || run.status === "discarded";
+  if (over || view.screen === "discard") return null;
+  const found = [...run.checks.results, ...(run.ship?.requiredChecks ?? [])]
+    .flatMap((check) => check.findings)
+    .filter((finding) => finding.userOnly === true);
+  // After the push both lists can carry the same step.
+  const steps = [...new Map(found.map((step) => [JSON.stringify(step), step])).entries()];
+  if (steps.length === 0) return null;
+  return (
+    <ul className="space-y-2">
+      {steps.map(([key, step]) => (
+        <li key={key} className="space-y-2 rounded-md border border-warning/50 p-3 text-xs">
+          <p className="wrap-anywhere whitespace-pre-wrap">{step.message}</p>
+          {step.commands?.map((command) => (
+            <div key={command} className="flex items-start gap-2">
+              <code className="min-w-0 flex-1 break-all whitespace-pre-wrap">{command}</code>
+              <Button size="xs" variant="outline" onClick={() => copyToClipboard(command)}>
+                <T context="verb, copies text">Copy</T>
+              </Button>
+            </div>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ThreadLinkButton({
+  run,
+  environmentId,
+}: {
+  readonly run: Run;
+  readonly environmentId: EnvironmentId;
+}) {
+  if (run.ai === undefined) return null;
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      render={
+        <Link
+          to="/$environmentId/$threadId"
+          params={buildThreadRouteParams({ environmentId, threadId: run.ai.threadId })}
+        />
+      }
+    >
+      <T>Open AI thread</T>
+    </Button>
+  );
+}
+
+function RunFooter({
+  merge,
+  run,
+  view,
+  openPage,
+}: {
+  readonly merge: MergeHandle;
+  readonly run: Run;
+  readonly view: MergeView;
+  readonly openPage: () => void;
+}) {
+  const onMergePage =
+    useLocation({ select: (location) => location.pathname }) === "/upstream-merge";
+  const environmentId = merge.projectRef?.environmentId;
+  // Asking and resuming offer their own discard.
+  const canDiscard = view.canDiscard && view.screen !== "discard" && view.screen !== "resume";
+  if (onMergePage && run.ai === undefined && !canDiscard) return null;
+  const discard = () => {
+    openReview("discard", run.runId);
+    openPage();
+  };
+  return (
+    <footer className="flex flex-wrap items-center gap-2 border-t border-border p-3">
+      {onMergePage ? null : (
+        <Button size="sm" variant="outline" onClick={openPage}>
+          <T>Open merge page</T>
+        </Button>
+      )}
+      {environmentId === undefined ? null : (
+        <ThreadLinkButton run={run} environmentId={environmentId} />
+      )}
+      {canDiscard ? (
+        <div className="ml-auto">
+          <Button size="sm" variant="ghost" onClick={discard}>
+            <T>Discard…</T>
+          </Button>
+        </div>
+      ) : null}
+    </footer>
+  );
+}
+
 function RunPanel({
   merge,
   onClose,
@@ -586,40 +1224,48 @@ function RunPanel({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const openPage = useOpenUpstreamMerge();
-  const onMergePage =
-    useLocation({ select: (location) => location.pathname }) === "/upstream-merge";
+  const openMergeRoute = useOpenUpstreamMerge();
   if (merge.source.state !== "ready") return null;
   const run = merge.source.snapshot.run;
   if (run === null) return null;
   const view = merge.runView ?? merge.view;
-  const openMergePage = () => {
+  const openPage = () => {
     onClose();
-    openPage();
+    openMergeRoute();
   };
-  const discard = () => {
-    openReview("discard", run.runId);
-    openMergePage();
-  };
+  const Actions = SCREEN_ACTIONS[view.screen];
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div data-slot="merge-panel-body" className="min-h-0 flex-1 overflow-y-auto">
         <div className="space-y-3 px-3 py-3">
           <ConnectionNotices view={view} />
           <div className="space-y-1">
-            <h2 className="text-sm font-semibold">{view.headline}</h2>
-            {view.currentStep !== null ? (
+            <h2 className="text-sm font-semibold wrap-anywhere whitespace-pre-wrap">
+              {view.headline}
+            </h2>
+            {view.currentStep !== null && view.screen !== "discard-gone" ? (
               <p className="text-xs text-muted-foreground">
                 {gt`Step ${{ number: view.currentStep.number }} of 7: ${{ name: view.currentStep.name }}`}
               </p>
             ) : null}
             {view.countsLine !== null ? <p className="text-xs">{view.countsLine}</p> : null}
           </div>
-          {view.need !== null ? (
-            <section className="rounded-md border border-warning/50 bg-warning/5 p-3 text-sm">
+          {view.need !== null && !NEED_IN_ACTIONS.has(view.screen) ? (
+            <section
+              className={cn(
+                "rounded-md border p-3 text-sm wrap-anywhere",
+                view.tone === "waiting" ? "border-warning/50 bg-warning/5" : "border-border",
+              )}
+            >
               {view.need}
             </section>
           ) : null}
+          <UserOnlySteps run={run} view={view} />
+          {Actions === undefined ? null : (
+            <div data-slot="merge-panel-actions" className="space-y-2">
+              <Actions run={run} view={view} openPage={openPage} />
+            </div>
+          )}
           {view.newerTag !== null ? (
             <p className="rounded-md border border-info/40 bg-info/5 p-3 text-xs">
               {gt`${{ tag: view.newerTag }} is also out. You can merge it after this one.`}
@@ -628,22 +1274,7 @@ function RunPanel({
           <UnreadableList entries={view.unreadable} />
         </div>
       </div>
-      {!onMergePage || (run.step === "rules" && view.canDiscard) ? (
-        <footer className="flex items-center gap-2 border-t border-border p-3">
-          {!onMergePage ? (
-            <Button size="sm" variant="outline" onClick={openMergePage}>
-              <T>Open merge page</T>
-            </Button>
-          ) : null}
-          {run.step === "rules" && view.canDiscard ? (
-            <div className="ml-auto">
-              <Button size="sm" variant="ghost" onClick={discard}>
-                <T>Discard…</T>
-              </Button>
-            </div>
-          ) : null}
-        </footer>
-      ) : null}
+      <RunFooter merge={merge} run={run} view={view} openPage={openPage} />
     </div>
   );
 }

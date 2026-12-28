@@ -204,6 +204,151 @@
   "e26f0c9b1a738c51": "Fewer filters",
   "2587d509ab533f80": "More filters",
   "538a7439b6b10f41": "Nothing matches these filters.",
+  "c98bf558c4ff405c": "Read from the repository",
+  "c346049e473b5127": "No conflicts left",
+  "28f960f10eccdde2": "Checks pass",
+  "623f1af6870159ee": "Merge commit has upstream tag as second parent",
+  "dcb161bc17fcd7df": "Branch pushed",
+  "96d6e664ee9ed6b3": "PR open",
+  "4ebd6f217417201f": "CI green",
+  "725492ce06defc06": "Tag reachable from origin/main",
+  "01f5ee762cb57fa6": "Will be counted once the rules have checked every file.",
+  "f5d6a125ffd95b32": [
+    ["undecided"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "is",
+        "other": "are"
+      }
+    ],
+    " undecided. ",
+    ["forAi"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "is",
+        "other": "are"
+      }
+    ],
+    " for AI."
+  ],
+  "dea51e67a3a4c2c3": [["left"], " left for AI or waiting for you."],
+  "111ff593229d9960": "Will read the result of every check.",
+  "14f94abc71407f4c": [
+    ["checks"],
+    " failed. They are shown together so they can be fixed in one pass."
+  ],
+  "cf1dec186dbbaba5": "Will read both parents from git once the merge commit exists.",
+  "d916ea6c5b97b9bf": "Will read origin for the merge branch.",
+  "f9de8e64a0fa601d": "Will read the pull request list.",
+  "5cddcf82c169e6e5": "Will read the pull request checks.",
+  "bede2c6a0ad1153a": ["Will read whether origin/main reaches ", ["tag"], "."],
+  "a2ddee5fbc8a79a6": ["All ", ["total"], " have a recorded result."],
+  "76022d064da7e7d3": "The full check list passes.",
+  "5a07bbe12745bf08": [["sha"], " has parents ", ["forkSha"], " and ", ["upSha"], "."],
+  "e451dea33d9a76ba": "The merge branch is on origin.",
+  "7db09bd5999acbcc": ["PR #", ["pr"], " was opened."],
+  "1429c98c2ef6af77": ["PR #", ["pr"], " is open."],
+  "980d5a64b8a3d250": "Required checks pass on the pull request.",
+  "239ac9e769d16a1d": ["Git reaches ", ["tag"], " from origin/main."],
+  "6488a89429ce671f": "Yes",
+  "1168d0b54232a485": "Failed",
+  "6f1b661d2c2cb538": "Unknown",
+  "216cb13e51775c2c": "Not yet",
+  "85f11a02707e14fa": ["Line ", ["line"]],
+  "251d16c3adfe2fa1": ["Contents of ", ["path"]],
+  "6241d0f12b0f377d": "This is a binary file, so it cannot be edited here.",
+  "138dd53ba33c7d67": "This file is too large to edit here.",
+  "44d4daceb5112eeb": "There is no file text to edit here.",
+  "5eaca96f6c8b7914": "Only you can do this.",
+  "a807c540eadaca0f": "Fix this one first.",
+  "cea7bdea4a0796d0": "Fix it below.",
+  "befbb80a964c650c": "Ask AI to fix it.",
+  "8145ea3f7a01b052": "Queued",
+  "75a497b90e7a8b35": "Running",
+  "327258fbc950daa0": "Passed",
+  "a9c43694bcaed5c3": "Failed",
+  "65e58e63603ef60c": "Skipped",
+  "b08d76138a9ffcfe": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " second"],
+        "other": [["count"], " seconds"]
+      }
+    ]
+  ],
+  "cf569fa5c17be3bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " minute"],
+        "other": [["count"], " minutes"]
+      }
+    ]
+  ],
+  "86df38dc79ddadb3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hour"],
+        "other": [["count"], " hours"]
+      }
+    ]
+  ],
+  "cf7c178b824576a8": "No check names this file now. Your text is kept.",
+  "c3ca2bccdc0ba62c": "This file changed after you started typing. Your text is kept, and saving it replaces the file.",
+  "185df133509b421e": "Show the file as it is now",
+  "d2b1c9df903062e9": "Use the file as it is now",
+  "15720e6af3063557": "Could not load the file.",
+  "04e0d033d62c665e": "Loading the file…",
+  "22f8e277d8037af4": "Ask AI to fix it.",
+  "8ea7ea40f61d0310": "Your text is kept here but will not be saved.",
+  "011730dc89413451": "This file is not one of the merged items, so it cannot be edited here.",
+  "0d3b3b85cf66401f": "Open the log",
+  "d5e7eb773d1561a4": "Push the fix",
+  "a6a96c759ce5c9fc": "Push the branch",
+  "feb0d1422cd559af": "Pushing the fix…",
+  "166c7e94df7b1cb6": "Pushing the branch…",
+  "22a1561e97bdd750": "Open the pull request",
+  "c4669bfdb40ba8d1": "Opening the pull request…",
+  "4b6f20b50be0e4d7": "Merge into main",
+  "1bde6b4f304692f6": "Merging into main…",
+  "aaa9b8709450cb4d": "Finish the merge locally",
+  "2df319f1717f1299": "Finishing the merge…",
+  "d48c5111e4e1e36e": "Continue to push and PR",
+  "d4a6dda40fa4038d": "Continuing…",
+  "c2945c279877b037": "Run the checks",
+  "37d8dc07a198e836": "Starting the checks…",
+  "5d4b16777d8d0444": "Cancelling…",
+  "c97bc020771aefac": "Asking AI…",
+  "8ab071d10c3f2b82": "Decide the rest yourself",
+  "e40380d27c80490f": "Taking it back…",
+  "055fd8f6555afc7e": "Rebuild the merge",
+  "be9195b368e24871": "Rebuilding the merge…",
+  "63b7bff1aef9c1b2": "Close this merge",
+  "bdeda96a11a3c51a": "Closing the merge…",
+  "8af93916990d4716": "Discard merge work",
+  "9a55179b52dd022d": "Discarding…",
+  "8c3ef1166ef00d87": "Copy the message",
+  "5463f4111daacdc0": "The pull request is merged. Origin/main is read next.",
+  "fb47920767b7e236": "Merge is offered only once CI is green.",
+  "7defafaba0f5469d": "The pushed commit is not the local merge commit.",
+  "af2ffb8f3b9af6be": "Ask AI to fix it",
+  "dfa68a20b0133582": "Ask AI to fix both",
+  "b9ee750a4f4d4056": ["Ask AI to fix all ", ["count"]],
+  "4559cdcafac8e5c8": ["The check ", ["name"], " has not reported."],
+  "f0760b48743394eb": ["The check ", ["name"], " was skipped."],
+  "0474eb6b3d2a9055": ["The check ", ["name"], " failed."],
+  "247163f1533c6e71": "The branch moved. This page shows the new state.",
   "a03e9995af0c2907": ["Open upstream merge: ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "New",
   "5dc761fa370c125b": "Upstream merge",
@@ -228,8 +373,6 @@
   "b30e2db3051c18a1": "The merge folder is being removed.",
   "38da0a9a31428de0": "The merge is discarded. Main was never changed.",
   "51343ab00f101e71": "Stopped, ready to continue",
-  "b42186145daec77f": "The app restarted while AI was working. Everything decided so far is saved.",
-  "7eef607700d432dd": ["The app restarted during ", ["step"], "."],
   "7a07acc8ff4ed932": "Continue where it stopped.",
   "26816359581a73fa": "Rules are running",
   "d644e135d19539f5": "Finishing the merge locally",
@@ -253,12 +396,15 @@
   "00bbfdf5e258e2a7": "Your decisions",
   "400332c710cab6ac": "Checks",
   "dcf3017c7b2e7acd": "Push and PR",
-  "4b6f20b50be0e4d7": "Merge into main",
   "f7513e9f9417793c": ["Checking if ", ["tag"], " can merge."],
   "520f3f306cdb41c7": ["Could not check ", ["tag"], "."],
   "19ca3dc9a3ba45cb": [["tag"], " is out, but it cannot start yet."],
   "b2e3dc5ed20d576c": [["tag"], " is here when you want it."],
   "7b1e5d0d84aab480": [["tag"], " is out."],
+  "7a0ced604faefbc4": "The app restarted while closing the merge.",
+  "44820c1092cdf376": "The app restarted during the removal.",
+  "b42186145daec77f": "The app restarted while AI was working. Everything decided so far is saved.",
+  "7eef607700d432dd": ["The app restarted during ", ["step"], "."],
   "486c656388ba945a": ["AI stopped with ", ["items"], " left."],
   "e290961a06d058a6": [["step"], " stopped."],
   "f023e4e734122b4b": "Merged into main",
@@ -324,21 +470,20 @@
     ["forAi"],
     " for AI."
   ],
-  "304575dd541c1184": ["AI is fixing ", ["checks"]],
-  "7be0698f538bc669": "Checks are running",
-  "f79d21d0e4104fa0": [["checks"], " failed"],
-  "2b9bb9a723bf910c": [["checks"], " failed."],
-  "e27c4baab63adf88": "Fix them here or let AI do it.",
-  "28f960f10eccdde2": "Checks pass",
-  "a85437ff6c2e58fc": "All checks pass.",
-  "6c7884150669510b": "Finish the merge on this machine.",
-  "59a3609305e649fb": "Every item is decided.",
-  "d80a0d5f7e2adb32": "Run the checks next.",
   "b648a9ea50e44805": "Waiting for you: 1 question",
   "249e62b6d3e4c1fa": "AI has a question.",
   "a8b773e508c6562d": "Waiting for you: 1 choice",
   "ee950b85d77c3126": "AI asks to reopen one of your choices.",
   "b768a9f1b70f4b0c": [["path"], ": ", ["reason"]],
+  "304575dd541c1184": ["AI is fixing ", ["checks"]],
+  "7be0698f538bc669": "Checks are running",
+  "f79d21d0e4104fa0": [["checks"], " failed"],
+  "2b9bb9a723bf910c": [["checks"], " failed."],
+  "e27c4baab63adf88": "Fix them here or let AI do it.",
+  "a85437ff6c2e58fc": "All checks pass.",
+  "6c7884150669510b": "Finish the merge on this machine.",
+  "59a3609305e649fb": "Every item is decided.",
+  "d80a0d5f7e2adb32": "Run the checks next.",
   "e3610934b01c1d58": ["Waiting for you: ", ["items"]],
   "26e1cca34758525b": "AI works on. One item is yours to decide.",
   "3e90354a08651544": "One item is yours to decide.",
@@ -379,7 +524,6 @@
   "3c915eab756904dd": ["PR #", ["pr"], ", CI is running"],
   "abe440421b74b331": ["PR #", ["pr"], ", CI is green"],
   "a55ddc582e8fb994": ["PR #", ["pr"]],
-  "dcb161bc17fcd7df": "Branch pushed",
   "b4a19585a4d29312": [["tag"], " is in main"],
   "d2168a5a36c2513b": [["tag"], " available"],
   "92f9f60957f285e0": [["tag"], " is out"],
@@ -454,7 +598,6 @@
       }
     ]
   ],
-  "5d4b16777d8d0444": "Cancelling…",
   "837c1b7c9f8e221f": [
     "Estimate from a trial merge: git tried the merge in about ",
     ["duration"],
@@ -472,6 +615,33 @@
   "2614ab7672770705": "Skipping…",
   "723ad4d72ba60652": "Skip this release",
   "09cdd20ef79e5ff3": "Less",
+  "cf3d25aab107d28a": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Hand ", ["leftLabel"], " undecided item to AI"],
+        "other": ["Hand ", ["leftLabel"], " undecided items to AI"]
+      }
+    ]
+  ],
+  "d6af2b0dce622edf": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Hand ", ["leftLabel"], " item to AI"],
+        "other": ["Hand ", ["leftLabel"], " items to AI"]
+      }
+    ]
+  ],
+  "af02b694bded82de": "Let AI continue",
+  "3f26df4c4183171b": "Trying again…",
+  "9e4dae5b67d34307": "Run the checks again",
+  "6bc60f6b338b150f": "Ask AI to fix them",
+  "530dcd9fdda2cbe3": "You lose your choices, AI's work and the merge folder. main is not touched.",
+  "6ace583832bdace3": "You lose your choices and the merge folder. main is not touched.",
+  "b1301576431c5f15": ["The local merge commit ", ["sha"], " is lost too."],
   "642880ce60fbcc01": ["Step ", ["number"], " of 7: ", ["name"]],
   "59b59c2eedcad43c": [["tag"], " is also out. You can merge it after this one."],
   "12cf5f509ef4466c": "Part of the history you share with upstream is missing here, so git refuses the merge.",
@@ -480,36 +650,12 @@
   "2bc5607477e9be51": "Removing the old folder",
   "b95e54f164c8e223": "Get the missing history",
   "3053ddc9e5de43e9": "Remove the old folder",
-  "b08d76138a9ffcfe": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " second"],
-        "other": [["count"], " seconds"]
-      }
-    ]
-  ],
-  "cf569fa5c17be3bc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " minute"],
-        "other": [["count"], " minutes"]
-      }
-    ]
-  ],
-  "86df38dc79ddadb3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " hour"],
-        "other": [["count"], " hours"]
-      }
-    ]
-  ],
+  "f887e96db8cc2906": "Fix it here",
+  "f3d727789785394e": "Fix both here",
+  "ab0ee5d40b430924": ["Fix all ", ["count"], " here"],
+  "7df8621bbbe72b37": "Continue this merge",
+  "64c760b379143601": "Continue closing",
+  "7eb75299cd19f626": "Continue removing",
   "43b6273a36bbbd78": "Reconnecting…",
   "163b7f60f07e16a1": "Could not check your GitHub access.",
   "ee83046f685f2a5c": "Released",
@@ -520,12 +666,26 @@
   "06b0cb6f36dbf787": "Can it merge?",
   "069e0ccac0aff159": "Should I merge this now?",
   "9403b3467f339ca4": "Yes, nothing is in the way",
-  "216cb13e51775c2c": "Not yet",
   "fb04df6d7a221347": "Starting changes nothing on main.",
   "193634bb91a8b327": "The files changed. Check the new list before confirming again.",
   "91df64e9a35702c5": "Confirm again to remove the folder and these files.",
   "0bc38a22124851a3": "Not now keeps it here. Skip stays quiet until a newer release.",
   "af83fa66360fb673": "Skip stays quiet until a newer release.",
+  "89852cf4644f31a8": "Merge commit",
+  "b08d1ce813841a89": "Opens the merge page, where you confirm it.",
+  "86b4fc790e61f9a8": "Continue to checks",
+  "82092da2a7252249": "Yours to decide",
+  "7314ac90e0551793": "Decide it on the page",
+  "21c6a6f1d9ae481b": "This creates a merge thread.",
+  "b0fa37a7c2900fc3": "To stop now, delete the branch on GitHub.",
+  "cb0789dd348acb6e": "To stop now, close the pull request on GitHub.",
+  "d86031df14db5943": "Fix it here",
+  "2e6488b18729b33e": "Puts the button back to rest and archives the merge thread, if there is one.",
+  "dfb480218048edef": "Keep this merge",
+  "2863d854a35ff41b": "Start stays unavailable until the folder is gone.",
+  "5ae8880dc984dbb5": "Discard merge",
+  "82396afc477ba521": "Copy",
+  "76c1ac49c69ef7f9": "Open AI thread",
   "aeaff4a195d3748f": "Open merge page",
   "733cd18990f7105e": "Discard…",
   "8a532ea41e93e764": "Loading the merge…",
@@ -537,7 +697,26 @@
   "b6755c0d94f6f04b": ["Could not reach GitHub. ", ["reason"]],
   "446d681828f8ad80": [["tag"], " is merged. Your fork is up to date."],
   "e5b6cc4e3b95ea69": ["Your fork is up to date with ", ["tag"], "."],
+  "9cef90786d42419b": "The server sent no merge after reconnecting.",
   "176fe5038ccf3bd1": "Open upstream merge",
+  "33f8ae6ae924b037": "AI has a question",
+  "afa3cc749d897a20": "AI asks to reopen one of your choices",
+  "0a36da2fb1553ed5": ["1 of ", ["total"]],
+  "1e2c5a4f9df9bebf": ["Your answer to “", ["question"], "” was not accepted: ", ["message"]],
+  "9a70883ac25d61fc": ["Reopen request answered: ", ["outcome"]],
+  "8add4081e25298b3": "Answered",
+  "bff393ac9c6ec264": ["Leave ", ["file"], " to me"],
+  "25910e1cbdc2eb63": "Let AI decide it",
+  "671352b233df5244": "Keep my choice",
+  "abdbebadd78ae171": "Decide it again myself",
+  "1e570877af75c31a": "AI decides it",
+  "27b2fb5c42ba7a93": "your choice stays locked. AI works around it. If that breaks something, the checks show it.",
+  "bcc049b329d748cb": "your choice stays",
+  "a929d0274ed41849": "you decided it yourself, locked again",
+  "009fe56a51e308b2": "you decide it yourself",
+  "0903b48fb1323e9d": "Answer in the thread",
+  "43ecb94ff7112477": "Every other choice stays locked.",
+  "425fe9f5c4e7e27c": "AI questions and answers",
   "c6a6b8fd16c8dd31": "Skipped upstream changes",
   "42680e9ecc63ed94": "Your result leaves out upstream's change.",
   "056d3c23e2fc29cf": [
@@ -595,13 +774,17 @@
   "23553f5d808f82a7": "All steps",
   "f760578595b9525d": "Hide step details",
   "64853758efae5411": "Show step details",
+  "bd1b3ad128e7c566": "Now:",
+  "e3bfda62f7e6dbd6": "Open it on the page",
+  "dbfd7e995905268d": "Questions are answered in the panel, on the page or here.",
   "5daaf3ff63fbd978": "Upstream merge breadcrumb",
+  "d1587e189544fa51": "Merge status",
   "323615eb78ec9301": "Open in the file manager",
   "e1609479ef833e4e": "Conflicts",
   "9a140350034e3b16": "Upstream merge",
   "9128db4bc19102f9": "Back to stage",
   "6d7ada707cae4c31": "Conflicts",
-  "76c1ac49c69ef7f9": "Open AI thread",
+  "56d6ba42219a954a": "The branch is already pushed. Close it on GitHub instead.",
   "2da45002bdd3dea9": "Start the merge first. There is nothing to show yet.",
   "fb07544e6bc4977f": "Phases",
   "98f35a7d90093a57": "Could not copy the command.",
@@ -697,6 +880,7 @@
   "fad31d8861abe682": "This file has no rebuild step. Merge it by hand or let AI merge it.",
   "49c6777ac4ece335": "There are no two sides to pick from. Choose what should happen to this file.",
   "dabe3b528411192f": "Custom line selection. Edit the result or change the selected lines.",
+  "8fab59b744b3946b": "You do not have permission to decide these items.",
   "0d4814684b05d3ac": [
     "These buttons decide all ",
     ["count"],
@@ -745,6 +929,121 @@
   "5447a3136c11d619": ["Choose ", ["side"], " line ", ["line"], " of ", ["change"]],
   "52c6689700735f97": "Choose this whole side",
   "7070235ea2a5f4a6": "This was not saved. Try again.",
+  "748a4e89aaaba003": "AI progress, paused",
+  "87c763634f116448": "AI progress",
+  "eb8415541c8d9d25": "AI's finished share",
+  "b9b5a998dd3ceb2e": "Read your saved choices",
+  "fcd6a91b9d73ce6b": [["you"], " kept as you set them"],
+  "ae139c6ab07b8128": "Decide the rest",
+  "0727fd2c95435d88": "Last decided",
+  "e36e499d21c3eda0": "What comes next",
+  "951e01ae5e0edbc9": ["AI decides the ", ["items"], " left for it"],
+  "1a2be055e430a08c": "It asks here if it has a question.",
+  "26e22bd81ee040d3": "Checks run all at once",
+  "f4778a8297aa2aab": "Every failure shows together.",
+  "452460b679955d1f": "Merge commit, then push and PR",
+  "21e2edf52fd38784": "Merge is offered once CI is green.",
+  "e9f09235ba442478": [["path"], " is not saved. Open it and try again."],
+  "25c707d1606c124c": ["Done with ", ["file"]],
+  "8f57af870f42ebb3": ["Decide ", ["file"]],
+  "107da3352b66689c": "Yours to decide",
+  "ccc251946010f465": ["Open ", ["path"]],
+  "1efb920411b567a1": [
+    ["path"],
+    " has text that is not saved. It is kept here: check it if you take the items back."
+  ],
+  "46e954cf7e4ec256": "Full output",
+  "86b0f53716f720b2": "AI: waiting for you",
+  "c6ebf82a9b6f4f29": "AI: working on the rest",
+  "298c7fb779b39163": "Resumed from saved work. Nothing is redone.",
+  "ad409f356e93201e": "Questions and reopen requests can be answered here.",
+  "edbf83b9a7fbd5f8": "You kept this one. Decide it before checks run.",
+  "9134a0c4957d9d5d": "Could not read full output.",
+  "987ba459c4ef0af3": "Show full output",
+  "ec76d4ea1679d1db": "All checks run in one pass and every failure shows at once.",
+  "a6fda38751532229": "What runs",
+  "cec4ec7d0875a970": "Types and lint",
+  "6bf9e5baf12bbf57": "Every changed package.",
+  "b8a0c02f35d8ca60": "Tests",
+  "f7eb1f4e8bfb6833": "Including the ones your fork added.",
+  "ba4c845f228059b9": "Lockfile and generated files",
+  "9f6553881a5f0e83": "Rebuilt from the merged sources.",
+  "9bac6872eefe14d7": "Check results",
+  "b5ec1dababd82d22": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " new finding from the checks"],
+        "other": [["count"], " new findings from the checks"]
+      }
+    ]
+  ],
+  "e7569d99f791817d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item is decided. These were found by the checks, not left over."],
+        "other": [
+          "All ",
+          ["count"],
+          " items are decided. These were found by the checks, not left over."
+        ]
+      }
+    ]
+  ],
+  "aa2880292c8f8b7d": ["Fixing ", ["files"], " runs the checks again."],
+  "0a54dec7deb98e83": ["Fix ", ["files"], " here"],
+  "e9a2697d396f29ca": "Saving the fix…",
+  "1b2be4857dbbc06a": "All checks pass",
+  "1365432e82daa9fb": [
+    [
+      "count",
+      "plural",
+      {
+        "=2": "both",
+        "one": "it",
+        "other": ["all ", ["count"]]
+      }
+    ]
+  ],
+  "6c3f22169015485c": ["AI fixed ", ["checks"], "."],
+  "a3508a921b251522": ["You fixed ", ["checks"], "."],
+  "cd24dc0dbcdd9bba": "Nothing needed fixing.",
+  "0d8179d1cdcf78cc": ["Full commit ", ["sha"], " with parents ", ["forkSha"], " and ", ["upSha"]],
+  "49e40152392351ad": [
+    "Parents: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (your fork),",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ")."
+  ],
+  "f8ad182cb332d623": "Push the merge branch",
+  "d7b79c0a5b9d94e8": "Open the pull request",
+  "e5dc54c3495e8371": "CI on the pull request",
+  "994be238678d44f4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " reachable from origin/main"
+  ],
+  "4ea975e9b6be14b1": "Not yet.",
+  "43e502e352668a3a": "Merged locally",
+  "897c0db5aae1bd0f": "Read from the repository.",
   "ed9d5c34eecbb7ff": [
     [
       "fileCount",
@@ -774,27 +1073,6 @@
   "f3c1e1569d194fdb": "In place",
   "1632a8363b6f3ebb": "One at a time",
   "b05df641ed6ace5d": "Way of deciding",
-  "cf3d25aab107d28a": [
-    [
-      "leftCount",
-      "plural",
-      {
-        "one": ["Hand ", ["leftLabel"], " undecided item to AI"],
-        "other": ["Hand ", ["leftLabel"], " undecided items to AI"]
-      }
-    ]
-  ],
-  "d6af2b0dce622edf": [
-    [
-      "leftCount",
-      "plural",
-      {
-        "one": ["Hand ", ["leftLabel"], " item to AI"],
-        "other": ["Hand ", ["leftLabel"], " items to AI"]
-      }
-    ]
-  ],
-  "e9f09235ba442478": [["path"], " is not saved. Open it and try again."],
   "30cbedc5bed263e2": "Items decided",
   "06e926e81a6a45f0": [["decided"], " of ", ["total"]],
   "fb6530b558d60744": [
@@ -828,11 +1106,86 @@
   ],
   "a729b9e85ec407a7": "Saving your choices…",
   "1bdc79c93ee90d95": "Your choices are locked once you continue.",
-  "86b4fc790e61f9a8": "Continue to checks",
   "26939cf98bac6cd2": "Your decisions",
-  "9a55179b52dd022d": "Discarding…",
-  "dfb480218048edef": "Keep this merge",
-  "5e1fe35ea6a98807": "Discard merge work",
+  "55dfbb9dc58c15ea": "What is lost",
+  "ec370fe53e4657dd": "You would decide them again.",
+  "cb971fbea232a7e8": "The merge folder and its branch",
+  "42c475c828442faa": "The local merge commit",
+  "245f90f0cd51c2af": "Discard this merge?",
+  "92801931e19c49e5": "You lose the work on this merge",
+  "0594956a755761a1": "Your fork and upstream stay as they are.",
+  "d69191f88aa6fda0": "The removal stopped.",
+  "dd761b3e8b808c17": "Closing the merge",
+  "0a3a60fb2b545ce6": "Removing the merge",
+  "382d4e09f5cce812": [
+    ["done"],
+    " of 4 steps done. The merged folder and branch are being removed. Start stays unavailable until both are checked and gone."
+  ],
+  "ea39e4eb10d28514": [
+    ["done"],
+    " of 4 steps done. Start stays unavailable until the folder is checked and gone."
+  ],
+  "e04f13145dc71ca0": "Steps",
+  "7723db54b2920cf2": "The merge is gone",
+  "5564e26ce272ad2e": "Checked on disk and in git.",
+  "3f23a197ee64795d": "Verified gone",
+  "73449596328a6c6e": "Merge folder not found",
+  "7e6320f223f30127": "Merge branch not found",
+  "42d49b81d98e6f9e": "Your fork is unchanged",
+  "6ae6ca9e165f7c6e": "Nothing was pushed by this removal.",
+  "ba0aa40c71da4a9e": "Discard merge",
+  "d787f891a382e1eb": "Nothing is removed until you confirm.",
+  "4782ac66b7c7e352": "Start stays unavailable until the folder is gone.",
+  "0a9a614cac0f9559": "Folder and branch are gone, checked on disk and in git.",
+  "9210092f160edff6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " choice you made"],
+        "other": [["count"], " choices you made"]
+      }
+    ]
+  ],
+  "b594287e90634521": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item AI finished"],
+        "other": [["count"], " items AI finished"]
+      }
+    ]
+  ],
+  "5ef1273e708706f8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " was undecided."],
+        "other": [["count"], " were undecided."]
+      }
+    ]
+  ],
+  "7abfd249482c2e20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " was still left for AI."],
+        "other": [["count"], " were still left for AI."]
+      }
+    ]
+  ],
+  "06951e48ce09f819": "Stop AI work",
+  "f345dba7a3e37cec": "Stop merge work",
+  "dbc9057bb9b7b844": "Remove the merge folder",
+  "e44f4166fb850f9a": "Remove the merge branch",
+  "60d03c5e1ba88258": "Check both are gone",
+  "59316986da323e21": "No more changes are written.",
+  "1567268399b062da": "This can take several minutes.",
+  "f293bc0e04580674": "After the folder.",
+  "75b380e3d762d952": "Read from disk and git.",
   "63ae373017c8c382": [
     [
       "count",
@@ -875,6 +1228,52 @@
   "6335536b19b2e555": "Loading the models…",
   "bb169627f95180dd": "Not every choice is saved. Keep deciding to send it again.",
   "db06b642b96e3965": "Keep deciding",
+  "02ea9bb5de959fe6": "Completion tests",
+  "ef7afce4d81e2a70": "You decided everything yourself",
+  "0dcde54c0d00f971": [
+    "All ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " decisions are yours."
+  ],
+  "1ceabf27fd160e00": "Merged into main",
+  "497c71c3d46c2dee": "Found in the repository. The same seven tests apply to a merge finished elsewhere.",
+  "4a05ab3c59ea2c23": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is reachable from origin/main. Read from the repository."
+  ],
+  "647532f01386ab23": "Finished outside the app",
+  "141adb4480bb235c": "Recognised from the repository, not from a report.",
+  "b47db4752556024c": "Ready to resume",
+  "8af9c591b62dfbb1": "Interrupted step",
+  "5a5d77205a79efb1": "Removal",
+  "e535e8986586122c": "Removal is paused",
+  "d8c5287d7ac35be1": "It continues when you resume.",
+  "a767cc23811dbb44": "your choices kept",
+  "ae08025d07253efb": "results kept",
+  "87a237c706c51be8": "AI results kept",
+  "36f35e2c1d576d2d": "left for AI",
+  "dd393bc7aa2db169": "not decided yet",
+  "5b78dcc19051c14a": "Your merge is saved on this page.",
+  "1fd12c161f4ca2f1": "The app restarted here. Saved work is kept.",
+  "d64fb999476e0e5e": "The rules start again from the saved state.",
+  "af4483d38f4100cd": "Merge folder is intact",
+  "dc32e26df2fa15a9": "Choices and locks restored",
+  "ca4ee10c377aeae2": "Nothing is redone.",
+  "a503a4eee15b2157": "Merge work is paused",
+  "5e02b585df99417b": "AI work is paused",
+  "07c4cb884e0a3aba": "Before shipping continues",
+  "b140b1fdb27dad2f": "Continuing this merge…",
+  "ed78aff46f60fb4e": "Merge paused",
+  "fa3465db88d4c61b": "The app restarted during removal.",
+  "ff5132ab4a9161de": "The app restarted during AI work. Nothing is lost.",
+  "663f7c6660c29ca5": ["The app restarted during ", ["step"], ". Nothing is lost."],
+  "942ebadd213a1dd1": "Origin and GitHub are read again first.",
   "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": [["done"], " of ", ["total"], " files checked"],
   "341f4e7d42c9dc9b": ["of ", ["total"], " files checked"],
@@ -889,10 +1288,55 @@
   "80ac6c53dfa75b1f": "Set up the merge folder",
   "45397d1d786b5fed": "Check files with rules",
   "2b9843b0a636d593": "Progress is saved as it goes.",
-  "46e954cf7e4ec256": "Full output",
-  "be9195b368e24871": "Rebuilding the merge…",
-  "055fd8f6555afc7e": "Rebuild the merge",
-  "3f26df4c4183171b": "Trying again…",
-  "9134a0c4957d9d5d": "Could not read full output.",
-  "987ba459c4ef0af3": "Show full output"
+  "0acf0405b4b0d472": "Saving the fixes…",
+  "6e5e4290f758924d": [["branch"], " goes to origin."],
+  "bddc52c2282c9e4d": "The pull request is open.",
+  "2eef7ece864d4a1a": ["PR #", ["pr"], " opened."],
+  "5bfa8615a9392ca5": ["PR #", ["pr"], " opened at ", ["time"], " SAST."],
+  "a08eebf9d74705d5": "The pull request is merged.",
+  "5eec9bdfbce3cdd9": ["Merged at ", ["time"], " SAST."],
+  "65d6263e80f0768f": ["Merged at ", ["time"], " SAST, ", ["duration"], " after opening."],
+  "d914569349a71e30": "Wait for CI",
+  "f94c00d200e17492": "Merge the pull request",
+  "04014687ccb0d308": "Next. Then origin is read for the branch.",
+  "10a9093209d60dfa": "Next. Then the pull request is read from GitHub.",
+  "7421cea9475002b6": "Next. Check results are read; merge is offered only once CI is green.",
+  "df13bad41e12616c": [
+    "Next. Then origin/main is read for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "39cef111bbe3df23": "This cannot be retried. Discard the merge to start over.",
+  "2a0c89a59c6e3ac5": "This cannot be retried. Finish the merge outside the app; the result is read from the repository.",
+  "9be6ac8de6cf111b": "CI results",
+  "93651d9d4d899c80": "Saving a fix runs the checks again.",
+  "4922e4aadd57f471": [
+    "Replaces ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " on origin with ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "3da6b4d67821f254": "Your choices are kept.",
+  "74ed85882802b6dc": "Discard is allowed again.",
+  "7822922e77a64172": "Merge into main",
+  "5eab2498d6247cbe": "Push and PR",
+  "3faa80ad973c069c": "Each step is read back before the next one is offered.",
+  "4f730f6e0f077117": "Steps",
+  "da0e92b34164f71e": "Done",
+  "2d2cf6071959af1e": "Failed",
+  "da2078bdbb726ad5": "Lost",
+  "e68059e8486305b5": "Waiting",
+  "0bc5b68eede403e5": "Working",
+  "ca339d818328f2a1": "Not started",
+  "9e9d9d4664a5d001": "Copy"
 }

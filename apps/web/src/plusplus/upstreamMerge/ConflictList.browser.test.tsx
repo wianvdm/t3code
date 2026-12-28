@@ -182,6 +182,26 @@ async function clickWithoutFocus(locator: Locator): Promise<void> {
   await act(() => element.click());
 }
 
+it("mutes the text of unselected filter chips", async () => {
+  await using app = await setup(makeDecideRun({ runId: "run-chips" }));
+  const color = (name: string) =>
+    getComputedStyle(app.screen.getByRole("button", { name, exact: true }).element()).color;
+  const muted = getComputedStyle(app.screen.getByText(/ of \d+ items$/).element()).color;
+
+  expect(color("Undecided")).toBe(muted);
+  expect(color("All")).not.toBe(muted);
+});
+
+it("shows a short path whole in the narrow list", async () => {
+  const path = "packages/provider-core/result.ts";
+  const item = { ...decideItems[0]!, path };
+  await using app = await setup(makeDecideRun({ runId: "run-short-path", items: [item] }));
+
+  const shown = app.screen.getByText(path, { exact: true }).element() as HTMLElement;
+  expect(shown.clientWidth).toBeGreaterThan(1);
+  expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth);
+});
+
 it("filters 500 rows and preserves a row's DOM node and focus", async () => {
   const run = makeDecideRun({ runId: "run-large", items: manyItems(500) });
   await using app = await setup(run);
@@ -415,4 +435,32 @@ it("says when no upstream changes have been skipped", async () => {
   const skipped = app.screen.getByRole("region", { name: "Skipped upstream changes" });
   await userEvent.click(skipped.getByRole("button", { name: /Skipped upstream changes/ }));
   await expect.element(skipped.getByText("No upstream changes have been skipped.")).toBeVisible();
+});
+
+it.each([
+  { name: "running", removal: undefined },
+  { name: "being removed", removal: undefined },
+  { name: "refused removal", removal: "The folder is in use." },
+] as const)("offers no bulk choice while the merge is $name", async ({ name, removal }) => {
+  const run = makeDecideRun({
+    runId: "run-busy",
+    items: manyItems(10),
+    status: name === "running" ? "running" : "removing",
+    ...(name === "running"
+      ? {}
+      : {
+          removal: {
+            reason: "discard",
+            stage: "folder",
+            from: { step: "decide", status: "waiting" },
+            ...(removal === undefined ? {} : { error: removal }),
+          },
+        }),
+  });
+  await using app = await setup(run);
+
+  await expect.element(app.screen.getByRole("button", { name: "More filters" })).toBeVisible();
+  await expect
+    .element(app.screen.getByRole("button", { name: "Leave all for AI" }))
+    .not.toBeInTheDocument();
 });

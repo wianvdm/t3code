@@ -118,7 +118,7 @@ export function goingToAi(items: ReadonlyArray<Item>, drafts: Drafts): Item[] {
   return startedItems(items, drafts).filter((item) => !held.has(item.path));
 }
 
-/** Keeps its height, so a note appearing beside the primary button moves nothing below it. */
+/** Three lines of height, so a note appearing beside the primary button moves nothing below it. */
 export function StatusLine({
   saving,
   items,
@@ -129,7 +129,7 @@ export function StatusLine({
   readonly onOpen?: (path: string) => void;
 }) {
   return (
-    <div className="flex h-8 min-w-48 flex-1 items-center justify-end gap-2 overflow-hidden @max-[560px]/merge:basis-full">
+    <div className="flex h-12 min-w-48 flex-1 items-center justify-end gap-2 overflow-hidden @max-[560px]/merge:basis-full">
       <UnconfirmedNote items={items} onOpen={onOpen} />
       {saving ? (
         <p role="status" className="shrink-0 text-xs text-muted-foreground">
@@ -163,7 +163,7 @@ function ViewSwitch({
         <Button
           key={view.mode}
           size="xs"
-          variant={view.mode === mode ? "outline" : "ghost"}
+          variant={view.mode === mode ? "outline" : "ghost-muted"}
           aria-pressed={view.mode === mode}
           onClick={() => onChange(view.mode)}
         >

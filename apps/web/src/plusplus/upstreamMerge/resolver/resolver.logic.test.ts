@@ -224,6 +224,28 @@ describe("choice options", () => {
     expect(slots(choiceOptions(itemAt("src/generated/manual.ts"), limits, gt))).toEqual(["ai:ai"]);
   });
 
+  it.each([
+    { binary: true, tooLarge: false },
+    { binary: false, tooLarge: true },
+  ])("offers the whole fork file for a fork test that cannot be re-applied: %o", (limits) => {
+    const forkTest = itemAt("test/feature.test.ts");
+    const options = choiceOptions(forkTest, limits, gt);
+
+    expect(slots(options)).toEqual(["ours:ours", "upstream:upstream", "ai:ai"]);
+    expect(options[0]).toMatchObject({
+      label: "Keep my file",
+      help: `Your fork keeps its version. ${WARNING}`,
+      warning: WARNING,
+    });
+    const decision: NonNullable<Item["decision"]> = {
+      by: "you",
+      choice: "ours",
+      result: "sha-ours",
+      at: "2026-12-27T08:00:00.000Z",
+    };
+    expect(choiceLabel({ ...forkTest, decision }, gt)).toBe("Keep my file");
+  });
+
   it("labels kinds and identifies their capabilities", () => {
     expect(
       (["both-changed", "needs-place", "upstream-deleted", "fork-test", "generated"] as const).map(
