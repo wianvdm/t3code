@@ -186,6 +186,7 @@ const makeWorld = Effect.fn("release.test.makeWorld")(function* (options: WorldO
     latest: options.latest ?? NEWEST,
     trialError: null as ScriptFailed | null,
     clearError: null as MergeFailure | null,
+    clearErrorOnce: false,
     onConfirmed: null as ((name: string) => void) | null,
   };
 
@@ -252,9 +253,21 @@ const makeWorld = Effect.fn("release.test.makeWorld")(function* (options: WorldO
       Effect.gen(function* () {
         const name = path.basename(leftover.path);
         cleared.push({ folder: name, confirmed });
-        if (state.clearError !== null) return yield* state.clearError;
+        const current = leftovers.get(leftover.path);
+        if (current === undefined) return null;
+        if (
+          state.clearError !== null &&
+          (confirmed !== undefined || state.clearErrorOnce === false)
+        ) {
+          const error = state.clearError;
+          if (confirmed !== undefined && state.clearErrorOnce) {
+            state.clearError = null;
+            state.clearErrorOnce = false;
+            leftovers.delete(leftover.path);
+          }
+          return yield* error;
+        }
         if (confirmed !== undefined) state.onConfirmed?.(name);
-        const current = leftovers.get(leftover.path)!;
         const loss: Loss = {
           realFiles: current.realFiles,
           commits: unreachable.has(name) ? [branchTips.get(name)!] : [],
@@ -730,7 +743,7 @@ it.layer(layerGit)("ReleaseModule", (it) => {
       expect(refusal.code).toBe("has_files");
       expect(refusal.message).toContain("work.txt");
       expect(refusal.message).toContain(
-        `Commit '${loose}' would be lost. Put it on another branch with 'git branch keep-1 ${loose}', then try again.`,
+        `Commit '${loose}' would be lost. Put it on another branch with 'git branch keep-${loose.slice(0, 7)} ${loose}', then try again.`,
       );
       const fresh = world.shown.at(-1)!;
       expect(fresh.blocker).toMatchObject({
@@ -791,6 +804,32 @@ it.layer(layerGit)("ReleaseModule", (it) => {
       expect(confirmedFolders).toEqual([
         "t3code-upstream-sync-v0.8.0",
         "t3code-upstream-sync-v0.9.0",
+      ]);
+    }),
+  );
+
+  it.effect("drops a cleared folder's prior error and continues with the rest", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld();
+      yield* world.addFolder("v0.8.0", ["a.txt"]);
+      yield* world.addFolder("v0.9.0", ["b.txt"]);
+      const blocked = yield* world.check();
+      yield* Effect.flip(world.fix(blocked));
+      const shown = world.shown.at(-1)!;
+      world.state.clearError = new MergeFailure({ code: "operation_failed", message: "in use" });
+      world.state.clearErrorOnce = true;
+
+      expect(yield* world.fix(shown, 2)).toMatchObject({ state: "ready" });
+      expect(world.cleared.slice(-3)).toEqual([
+        {
+          folder: "t3code-upstream-sync-v0.8.0",
+          confirmed: { realFiles: { paths: ["a.txt"], count: 1 }, commits: [] },
+        },
+        { folder: "t3code-upstream-sync-v0.8.0", confirmed: undefined },
+        {
+          folder: "t3code-upstream-sync-v0.9.0",
+          confirmed: { realFiles: { paths: ["b.txt"], count: 1 }, commits: [] },
+        },
       ]);
     }),
   );

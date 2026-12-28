@@ -296,8 +296,8 @@ function FolderConfirmation({
             {gt`${plural({ commitCount: commits.length }, { one: part`${{ commitCount: commits.length }} commit exists only here and would be lost.`, other: part`${{ commitCount: commits.length }} commits exist only here and would be lost.` })}`}
           </p>
           <ul className="space-y-2">
-            {commits.map((sha, index) => {
-              const command = `git branch keep-${index + 1} ${sha}`;
+            {commits.map((sha) => {
+              const command = `git branch keep-${sha.slice(0, 7)} ${sha}`;
               return (
                 <li key={sha} className="space-y-1 font-mono break-all">
                   <code>{sha}</code>

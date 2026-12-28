@@ -311,7 +311,7 @@ it("names the commits removing the old folder would lose and how to keep them", 
     .element(screen.getByText("1 commit exists only here and would be lost."))
     .toBeVisible();
   await expect.element(screen.getByText(folderCommit, { exact: true })).toBeVisible();
-  const command = `git branch keep-1 ${folderCommit}`;
+  const command = `git branch keep-${folderCommit.slice(0, 7)} ${folderCommit}`;
   await expect.element(screen.getByText(command, { exact: true })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Copy" })).toBeVisible();
   await expect
@@ -352,7 +352,11 @@ it("confirms commits without files and notices when those commits change", async
     .element(screen.getByText(/files are still in the old folder/))
     .not.toBeInTheDocument();
   await expect
-    .element(screen.getByText(`git branch keep-2 ${secondCommit}`, { exact: true }))
+    .element(
+      screen.getByText(`git branch keep-${secondCommit.slice(0, 7)} ${secondCommit}`, {
+        exact: true,
+      }),
+    )
     .toBeVisible();
   await expect
     .element(screen.getByText("Confirm again to remove the folder with these commits."))

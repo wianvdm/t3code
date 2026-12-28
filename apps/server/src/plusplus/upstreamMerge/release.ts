@@ -363,9 +363,8 @@ const make = Effect.gen(function* () {
   const lossCommits = (losses: ReadonlyArray<FolderLoss>) =>
     losses.flatMap(({ loss }) => loss.commits);
 
-  const lossMessages = (losses: ReadonlyArray<FolderLoss>) => {
-    let commitNumber = 0;
-    return losses.map(({ leftover, loss }) => {
+  const lossMessages = (losses: ReadonlyArray<FolderLoss>) =>
+    losses.map(({ leftover, loss }) => {
       const name = nameOf(leftover);
       const count = loss.realFiles.count;
       const files = listedFiles([{ ...leftover, realFiles: loss.realFiles }]);
@@ -373,15 +372,14 @@ const make = Effect.gen(function* () {
         count === 0
           ? ""
           : `${name} holds ${count} real ${count === 1 ? "file" : "files"}${files.length < count ? ", including" : ":"} ${files.join(", ")}.`;
-      const commitMessages = loss.commits.map((sha) => {
-        commitNumber += 1;
-        return `Commit '${sha}' would be lost. Put it on another branch with 'git branch keep-${commitNumber} ${sha}', then try again.`;
-      });
+      const commitMessages = loss.commits.map(
+        (sha) =>
+          `Commit '${sha}' would be lost. Put it on another branch with 'git branch keep-${sha.slice(0, 7)} ${sha}', then try again.`,
+      );
       return [fileMessage, ...commitMessages, `Confirming removes '${name}' and its branch.`]
         .filter((part) => part !== "")
         .join(" ");
     });
-  };
 
   const lossBlocker = (losses: ReadonlyArray<FolderLoss>, message: string): Blocker => {
     const current = lossLeftovers(losses);
@@ -747,6 +745,9 @@ const make = Effect.gen(function* () {
           result: Result.succeed(loss),
         })),
       ];
+      if (Result.isFailure(answer) && Result.isSuccess(fresh) && fresh.success === null) {
+        continue;
+      }
       const priorError =
         Result.isFailure(answer) && Result.isSuccess(fresh) ? answer.failure : undefined;
       return yield* answerFolder(project, remaining, priorError);
