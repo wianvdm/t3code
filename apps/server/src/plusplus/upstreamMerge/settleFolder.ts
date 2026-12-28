@@ -486,7 +486,10 @@ const withFix = Effect.fn("SettleFolder.withFix")(function* (
   const decision = Struct.omit(item.decision, ["skipped"]);
   // A rebuilt lockfile is not a text anyone took lines from.
   if (decision.choice === "rebuild") return withResult(item, decision, result);
-  const skipped = skippedIn(yield* loadItem(run, item), bytes);
+  const loaded = yield* loadItem(run, item);
+  // Nothing can be read from a file that is not text, so the list stands.
+  if (loaded.kind !== "text") return withResult(item, item.decision, result);
+  const skipped = skippedIn(loaded, bytes);
   return withResult(item, { ...decision, ...(skipped === undefined ? {} : { skipped }) }, result);
 });
 

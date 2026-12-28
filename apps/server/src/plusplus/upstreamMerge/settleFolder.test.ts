@@ -465,6 +465,50 @@ it.live("keeps listing a deleted file that was kept, after AI edited it", () =>
   ),
 );
 
+it.live("keeps what a file locked as ours left out of upstream, after AI's check fix", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cases = [
+          {
+            sides: ["a\nb\nc\n", "a\nfork\nc\n", "a\nc\n"],
+            fix: "a\nfork\nc\nfixed\n",
+            label: "fork",
+            whole: false,
+          },
+          {
+            sides: ["base\0", "ours\0", "upstream\0"],
+            fix: "fixed\0",
+            label: "a binary change",
+            whole: true,
+          },
+        ];
+        for (const { sides, fix, label, whole } of cases) {
+          const [base = "", ours = "", upstream = ""] = sides;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settle-locked-ours-" });
+          const world = yield* makeWorld(
+            root,
+            { "a.txt": base },
+            { "a.txt": ours },
+            { "a.txt": upstream },
+            (fork) => [itemAt(fork, "a.txt")],
+          );
+          const kept = decided(world.run.items[0]!, yield* put(world, ours), "you", "ours");
+          const decision = { ...kept.decision!, skipped: { whole: true, labels: [label] } };
+          const item = { ...kept, decision, locked: true as const };
+          writeFiles(world.folder, { "a.txt": fix });
+          const ai = { ...AI_RUN, purpose: "checks" as const };
+          const run = { ...world.run, step: "checks" as const, ai, items: [item] };
+          const settled = yield* settle(world, run);
+          expect(settled.items[0]?.decision?.result, label).toBe(yield* put(world, fix));
+          expect(settled.items[0]?.decision?.skipped).toEqual({ whole, labels: [label] });
+        }
+      }),
+    ),
+  ),
+);
+
 it.live("does not take a check fix that still has conflict markers", () =>
   live(
     Effect.scoped(

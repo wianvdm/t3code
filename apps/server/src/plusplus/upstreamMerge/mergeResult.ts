@@ -393,9 +393,19 @@ export const skippedLabels = (
   for (const segment of segments) {
     if ("lines" in segment) segment.lines.forEach((line) => use(line.text));
   }
-  // `filter`, not `some`: every upstream line is used up, also after a missing one.
-  return upstreamChanges(segments)
-    .filter((change) => change.upstream.filter((line) => !use(line)).length > 0)
+  // `filter`, not `some`: every line is used up, also after the first that answers.
+  const changes = upstreamChanges(segments);
+  const lacking = changes.filter(
+    (change) => change.upstream.filter((line) => !use(line)).length > 0,
+  );
+  // Refused deletions come last, so they cannot take a line upstream added for one that stayed.
+  const refused = changes.filter(
+    (change) =>
+      change.upstream.length === 0 &&
+      (change.ours.filter(use).length > 0 || change.base.filter(use).length > 0),
+  );
+  return changes
+    .filter((change) => lacking.includes(change) || refused.includes(change))
     .map((change) => change.label);
 };
 

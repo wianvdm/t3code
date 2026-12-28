@@ -383,7 +383,36 @@ describe("changes", () => {
 
     expect(merged.changes).toMatchObject([{ upstream: [], label: "fork" }]);
     expect(decideAll(merged, { choice: "upstream" })).toBe("a\nc\n");
-    expect(skippedLabels(merged.segments, bytes("a\nfork\nc\n"))).toEqual([]);
+  });
+
+  it("lists a refused deletion, not a taken one", () => {
+    const merged = merge({ base: "a\nb\nc\n", ours: "a\nfork\nc\n", upstream: "a\nc\n" });
+    const skipped = (result: string) => skippedLabels(merged.segments, bytes(result));
+
+    expect(skipped("a\nfork\nc\n")).toEqual(["fork"]);
+    expect(skipped("a\nb\nc\n")).toEqual(["fork"]);
+    expect(skipped("a\nc\n")).toEqual([]);
+  });
+
+  it("lists a refused deletion beside a change taken from upstream", () => {
+    const merged = merge({
+      base: "a\nb\nc\nd\ne\n",
+      ours: "a\nfork\n}\nc\nd\nmine\n",
+      upstream: "a\nc\nd\nnew\n}\n",
+    });
+    const [deletion, edit] = merged.changes;
+    const skipped = (first: "upstream" | "ours") => {
+      const decisions = new Map([
+        [deletion!.id, { id: deletion!.id, choice: first }],
+        [edit!.id, { id: edit!.id, choice: "upstream" as const }],
+      ]);
+      const result = buildResult({ fork: merged.fork, segments: merged.segments, decisions });
+      return skippedLabels(merged.segments, result!);
+    };
+
+    expect(skipped("ours")).toEqual(["fork"]);
+    // The "}" upstream added is not the deleted one still standing.
+    expect(skipped("upstream")).toEqual([]);
   });
 });
 
