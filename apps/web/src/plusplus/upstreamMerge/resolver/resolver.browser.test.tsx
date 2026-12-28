@@ -499,7 +499,7 @@ function decisionsAfter(
     const undecided =
       sent.choice === "custom" && sent.text === undefined && sent.upstreamLines === undefined;
     if (undecided) next.delete(sent.id);
-    else next.set(sent.id, sent);
+    else next.set(sent.id, sent.text?.trim() === "" ? { ...sent, text: "" } : sent);
   }
   return next;
 }
@@ -581,7 +581,9 @@ async function setupApplying(
   const apply = (decision: Decision) => {
     saved = decisionsAfter(saved, changes, decision);
     const { decision: _old, assigned: _assigned, draft: _draft, ...rest } = item;
-    text = "text" in decision ? decision.text : null;
+    // The server saves a confirmed blank text empty.
+    const emptied = "text" in decision && decision.complete && decision.text.trim() === "";
+    text = emptied ? "" : "text" in decision ? decision.text : null;
     const chosen =
       "choice" in decision
         ? decision.choice
@@ -1258,4 +1260,24 @@ it("retries a failed item content load", async () => {
   await button("Try again").click();
   await expect.element(button("Take upstream")).toBeVisible();
   expect(attempts).toBeGreaterThan(beforeRetry);
+});
+
+const CONFIRMED_BLANK = [
+  { name: "a change", row: { item: { kind: "both-changed" }, changes: DELETING } },
+  { name: "a whole file", row: { item: { kind: "generated", canRebuild: false }, changes: [] } },
+] as const;
+
+it.each(CONFIRMED_BLANK)("takes confirmed spaces of $name as saved", async ({ row }) => {
+  await using app = await setupApplying(row, "side-by-side");
+  const whole = row.changes.length === 0;
+  await button(whole ? "Merge it by hand" : "Take upstream").click();
+  await page.getByRole("textbox").first().fill("   ");
+  await userEvent.tab();
+  await sent(app, whole ? 1 : 2);
+  await button("Use these lines").click();
+  await sent(app, whole ? 2 : 3);
+
+  await expect.element(button("Use these lines")).not.toBeInTheDocument();
+  await expect.element(page.getByText("This was not saved. Try again.")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("heading", { name: /Will be saved/ })).toBeVisible();
 });

@@ -602,9 +602,7 @@ function withoutSaved(state: PathState, draft: ItemDraft, write: Write): ItemDra
   if (changeOf(write.decision) !== undefined) return withoutChange(draft, write);
   const { decision } = write;
   if (decision !== null && "text" in decision) {
-    const unfinishedBlank = !decision.complete && decision.text.trim() === "";
-    if (unfinishedBlank || draft.text !== decision.text) return draft;
-    return { ...draft, text: null };
+    return draft.text === decision.text ? { ...draft, text: null } : draft;
   }
   if (isClear(write)) return { ...draft, cleared: false };
   return draft.picked === write.slot ? { ...draft, picked: null } : draft;
@@ -612,10 +610,14 @@ function withoutSaved(state: PathState, draft: ItemDraft, write: Write): ItemDra
 
 const sameText = (left: string, right: string) => sameLines(textLines(left), textLines(right));
 
+/** The server saves a confirmed blank text empty. An unfinished one it keeps as typed. */
+const savedBlankAsEmpty = (text: string) => (text.trim() === "" ? "" : text);
+
 /** Whether the item and its content hold what this change or text write sent. */
 function holds(item: Item, content: ItemContent, { decision }: Write): boolean {
   if (decision !== null && "text" in decision) {
-    return sameText(content.result ?? "", decision.text);
+    const kept = decision.complete ? savedBlankAsEmpty(decision.text) : decision.text;
+    return sameText(content.result ?? "", kept);
   }
   const sent = changeOf(decision);
   if (sent === undefined) return false;
@@ -623,7 +625,7 @@ function holds(item: Item, content: ItemContent, { decision }: Write): boolean {
   if (sent.choice !== "custom") return choice === sent.choice;
   const saved = content.changes.find(({ id }) => id === sent.id);
   if (sent.text !== undefined) {
-    return saved?.text !== undefined && sameText(saved.text, sent.text);
+    return saved?.text !== undefined && sameText(saved.text, savedBlankAsEmpty(sent.text));
   }
   return (
     saved?.text === undefined &&
