@@ -76,7 +76,7 @@ interface FixDrafts {
   readonly files: ReadonlyArray<FixedFile>;
 }
 
-export function useFixDrafts(run: Run): FixDrafts {
+function useFixDrafts(run: Run): FixDrafts {
   const entries = Object.entries(useAtomValue(draftsByRun(run.runId)));
   return {
     paths: entries.map(([path]) => path),
