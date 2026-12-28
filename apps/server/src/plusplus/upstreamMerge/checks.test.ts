@@ -22,6 +22,7 @@ import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { ProcessRunner } from "../facade.server.ts";
 import { MAX_FINDINGS, queuedChecks } from "./checkList.ts";
+import { applyResults, lockItems } from "./applyDecisions.ts";
 import * as Checks from "./checks.ts";
 import { contentOf, savePicks } from "./itemContent.ts";
 import { layerChildProcesses } from "./layers.ts";
@@ -35,6 +36,7 @@ import {
   Script,
   ScriptFailed,
 } from "./modules.ts";
+import { settleFromFolder } from "./settleFolder.ts";
 import * as Process from "./process.ts";
 import { checkRunCommand } from "./runMachine.ts";
 import * as Store from "./runStore.ts";
@@ -890,6 +892,86 @@ describe("saveFix", () => {
           forAi: 0,
           undecided: 0,
         });
+      }),
+    ),
+  );
+
+  it.live("keeps listing a deleted file that was kept, after the user fixed it", () =>
+    withChecks(({ checks, create, git }) =>
+      Effect.gen(function* () {
+        const ours = yield* git("rev-parse", "main:fork.txt");
+        const skipped = { whole: true, labels: ["Upstream removed this file"] };
+        const kept: Item = {
+          ...lockedItem,
+          path: "fork.txt",
+          inputs: { base: ours, ours, theirs: null },
+          decision: { by: "you", choice: "ours", result: ours, at: AT, skipped },
+        };
+        const run = yield* create({ ...failedOn(["fork.txt"]), items: [kept] });
+
+        const saved = yield* checks.saveFix(run, [{ path: "fork.txt", text: "fixed\n" }]);
+
+        expect(saved.items[0]?.decision).toMatchObject({ choice: "custom", skipped });
+      }),
+    ),
+  );
+
+  it.live("regenerates the lockfile once after a cut-off fix of a locked manifest", () =>
+    withChecks(({ checks, create, store, folder, git, write }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const files = { "package.json": "old\n", "pnpm-lock.yaml": "old lock\n" };
+        const items: Item[] = [];
+        for (const [file, text] of Object.entries(files)) {
+          yield* write(file, text);
+          yield* git("add", file);
+          const blob = yield* git("rev-parse", `:${file}`);
+          const result = yield* store.putBlob(RUN_ID, new TextEncoder().encode(text));
+          const rebuilt = file === "pnpm-lock.yaml";
+          items.push({
+            ...lockedItem,
+            path: file,
+            inputs: { base: blob, ours: blob, theirs: blob },
+            ...(rebuilt ? { kind: "generated", canRebuild: true } : {}),
+            decision: { by: "you", choice: rebuilt ? "rebuild" : "custom", result, at: AT },
+          });
+        }
+        // Git reads the modes of the items' files at the pins.
+        yield* git("commit", "--quiet", "-m", "manifest and lockfile");
+        const head = yield* git("rev-parse", "HEAD");
+        const pins = { baseSha: head, upstreamSha: head, mergeBaseSha: head };
+        const run = yield* create({ ...failedOn(["package.json"]), items, pins });
+        yield* applyResults(
+          run,
+          items.map((item) => ({ path: item.path, result: item.decision!.result })),
+        );
+        let rebuilds = 0;
+        const script = Script.of({
+          run: (_command, _args, { onEvent }) =>
+            Effect.gen(function* () {
+              rebuilds += 1;
+              yield* write("pnpm-lock.yaml", "rebuilt lock\n");
+              yield* git("add", "pnpm-lock.yaml");
+              yield* onEvent({ _tag: "done" });
+              return {};
+            }),
+        });
+        // The fix is written to the file, and staging it is cut off.
+        const lock = path.join(folder, ".git", "index.lock");
+        yield* fileSystem.writeFileString(lock, "");
+        const fix = [{ path: "package.json", text: "new\n" }];
+        yield* checks.saveFix(run, fix).pipe(Effect.flip);
+        yield* fileSystem.remove(lock);
+
+        yield* lockItems(yield* store.get(RUN_ID), "all").pipe(
+          Effect.flatMap(settleFromFolder),
+          Effect.provideService(Script, script),
+        );
+
+        expect(rebuilds).toBe(1);
+        expect(yield* git("show", ":package.json")).toBe("new");
+        expect(yield* git("show", ":pnpm-lock.yaml")).toBe("rebuilt lock");
       }),
     ),
   );

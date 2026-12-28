@@ -800,12 +800,14 @@ it.layer(layerTest, { excludeTestServices: true })("decisions", (it) => {
       const all: ReadonlyArray<DecideInput["decision"]> = [
         { choice: "ours" },
         { text: "x", complete: false },
-        { leaveForAi: true },
         { clear: true },
       ];
       for (const decision of all) {
         expect((yield* decide(run, "two.txt", decision)).assigned).toBe("you");
       }
+      // Handing it back is the one way out of `you`.
+      expect((yield* decide(run, "two.txt", { leaveForAi: true })).assigned).toBe("ai");
+      yield* seed(run, "two.txt", { assigned: "you" });
 
       const store = yield* RunStore;
       yield* store.change(run.runId, {}, (current) => ({ ...current, step: "ai" }));

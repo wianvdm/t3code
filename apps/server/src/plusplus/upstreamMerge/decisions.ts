@@ -351,7 +351,8 @@ const nextItem = Effect.fn("UpstreamMergeDecisions.nextItem")(function* (
     ...item
   } = withChanges(loaded);
   const picks = yield* savePicks(runId, saved.picks);
-  const owner = assigned === "you" ? assigned : saved.assigned;
+  // `saved.assigned` is only ever "ai": handing a file back is the one way out of "you".
+  const owner = saved.assigned ?? (assigned === "you" ? assigned : undefined);
   return {
     ...item,
     changes: item.changes.map(({ choice: _choice, ...change }) => {

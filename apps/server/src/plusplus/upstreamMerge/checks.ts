@@ -35,8 +35,8 @@ import {
 } from "./checkList.ts";
 import { commitMerge, readSubject } from "./commit.ts";
 import { ensureInstalled, isInstallSettled } from "./install.ts";
-import { loadItems } from "./itemContent.ts";
-import { skippedLabels } from "./mergeResult.ts";
+import { isManifest, withDueLockfile } from "./applyDecisions.ts";
+import { loadItems, skippedIn } from "./itemContent.ts";
 import {
   type Allowed,
   ChecksModule,
@@ -582,9 +582,8 @@ const storeResults = Effect.fn("ChecksModule.storeResults")(function* (
     const { path } = loaded.item;
     const bytes = new TextEncoder().encode(texts.get(path));
     const result = yield* store.putBlob(run.runId, bytes);
-    const labels = loaded.kind === "text" ? skippedLabels(loaded.segments, bytes) : [];
-    const skipped = labels.length === 0 ? {} : { skipped: { whole: false, labels } };
-    results.set(path, { result, ...skipped });
+    const skipped = skippedIn(loaded, bytes);
+    results.set(path, { result, ...(skipped === undefined ? {} : { skipped }) });
   }
   return results;
 });
@@ -599,6 +598,9 @@ const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
   const at = yield* currentTime;
   const store = yield* RunStore;
   const allowed = { step: [run.step], status: [run.status] };
+  const due = files.some((file) => isManifest(file.path))
+    ? withDueLockfile
+    : (items: Run["items"]) => items;
   // Saved before anything is written: after a cut, the next lock writes these results back.
   const saved = yield* store.change(run.runId, allowed, (current) => ({
     ...current,
@@ -608,13 +610,15 @@ const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
       ...current.checks,
       state: current.checks.state === "passed" ? "not-run" : current.checks.state,
     },
-    items: current.items.map((item) => {
-      const fixed = results.get(item.path);
-      if (fixed === undefined) return item;
-      const decision: ItemDecision = { by: "you", choice: "custom", at, ...fixed };
-      const kept = item.assigned === "ai" ? Struct.omit(item, ["assigned"]) : item;
-      return { ...kept, decision, revision: item.revision + 1 };
-    }),
+    items: due(
+      current.items.map((item) => {
+        const fixed = results.get(item.path);
+        if (fixed === undefined) return item;
+        const decision: ItemDecision = { by: "you", choice: "custom", at, ...fixed };
+        const kept = item.assigned === "ai" ? Struct.omit(item, ["assigned"]) : item;
+        return { ...kept, decision, revision: item.revision + 1 };
+      }),
+    ),
   }));
   for (const file of files) yield* writeFix(run, file);
   yield* stage(

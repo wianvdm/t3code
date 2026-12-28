@@ -37,12 +37,14 @@ import { readResolverRecordIfPresent } from "../../../../../scripts/upstreamSync
 import * as ServerConfig from "../../config.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
+import * as Checks from "./checks.ts";
 import * as Decisions from "./decisions.ts";
 import * as Folder from "./folder.ts";
 import { layerChildProcesses } from "./layers.ts";
 import { LegacyRuns } from "./legacyRuns.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
+  ChecksModule,
   CleanupModule,
   DecisionsModule,
   notBuilt,
@@ -390,7 +392,8 @@ const layerApp = (fault: Fault) =>
         ...driver,
         execute: (input) => driver.execute(input).pipe(Effect.tap(() => fault.after(input.args))),
       });
-      return Rules.layer.pipe(
+      return Checks.layer.pipe(
+        Layer.provideMerge(Rules.layer),
         Layer.provideMerge(Layer.mergeAll(Folder.layer, Decisions.layer, layerCleanup)),
         Layer.provide(
           Layer.mergeAll(
@@ -415,6 +418,7 @@ const makeApp = Effect.gen(function* () {
     store: yield* RunStore.pipe(Effect.provide(services)),
     rules: yield* RulesModule.pipe(Effect.provide(services)),
     decisions: yield* DecisionsModule.pipe(Effect.provide(services)),
+    checks: yield* ChecksModule.pipe(Effect.provide(services)),
   };
 });
 
@@ -1046,6 +1050,66 @@ describe("from `Decide it again myself` to `Done`", () => {
         yield* serve((app) => expectCutOff(app, { has: ["--index-info"] }, lock(app, [CONFLICT])));
         expectDone(yield* done);
         expect(treeOf()).toBe(tree);
+      }),
+    ),
+  );
+});
+
+/** A rebuild after `main` changed the last line of the file that both sides changed. */
+const rebuildAfterMainMoved = (last: string) =>
+  Effect.sync(() =>
+    commitFiles(FORK, "move one input", { [CLEAN]: cleanText("alpha", last) }),
+  ).pipe(Effect.andThen(serve(rebuild)));
+
+const resultOfContent = (path: string) =>
+  serve((app) => contentAndRun(app, path).pipe(Effect.map(({ content }) => content.result)));
+
+describe("typed lines", () => {
+  it.live("stay in the result or the draft through rebuilds and a check fix", () =>
+    onMerge(
+      "prepared",
+      Effect.gen(function* () {
+        yield* serve((app) =>
+          Effect.gen(function* () {
+            const [, sixth] = yield* changeIds(app, CONFLICT);
+            yield* decide(app, CONFLICT, { choice: "upstream" });
+            yield* decide(app, CONFLICT, {
+              changes: [{ id: sixth!, choice: "custom", text: "typed conflict" }],
+            });
+            yield* decide(app, PLACED, { text: "typed placed\n", complete: true });
+            const [, last] = yield* changeIds(app, CLEAN);
+            yield* decide(app, CLEAN, {
+              changes: [{ id: last!, choice: "custom", text: "typed clean" }],
+            });
+          }),
+        );
+
+        // The typed change is altered while the other change of its file is still open.
+        const moved = yield* rebuildAfterMainMoved("eta moved on main");
+        expect(itemOf(moved, CLEAN).decision).toBeUndefined();
+        expect(itemOf(moved, CLEAN).picks).toBeUndefined();
+        expect(yield* resultOfContent(CLEAN)).toBe(cleanText("alpha", "typed clean"));
+
+        const fix = `${cleanText("alpha-upstream", "typed clean")}fixed for a check\n`;
+        yield* serve((app) =>
+          Effect.gen(function* () {
+            const [first, last] = yield* changeIds(app, CLEAN);
+            yield* decide(app, CLEAN, {
+              changes: [
+                { id: first!, choice: "upstream" },
+                { id: last!, choice: "custom", text: "typed clean" },
+              ],
+            });
+            yield* app.checks.saveFix(yield* currentRun(app), [{ path: CLEAN, text: fix }]);
+          }),
+        );
+
+        const again = yield* rebuildAfterMainMoved("eta moved again");
+        expect(itemOf(again, CLEAN).decision).toBeUndefined();
+        expect(itemOf(again, CLEAN).picks).toBeUndefined();
+        expect(yield* resultOfContent(CLEAN)).toBe(fix);
+        expect(yield* resultOfContent(CONFLICT)).toContain("typed conflict\n");
+        expect(yield* resultOfContent(PLACED)).toContain("typed placed\n");
       }),
     ),
   );

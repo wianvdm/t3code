@@ -32,10 +32,12 @@ import {
 } from "./applyDecisions.ts";
 import {
   type LoadedItem,
+  loadItem,
   loadItems,
   readInputs,
   readPicks,
   savePicks,
+  skippedIn,
   withChanges,
 } from "./itemContent.ts";
 import {
@@ -44,7 +46,6 @@ import {
   changesOf,
   type MergeChange,
   parseFile,
-  skippedLabels,
   upstreamLabels,
 } from "./mergeResult.ts";
 import { RunStore } from "./modules.ts";
@@ -82,7 +83,7 @@ const VERDICTS: Readonly<Record<Row, Readonly<Record<Column, Verdict>>>> = {
 };
 
 /** Who may change a file of the merge folder. */
-export const verdictOf = (row: Row, column: Column): Verdict => VERDICTS[row][column];
+const verdictOf = (row: Row, column: Column): Verdict => VERDICTS[row][column];
 
 /** What settling one item leaves to save, and to write into the folder after the save. */
 interface Outcome {
@@ -476,6 +477,19 @@ const restoreMarked = Effect.fn("SettleFolder.restoreMarked")(function* (
   return { note: note(at, "app", `Restored ${item.path}; AI left conflict markers.`) };
 });
 
+/** A fix keeps the author and the choice; what it leaves out of upstream is read from its text. */
+const withFix = Effect.fn("SettleFolder.withFix")(function* (
+  run: Run,
+  item: Item & { readonly decision: Decision },
+  { bytes, result }: { readonly bytes: Uint8Array | null; readonly result: Sha | null },
+) {
+  const decision = Struct.omit(item.decision, ["skipped"]);
+  // A rebuilt lockfile is not a text anyone took lines from.
+  if (decision.choice === "rebuild") return withResult(item, decision, result);
+  const skipped = skippedIn(yield* loadItem(run, item), bytes);
+  return withResult(item, { ...decision, ...(skipped === undefined ? {} : { skipped }) }, result);
+});
+
 const acceptFix = Effect.fn("SettleFolder.acceptFix")(function* (
   run: Run,
   { item, state }: Reading,
@@ -487,10 +501,10 @@ const acceptFix = Effect.fn("SettleFolder.acceptFix")(function* (
   const entry = note(at, "ai", `AI updated ${item.path} for ${labels}.`);
   // Written after the save: cut off before it, the old decision must not be written over the fix.
   const folder = folderResult(item, result);
-  if (item.decision === undefined || item.decision.result === result) {
-    return { note: entry, folder };
-  }
-  return { update: withResult(item, item.decision, result), note: entry, folder };
+  const { decision } = item;
+  if (decision === undefined || decision.result === result) return { note: entry, folder };
+  const update = yield* withFix(run, { ...item, decision }, { bytes: state.bytes, result });
+  return { update, note: entry, folder };
 });
 
 const restoreAssigned = Effect.fn("SettleFolder.restoreAssigned")(function* (
@@ -552,17 +566,11 @@ const choiceOf = (
   return "custom";
 };
 
-const leftOutLabels = (entry: LoadedItem, bytes: Uint8Array | null, choice: Decision["choice"]) => {
-  if (entry.kind !== "text") return entry.item.changes.map((change) => change.label);
-  if (choice === "ours") return upstreamLabels(entry.segments);
-  return skippedLabels(entry.segments, bytes ?? new Uint8Array());
-};
-
 const skippedBy = (entry: LoadedItem, bytes: Uint8Array | null, choice: Decision["choice"]) => {
   if (choice === "upstream") return undefined;
-  const labels = leftOutLabels(entry, bytes, choice);
-  if (choice === "ours") return { whole: true, labels };
-  return labels.length === 0 ? undefined : { whole: false, labels };
+  if (choice !== "ours") return skippedIn(entry, bytes);
+  const labels = entry.kind === "text" ? upstreamLabels(entry.segments) : [];
+  return { whole: true, labels };
 };
 
 type ResultReading = PlannedReading & { readonly entry: LoadedItem };
@@ -713,8 +721,13 @@ const settleItems = Effect.fn("SettleFolder.settleItems")(function* (run: Run, e
   const current = locked.run;
   const planned = yield* planItems(current);
 
+  // A generator, so that the requirements of all actions add up.
   const inPlace = yield* Effect.forEach(planned, (reading) =>
-    Effect.tap(settleInPlace(current, reading, at), (outcome: Outcome) => record(entries, outcome)),
+    Effect.gen(function* () {
+      const outcome: Outcome = yield* settleInPlace(current, reading, at);
+      yield* record(entries, outcome);
+      return outcome;
+    }),
   );
   const resolved = yield* settleResults(
     current,
@@ -790,50 +803,61 @@ const applyRebuild = Effect.fn("SettleFolder.applyRebuild")(function* (run: Run,
   return (yield* saveRun(run, { updates, activity: [] })).run;
 });
 
-/** Choices of changes that still exist stay only while the item has one left to decide. */
-const undecideMoved = Effect.fn("SettleFolder.undecideMoved")(function* (
-  runId: Run["runId"],
-  item: Item,
-) {
-  const cleared = clearDecision(item);
-  const chosen = item.changes.filter((change) => change.choice !== undefined);
-  if (chosen.length === item.changes.length) return cleared;
-  const picks = yield* keepPicks(runId, item, idsOf(chosen));
-  return picks === undefined ? cleared : { ...cleared, changes: item.changes, picks };
-});
+const chosenChanges = (item: Item) => item.changes.filter((change) => change.choice !== undefined);
 
-/** Picks that cover every surviving change become text, so nothing typed is lost. */
-const draftOfPicks = Effect.fn("SettleFolder.draftOfPicks")(function* (
-  runId: Run["runId"],
-  entry: LoadedItem,
-) {
-  const { item } = entry;
-  const open = item.changes.some((change) => change.choice === undefined);
-  if (entry.kind !== "text" || item.changes.length === 0 || open) return undefined;
+/** The file the picks describe on the inputs they were made on; a change still open reads as the fork had it. */
+const textOfPicks = Effect.fn("SettleFolder.textOfPicks")(function* (run: Run, item: Item) {
+  const entry = yield* loadItem(run, item);
+  if (entry.kind !== "text") return undefined;
+  const picks = yield* readPicks(run.runId, item);
+  const decisionOf = (change: MergeChange) => {
+    const pick = picks.get(change.id);
+    const decided = pick !== undefined && changeLines(change, pick) !== null;
+    return decided ? pick : { id: change.id, choice: "ours" as const };
+  };
   const bytes = buildResult({
     fork: entry.fork ?? parseFile(new Uint8Array()),
     segments: entry.segments,
-    decisions: yield* readPicks(runId, item),
+    decisions: new Map(changesOf(entry.segments).map((change) => [change.id, decisionOf(change)])),
   });
   if (bytes === null) return undefined;
   const store = yield* RunStore;
-  return yield* store.putBlob(runId, bytes);
+  return yield* store.putBlob(run.runId, bytes);
 });
 
-/** An item whose inputs moved is undecided again; what the user had stays as a draft. */
+/** What the user or AI saved, as one text. */
+const savedText = (run: Run, item: Item) => {
+  if (item.draft !== undefined) return Effect.succeed(item.draft);
+  if (item.decision !== undefined) return Effect.succeed(item.decision.result ?? undefined);
+  if (chosenChanges(item).length === 0) return Effect.undefined;
+  return textOfPicks(run, item);
+};
+
+/**
+ * An item whose inputs moved is undecided again. Picks alone stay while their changes all exist and one
+ * is still open, or the page would count the item as decided. Anything else saved becomes the draft, so
+ * that no pick outlives a text that holds more than it does.
+ */
 const reopenMoved = Effect.fn("SettleFolder.reopenMoved")(function* (
-  runId: Run["runId"],
-  entry: LoadedItem,
+  run: Run,
+  { previous, item }: { readonly previous: Item; readonly item: Item },
 ) {
-  const { item } = entry;
-  const kept = item.draft ?? item.decision?.result ?? undefined;
-  const draft =
-    kept === undefined && item.decision === undefined ? yield* draftOfPicks(runId, entry) : kept;
-  return {
-    ...withoutAiAssignment(yield* undecideMoved(runId, item)),
-    ...(draft === undefined ? {} : { draft }),
-    revision: item.revision + 1,
+  const reopened = {
+    ...withoutAiAssignment(clearDecision(item)),
+    revision: previous.revision + 1,
   } satisfies Item;
+  const chosen = chosenChanges(item);
+  const picksStay =
+    previous.decision === undefined &&
+    previous.draft === undefined &&
+    chosen.length === chosenChanges(previous).length &&
+    chosen.length < item.changes.length;
+  if (picksStay) {
+    const picks = yield* keepPicks(run.runId, item, idsOf(chosen));
+    return picks === undefined ? reopened : { ...reopened, changes: item.changes, picks };
+  }
+  const draft = yield* savedText(run, previous);
+  return draft === undefined ? reopened : { ...reopened, draft };
 });
 
 const hasWork = (item: Item) =>
@@ -842,7 +866,7 @@ const hasWork = (item: Item) =>
   item.changes.some((change) => change.choice !== undefined);
 
 const reapplyItem = Effect.fn("SettleFolder.reapplyItem")(function* (
-  runId: Run["runId"],
+  run: Run,
   { previous, entry }: { readonly previous: Item; readonly entry: LoadedItem },
   at: string,
 ) {
@@ -851,7 +875,7 @@ const reapplyItem = Effect.fn("SettleFolder.reapplyItem")(function* (
     if (sameChanges(previous.changes, item.changes)) return {};
     return { update: { ...item, revision: previous.revision + 1 } };
   }
-  const update = yield* reopenMoved(runId, { ...entry, item });
+  const update = yield* reopenMoved(run, { previous, item });
   if (!hasWork(previous)) return { update };
   const text = `Reopened ${item.path} because its inputs changed after the rebuild.`;
   return { update, note: note(at, "app", text) };
@@ -883,7 +907,7 @@ export const reapply = Effect.fn("SettleFolder.reapply")(function* (run: Run) {
   const previous = new Map(run.items.map((item) => [item.path, item]));
   const outcomes = yield* Effect.forEach(loaded, (entry) => {
     const before = previous.get(entry.item.path) ?? entry.item;
-    return reapplyItem(run.runId, { previous: before, entry }, at);
+    return reapplyItem(run, { previous: before, entry }, at);
   });
   const saved = yield* saveRun(run, collect(outcomes));
   return yield* applySettled(saved.run);

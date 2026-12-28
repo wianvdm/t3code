@@ -20,7 +20,9 @@ import {
   parseFile,
   parseHunks,
   type Segment,
+  skippedLabels,
   type SourceFile,
+  upstreamLabels,
   wholeFileChange,
 } from "./mergeResult.ts";
 import { RunStore } from "./modules.ts";
@@ -330,6 +332,19 @@ export const withChanges = (loaded: LoadedItem): Item => {
       line,
     })),
   };
+};
+
+/** What a custom result leaves out of upstream; a file kept although upstream removed it is all of it. */
+export const skippedIn = (
+  loaded: LoadedItem,
+  result: Uint8Array | null,
+): NonNullable<Item["decision"]>["skipped"] => {
+  if (loaded.kind !== "text") return undefined;
+  if (loaded.sides.upstream === null && result !== null) {
+    return { whole: true, labels: upstreamLabels(loaded.segments) };
+  }
+  const labels = skippedLabels(loaded.segments, result ?? new Uint8Array());
+  return labels.length === 0 ? undefined : { whole: false, labels };
 };
 
 export const readPicks = Effect.fn("UpstreamMergeContent.readPicks")(function* (
