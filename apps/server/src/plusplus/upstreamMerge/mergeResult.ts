@@ -126,7 +126,7 @@ const sideRange = (range: Range, hunks: ReadonlyArray<Hunk>): Range => {
 
 const slice = (file: SourceFile, range: Range) => file.lines.slice(range.start, range.end);
 
-const sameLines = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+export const sameLines = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
   a.length === b.length && a.every((line, index) => line === b[index]);
 
 const forkEnding = (fork: SourceFile): Ending => (fork.endings.includes("\r\n") ? "\r\n" : "\n");
@@ -373,6 +373,13 @@ const countLines = (lines: Iterable<string>) => {
   return counts;
 };
 
+const upstreamChanges = (segments: ReadonlyArray<Segment>) =>
+  changesOf(segments).filter((change) => !sameLines(change.upstream, change.base));
+
+/** Labels of the changes upstream made. */
+export const upstreamLabels = (segments: ReadonlyArray<Segment>): ReadonlyArray<string> =>
+  upstreamChanges(segments).map((change) => change.label);
+
 export const skippedLabels = (
   segments: ReadonlyArray<Segment>,
   result: Uint8Array,
@@ -387,8 +394,7 @@ export const skippedLabels = (
     if ("lines" in segment) segment.lines.forEach((line) => use(line.text));
   }
   // `filter`, not `some`: every upstream line is used up, also after a missing one.
-  return changesOf(segments)
-    .filter((change) => !sameLines(change.upstream, change.base))
+  return upstreamChanges(segments)
     .filter((change) => change.upstream.filter((line) => !use(line)).length > 0)
     .map((change) => change.label);
 };

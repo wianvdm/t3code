@@ -9,6 +9,7 @@ import {
   type Run,
   type Sha,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -57,6 +58,14 @@ interface PreparedState {
   readonly gitDir: string;
   readonly paths: ResolverRecord["paths"];
   readonly applied: Readonly<Record<string, string>>;
+}
+
+type Index = ReadonlyMap<string, ReadonlyArray<IndexEntry>>;
+
+/** The merge folder's index next to what this app knows about it. */
+interface FolderView {
+  readonly index: Index;
+  readonly prepared: PreparedState;
 }
 
 const gitResult = Effect.fn("ApplyDecisions.git")(function* (
@@ -119,8 +128,15 @@ export const stagePaths = Effect.fn("ApplyDecisions.stagePaths")(function* (
   yield* git(run.worktreePath, ["--literal-pathspecs", "add", "-A", "--", ...paths]);
 });
 
-// Journal key of a restored file's hash. A git path never starts with a slash.
+// Journal keys besides the path itself. A git path never starts with a slash.
 const baselineKey = (path: string) => `/${path}`;
+const previousKey = (path: string) => `//${path}`;
+
+/** The index states this app wrote: the last one, and the one before while that write is unfinished. */
+const writtenStates = (prepared: PreparedState, path: string) =>
+  [prepared.applied[path], prepared.applied[previousKey(path)]].flatMap((state) =>
+    state === undefined || state === JOURNAL_DROPPED ? [] : [state],
+  );
 
 /** The hash of a file as prepare, or the last restore, left it. */
 const preparedFile = (prepared: PreparedState, path: string) =>
@@ -198,15 +214,10 @@ const stagesMatchInputs = (
   );
 };
 
-const isPrepared = (
-  path: string,
-  entries: ReadonlyArray<IndexEntry> | undefined,
-  item: Item | undefined,
-  prepared: PreparedState,
-) => {
-  const expected = prepared.paths[path]?.index;
+const isPrepared = (path: string, view: FolderView, item: Item | undefined) => {
+  const entries = view.index.get(path);
   if (indexState(entries) === INDEX_UNMERGED) return stagesMatchInputs(entries, item);
-  return expected !== undefined && expected !== INDEX_UNMERGED && indexState(entries) === expected;
+  return indexState(entries) === view.prepared.paths[path]?.index;
 };
 
 const blobSha = (bytes: Uint8Array): Sha =>
@@ -229,54 +240,43 @@ const loadResult = Effect.fn("ApplyDecisions.loadResult")(function* (
 
 type LoadedResult = Effect.Success<ReturnType<typeof loadResult>>;
 
-const checkIndex = (
-  run: Run,
-  results: ReadonlyArray<LoadedResult>,
-  index: ReadonlyMap<string, ReadonlyArray<IndexEntry>>,
-  prepared: PreparedState,
-) => {
+/** The results whose index entry is neither this app's writing nor the prepared state. */
+const foreignResults = (run: Run, results: ReadonlyArray<LoadedResult>, view: FolderView) => {
   const items = new Map(run.items.map((item) => [item.path, item]));
-  for (const result of results) {
-    const entries = index.get(result.path);
-    if (isResult(entries, result.gitSha)) continue;
-    if (indexState(entries) === prepared.applied[result.path]) continue;
-    if (isPrepared(result.path, entries, items.get(result.path), prepared)) continue;
-    return operationFailed(
-      `${result.path} was changed in the merge folder by something else. Wait until AI is finished, then decide it again.`,
-    );
-  }
-  return null;
+  return results.filter((result) => {
+    const entries = view.index.get(result.path);
+    if (isResult(entries, result.gitSha)) return false;
+    if (writtenStates(view.prepared, result.path).includes(indexState(entries))) return false;
+    return !isPrepared(result.path, view, items.get(result.path));
+  });
 };
 
-const recordedMode = (result: LoadedResult, prepared: PreparedState) => {
-  const state = prepared.paths[result.path]?.index;
+const recordedMode = (state: string | undefined) => {
   if (state === undefined || state === INDEX_UNMERGED || state === INDEX_ABSENT) return undefined;
   return state.split(" ", 1)[0];
 };
 
-const resultMode = (
-  result: LoadedResult,
-  entries: ReadonlyArray<IndexEntry> | undefined,
-  prepared: PreparedState,
-  oldNames: ReadonlyMap<string, string>,
-  modes: ReadonlyMap<string, string>,
-) => {
+interface InputModes {
+  readonly oldNames: ReadonlyMap<string, string>;
+  readonly modes: ReadonlyMap<string, string>;
+}
+
+const sideMode = (result: LoadedResult, inputs: InputModes) => {
+  if (result.side === "upstream") return inputs.modes.get(`3:${result.path}`);
+  return inputs.modes.get(`2:${inputs.oldNames.get(result.path) ?? result.path}`);
+};
+
+const resultMode = (result: LoadedResult, view: FolderView, inputs: InputModes) => {
   if (result.gitSha === null) return DEFAULT_MODE;
-  const stage = result.side === "upstream" ? 3 : 2;
-  const staged = entries?.find((entry) => entry.stage === stage)?.mode;
-  if (staged !== undefined) return staged;
-  if (result.side === undefined) {
-    const otherSide = entries?.find((entry) => entry.stage === 3)?.mode;
-    if (otherSide !== undefined) return otherSide;
-  }
-  if (result.side !== undefined) {
-    const source =
-      result.side === "ours" ? (oldNames.get(result.path) ?? result.path) : result.path;
-    const mode = modes.get(`${stage}:${source}`);
-    if (mode !== undefined) return mode;
-  }
-  const current = entries?.find((entry) => entry.stage === 0)?.mode;
-  return recordedMode(result, prepared) ?? current ?? DEFAULT_MODE;
+  const entries = view.index.get(result.path);
+  const stagedMode = (stage: number) => entries?.find((entry) => entry.stage === stage)?.mode;
+  return (
+    stagedMode(result.side === "upstream" ? 3 : 2) ??
+    (result.side === undefined ? stagedMode(3) : sideMode(result, inputs)) ??
+    recordedMode(view.prepared.paths[result.path]?.index) ??
+    stagedMode(0) ??
+    DEFAULT_MODE
+  );
 };
 
 const encodeNullSeparated = (values: ReadonlyArray<string>) =>
@@ -349,38 +349,65 @@ const writeApplied = Effect.fn("ApplyDecisions.writeApplied")(function* (
   yield* work.pipe(Effect.ensuring(removeTempFiles([temporary])));
 });
 
+/**
+ * The state each file stands for before this write. An unfinished write keeps the older one while the
+ * file still holds it. An unmerged entry is accepted by its inputs, never because the journal names it.
+ */
+const previousStates = Effect.fn("ApplyDecisions.previousStates")(function* (
+  run: Run,
+  paths: ReadonlyArray<string>,
+  view: FolderView,
+) {
+  const unfinished = paths.filter((path) => view.prepared.applied[previousKey(path)]);
+  const hashes = yield* hashFiles(run, unfinished);
+  return new Map(
+    paths.map((path) => {
+      const older = view.prepared.applied[previousKey(path)];
+      if (older && holdsState(hashes, path, older)) return [path, older];
+      const state = indexState(view.index.get(path));
+      return [path, state === INDEX_UNMERGED ? JOURNAL_DROPPED : state];
+    }),
+  );
+});
+
 const updateIndex = Effect.fn("ApplyDecisions.updateIndex")(function* (
   run: Run,
   results: ReadonlyArray<LoadedResult>,
-  index: ReadonlyMap<string, ReadonlyArray<IndexEntry>>,
-  prepared: PreparedState,
+  view: FolderView,
 ) {
-  if (results.length === 0) return;
   const oldNames = yield* readOldNames(run);
   const items = results.flatMap((result) => {
     const item = run.items.find((candidate) => candidate.path === result.path);
     return item === undefined ? [] : [item];
   });
-  const modes = yield* inputModes(run, items, oldNames);
+  const inputs = { oldNames, modes: yield* inputModes(run, items, oldNames) };
   const plans = results.map((result) => {
     const state =
       result.gitSha === null
         ? INDEX_ABSENT
-        : `${resultMode(result, index.get(result.path), prepared, oldNames, modes)} ${result.gitSha}`;
+        : `${resultMode(result, view, inputs)} ${result.gitSha}`;
     const line =
       result.gitSha === null ? `0 ${NULL_SHA}\t${result.path}\0` : `${state}\t${result.path}\0`;
     return { path: result.path, state, line };
   });
-  yield* writeApplied(
+  const previous = yield* previousStates(
     run,
-    prepared,
-    Object.fromEntries(plans.map((plan) => [plan.path, plan.state])),
+    plans.map((plan) => plan.path),
+    view,
   );
+  const written = plans.map((plan) => [plan.path, plan.state] as const);
+  // Until the file holds the new state too, the one before it still counts as this app's.
+  const unfinished = plans.map(
+    (plan) => [previousKey(plan.path), previous.get(plan.path) ?? JOURNAL_DROPPED] as const,
+  );
+  const finished = plans.map((plan) => [previousKey(plan.path), JOURNAL_DROPPED] as const);
+  yield* writeApplied(run, view.prepared, Object.fromEntries([...written, ...unfinished]));
   yield* git(
     run.worktreePath,
     ["update-index", "-z", "--index-info"],
     new TextEncoder().encode(plans.map((plan) => plan.line).join("")),
   );
+  return Object.fromEntries([...written, ...finished]);
 });
 
 const updateWorktree = Effect.fn("ApplyDecisions.updateWorktree")(function* (
@@ -406,31 +433,39 @@ const updateWorktree = Effect.fn("ApplyDecisions.updateWorktree")(function* (
   );
 });
 
+const readView = Effect.fn("ApplyDecisions.readView")(function* (run: Run) {
+  const prepared = yield* readPrepared(run);
+  return { prepared, index: yield* readIndex(run) } satisfies FolderView;
+});
+
 export const applyResults = Effect.fn("ApplyDecisions.applyResults")(function* (
   run: Run,
   results: ReadonlyArray<FolderResult>,
 ) {
   if (results.length === 0) return;
   const loaded = yield* Effect.forEach(results, (entry) => loadResult(run, entry));
-  const prepared = yield* readPrepared(run);
-  const index = yield* readIndex(run);
-  const drift = checkIndex(run, loaded, index, prepared);
-  if (drift !== null) return yield* drift;
-  yield* writeBlobs(run, prepared.gitDir, loaded);
-  yield* updateIndex(run, loaded, index, prepared);
+  const view = yield* readView(run);
+  const drifted = foreignResults(run, loaded, view)[0];
+  if (drifted !== undefined) {
+    return yield* operationFailed(
+      `${drifted.path} was changed in the merge folder by something else. Wait until AI is finished, then decide it again.`,
+    );
+  }
+  yield* writeBlobs(run, view.prepared.gitDir, loaded);
+  const states = yield* updateIndex(run, loaded, view);
   yield* updateWorktree(run, loaded);
+  yield* writeApplied(run, view.prepared, states);
 });
 
 const inputStage = (
   item: Item,
   stage: number,
-  modes: ReadonlyMap<string, string>,
-  oldName: string,
+  inputs: { readonly oldName: string; readonly modes: ReadonlyMap<string, string> },
 ) => {
   const sha = [item.inputs.base, item.inputs.ours, item.inputs.theirs][stage - 1];
   if (sha === null || sha === undefined) return [];
-  const source = stage === 3 ? item.path : oldName;
-  const mode = modes.get(`${stage}:${source}`);
+  const source = stage === 3 ? item.path : inputs.oldName;
+  const mode = inputs.modes.get(`${stage}:${source}`);
   if (mode === undefined) return [];
   return [`${mode} ${sha} ${stage}\t${item.path}\0`];
 };
@@ -553,7 +588,7 @@ export const restorePrepared = Effect.fn("ApplyDecisions.restorePrepared")(funct
     const oldName = oldNames.get(item.path) ?? item.path;
     return [
       `0 ${NULL_SHA}\t${item.path}\0`,
-      ...[1, 2, 3].flatMap((stage) => inputStage(item, stage, modes, oldName)),
+      ...[1, 2, 3].flatMap((stage) => inputStage(item, stage, { oldName, modes })),
     ];
   });
   yield* git(
@@ -569,6 +604,7 @@ export const restorePrepared = Effect.fn("ApplyDecisions.restorePrepared")(funct
   const afterWorktree = yield* hashWorktree(run, paths);
   const journal = paths.flatMap((path) => [
     [path, JOURNAL_DROPPED] as const,
+    [previousKey(path), JOURNAL_DROPPED] as const,
     [baselineKey(path), afterWorktree.get(path) ?? INDEX_ABSENT] as const,
   ]);
   yield* writeApplied(run, prepared, Object.fromEntries(journal));
@@ -580,32 +616,51 @@ export const restorePrepared = Effect.fn("ApplyDecisions.restorePrepared")(funct
   return new Set(changed);
 });
 
+const hashFiles = Effect.fn("ApplyDecisions.hashFiles")(function* (
+  run: Run,
+  paths: ReadonlyArray<string>,
+) {
+  const filtered = yield* hashWorktree(run, paths);
+  return { filtered, raw: yield* hashWorktree(run, paths, ["--no-filters"]) };
+});
+
+type FileHashes = Effect.Success<ReturnType<typeof hashFiles>>;
+
+const holdsState = (hashes: FileHashes, path: string, state: string) => {
+  const sha = state.split(" ").at(-1);
+  return hashes.filtered.get(path) === sha || hashes.raw.get(path) === sha;
+};
+
 /** A lock that was cut off after the index update leaves the choice the user may take back. */
 export const restoreLeftovers = Effect.fn("ApplyDecisions.restoreLeftovers")(function* (run: Run) {
-  const prepared = yield* readPrepared(run);
-  const index = yield* readIndex(run);
-  const written = run.items.flatMap((item) => {
-    const journal = prepared.applied[item.path];
-    return item.decision === undefined && journal ? [{ item, journal }] : [];
-  });
-  const paths = written.map(({ item }) => item.path);
-  const filtered = yield* hashWorktree(run, paths);
-  const raw = yield* hashWorktree(run, paths, ["--no-filters"]);
+  const view = yield* readView(run);
+  // A draft keeps its file as it is, unless the item is assigned to the user.
+  const written = run.items.filter(
+    (item) =>
+      item.decision === undefined &&
+      (item.draft === undefined || item.assigned === "you") &&
+      writtenStates(view.prepared, item.path).length > 0,
+  );
+  const hashes = yield* hashFiles(
+    run,
+    written.map((item) => item.path),
+  );
   // A file that holds anything else was worked on: it stays, with its index entry.
-  const leftovers = written.filter(({ item, journal }) => {
-    const entries = index.get(item.path);
-    const sha = journal.split(" ").at(-1);
-    const holdsWritten = filtered.get(item.path) === sha || raw.get(item.path) === sha;
+  const leftovers = written.filter((item) => {
+    const states = writtenStates(view.prepared, item.path);
+    const holdsWritten = states.some((state) => holdsState(hashes, item.path, state));
     // A lock cut off before its checkout left the file as it was.
-    if (indexState(entries) === journal) {
-      return holdsWritten || filtered.get(item.path) === preparedFile(prepared, item.path);
+    if (states.includes(indexState(view.index.get(item.path)))) {
+      return (
+        holdsWritten || hashes.filtered.get(item.path) === preparedFile(view.prepared, item.path)
+      );
     }
     // A restore cut off before its checkout left the written file.
-    return holdsWritten && isPrepared(item.path, entries, item, prepared);
+    return holdsWritten && isPrepared(item.path, view, item);
   });
   return yield* restorePrepared(
     run,
-    leftovers.map(({ item }) => item.path),
+    leftovers.map((item) => item.path),
   );
 });
 
@@ -615,6 +670,8 @@ export interface FolderState {
   readonly worktreeChanged: boolean;
   readonly bytes: Uint8Array | null;
   readonly hasMarkers: boolean;
+  /** The index holds the item's result, but it is not what this app wrote. */
+  readonly replaced: boolean;
 }
 
 const resultSha = Effect.fn("ApplyDecisions.resultSha")(function* (
@@ -627,12 +684,33 @@ const resultSha = Effect.fn("ApplyDecisions.resultSha")(function* (
   return [item.path, blobSha(yield* store.getBlob(run.runId, result))];
 });
 
+const indexKind = (
+  item: Item,
+  view: FolderView,
+  expected: Sha | null | undefined,
+): FolderState["index"] => {
+  if (expected !== undefined && isResult(view.index.get(item.path), expected)) return "result";
+  return isPrepared(item.path, view, item) ? "prepared" : "other";
+};
+
+const isWorktreeChanged = (file: {
+  readonly kind: FolderState["index"];
+  readonly expected: Sha | null | undefined;
+  readonly baseline: string | undefined;
+  readonly onDisk: string;
+  readonly differsFromIndex: boolean;
+}) => {
+  if (file.kind === "prepared" && file.baseline !== undefined) return file.onDisk !== file.baseline;
+  if (file.kind === "result" && file.expected === null) return file.onDisk !== INDEX_ABSENT;
+  return file.differsFromIndex;
+};
+
 export const readFolder = Effect.fn("ApplyDecisions.readFolder")(function* (
   run: Run,
   items: ReadonlyArray<Item>,
 ) {
-  const prepared = yield* readPrepared(run);
-  const index = yield* readIndex(run);
+  const view = yield* readView(run);
+  const { index, prepared } = view;
   const expectedResults = new Map(yield* Effect.forEach(items, (item) => resultSha(run, item)));
   const worktree = yield* hashWorktree(
     run,
@@ -652,26 +730,24 @@ export const readFolder = Effect.fn("ApplyDecisions.readFolder")(function* (
   const blobs = yield* readBlobs(run, [...shas]);
   const states = new Map<string, FolderState>();
   for (const item of items) {
-    const entries = index.get(item.path);
     const expected = expectedResults.get(item.path);
-    const indexKind =
-      expected !== undefined && isResult(entries, expected)
-        ? "result"
-        : isPrepared(item.path, entries, item, prepared)
-          ? "prepared"
-          : "other";
-    const baseline = preparedFile(prepared, item.path);
-    const onDisk = worktree.get(item.path) ?? INDEX_ABSENT;
-    const worktreeChanged =
-      indexKind === "prepared" && baseline !== undefined
-        ? onDisk !== baseline
-        : indexKind === "result" && expected === null
-          ? onDisk !== INDEX_ABSENT
-          : changed.has(item.path);
+    const kind = indexKind(item, view, expected);
+    const worktreeChanged = isWorktreeChanged({
+      kind,
+      expected,
+      baseline: preparedFile(prepared, item.path),
+      onDisk: worktree.get(item.path) ?? INDEX_ABSENT,
+      differsFromIndex: changed.has(item.path),
+    });
     const bytes = blobs.get(contentSha(item.path)) ?? null;
+    const written = writtenStates(prepared, item.path);
     states.set(item.path, {
       path: item.path,
-      index: indexKind,
+      index: kind,
+      replaced:
+        kind === "result" &&
+        written.length > 0 &&
+        !written.includes(indexState(index.get(item.path))),
       worktreeChanged,
       bytes,
       hasMarkers: bytes !== null && hasConflictMarkers(bytes),
@@ -713,6 +789,31 @@ export const isManifest = (path: string): boolean =>
   path === ".pnpmfile.cjs" ||
   path.startsWith("patches/");
 
+const isStandingRebuild = (item: Item) =>
+  item.path === LOCKFILE_PATH &&
+  item.decision?.choice === "rebuild" &&
+  (item.locked === true || item.decision.by === "ai");
+
+/** A rebuilt lockfile is due while its choice has no result. */
+export const isRebuildDue = (item: Item): boolean =>
+  item.path === LOCKFILE_PATH &&
+  item.decision?.choice === "rebuild" &&
+  item.decision.result === null;
+
+const asDue = (item: Item): Item => {
+  if (item.decision === undefined) return item;
+  if (item.locked !== true && item.decision.result === null) return item;
+  return {
+    ...Struct.omit(item, ["locked"]),
+    decision: { ...item.decision, result: null },
+    revision: item.revision + 1,
+  };
+};
+
+/** For the save that changes a manifest: a kill before the rebuild must not leave the old lockfile settled. */
+export const withDueLockfile = (items: ReadonlyArray<Item>): Array<Item> =>
+  items.map((item) => (isStandingRebuild(item) ? asDue(item) : item));
+
 const lockableChange = (item: Item) =>
   item.decision === undefined &&
   item.changes.some((change) => change.choice !== undefined && !change.locked);
@@ -721,73 +822,54 @@ const saveLocks = Effect.fn("ApplyDecisions.saveLocks")(function* (
   run: Run,
   input: {
     readonly targets: ReadonlySet<string>;
-    readonly lockChanges: boolean;
+    readonly changeTargets: ReadonlySet<string>;
     readonly regenerated?: { readonly path: string; readonly result: Sha };
   },
 ) {
   const store = yield* RunStore;
-  return yield* store.change(run.runId, {}, (current) => ({
-    ...current,
-    items: current.items.map((item) => {
-      const lockItem = input.targets.has(item.path) && !item.locked;
-      const lockChangesHere = input.lockChanges && lockableChange(item);
-      const regenerated = input.regenerated?.path === item.path ? input.regenerated : undefined;
-      if (!lockItem && !lockChangesHere && regenerated === undefined) return item;
-      return {
-        ...item,
-        ...(regenerated !== undefined && item.decision !== undefined
-          ? { decision: { ...item.decision, result: regenerated.result } }
-          : {}),
-        ...(lockItem ? { locked: true as const } : {}),
-        changes: lockChangesHere
-          ? item.changes.map((change) =>
-              change.choice !== undefined ? { ...change, locked: true as const } : change,
-            )
-          : item.changes,
-        revision: item.revision + 1,
-      };
-    }),
-  }));
+  const lock = (item: Item): Item => {
+    const lockItem = input.targets.has(item.path) && !item.locked;
+    const lockChanges = input.changeTargets.has(item.path) && lockableChange(item);
+    const regenerated = input.regenerated?.path === item.path ? input.regenerated : undefined;
+    if (!lockItem && !lockChanges && regenerated === undefined) return item;
+    return {
+      ...item,
+      ...(regenerated !== undefined && item.decision !== undefined
+        ? { decision: { ...item.decision, result: regenerated.result } }
+        : {}),
+      ...(lockItem ? { locked: true as const } : {}),
+      changes: lockChanges
+        ? item.changes.map((change) =>
+            change.choice !== undefined ? { ...change, locked: true as const } : change,
+          )
+        : item.changes,
+      revision: item.revision + 1,
+    };
+  };
+  const locksManifest = [...input.targets].some(isManifest);
+  return yield* store.change(run.runId, {}, (current) => {
+    const items = current.items.map(lock);
+    return { ...current, items: locksManifest ? withDueLockfile(items) : items };
+  });
 });
 
 const applyBatch = Effect.fn("ApplyDecisions.applyBatch")(function* (
   run: Run,
-  batch: ReadonlyArray<Item>,
-  lockChanges: boolean,
+  batch: { readonly items: ReadonlyArray<Item>; readonly changeTargets: ReadonlySet<string> },
 ) {
-  const shouldSaveChanges = lockChanges && run.items.some(lockableChange);
-  if (batch.length === 0 && !shouldSaveChanges) return run;
+  const locksChanges = run.items.some(
+    (item) => batch.changeTargets.has(item.path) && lockableChange(item),
+  );
+  if (batch.items.length === 0 && !locksChanges) return run;
   yield* applyResults(
     run,
-    batch.map((item) => folderResult(item)),
+    batch.items.map((item) => folderResult(item)),
   );
   return yield* saveLocks(run, {
-    targets: new Set(batch.map((item) => item.path)),
-    lockChanges,
+    targets: new Set(batch.items.map((item) => item.path)),
+    changeTargets: batch.changeTargets,
   });
 });
-
-const lockRebuilt = Effect.fn("ApplyDecisions.lockRebuilt")(function* (
-  run: Run,
-  item: Item,
-  lockChanges: boolean,
-) {
-  const result = yield* rebuildLockfile(run);
-  yield* applyResults(run, [{ path: item.path, result }]);
-  return yield* saveLocks(run, {
-    targets: new Set([item.path]),
-    lockChanges,
-    regenerated: { path: item.path, result },
-  });
-});
-
-const refreshableLockfile = (run: Run) =>
-  run.items.find(
-    (item) =>
-      item.path === LOCKFILE_PATH &&
-      item.decision?.choice === "rebuild" &&
-      (item.locked === true || item.decision.by === "ai"),
-  );
 
 const waitsForManifest = (run: Run) =>
   run.items.some(
@@ -798,8 +880,8 @@ const waitsForManifest = (run: Run) =>
 
 // A lockfile that is not regenerated keeps the user's choice unlocked, and loses AI's decision.
 export const withoutRebuild = (item: Item): Item => {
+  if (item.decision?.by !== "ai") return asDue(item);
   const revision = item.revision + 1;
-  if (item.decision?.by !== "ai") return { ...Struct.omit(item, ["locked"]), revision };
   const undecided = Struct.omit(item, ["decision", "locked"]);
   if (undecided.assigned !== "ai") return { ...undecided, revision };
   return { ...Struct.omit(undecided, ["assigned"]), revision };
@@ -813,6 +895,11 @@ export const dropRebuild = Effect.fn("ApplyDecisions.dropRebuild")(function* (
 ) {
   yield* restorePrepared(run, [path]);
   const store = yield* RunStore;
+  const saved = yield* store.get(run.runId);
+  const unchanged = saved.items.every(
+    (item) => item.path !== path || withoutRebuild(item) === item,
+  );
+  if (activity.length === 0 && unchanged) return saved;
   return yield* store.change(run.runId, {}, (current) => ({
     ...current,
     items: current.items.map((item) => (item.path === path ? withoutRebuild(item) : item)),
@@ -820,62 +907,150 @@ export const dropRebuild = Effect.fn("ApplyDecisions.dropRebuild")(function* (
   }));
 });
 
-/** The caller knows that a manifest changed since the lockfile was made. */
+/** Regenerates a lockfile that is due, or that was made before the caller changed a manifest. */
 export const refreshLockfile = Effect.fn("ApplyDecisions.refreshLockfile")(function* (run: Run) {
-  const lockfile = refreshableLockfile(run);
-  if (lockfile === undefined || waitsForManifest(run)) return run;
-  const rebuilt = yield* Effect.gen(function* () {
-    const result = yield* rebuildLockfile(run);
-    yield* applyResults(run, [{ path: lockfile.path, result }]);
-    return result;
-  }).pipe(
-    Effect.map((result) => ({ result, failure: null })),
-    Effect.catchTags({
-      MergeFailure: (failure) => Effect.succeed({ result: null, failure }),
-    }),
+  const lockfile = run.items.find(
+    (item) => item.path === LOCKFILE_PATH && item.decision?.choice === "rebuild",
   );
-  if (rebuilt.failure === null && rebuilt.result !== null) {
-    return yield* saveLocks(run, {
-      targets: new Set(),
-      lockChanges: false,
-      regenerated: { path: lockfile.path, result: rebuilt.result },
-    });
+  if (lockfile === undefined || waitsForManifest(run)) return run;
+  const result = yield* Effect.gen(function* () {
+    const rebuilt = yield* rebuildLockfile(run);
+    yield* applyResults(run, [{ path: lockfile.path, result: rebuilt }]);
+    return rebuilt;
+  }).pipe(Effect.tapError(() => dropRebuild(run, lockfile.path, [])));
+  return yield* saveLocks(run, {
+    targets: new Set(lockfile.decision?.by === "you" ? [lockfile.path] : []),
+    changeTargets: new Set(),
+    regenerated: { path: lockfile.path, result },
+  });
+});
+
+// Locked or AI's, the run holds its result: nothing but a later save may stand in the folder.
+const isHeldByRun = (item: Item) =>
+  item.decision !== undefined && (item.locked === true || item.decision.by === "ai");
+
+/** Saved results whose write was cut off: the folder still holds what this app wrote before. */
+const cutOffSaves = Effect.fn("ApplyDecisions.cutOffSaves")(function* (run: Run) {
+  const held = run.items.filter((item) => isHeldByRun(item) && !isRebuildDue(item));
+  const results = yield* Effect.forEach(held, (item) => loadResult(run, folderResult(item)));
+  const view = yield* readView(run);
+  const known = results.filter((result) =>
+    writtenStates(view.prepared, result.path).includes(indexState(view.index.get(result.path))),
+  );
+  const hashes = yield* hashFiles(
+    run,
+    known.map((result) => result.path),
+  );
+  // Behind: not the result yet, but still what the app or prepare left. Anything else is an edit.
+  return known.filter((result) => {
+    if (holdsState(hashes, result.path, result.gitSha ?? INDEX_ABSENT)) return false;
+    if (hashes.filtered.get(result.path) === preparedFile(view.prepared, result.path)) return true;
+    return writtenStates(view.prepared, result.path).some((state) =>
+      holdsState(hashes, result.path, state),
+    );
+  });
+});
+
+/** Saved before the manifest is written, so a kill cannot leave the old lockfile settled. */
+const saveDueLockfile = Effect.fn("ApplyDecisions.saveDueLockfile")(function* (run: Run) {
+  const due = withDueLockfile(run.items);
+  if (due.every((item, index) => item === run.items[index])) return;
+  const store = yield* RunStore;
+  yield* store.change(run.runId, {}, (current) => ({
+    ...current,
+    items: withDueLockfile(current.items),
+  }));
+});
+
+export const writeBackSaved = Effect.fn("ApplyDecisions.writeBackSaved")(function* (run: Run) {
+  const results = yield* cutOffSaves(run);
+  const paths = results.map((result) => result.path);
+  if (paths.some(isManifest)) yield* saveDueLockfile(run);
+  yield* applyResults(run, results);
+  return new Set(paths);
+});
+
+const selectDecisions = (run: Run, paths: ReadonlyArray<string> | "all") =>
+  run.items.filter((item) => {
+    if (item.locked || item.decision?.by !== "you") return false;
+    return paths === "all" || paths.includes(item.path);
+  });
+
+const invalidSelection = (run: Run, paths: ReadonlyArray<string> | "all") => {
+  const named = paths === "all" ? [] : paths;
+  for (const path of named) {
+    const item = run.items.find((candidate) => candidate.path === path);
+    if (!item?.locked && item?.decision?.by !== "you") {
+      return failure("invalid_state", `${path} has no user decision to lock.`);
+    }
   }
-  yield* dropRebuild(run, lockfile.path, []);
-  return yield* rebuilt.failure ?? operationFailed("The lockfile could not be rebuilt.");
+  const misplaced = selectDecisions(run, paths).some(
+    (item) => item.decision?.choice === "rebuild" && item.path !== LOCKFILE_PATH,
+  );
+  return misplaced ? failure("invalid_state", "Only the lockfile can be rebuilt.") : null;
+};
+
+/** Every command locks before anything settles, so lock cannot wait for settle to do this. */
+const putBackForeign = Effect.fn("ApplyDecisions.putBackForeign")(function* (
+  run: Run,
+  items: ReadonlyArray<Item>,
+) {
+  if (run.ai?.state === "working" || items.length === 0) return;
+  const loaded = yield* Effect.forEach(items, (item) => loadResult(run, folderResult(item)));
+  const foreign = foreignResults(run, loaded, yield* readView(run)).map((result) => result.path);
+  if (foreign.length === 0) return;
+  yield* restorePrepared(run, foreign);
+  const at = DateTime.formatIso(yield* DateTime.now);
+  const notes: ReadonlyArray<Activity> = foreign.map((path) => ({
+    at,
+    by: "app",
+    text: `Put ${path} back before locking your decision; something else had changed it in the merge folder.`,
+  }));
+  const store = yield* RunStore;
+  yield* store.change(run.runId, {}, (current) => ({
+    ...current,
+    activity: [...current.activity, ...notes].slice(-ACTIVITY_LIMIT),
+  }));
+});
+
+/** The cut-off column of the rules. Returns the run as it is saved afterwards. */
+const finishCutOffWrites = Effect.fn("ApplyDecisions.finishCutOffWrites")(function* (run: Run) {
+  yield* restoreLeftovers(run);
+  const written = yield* writeBackSaved(run);
+  // Only a written manifest saves the run: its lockfile is due.
+  if (![...written].some(isManifest)) return run;
+  const store = yield* RunStore;
+  return yield* store.get(run.runId);
+});
+
+const lockSelected = Effect.fn("ApplyDecisions.lockSelected")(function* (
+  run: Run,
+  paths: ReadonlyArray<string> | "all",
+) {
+  const selected = selectDecisions(run, paths);
+  const ordinary = selected.filter((item) => item.decision?.choice !== "rebuild");
+  yield* putBackForeign(run, ordinary);
+  const first = ordinary.filter((item) => item.kind !== "generated" || isManifest(item.path));
+  const generated = ordinary.filter((item) => item.kind === "generated" && !isManifest(item.path));
+  const changeTargets = new Set(
+    paths === "all" ? run.items.filter(lockableChange).map((item) => item.path) : [],
+  );
+  const afterFirst = yield* applyBatch(run, { items: first, changeTargets });
+  const current = yield* applyBatch(afterFirst, { items: generated, changeTargets });
+  const madeDue =
+    run.items.some(isStandingRebuild) && ordinary.some((item) => isManifest(item.path));
+  const regeneratesDue = (paths === "all" || madeDue) && current.items.some(isRebuildDue);
+  const rebuildSelected = selected.some((item) => item.decision?.choice === "rebuild");
+  if (!rebuildSelected && !regeneratesDue) return current;
+  return yield* refreshLockfile(current);
 });
 
 export const lockItems = Effect.fn("ApplyDecisions.lockItems")(function* (
   run: Run,
   paths: ReadonlyArray<string> | "all",
 ) {
-  if (paths !== "all") {
-    for (const path of paths) {
-      const item = run.items.find((candidate) => candidate.path === path);
-      if (item?.locked) continue;
-      if (item?.decision?.by !== "you") {
-        return yield* failure("invalid_state", `${path} has no user decision to lock.`);
-      }
-    }
-  }
-  const selected = run.items.filter((item) => {
-    if (item.locked || item.decision?.by !== "you") return false;
-    return paths === "all" || paths.includes(item.path);
-  });
-  if (selected.some((item) => item.decision?.choice === "rebuild" && item.path !== LOCKFILE_PATH)) {
-    return yield* failure("invalid_state", "Only the lockfile can be rebuilt.");
-  }
-  if (paths === "all") yield* restoreLeftovers(run);
-  const ordinary = selected.filter((item) => item.decision?.choice !== "rebuild");
-  const first = ordinary.filter((item) => item.kind !== "generated" || isManifest(item.path));
-  const generated = ordinary.filter((item) => item.kind === "generated" && !isManifest(item.path));
-  let current = yield* applyBatch(run, first, paths === "all");
-  current = yield* applyBatch(current, generated, paths === "all");
-  const rebuild = selected.find((item) => item.decision?.choice === "rebuild");
-  const heldManifest = [...first, ...generated].some((item) => isManifest(item.path));
-  if (rebuild === undefined || rebuild.locked) {
-    return heldManifest ? yield* refreshLockfile(current) : current;
-  }
-  if (waitsForManifest(current)) return current;
-  return yield* lockRebuilt(current, rebuild, paths === "all");
+  const invalid = invalidSelection(run, paths);
+  if (invalid !== null) return yield* invalid;
+  const current = paths === "all" ? yield* finishCutOffWrites(run) : run;
+  return yield* lockSelected(current, paths);
 });

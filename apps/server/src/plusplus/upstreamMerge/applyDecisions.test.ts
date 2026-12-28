@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeCryptoServices from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { GitCommandError, ProjectId } from "@t3tools/contracts";
+import { GitCommandError, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
   type Item,
   MergeFailure,
@@ -26,6 +26,7 @@ import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import {
   applyResults,
   isManifest,
+  isRebuildDue,
   lockItems,
   readFolder,
   refreshLockfile,
@@ -740,6 +741,8 @@ it.live("waits for an undecided manifest and leaves the lockfile unlocked when r
         expect(saved.items.find((item) => item.path === "package.json")?.locked).toBe(true);
         expect(saved.items.find((item) => item.path === "pnpm-lock.yaml")?.locked).toBeUndefined();
         expect(calls).toBe(1);
+        // One save for the manifest's lock; the failed rebuild changed nothing more.
+        expect(yield* Ref.get(world.saves)).toBe(1);
       }),
     ),
   ),
@@ -1038,7 +1041,10 @@ it.live("puts back what a cut-off lock left when the user takes the choice back"
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        for (const takenBack of ["cleared", "left for AI"]) {
+        const cases = ["update-index", "checkout-index", "save"].flatMap((cut) =>
+          ["cleared", "left for AI"].map((takenBack) => ({ cut, takenBack })),
+        );
+        for (const { cut, takenBack } of cases) {
           const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cut-off-lock-" });
           const world = yield* makeWorld(
             root,
@@ -1051,11 +1057,9 @@ it.live("puts back what a cut-off lock left when the user takes the choice back"
           const result = yield* world.store.putBlob(RUN_ID, new TextEncoder().encode("mine\n"));
           const run = { ...world.run, items: [decided(world.run.items[0]!, result)] };
           yield* Ref.set(world.current, run);
-          yield* provide(
-            { ...world, run },
-            lockItems(run, ["a.txt"]),
-            failingDriver(world, "update-index"),
-          ).pipe(Effect.flip);
+          const driver = cut === "save" ? world.driver : failingDriver(world, cut);
+          if (cut === "save") yield* Ref.set(world.failNextSave, true);
+          yield* provide({ ...world, run }, lockItems(run, ["a.txt"]), driver).pipe(Effect.flip);
           expect(indexState(world.folder, "a.txt")).not.toBe("unmerged");
 
           const item = world.run.items[0]!;
@@ -1254,6 +1258,204 @@ it.live("leaves an unstaged edit on top of a cut-off lock alone", () =>
         yield* provide(world, lockItems(world.run, "all"));
         expect(NodeFS.readFileSync(file, "utf8")).toBe("AI's work\n");
         expect(indexState(world.folder, "a.txt")).toBe(staged);
+      }),
+    ),
+  ),
+);
+
+/** A git command that never runs, as after a kill right before it. */
+const refusingDriver = (world: World, command: string): World["driver"] => ({
+  ...world.driver,
+  execute: (input) =>
+    input.args.includes(command)
+      ? Effect.fail(
+          new GitCommandError({
+            operation: "test",
+            command: `git ${command}`,
+            cwd: input.cwd,
+            detail: "injected kill",
+          }),
+        )
+      : world.driver.execute(input),
+});
+
+const aiWork = {
+  threadId: ThreadId.make("thread-1"),
+  purpose: "items",
+  state: "waiting",
+  requests: [],
+} satisfies Run["ai"];
+
+const put = (world: World, text: string) =>
+  world.store.putBlob(RUN_ID, new TextEncoder().encode(text));
+
+const read = (world: World, path: string) =>
+  NodeFS.readFileSync(NodePath.join(world.folder, path), "utf8");
+
+const conflictedWorld = Effect.fnUntraced(function* (prefix: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const root = yield* fs.makeTempDirectoryScoped({ prefix });
+  return yield* makeWorld(
+    root,
+    { "a.txt": "base\n" },
+    { "a.txt": "ours\n" },
+    { "a.txt": "upstream\n" },
+    (fork) => [itemAt(fork, "a.txt")],
+  );
+});
+
+it.live("locks the user's choice over a result AI staged, once AI is not working", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* conflictedWorld("t3-lock-over-ai-");
+        NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), "AI\n");
+        git(world.folder, "add", "--", "a.txt");
+        const items = [decided(world.run.items[0]!, yield* put(world, "mine\n"))];
+        const working: Run = { ...world.run, ai: { ...aiWork, state: "working" }, items };
+        yield* Ref.set(world.current, working);
+        const refused = yield* provide(world, lockItems(working, "all")).pipe(Effect.flip);
+        expect(refused.message).toContain("a.txt was changed in the merge folder");
+        expect(read(world, "a.txt")).toBe("AI\n");
+
+        const waiting: Run = { ...working, ai: aiWork };
+        yield* Ref.set(world.current, waiting);
+        const locked = yield* provide(world, lockItems(waiting, "all"));
+        expect(locked.items[0]?.locked).toBe(true);
+        expect(read(world, "a.txt")).toBe("mine\n");
+        expect(git(world.folder, "show", ":a.txt")).toBe("mine");
+        expect(locked.activity.map((entry) => entry.text).join()).toContain("a.txt");
+      }),
+    ),
+  ),
+);
+
+it.live("locks a changed choice after the index update itself never ran", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        for (const next of ["second\n", "third\n"]) {
+          const world = yield* conflictedWorld("t3-journal-before-index-");
+          const apply = (result: Sha) => applyResults(world.run, [{ path: "a.txt", result }]);
+          yield* provide(world, apply(yield* put(world, "first\n")));
+          yield* provide(
+            world,
+            apply(yield* put(world, "second\n")),
+            refusingDriver(world, "update-index"),
+          ).pipe(Effect.flip);
+          yield* provide(world, apply(yield* put(world, next)));
+          expect(read(world, "a.txt")).toBe(next);
+        }
+        const world = yield* conflictedWorld("t3-journal-taken-back-");
+        const apply = (result: Sha) => applyResults(world.run, [{ path: "a.txt", result }]);
+        yield* provide(world, apply(yield* put(world, "first\n")));
+        yield* provide(
+          world,
+          apply(yield* put(world, "second\n")),
+          refusingDriver(world, "update-index"),
+        ).pipe(Effect.flip);
+        yield* provide(world, lockItems(world.run, "all"));
+        expect(indexState(world.folder, "a.txt")).toBe("unmerged");
+      }),
+    ),
+  ),
+);
+
+it.live("writes back a saved result that was cut off before the file, never over an edit", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        for (const scenario of ["locked", "AI's", "removed", "edited"]) {
+          const world = yield* conflictedWorld("t3-write-back-");
+          const first = yield* put(world, "first\n");
+          yield* provide(world, applyResults(world.run, [{ path: "a.txt", result: first }]));
+          if (scenario === "edited") {
+            NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), "fix\n");
+          }
+          const saved = scenario === "removed" ? null : yield* put(world, "second\n");
+          const item = decided(world.run.items[0]!, saved);
+          const items: Array<Item> =
+            scenario === "AI's"
+              ? [{ ...item, decision: { ...item.decision!, by: "ai" } }]
+              : [{ ...item, locked: true }];
+          const run = { ...world.run, items };
+          yield* Ref.set(world.current, run);
+          yield* provide(world, lockItems(run, "all"));
+          if (scenario === "removed") {
+            expect(indexState(world.folder, "a.txt")).toBe("absent");
+            expect(NodeFS.existsSync(NodePath.join(world.folder, "a.txt"))).toBe(false);
+            continue;
+          }
+          const expected = scenario === "edited" ? "fix" : "second";
+          expect(read(world, "a.txt")).toBe(`${expected}\n`);
+          expect(git(world.folder, "show", ":a.txt")).toBe(
+            scenario === "edited" ? "first" : "second",
+          );
+        }
+      }),
+    ),
+  ),
+);
+
+it.live("keeps a rebuilt lockfile due when a manifest change is cut off before the rebuild", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cases = ["lock", "write back"].flatMap((change) =>
+          (["you", "ai"] as const).map((by) => ({ change, by })),
+        );
+        for (const { change, by } of cases) {
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-due-lockfile-" });
+          const files = { "package.json": "{}\n", "pnpm-lock.yaml": "old\n" };
+          const world = yield* makeWorld(root, files, files, files, (fork) => [
+            itemAt(fork, "package.json"),
+            itemAt(fork, "pnpm-lock.yaml", "pnpm-lock.yaml", { kind: "generated" }),
+          ]);
+          const before = yield* put(world, "{}\n");
+          const after = yield* put(world, '{"name":"new"}\n');
+          const old = yield* put(world, "old\n");
+          yield* provide(
+            world,
+            applyResults(world.run, [{ path: "package.json", result: before }]),
+          );
+          const manifest = decided(world.run.items[0]!, after);
+          const lockfile: Item = {
+            ...world.run.items[1]!,
+            ...(by === "you" ? { locked: true as const } : {}),
+            decision: { by, choice: "rebuild", result: old, at: AT },
+          };
+          const run: Run = {
+            ...world.run,
+            items: [change === "lock" ? manifest : { ...manifest, locked: true }, lockfile],
+          };
+          yield* Ref.set(world.current, run);
+          const killed = fakeScript(() => Effect.die("injected kill"));
+          yield* provide(world, lockItems(run, "all")).pipe(
+            Effect.provideService(Script, killed),
+            Effect.exit,
+          );
+          const cut = yield* world.store.get(RUN_ID);
+          expect(read(world, "package.json")).toBe('{"name":"new"}\n');
+          expect(cut.items[0]?.locked).toBe(true);
+          expect(cut.items[1]?.locked).toBeUndefined();
+          expect(isRebuildDue(cut.items[1]!)).toBe(true);
+          expect(read(world, "pnpm-lock.yaml")).toBe("old\n");
+
+          const rebuild = fakeScript(() =>
+            Effect.sync(() => {
+              NodeFS.writeFileSync(NodePath.join(world.folder, "pnpm-lock.yaml"), "new\n");
+              git(world.folder, "add", "--", "pnpm-lock.yaml");
+            }),
+          );
+          const done = yield* provide(world, lockItems(cut, "all")).pipe(
+            Effect.provideService(Script, rebuild),
+          );
+          expect(isRebuildDue(done.items[1]!)).toBe(false);
+          expect(done.items[1]?.locked).toBe(by === "you" ? true : undefined);
+          expect(done.items[1]?.decision?.by).toBe(by);
+          expect(read(world, "pnpm-lock.yaml")).toBe("new\n");
+        }
       }),
     ),
   ),

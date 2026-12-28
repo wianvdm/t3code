@@ -74,7 +74,10 @@ const registryAt = (upstreamRef: string): SeamRegistry => ({
   siblings: [],
 });
 
-const makeRepository = Effect.fn("rebuild.test.makeRepository")(function* () {
+/** `releaseLockfile` null: the release has none. */
+const makeRepository = Effect.fn("rebuild.test.makeRepository")(function* (
+  releaseLockfile: string | null = UPSTREAM_LOCKFILE,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "upstream-sync-rebuild-" });
@@ -82,7 +85,11 @@ const makeRepository = Effect.fn("rebuild.test.makeRepository")(function* () {
   yield* fs.writeFileString(path.join(cwd, ".git", "config"), REPOSITORY_CONFIG);
   const mergeBaseSha = yield* commitFiles(cwd, { [LOCKFILE_PATH]: LOCKFILE });
   yield* git(cwd, ["switch", "--create", "release"]);
-  const upstreamSha = yield* commitFiles(cwd, { [LOCKFILE_PATH]: UPSTREAM_LOCKFILE });
+  if (releaseLockfile === null) yield* git(cwd, ["rm", "--quiet", LOCKFILE_PATH]);
+  const upstreamSha = yield* commitFiles(
+    cwd,
+    releaseLockfile === null ? {} : { [LOCKFILE_PATH]: releaseLockfile },
+  );
   yield* git(cwd, ["switch", "--create", "fork", mergeBaseSha]);
   yield* commitFiles(cwd, {
     [SEAM_REGISTRY_PATH]: serializeRegistry(registryAt(mergeBaseSha)),
@@ -234,6 +241,17 @@ describe("lockfile regeneration recovery", () => {
         yield* fs.readFileString(path.join(cwd, ".rebuild-test-input")),
         UPSTREAM_LOCKFILE,
       );
+      assert.strictEqual(yield* git(cwd, ["show", `:${LOCKFILE_PATH}`]), UPSTREAM_LOCKFILE);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rebuilds for a release that has no lockfile", () =>
+    Effect.gen(function* () {
+      const { cwd, upstreamSha } = yield* makeRepository(null);
+
+      const events = yield* runRebuild(cwd, upstreamSha, "success");
+
+      assert.deepStrictEqual(events, [{ _tag: "done" }]);
       assert.strictEqual(yield* git(cwd, ["show", `:${LOCKFILE_PATH}`]), UPSTREAM_LOCKFILE);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

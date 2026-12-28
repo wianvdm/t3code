@@ -64,6 +64,7 @@ const large = (side: string) => `${side}\n`.padEnd(CONTENT_LIMIT_BYTES + 1, "x")
 
 const BASE: Files = {
   "two.txt": "a\nb\nc\n",
+  "apart.txt": "a\nb\nc\nd\ne\n",
   "crlf.txt": "a\nb\nc\n",
   "nonl.txt": "a\nb\nc",
   "pair.txt": numbered(),
@@ -83,6 +84,7 @@ const BASE: Files = {
 
 const FORK: Files = {
   "two.txt": "a\nY\nc\n",
+  "apart.txt": "A\nb\nc\nd\ne\n",
   "crlf.txt": "a\r\nY\r\nc\r\n",
   "nonl.txt": "a\nY\nc",
   "pair.txt": numbered({ 2: "F2", 6: "F6" }),
@@ -103,6 +105,7 @@ const FORK: Files = {
 
 const UPSTREAM: Files = {
   "two.txt": "a\nX\nc\n",
+  "apart.txt": "a\nb\nc\nd\nE\n",
   "crlf.txt": "a\nX\nc\n",
   "nonl.txt": "a\nX\nc",
   "pair.txt": numbered({ 2: "U2", 6: "U6", 10: "U10" }),
@@ -685,6 +688,25 @@ it.layer(layerTest, { excludeTestServices: true })("decisions", (it) => {
       const { revision, changes } = itemOf(after, "crlf.txt");
       expect([revision, changes.length]).toEqual([1, 1]);
       expect(itemOf(after, "pair.txt")).toEqual(itemOf(before, "pair.txt"));
+    }),
+  );
+
+  it.effect("lists only what upstream changed as skipped by ours", () =>
+    Effect.gen(function* () {
+      const run = yield* makeRun(["apart.txt"]);
+      const [first = "", second = ""] = yield* idsOf(run, "apart.txt");
+      const skipped = { whole: true, labels: ["E"] };
+
+      const whole = yield* decide(run, "apart.txt", { choice: "ours" });
+      expect(whole.decision?.skipped).toEqual(skipped);
+      yield* reset(run, "apart.txt");
+      const byChange = yield* decide(run, "apart.txt", {
+        changes: [
+          { id: first, choice: "ours" },
+          { id: second, choice: "ours" },
+        ],
+      });
+      expect(byChange.decision?.skipped).toEqual(skipped);
     }),
   );
 

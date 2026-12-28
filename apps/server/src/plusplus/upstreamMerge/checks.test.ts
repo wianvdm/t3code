@@ -20,8 +20,10 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../../config.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { ProcessRunner } from "../facade.server.ts";
 import { MAX_FINDINGS, queuedChecks } from "./checkList.ts";
 import * as Checks from "./checks.ts";
+import { contentOf, savePicks } from "./itemContent.ts";
 import { layerChildProcesses } from "./layers.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
 import {
@@ -36,6 +38,7 @@ import {
 import * as Process from "./process.ts";
 import { checkRunCommand } from "./runMachine.ts";
 import * as Store from "./runStore.ts";
+import { agentStatus } from "./view.ts";
 
 const RUN_ID = "run-1";
 const TAG = "v1.2.3";
@@ -271,6 +274,7 @@ const withChecks = <A, E, R>(body: (fixture: Fixture) => Effect.Effect<A, E, R>)
     const layerChecks = Checks.layer.pipe(
       Layer.provide(layerFakes),
       Layer.provideMerge(layerRecording),
+      Layer.provideMerge(ProcessRunner.layer),
     );
 
     return yield* Effect.gen(function* () {
@@ -827,14 +831,65 @@ describe("saveFix", () => {
         const [item] = saved.items;
         expect(item).toMatchObject({
           revision: 4,
-          decision: {
-            by: "you",
-            choice: "custom",
-            skipped: { whole: false, labels: ["one change"] },
-          },
+          decision: { by: "you", choice: "custom" },
         });
         const result = yield* store.getBlob(RUN_ID, item!.decision!.result!);
         expect(new TextDecoder().decode(result)).toBe("fixed upstream\n");
+      }),
+    ),
+  );
+
+  it.live("makes the fix of every decided item the user's own result at once", () =>
+    withChecks(({ checks, create, git }) =>
+      Effect.gen(function* () {
+        const theirs = yield* git("rev-parse", "release:upstream.txt");
+        const inputs = { base: null, ours: null, theirs };
+        const settledByAi: Item = {
+          ...Struct.omit(lockedItem, ["locked"]),
+          inputs,
+          assigned: "ai",
+        };
+        const picks = yield* savePicks(RUN_ID, new Map([["a", { id: "a", choice: "upstream" }]]));
+        const lockedByYou: Item = {
+          ...lockedItem,
+          path: "fork.txt",
+          inputs,
+          decision: { ...lockedItem.decision!, by: "you" },
+          changes: [{ id: "a", label: "a", line: 1, choice: "upstream", locked: true }],
+          picks: picks!,
+        };
+        const run = yield* create({
+          ...failedOn(["fork.txt"]),
+          items: [settledByAi, lockedByYou],
+        });
+        expect(agentStatus(run).counts).toMatchObject({ total: 2, you: 1, ai: 1 });
+
+        const saved = yield* checks.saveFix(run, [
+          { path: "upstream.txt", text: "fixed upstream\n" },
+          { path: "fork.txt", text: "upstream.txt\nfixed fork\n" },
+        ]);
+
+        const [fromAi, fromYou] = saved.items;
+        expect((yield* contentOf(saved, "upstream.txt")).result).toBe("fixed upstream\n");
+        expect((yield* contentOf(saved, "fork.txt")).result).toBe("upstream.txt\nfixed fork\n");
+        expect(fromAi).not.toHaveProperty("assigned");
+        expect(fromAi).toMatchObject({
+          revision: 4,
+          decision: {
+            by: "you",
+            choice: "custom",
+            skipped: { whole: false, labels: ["Upstream added this file"] },
+          },
+        });
+        expect(fromYou!.decision).not.toHaveProperty("skipped");
+        expect(fromYou).toMatchObject({ locked: true, changes: lockedByYou.changes, picks });
+        expect(agentStatus(saved).counts).toMatchObject({
+          total: 2,
+          you: 2,
+          ai: 0,
+          forAi: 0,
+          undecided: 0,
+        });
       }),
     ),
   );

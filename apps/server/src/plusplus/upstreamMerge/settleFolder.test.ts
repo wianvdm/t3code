@@ -25,9 +25,17 @@ import type * as Scope from "effect/Scope";
 import * as ServerConfig from "../../config.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
-import { lockItems, readFolder } from "./applyDecisions.ts";
+import { applyResults, lockItems, readFolder } from "./applyDecisions.ts";
 import { RunStore, Script, ScriptFailed, type SpawnedChild } from "./modules.ts";
-import { reapply, reopenForAi, reopenForUser, settleFromFolder } from "./settleFolder.ts";
+import {
+  type Column,
+  reapply,
+  reopenForAi,
+  reopenForUser,
+  type Row,
+  settleFromFolder,
+  verdictOf,
+} from "./settleFolder.ts";
 
 const AT = "2026-01-01T00:00:00.000Z";
 const RUN_ID = "run-1";
@@ -821,7 +829,8 @@ it.live(
               expect(lockfile?.revision).toBe(2);
             } else {
               expect(lockfile?.locked).toBeUndefined();
-              expect(lockfile?.decision?.result).toBe(oldLock);
+              // Due: the choice stays and holds no result until a rebuild works.
+              expect(lockfile?.decision?.result).toBeNull();
               expect(lockfile?.revision).toBe(2);
               expect(reapplied.activity.at(-1)?.text).toContain("cannot rebuild");
             }
@@ -1390,7 +1399,8 @@ it.live("regenerates the lockfile in the settle in which AI fixes a locked manif
           expect(settled.items[1]?.decision).toMatchObject({ by, choice: "rebuild" });
           expect(settled.items[1]?.locked).toBe(by === "you" ? true : undefined);
           expect(readLock(world)).toBe("rebuilt lock\n");
-          expect(settled.items[1]?.revision).toBe(1);
+          // The user's locked one is saved as due with the manifest, then saved again when made.
+          expect(settled.items[1]?.revision).toBe(by === "you" ? 2 : 1);
         }
       }),
     ),
@@ -1454,7 +1464,8 @@ it.live("does not repeat a failed regeneration on the next settle", () =>
           expect(first.activity.at(-1)?.text).toContain("offline");
           const saves = yield* Ref.get(world.saves);
           const second = yield* runWith(world, script, settleFromFolder(first));
-          expect(second).toEqual(first);
+          expect(second.items).toEqual(first.items);
+          expect(second.activity).toEqual(first.activity);
           expect(yield* Ref.get(world.saves)).toBe(saves);
           // The user's rebuild choice is a standing request, so it is tried again, silently.
           expect(yield* Ref.get(calls)).toBe(by === "you" ? 2 : 1);
@@ -1498,6 +1509,12 @@ it.live("puts AI's edit back on an item reopened for the user, so it can still b
   ),
 );
 
+/** A check pass that ran to its end is on record. */
+const PASSED_ONCE = {
+  state: "failed" as const,
+  results: [{ id: "test", label: "tests", state: "failed" as const, endedAt: AT, findings: [] }],
+};
+
 const twoChanges = (first: string, second: string) => `${first}\nk1\nk2\nk3\n${second}\n`;
 
 it.live("puts back an AI result that lost the lines of a locked change", () =>
@@ -1525,7 +1542,7 @@ it.live("puts back an AI result that lost the lines of a locked change", () =>
           picks,
           changes: [{ ...first!, choice: "ours" as const, locked: true as const }, second!],
         };
-        const run = { ...filled, items: [partly] };
+        const run = { ...filled, step: "ai" as const, items: [partly] };
         const readFile = () => NodeFS.readFileSync(NodePath.join(world.folder, "a.txt"), "utf8");
 
         writeFiles(world.folder, { "a.txt": twoChanges("up1", "AI2") });
@@ -1547,12 +1564,38 @@ it.live("puts back an AI result that lost the lines of a locked change", () =>
   ),
 );
 
+const failingSaveOnce = (world: World): RunStore["Service"] => {
+  let failed = false;
+  return {
+    ...world.store,
+    change: (...args) => {
+      if (failed) return world.store.change(...args);
+      failed = true;
+      return Effect.fail(new MergeFailure({ code: "operation_failed", message: "injected" }));
+    },
+  };
+};
+
+const cutOffLock = (world: World, run: Run, cut: "update-index" | "checkout-index" | "save") => {
+  const lock = lockItems(run, "all");
+  if (cut === "save") {
+    return lock.pipe(Effect.provideService(RunStore, failingSaveOnce(world)), Effect.flip);
+  }
+  return provide(world, lock).pipe(
+    Effect.provideService(GitVcsDriver.GitVcsDriver, failingOnce(world, cut)),
+    Effect.flip,
+  );
+};
+
 it.live("does not take the result of a cut-off lock for AI's after the user took it back", () =>
   live(
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        for (const takenBack of ["cleared", "left for AI"] as const) {
+        const cases = (["update-index", "checkout-index", "save"] as const).flatMap((cut) =>
+          (["cleared", "left for AI"] as const).map((takenBack) => ({ cut, takenBack })),
+        );
+        for (const { cut, takenBack } of cases) {
           const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settle-cut-off-lock-" });
           const world = yield* makeWorld(
             root,
@@ -1564,15 +1607,13 @@ it.live("does not take the result of a cut-off lock for AI's after the user took
           const result = yield* put(world, "mine\n");
           const run = { ...world.run, items: [decided(world.run.items[0]!, result)] };
           yield* Ref.set(world.current, run);
-          yield* provide(world, lockItems(run, "all")).pipe(
-            Effect.provideService(GitVcsDriver.GitVcsDriver, failingOnce(world, "update-index")),
-            Effect.flip,
-          );
+          yield* cutOffLock(world, run, cut);
           const item = world.run.items[0]!;
           const open = takenBack === "cleared" ? item : { ...item, assigned: "ai" as const };
           const settled = yield* settle(world, { ...run, items: [open] });
-          expect(settled.items[0]).toEqual(open);
-          expect(indexState(world.folder, "a.txt")).toBe("unmerged");
+          expect(settled.items[0], cut).toEqual(open);
+          expect(indexState(world.folder, "a.txt"), cut).toBe("unmerged");
+          expect(settled.activity.at(-1)?.text, cut).toContain("a.txt");
         }
       }),
     ),
@@ -1657,6 +1698,685 @@ it.live("keeps picks of changes that survive moved inputs while one is still ope
             saved === undefined ? [] : Object.keys(JSON.parse(String(Buffer.from(saved))));
           expect(ids).toEqual(picked === 1 ? [chosen[0]!.id] : []);
         }
+      }),
+    ),
+  ),
+);
+
+const conflictsInTwoPlaces = {
+  base: twoChanges("base1", "base2"),
+  ours: twoChanges("ours1", "ours2"),
+  upstream: twoChanges("up1", "up2"),
+};
+
+/** One file with two conflicts, the first chosen as given and locked, while AI resolves. */
+const makePartlyLocked = Effect.fnUntraced(function* (
+  sides: typeof conflictsInTwoPlaces,
+  choice: "ours" | "upstream",
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settle-partly-locked-" });
+  const world = yield* makeWorld(
+    root,
+    { "a.txt": sides.base },
+    { "a.txt": sides.ours },
+    { "a.txt": sides.upstream },
+    (fork) => [itemAt(fork, "a.txt")],
+  );
+  yield* Ref.set(world.current, world.run);
+  const filled = yield* provide(world, reapply(world.run));
+  const [first, second] = filled.items[0]!.changes;
+  const picks = yield* put(world, JSON.stringify({ [first!.id]: { id: first!.id, choice } }));
+  const item = {
+    ...filled.items[0]!,
+    picks,
+    changes: [{ ...first!, choice, locked: true as const }, second!],
+  };
+  return { world, item, run: { ...filled, step: "ai" as const, items: [item] } };
+});
+
+it.live("keeps a check fix that replaces a locked line, by AI and by the user", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        for (const fixedBy of ["ai", "you"] as const) {
+          const { world, run } = yield* makePartlyLocked(conflictsInTwoPlaces, "ours");
+          writeFiles(world.folder, { "a.txt": twoChanges("ours1", "AI2") });
+          const resolved = yield* settle(world, run);
+          expect(resolved.items[0]?.decision?.by).toBe("ai");
+
+          const fix = twoChanges("fixed1", "AI2");
+          writeFiles(world.folder, { "a.txt": fix });
+          // The user's saved fix makes the item theirs before it is written; AI's does not.
+          const saved = yield* put(world, fix);
+          const item = resolved.items[0]!;
+          const items = fixedBy === "ai" ? [item] : [decided(item, saved)];
+          const purpose = fixedBy === "ai" ? ("checks" as const) : ("items" as const);
+          const checking = {
+            ...resolved,
+            items,
+            step: "checks" as const,
+            ai: { ...AI_RUN, purpose },
+            checks: PASSED_ONCE,
+          };
+          const settled = yield* settle(world, checking);
+          const after = NodeFS.readFileSync(NodePath.join(world.folder, "a.txt"), "utf8");
+          expect(after, fixedBy).toBe(fix);
+          expect(settled.items[0]?.decision?.by).toBe(fixedBy);
+          const result = world.blobs.get(settled.items[0]?.decision?.result ?? "");
+          expect(String(Buffer.from(result ?? []))).toBe(fix);
+        }
+      }),
+    ),
+  ),
+);
+
+it.live("refuses an AI result that holds more of a locked change than the pick", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cases = [
+          {
+            name: "both kept where one side was locked",
+            sides: conflictsInTwoPlaces,
+            choice: "ours" as const,
+            written: twoChanges("up1\nours1", "AI2"),
+          },
+          {
+            name: "lines an empty pick removed",
+            sides: { ...conflictsInTwoPlaces, upstream: "k1\nk2\nk3\nup2\n" },
+            choice: "upstream" as const,
+            written: twoChanges("ours1", "AI2"),
+          },
+        ];
+        for (const { name, sides, choice, written } of cases) {
+          const { world, item, run } = yield* makePartlyLocked(sides, choice);
+          writeFiles(world.folder, { "a.txt": written });
+          const settled = yield* settle(world, run);
+          expect(settled.items[0], name).toEqual(item);
+          expect(indexState(world.folder, "a.txt"), name).toBe("unmerged");
+        }
+      }),
+    ),
+  ),
+);
+
+it.live("accepts AI's result when a line of the refused side stands in another change too", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const sides = {
+          base: twoChanges("base1", "base2"),
+          ours: twoChanges("ours1", "ours2\n}"),
+          upstream: twoChanges("}", "up2\n}"),
+        };
+        const { world, run } = yield* makePartlyLocked(sides, "ours");
+        writeFiles(world.folder, { "a.txt": twoChanges("ours1", "AI2\n}") });
+        const settled = yield* settle(world, run);
+        expect(settled.items[0]?.decision?.by).toBe("ai");
+      }),
+    ),
+  ),
+);
+
+it.live("names only changes upstream made when AI kept the fork's file", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settle-skipped-ours-" });
+        const world = yield* makeWorld(
+          root,
+          { "a.txt": twoChanges("base1", "base2") },
+          { "a.txt": twoChanges("fork only", "base2") },
+          { "a.txt": twoChanges("base1", "upstream only") },
+          (fork) => [itemAt(fork, "a.txt")],
+        );
+        yield* Ref.set(world.current, world.run);
+        const filled = yield* provide(world, reapply(world.run));
+        expect(filled.items[0]!.changes).toHaveLength(2);
+        writeFiles(world.folder, { "a.txt": twoChanges("fork only", "base2") });
+        const settled = yield* settle(world, filled);
+        expect(settled.items[0]?.decision).toMatchObject({
+          choice: "ours",
+          skipped: { whole: true, labels: ["upstream only"] },
+        });
+      }),
+    ),
+  ),
+);
+
+it.live("keeps typed picks as the draft when moved inputs leave no change open", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { world, item, run } = yield* makePartlyLocked(conflictsInTwoPlaces, "ours");
+        const typed = item.changes.map(({ id }, index) => [
+          id,
+          { id, choice: "custom", text: `typed ${index}` },
+        ]);
+        const picks = yield* put(world, JSON.stringify(Object.fromEntries(typed)));
+        const moved = {
+          ...item,
+          picks,
+          inputs: { ...item.inputs, base: item.inputs.ours },
+          changes: item.changes.map((change) => ({ ...change, choice: "custom" as const })),
+        };
+        const before = { ...run, items: [moved] };
+        yield* Ref.set(world.current, before);
+        const reapplied = yield* provide(world, reapply(before));
+        const after = reapplied.items[0]!;
+        expect(after.decision).toBeUndefined();
+        expect(after.picks).toBeUndefined();
+        expect(after.changes.map((change) => change.choice)).toEqual([undefined, undefined]);
+        const draft = world.blobs.get(after.draft ?? "");
+        expect(String(Buffer.from(draft ?? []))).toBe(twoChanges("typed 0", "typed 1"));
+      }),
+    ),
+  ),
+);
+
+it.live("regenerates the lockfile once after a fix replaced a locked manifest", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeLockWorld("t3-settle-fixed-manifest-");
+        const calls = yield* Ref.make(0);
+        const script = countingScript(world, calls);
+        const mine = yield* put(world, "mine\n");
+        const run = {
+          ...world.run,
+          items: [
+            decided(world.run.items[0]!, mine),
+            decided(world.run.items[1]!, null, "you", "rebuild"),
+          ],
+        };
+        yield* Ref.set(world.current, run);
+        const locked = yield* runWith(world, script, lockItems(run, "all"));
+        yield* Ref.set(calls, 0);
+
+        // What saveFix of the checks leaves: the new result saved, written and staged.
+        const fixed = yield* put(world, "fixed\n");
+        const [manifest, lockfile] = locked.items;
+        const items = [
+          { ...manifest!, decision: { ...manifest!.decision!, result: fixed } },
+          lockfile!,
+        ];
+        const saved = { ...locked, step: "checks" as const, items };
+        writeFiles(world.folder, { "package.json": "fixed\n" });
+        yield* Ref.set(world.current, saved);
+        const settled = yield* runWith(world, script, settleFromFolder(saved));
+        expect(yield* Ref.get(calls)).toBe(1);
+        yield* runWith(world, script, settleFromFolder(settled));
+        expect(yield* Ref.get(calls)).toBe(1);
+      }),
+    ),
+  ),
+);
+
+/** a.txt locked on "mine" and in the folder, as the lock left it. */
+const readA = (world: World) => NodeFS.readFileSync(NodePath.join(world.folder, "a.txt"), "utf8");
+
+const makeLockedWorld = Effect.fnUntraced(function* (by: "you" | "ai") {
+  const fs = yield* FileSystem.FileSystem;
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settle-cut-off-fix-" });
+  const world = yield* makeWorld(
+    root,
+    { "a.txt": "base\n" },
+    { "a.txt": "ours\n" },
+    { "a.txt": "upstream\n" },
+    (fork) => [itemAt(fork, "a.txt")],
+  );
+  const mine = yield* put(world, "mine\n");
+  const run = { ...world.run, items: [decided(world.run.items[0]!, mine)] };
+  yield* Ref.set(world.current, run);
+  const locked = yield* provide(world, lockItems(run, "all"));
+  const item = locked.items[0]!;
+  const decision = { ...item.decision!, by };
+  const items = [{ ...item, decision }];
+  return { world, run: { ...locked, step: "checks" as const, items } };
+});
+
+/** What saveFix of the checks saves before it writes anything. */
+const withSavedResult = (run: Run, path: string, result: Sha): Run => ({
+  ...run,
+  items: run.items.map((item) =>
+    item.path === path ? { ...item, decision: { ...item.decision!, result } } : item,
+  ),
+});
+
+it.live("writes a saved fix that was cut off before the file when locking", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        for (const by of ["you", "ai"] as const) {
+          const { world, run } = yield* makeLockedWorld(by);
+          const fixed = yield* put(world, "fixed\n");
+          const saved = withSavedResult(run, "a.txt", fixed);
+          yield* Ref.set(world.current, saved);
+          const locked = yield* provide(world, lockItems(saved, "all"));
+          expect(readA(world), by).toBe("fixed\n");
+          expect(git(world.folder, "show", ":a.txt"), by).toBe("fixed");
+          expect(locked.items, by).toEqual(saved.items);
+        }
+      }),
+    ),
+  ),
+);
+
+it.live("keeps a saved fix that was cut off before the file when settling a check", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        for (const purpose of ["checks", "ci"] as const) {
+          const { world, run } = yield* makeLockedWorld("you");
+          const fixed = yield* put(world, "fixed\n");
+          const saved = {
+            ...withSavedResult(run, "a.txt", fixed),
+            ai: { ...AI_RUN, purpose },
+          };
+          const settled = yield* settle(world, saved);
+          expect(settled.items, purpose).toEqual(saved.items);
+          expect(readA(world), purpose).toBe("fixed\n");
+          expect(git(world.folder, "show", ":a.txt"), purpose).toBe("fixed");
+        }
+      }),
+    ),
+  ),
+);
+
+it.live("leaves AI's edit of a locked file alone when locking, and settles it", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { world, run } = yield* makeLockedWorld("you");
+        NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), "AI fix\n");
+        yield* Ref.set(world.current, run);
+        const locked = yield* provide(world, lockItems(run, "all"));
+        expect(readA(world)).toBe("AI fix\n");
+        const settled = yield* settle(world, { ...locked, ai: { ...AI_RUN, purpose: "checks" } });
+        const saved = world.blobs.get(settled.items[0]?.decision?.result ?? "");
+        expect(String(Buffer.from(saved ?? []))).toBe("AI fix\n");
+        expect(readA(world)).toBe("AI fix\n");
+      }),
+    ),
+  ),
+);
+
+it.live("keeps AI's accepted fix when the save of the settle is cut off", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { world, run } = yield* makeLockedWorld("you");
+        const checking = { ...run, ai: { ...AI_RUN, purpose: "checks" as const } };
+        writeFiles(world.folder, { "a.txt": "AI fix\n" });
+        yield* Ref.set(world.current, checking);
+        yield* settleFromFolder(checking).pipe(
+          Effect.provideService(RunStore, failingSaveOnce(world)),
+          Effect.flip,
+        );
+        const settled = yield* settle(world, checking);
+        const saved = world.blobs.get(settled.items[0]?.decision?.result ?? "");
+        expect(String(Buffer.from(saved ?? []))).toBe("AI fix\n");
+        expect(readA(world)).toBe("AI fix\n");
+      }),
+    ),
+  ),
+);
+
+it.live("regenerates the lockfile once after writing back a cut-off manifest fix", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        for (const through of ["lock", "settle"] as const) {
+          const world = yield* makeLockWorld("t3-settle-cut-off-manifest-");
+          const calls = yield* Ref.make(0);
+          const script = countingScript(world, calls);
+          const mine = yield* put(world, "mine\n");
+          const run = {
+            ...world.run,
+            items: [
+              decided(world.run.items[0]!, mine),
+              decided(world.run.items[1]!, null, "you", "rebuild"),
+            ],
+          };
+          yield* Ref.set(world.current, run);
+          const locked = yield* runWith(world, script, lockItems(run, "all"));
+          yield* Ref.set(calls, 0);
+          const fixed = yield* put(world, "fixed\n");
+          const saved = withSavedResult(locked, "package.json", fixed);
+          yield* Ref.set(world.current, saved);
+          yield* through === "lock"
+            ? runWith(world, script, lockItems(saved, "all"))
+            : runWith(world, script, settleFromFolder({ ...saved, step: "checks" }));
+          expect(git(world.folder, "show", ":package.json"), through).toBe("fixed");
+          expect(yield* Ref.get(calls), through).toBe(1);
+        }
+      }),
+    ),
+  ),
+);
+
+/** The first save happens, and the process dies before anything after it. */
+const dyingAfterSave = (world: World): RunStore["Service"] => {
+  let died = false;
+  return {
+    ...world.store,
+    change: (...args) => {
+      if (died) return world.store.change(...args);
+      died = true;
+      return world.store
+        .change(...args)
+        .pipe(
+          Effect.andThen(
+            Effect.fail(new MergeFailure({ code: "operation_failed", message: "injected" })),
+          ),
+        );
+    },
+  };
+};
+
+it.live("rebuilds the lockfile after a cut right after the save that changed a manifest", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeLockWorld("t3-settle-due-lock-");
+        const calls = yield* Ref.make(0);
+        const script = countingScript(world, calls);
+        const mine = yield* put(world, "mine\n");
+        const run = {
+          ...world.run,
+          items: [
+            decided(world.run.items[0]!, mine),
+            decided(world.run.items[1]!, null, "you", "rebuild"),
+          ],
+        };
+        yield* Ref.set(world.current, run);
+        const locked = yield* runWith(world, script, lockItems(run, "all"));
+        yield* Ref.set(calls, 0);
+        writeFiles(world.folder, { "package.json": "AI fix\n" });
+        const checking = { ...locked, ai: { ...AI_RUN, purpose: "checks" as const } };
+        yield* Ref.set(world.current, checking);
+        yield* settleFromFolder(checking).pipe(
+          Effect.provideService(RunStore, dyingAfterSave(world)),
+          Effect.provideService(Script, script),
+          Effect.flip,
+        );
+        const cut = yield* Ref.get(world.current);
+        expect(cut.items[1]?.decision?.result).toBeNull();
+        expect(cut.items[1]?.locked).toBeUndefined();
+        const settled = yield* runWith(world, script, settleFromFolder(cut));
+        expect(yield* Ref.get(calls)).toBe(1);
+        expect(settled.items[1]?.locked).toBe(true);
+        expect(readLock(world)).toBe("rebuilt lock\n");
+        const saved = world.blobs.get(settled.items[1]?.decision?.result ?? "");
+        expect(String(Buffer.from(saved ?? []))).toBe("rebuilt lock\n");
+      }),
+    ),
+  ),
+);
+
+it.live("leaves an item another save changed in the meantime, and writes nothing for it", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settle-moved-item-" });
+        const world = yield* makeWorld(
+          root,
+          { "a.txt": "base\n" },
+          { "a.txt": "ours\n" },
+          { "a.txt": "upstream\n" },
+          (fork) => [itemAt(fork, "a.txt")],
+        );
+        writeFiles(world.folder, { "a.txt": "AI\n" });
+        yield* Ref.set(world.current, world.run);
+        const theirs = { ...world.run.items[0]!, assigned: "you" as const, revision: 1 };
+        const overtaken: RunStore["Service"] = {
+          ...world.store,
+          change: (...args) =>
+            Ref.update(world.current, (run) => ({ ...run, items: [theirs] })).pipe(
+              Effect.andThen(world.store.change(...args)),
+            ),
+        };
+        const settled = yield* settleFromFolder(world.run).pipe(
+          Effect.provideService(RunStore, overtaken),
+        );
+        expect(settled.items[0]).toEqual(theirs);
+        const gitDir = git(world.folder, "rev-parse", "--absolute-git-dir");
+        expect(NodeFS.existsSync(NodePath.join(gitDir, "upstream-merge-applied.json"))).toBe(false);
+      }),
+    ),
+  ),
+);
+
+it.live("writes the saved result after a cut between index and file, but keeps an edit", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        for (const scenario of ["settle", "lock", "cut twice", "AI result", "edited after"]) {
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settle-half-written-" });
+          const world = yield* makeWorld(
+            root,
+            { "a.txt": "base\n" },
+            { "a.txt": "ours\n" },
+            { "a.txt": "upstream\n" },
+            (fork) => [itemAt(fork, "a.txt")],
+          );
+          const byAi = scenario === "AI result";
+          if (!byAi) {
+            const mine = yield* put(world, "mine\n");
+            yield* provide(world, applyResults(world.run, [{ path: "a.txt", result: mine }]));
+          }
+          const saved = yield* put(world, "fix\n");
+          const item = decided(world.run.items[0]!, saved, byAi ? "ai" : "you");
+          const run: Run = {
+            ...world.run,
+            step: "checks",
+            ai: { ...AI_RUN, purpose: "checks" },
+            checks: PASSED_ONCE,
+            items: [byAi ? item : { ...item, locked: true }],
+          };
+          yield* Ref.set(world.current, run);
+          const cut = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+            effect.pipe(
+              Effect.provideService(GitVcsDriver.GitVcsDriver, failingOnce(world, "update-index")),
+              Effect.flip,
+            );
+          yield* cut(provide(world, applyResults(run, [{ path: "a.txt", result: saved }])));
+          if (scenario === "edited after") writeFiles(world.folder, { "a.txt": "other\n" });
+          if (scenario === "cut twice") yield* cut(provide(world, lockItems(run, "all")));
+          const locks = scenario === "lock" || scenario === "cut twice";
+          const after = locks
+            ? yield* provide(world, lockItems(run, "all"))
+            : yield* settle(world, run);
+          const expected = scenario === "edited after" ? "other\n" : "fix\n";
+          expect(readA(world), scenario).toBe(expected);
+          const result = world.blobs.get(after.items[0]?.decision?.result ?? "");
+          expect(String(Buffer.from(result ?? [])), scenario).toBe(expected);
+          expect(after.items[0]?.decision?.by, scenario).toBe(byAi ? "ai" : "you");
+        }
+      }),
+    ),
+  ),
+);
+
+const ROWS: ReadonlyArray<Row> = [
+  "locked",
+  "locked-changes",
+  "decided",
+  "yours",
+  "open",
+  "draft",
+  "lockfile",
+];
+const COLUMNS: ReadonlyArray<Column> = ["ai-items", "fix", "cut-off"];
+
+it("answers every cell of the policy table", () => {
+  const table = ROWS.map((row) => [row, COLUMNS.map((column) => verdictOf(row, column))]);
+  expect(Object.fromEntries(table)).toEqual({
+    locked: ["put-back", "keep-fix", "write-saved"],
+    "locked-changes": ["record-keeping-locks", "record", "write-saved"],
+    decided: ["put-back", "put-back", "lock"],
+    yours: ["put-back", "put-back", "write-saved"],
+    open: ["record", "record", "write-saved"],
+    draft: ["leave", "leave", "leave"],
+    lockfile: ["rebuild", "keep-fix", "rebuild"],
+  });
+});
+
+const MINE = twoChanges("ours1", "mine2");
+const NEWER = twoChanges("ours1", "newer2");
+/** Drops the locked line "ours1". */
+const EDIT = twoChanges("up1", "edit2");
+
+const DURING: Readonly<Record<Column, Partial<Run>>> = {
+  "ai-items": { step: "ai", ai: { ...AI_RUN, purpose: "items" } },
+  fix: { step: "checks", ai: { ...AI_RUN, purpose: "checks" }, checks: PASSED_ONCE },
+  "cut-off": { step: "checks", ai: { ...AI_RUN, purpose: "checks" }, checks: PASSED_ONCE },
+};
+
+/** What a cell leaves: a.txt ("prepared" = as after the rules), the item's decision, a note. */
+interface Cell {
+  readonly row: Row;
+  readonly column: Column;
+  readonly file: string;
+  readonly by: "you" | "ai" | undefined;
+  readonly noted: boolean;
+}
+
+const cell = (row: Row, column: Column, left: Omit<Cell, "row" | "column">): Cell => ({
+  row,
+  column,
+  ...left,
+});
+
+const CELLS: ReadonlyArray<Cell> = [
+  cell("locked", "ai-items", { file: MINE, by: "you", noted: true }),
+  cell("locked", "fix", { file: EDIT, by: "you", noted: true }),
+  cell("locked", "cut-off", { file: NEWER, by: "you", noted: true }),
+  cell("locked-changes", "ai-items", { file: MINE, by: "ai", noted: true }),
+  cell("locked-changes", "fix", { file: EDIT, by: "ai", noted: false }),
+  cell("locked-changes", "cut-off", { file: NEWER, by: "ai", noted: true }),
+  cell("decided", "ai-items", { file: MINE, by: "you", noted: true }),
+  cell("decided", "fix", { file: MINE, by: "you", noted: true }),
+  cell("decided", "cut-off", { file: MINE, by: "you", noted: false }),
+  cell("yours", "ai-items", { file: "prepared", by: undefined, noted: true }),
+  cell("yours", "fix", { file: "prepared", by: undefined, noted: true }),
+  cell("yours", "cut-off", { file: "prepared", by: undefined, noted: true }),
+  cell("open", "ai-items", { file: EDIT, by: "ai", noted: false }),
+  cell("open", "fix", { file: EDIT, by: "ai", noted: false }),
+  cell("open", "cut-off", { file: NEWER, by: "ai", noted: true }),
+  cell("draft", "ai-items", { file: EDIT, by: undefined, noted: false }),
+  cell("draft", "fix", { file: EDIT, by: undefined, noted: false }),
+  cell("draft", "cut-off", { file: MINE, by: undefined, noted: false }),
+];
+
+/** The item of a row, as the run holds it; `result` is what it says the file holds. */
+const itemOfRow = (
+  row: Row,
+  item: Item,
+  { plain, result }: { readonly plain: Item; readonly result: Sha },
+): Item => {
+  if (row === "locked") return { ...decided(plain, result), locked: true };
+  if (row === "locked-changes") return decided(item, result, "ai");
+  if (row === "decided") return decided(plain, result);
+  if (row === "yours") return { ...plain, assigned: "you", draft: result };
+  if (row === "open") return decided(plain, result, "ai");
+  return { ...plain, draft: result };
+};
+
+it.live.each(CELLS)("$row / $column", ({ row, column, file, by, noted }) =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { world, item } = yield* makePartlyLocked(conflictsInTwoPlaces, "ours");
+        const mine = yield* put(world, MINE);
+        const newer = yield* put(world, NEWER);
+        const cut = column === "cut-off";
+        // Only a user's decision that was never locked has not reached the folder.
+        if (!(cut && row === "decided")) {
+          yield* provide(world, applyResults(world.run, [{ path: "a.txt", result: mine }]));
+        }
+        if (!cut) writeFiles(world.folder, { "a.txt": EDIT });
+        const moved = cut && (row === "locked" || row === "locked-changes" || row === "open");
+        const plain = world.run.items[0]!;
+        const before = itemOfRow(row, item, { plain, result: moved ? newer : mine });
+        const run = { ...world.run, ...DURING[column], items: [before] };
+        yield* Ref.set(world.current, run);
+        const settled = yield* provide(world, settleFromFolder(run));
+        // A restore writes other marker labels than the rules, so the index says it is as prepared.
+        if (file === "prepared") expect(indexState(world.folder, "a.txt")).toBe("unmerged");
+        else expect(readA(world)).toBe(file);
+        expect(settled.items[0]?.decision?.by).toBe(by);
+        expect(settled.activity.some((entry) => entry.text.includes("a.txt"))).toBe(noted);
+      }),
+    ),
+  ),
+);
+
+/** A locked manifest and a rebuilt lockfile, both written by the app. */
+const makeRebuiltWorld = Effect.fnUntraced(function* () {
+  const world = yield* makeLockWorld("t3-settle-cell-lockfile-");
+  const calls = yield* Ref.make(0);
+  const script = countingScript(world, calls);
+  const mine = yield* put(world, "mine\n");
+  const items = [
+    decided(world.run.items[0]!, mine),
+    decided(world.run.items[1]!, null, "you", "rebuild"),
+  ];
+  const run = { ...world.run, items };
+  yield* Ref.set(world.current, run);
+  const locked = yield* runWith(world, script, lockItems(run, "all"));
+  return { world, script, run: locked };
+});
+
+it.live.each([
+  { column: "ai-items" as const, lock: "rebuilt lock\n" },
+  { column: "fix" as const, lock: "AI lock\n" },
+  { column: "cut-off" as const, lock: "rebuilt lock\n" },
+])("lockfile / $column", ({ column, lock }) =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { world, script, run } = yield* makeRebuiltWorld();
+        const [manifest, lockfile] = run.items;
+        // Cut off: the save said the lockfile is due, and the process died before making it.
+        const due = {
+          ...Struct.omit(lockfile!, ["locked"]),
+          decision: { ...lockfile!.decision!, by: "ai" as const, result: null },
+        };
+        if (column !== "cut-off") writeFiles(world.folder, { "pnpm-lock.yaml": "AI lock\n" });
+        const items = [manifest!, column === "cut-off" ? due : lockfile!];
+        const during = { ...run, ...DURING[column], items };
+        yield* Ref.set(world.current, during);
+        const settled = yield* runWith(world, script, settleFromFolder(during));
+        expect(readLock(world)).toBe(lock);
+        const saved = world.blobs.get(settled.items[1]?.decision?.result ?? "");
+        expect(String(Buffer.from(saved ?? []))).toBe(lock);
+      }),
+    ),
+  ),
+);
+
+it.live("decided / saved by the user's fix", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { world } = yield* makePartlyLocked(conflictsInTwoPlaces, "ours");
+        const mine = yield* put(world, MINE);
+        yield* provide(world, applyResults(world.run, [{ path: "a.txt", result: mine }]));
+        // What saveFix leaves: the user's text saved as theirs, written and staged.
+        writeFiles(world.folder, { "a.txt": NEWER });
+        const newer = yield* put(world, NEWER);
+        const items = [decided(world.run.items[0]!, newer)];
+        const run = { ...world.run, ...DURING.fix, items };
+        yield* Ref.set(world.current, run);
+        const settled = yield* provide(world, settleFromFolder(run));
+        expect(readA(world)).toBe(NEWER);
+        expect(settled.items[0]).toMatchObject({ locked: true, decision: { result: newer } });
+        expect(settled.activity).toEqual(run.activity);
       }),
     ),
   ),

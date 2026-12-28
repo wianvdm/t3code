@@ -274,8 +274,11 @@ export const lockfileScopeBreachesOf = Effect.fn("upstream-sync.lockfileScopeBre
     readonly registry: SeamRegistry;
   },
 ) {
-  const before = yield* git(cwd, ["show", `${input.targetRef}:${LOCKFILE_PATH}`]);
   const targetBlobs = yield* treeBlobs(cwd, input.targetRef);
+  // A release without a lockfile is compared with an empty one.
+  const before = targetBlobs.has(LOCKFILE_PATH)
+    ? yield* git(cwd, ["show", `${input.targetRef}:${LOCKFILE_PATH}`])
+    : "";
   return lockfileScopeBreaches({
     changedEntries: changedLockfileEntries({ before, after: input.lockfile }),
     allowedEntries: allowedLockfileEntries({

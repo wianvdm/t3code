@@ -37,8 +37,10 @@ import {
   type MergeChange,
   parseFile,
   resultFromText,
+  sameLines,
   type Segment,
   skippedLabels,
+  upstreamLabels,
 } from "./mergeResult.ts";
 import { DecisionsModule, RunStore, type Script } from "./modules.ts";
 import { reapply, reopenForAi, reopenForUser, settleFromFolder } from "./settleFolder.ts";
@@ -105,9 +107,6 @@ const allowedChoices = (loaded: LoadedItem): ReadonlyArray<Choice> => {
 /** Only here does a whole choice apply change by change; elsewhere it takes one side's file. */
 const isPerChange = (item: Item) => item.kind === "both-changed" && !isRemoved(item);
 
-const sameLines = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
-  a.length === b.length && a.every((line, index) => line === b[index]);
-
 /** The three-way merge, where the fork wins wherever both sides changed. */
 const reapplyChoice = ({ ours, base }: MergeChange) =>
   sameLines(ours, base) ? "upstream" : "ours";
@@ -171,7 +170,7 @@ const leftOut = (segments: ReadonlyArray<Segment>, result: Uint8Array | null): S
 
 const skippedBy = (loaded: LoadedItem, choice: Choice, result: Uint8Array | null): Skipped => {
   if (choice === "ours") {
-    return { whole: true, labels: changesIn(loaded).map((change) => change.label) };
+    return { whole: true, labels: loaded.kind === "text" ? upstreamLabels(loaded.segments) : [] };
   }
   if (loaded.kind !== "text") return undefined;
   if (choice === "custom" || choice === "reapply") return leftOut(loaded.segments, result);

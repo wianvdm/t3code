@@ -7,7 +7,6 @@ import {
   MergeFailure,
   type Progress,
   type Run,
-  type Sha,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
 import * as DateTime from "effect/DateTime";
@@ -18,8 +17,9 @@ import { flow } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Struct from "effect/Struct";
 
-import { GitVcsDriver } from "../facade.server.ts";
+import { GitVcsDriver, type ProcessRunner } from "../facade.server.ts";
 import {
   capFindings,
   type CheckEnd,
@@ -35,6 +35,8 @@ import {
 } from "./checkList.ts";
 import { commitMerge, readSubject } from "./commit.ts";
 import { ensureInstalled, isInstallSettled } from "./install.ts";
+import { loadItems } from "./itemContent.ts";
+import { skippedLabels } from "./mergeResult.ts";
 import {
   type Allowed,
   ChecksModule,
@@ -46,7 +48,7 @@ import {
   ScriptFailed,
 } from "./modules.ts";
 
-type ChecksServices = CheckServices | Script | DecisionsModule;
+type ChecksServices = CheckServices | Script | DecisionsModule | ProcessRunner.ProcessRunner;
 
 type Stage = "state" | "gates";
 
@@ -567,17 +569,22 @@ const stage = (run: Run, paths: ReadonlyArray<string>) =>
     args: ["--literal-pathspecs", "add", "--force", "--", ...paths],
   });
 
-/** The next lock writes a locked item's result back, so the fix has to become that result. */
+/** What the run holds wins over the folder later, so a fix has to become every decided item's result. */
 const storeResults = Effect.fn("ChecksModule.storeResults")(function* (
   run: Run,
   files: ReadonlyArray<FixedFile>,
 ) {
   const store = yield* RunStore;
-  const locked = new Set(run.items.filter((item) => item.locked).map((item) => item.path));
-  const results = new Map<string, Sha>();
-  for (const file of files.filter((fix) => locked.has(fix.path))) {
-    const bytes = new TextEncoder().encode(file.text);
-    results.set(file.path, yield* store.putBlob(run.runId, bytes));
+  const texts = new Map(files.map((fix) => [fix.path, fix.text]));
+  const decided = run.items.filter((item) => item.decision !== undefined && texts.has(item.path));
+  const results = new Map<string, Pick<ItemDecision, "result" | "skipped">>();
+  for (const loaded of yield* loadItems(run, decided)) {
+    const { path } = loaded.item;
+    const bytes = new TextEncoder().encode(texts.get(path));
+    const result = yield* store.putBlob(run.runId, bytes);
+    const labels = loaded.kind === "text" ? skippedLabels(loaded.segments, bytes) : [];
+    const skipped = labels.length === 0 ? {} : { skipped: { whole: false, labels } };
+    results.set(path, { result, ...skipped });
   }
   return results;
 });
@@ -602,17 +609,11 @@ const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
       state: current.checks.state === "passed" ? "not-run" : current.checks.state,
     },
     items: current.items.map((item) => {
-      const result = results.get(item.path);
-      if (result === undefined) return item;
-      const skipped = item.decision?.skipped;
-      const decision: ItemDecision = {
-        by: "you",
-        choice: "custom",
-        result,
-        at,
-        ...(skipped === undefined ? {} : { skipped }),
-      };
-      return { ...item, decision, revision: item.revision + 1 };
+      const fixed = results.get(item.path);
+      if (fixed === undefined) return item;
+      const decision: ItemDecision = { by: "you", choice: "custom", at, ...fixed };
+      const kept = item.assigned === "ai" ? Struct.omit(item, ["assigned"]) : item;
+      return { ...kept, decision, revision: item.revision + 1 };
     }),
   }));
   for (const file of files) yield* writeFix(run, file);
