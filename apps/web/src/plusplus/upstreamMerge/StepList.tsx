@@ -12,6 +12,8 @@ function StepDetails({
   readonly row: StepRow;
   readonly detailsOpen: boolean;
 }) {
+  // Muted text is too faint on the current row's accent background.
+  const detailColor = row.state === "current" ? "text-accent-foreground" : "text-muted-foreground";
   return (
     <span className="min-w-0 flex-1">
       <span
@@ -27,8 +29,8 @@ function StepDetails({
         <span
           className={
             detailsOpen
-              ? "mt-0.5 block text-xs text-muted-foreground"
-              : "mt-0.5 block text-xs text-muted-foreground @min-[801px]/merge:@max-[1101px]/merge:hidden"
+              ? `mt-0.5 block text-xs ${detailColor}`
+              : `mt-0.5 block text-xs ${detailColor} @min-[801px]/merge:@max-[1101px]/merge:hidden`
           }
         >
           {row.detail}
@@ -96,8 +98,8 @@ export function StepList({ view }: { readonly view: MergeView }) {
   if (view.steps.length === 0 || view.currentStep === null) return null;
 
   return (
-    <div className="shrink-0 @max-[800px]/merge:w-full @min-[801px]/merge:border-r">
-      <div className="hidden items-center justify-between gap-2 border-b px-3 py-2 @max-[800px]/merge:flex">
+    <div className="shrink-0 @max-[801px]/merge:w-full @min-[801px]/merge:border-r">
+      <div className="hidden items-center justify-between gap-2 border-b px-3 py-2 @max-[801px]/merge:flex">
         <span className="min-w-0 truncate text-sm">
           <T>
             Step <Var>{view.currentStep.number}</Var> of <Var>{view.steps.length}</Var> ·{" "}
@@ -116,8 +118,8 @@ export function StepList({ view }: { readonly view: MergeView }) {
       </div>
       <nav
         aria-label={gt`Merge steps`}
-        className={`w-52 p-2 @max-[1100px]/merge:w-46 @max-[800px]/merge:w-full ${
-          allSteps ? "" : "@max-[800px]/merge:hidden"
+        className={`w-52 p-2 @max-[1100px]/merge:w-46 @max-[801px]/merge:w-full ${
+          allSteps ? "" : "@max-[801px]/merge:hidden"
         } ${
           collapsible && !detailsOpen
             ? "@min-[801px]/merge:@max-[1100px]/merge:w-10.5 @min-[1050px]/merge:@max-[1100px]/merge:w-35"
@@ -125,7 +127,7 @@ export function StepList({ view }: { readonly view: MergeView }) {
         }`}
       >
         {collapsible ? (
-          <div className="mb-1 hidden @max-[1100px]/merge:block @max-[800px]/merge:hidden">
+          <div className="mb-1 hidden @max-[1100px]/merge:block @max-[801px]/merge:hidden">
             <Button
               variant="ghost"
               size="xs"

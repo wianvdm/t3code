@@ -30,15 +30,37 @@ import { closeReview, openReview, useMerge } from "../mergeState";
 import { useResolver } from "../resolver/useResolver";
 import { HandoffStage } from "./HandoffStage";
 
+const socket = vi.hoisted(() => ({ drop: () => {} }));
+
 vi.mock(
   "../../../../../../packages/client-runtime/src/connection/driver.ts",
   async (importOriginal) => {
-    const [actual, { fakeDriver }, Layer] = await Promise.all([
+    const [actual, { fakeDriver }, Deferred, Effect, Layer, model] = await Promise.all([
       importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
       import("../../../../test/fakeEnvironment"),
+      import("effect/Deferred"),
+      import("effect/Effect"),
       import("effect/Layer"),
+      import("../../../../../../packages/client-runtime/src/connection/model.ts"),
     ]);
-    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+    const connect: FakeDriver["connect"] = (entry) =>
+      Effect.gen(function* () {
+        const lease = yield* fakeDriver.connect(entry);
+        const closed = yield* Deferred.make<
+          never,
+          InstanceType<typeof model.ConnectionTransientError>
+        >();
+        const dropped = new model.ConnectionTransientError({
+          reason: "transport",
+          detail: "The test dropped the connection.",
+        });
+        socket.drop = () => void Deferred.doneUnsafe(closed, Effect.fail(dropped));
+        return { ...lease, session: { ...lease.session, closed: Deferred.await(closed) } };
+      });
+    return {
+      ...actual,
+      layer: Layer.succeed(actual.ConnectionDriver, { ...fakeDriver, connect }),
+    };
   },
 );
 
@@ -122,12 +144,13 @@ function handoffSnapshot(runId: string): Snapshot {
 
 // The app keeps one merge subscription across tests, so each test pushes its run into it.
 let latestSnapshot: Snapshot;
+let silent = false;
 const subscribers = new Set<Queue.Queue<Snapshot>>();
 const mergeSubscription = () =>
   Stream.unwrap(
     Effect.gen(function* () {
       const queue = yield* Queue.unbounded<Snapshot>();
-      yield* Queue.offer(queue, latestSnapshot);
+      if (!silent) yield* Queue.offer(queue, latestSnapshot);
       subscribers.add(queue);
       yield* Effect.addFinalizer(() => Effect.sync(() => subscribers.delete(queue)));
       return Stream.fromQueue(queue);
@@ -208,6 +231,7 @@ function answerModels(stack: AsyncDisposableStack, failing: () => boolean) {
 async function setup(runId: string, prepare?: (stack: AsyncDisposableStack) => void) {
   closeReview();
   const stack = new AsyncDisposableStack();
+  silent = false;
   await page.viewport(1000, 900);
   localStorage.setItem("t3code:upstream-merge-preview", "1");
   stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
@@ -276,6 +300,16 @@ it("shows why the models or the project list did not load and restores them on r
   await button("Model").click();
   await expect.element(page.getByRole("option", { name: /GPT-5\.4/ })).toBeVisible();
   expect(app.handedOver).toStrictEqual([]);
+});
+
+it("does not hand over before a reconnected session sends the run", async () => {
+  await using _app = await setup("run-reconnect");
+  await expect.element(primary()).toBeEnabled();
+
+  silent = true;
+  socket.drop();
+
+  await expect.element(primary()).toBeDisabled();
 });
 
 it("states what goes to AI and sends only the run on the primary click", async () => {

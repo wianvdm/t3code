@@ -4,7 +4,7 @@ import { Button } from "../../facade";
 import { Checkbox } from "../../facade.upstreamMerge";
 import { CodeBlock, type CodeRow } from "./CodeBlock";
 import { ItemChoices, ItemHeader } from "./ItemHeader";
-import { HandEditors, ResultPane } from "./ResultPane";
+import { FileText, HandEditors, ResultPane } from "./ResultPane";
 import { hasTwoSides, isEditable, type ResolvedChange, type Side } from "./resolver.logic";
 import type { ViewProps } from "./SideBySide";
 
@@ -108,6 +108,7 @@ export function InPlace(props: ViewProps) {
         <ResultPane run={run} resolved={resolved} change={null} resolver={resolver} />
       ) : null}
       <HandEditors run={run} resolved={resolved} resolver={resolver} />
+      <FileText run={run} resolved={resolved} resolver={resolver} />
       <Button
         size="sm"
         variant="outline"

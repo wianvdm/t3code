@@ -36,6 +36,7 @@ import {
   TableHeader,
   TableRow,
 } from "../../facade.upstreamMerge";
+import { useGuardedCommand } from "../MergeActions";
 import { useMerge, useMergeCommand } from "../mergeState";
 import { mergeCounts, type ConflictSelection, type StageProps } from "../mergeView.logic";
 import {
@@ -305,15 +306,18 @@ function Unfinished({ items }: { readonly items: ReadonlyArray<Item> }) {
 
 function HandoffReview({
   run,
+  view,
   environmentId,
 }: {
   readonly run: Run;
+  readonly view: StageProps["view"];
   readonly environmentId: EnvironmentId;
 }) {
   const gt = useGT();
   const resolver = useResolver(run);
   const model = useHandoffModel(run, environmentId);
   const handToAi = useMergeCommand("handToAi");
+  const guard = useGuardedCommand("handToAi", run);
   const [attempted, setAttempted] = useState(false);
   const items = visibleItems(run);
   // A save refused on a locked item cannot be retried into place, so it does not hold the handoff.
@@ -325,8 +329,9 @@ function HandoffReview({
   const loadFailed = model.projectCause !== null || model.catalogCause !== null;
   const count = mergeCounts(run).left;
   const canHandOver =
-    handToAi.allowed &&
-    !handToAi.pending &&
+    !view.reconnecting &&
+    guard.allowed &&
+    !guard.busy &&
     model.ready &&
     !resolver.saving &&
     !saveFailure &&
@@ -335,7 +340,7 @@ function HandoffReview({
   const handOver = () => {
     setAttempted(true);
     const { runId } = run;
-    void handToAi.run(
+    void guard.send(
       model.picked === null ? { runId } : { runId, model: model.resolved.selectedModelSelection },
     );
   };
@@ -397,10 +402,10 @@ function HandoffReview({
   );
 }
 
-export function HandoffStage({ run }: StageProps & ConflictSelection) {
+export function HandoffStage({ run, view }: StageProps & ConflictSelection) {
   const environmentId = useMerge().projectRef?.environmentId;
   if (environmentId === undefined) return null;
-  return <HandoffReview run={run} environmentId={environmentId} />;
+  return <HandoffReview run={run} view={view} environmentId={environmentId} />;
 }
 
 export function Banner(_props: StageProps & ConflictSelection) {

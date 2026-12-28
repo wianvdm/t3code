@@ -13,6 +13,7 @@ import {
   type ResolvedItem,
   type Slot,
 } from "./resolver.logic";
+import { replacesStartedText } from "./ResultPane";
 import type { ResolverHandle } from "./useResolver";
 
 const PATH_LIMIT = 52;
@@ -175,9 +176,12 @@ export function ItemChoices(props: ItemChoicesProps) {
   const gt = useGT();
   const { item, totalChanges } = resolved;
   const editable = resolver.allowed && isEditable(run, item);
+  const notPermitted = resolver.denied
+    ? gt`You do not have permission to decide these items.`
+    : null;
   // A whole choice would rewrite a change that is already locked.
   const wholeDisabled = !editable || item.changes.some((change) => change.locked);
-  const refusal = refusalText(run, item, gt);
+  const refusal = refusalText(run, item, gt) ?? notPermitted;
   const partlyLocked = item.locked !== true && item.changes.some((change) => change.locked);
   const canFinish =
     editable && run.step === "ai" && resolved.decidedBy === "you" && !resolved.locked;
@@ -188,6 +192,9 @@ export function ItemChoices(props: ItemChoicesProps) {
         <p className={HELP_CLASS}>
           {gt`These buttons decide all ${{ count: totalChanges }} changes in this file. Decide one change at a time below.`}
         </p>
+      ) : null}
+      {replacesStartedText({ run, resolved, resolver }) ? (
+        <p className={HELP_CLASS}>{gt`Choosing here replaces the text you started below.`}</p>
       ) : null}
       <div className="flex flex-wrap gap-1.5">
         {options.map((option) => {
@@ -229,7 +236,11 @@ export function ItemChoices(props: ItemChoicesProps) {
         </p>
       )}
       {canFinish ? (
-        <Button size="sm" disabled={resolver.saving} onClick={() => resolver.finish(item)}>
+        <Button
+          size="sm"
+          disabled={resolver.saving || resolver.isFinishing(item.path)}
+          onClick={() => resolver.finish(item)}
+        >
           {gt`Done with this item`}
         </Button>
       ) : null}

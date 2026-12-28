@@ -145,6 +145,12 @@ function RunPage({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [narrowConflicts, setNarrowConflicts] = useState(false);
   const [shownScreen, setShownScreen] = useState(view.screen);
+  const stageContainer = useRef<HTMLDivElement>(null);
+  const previousFocus = useRef<{
+    readonly screen: ScreenName;
+    readonly element: Element | null;
+    readonly insideStage: boolean;
+  } | null>(null);
   if (shownScreen !== view.screen) {
     setShownScreen(view.screen);
     if (DISCARD_SCREENS.has(view.screen)) setNarrowConflicts(false);
@@ -155,9 +161,58 @@ function RunPage({
   const stageProps = { run, view, selectedPath, onSelectPath: setSelectedPath };
   const stage = SCREEN_STAGES[view.screen] ?? STOPPED_STAGE;
   const canOpenFolder = config?.availableEditors.includes("file-manager") ?? false;
+  const pushed = run.facts["branch-pushed"].state === "yes" || run.ship?.pushedSha !== undefined;
+  const showPushedDiscardNote =
+    pushed && !view.canDiscard && !["done", "removing", "discarded", "closed"].includes(run.status);
+  // Two questions in a row share a headline, so what is asked is part of what is announced.
+  const spoken =
+    view.tone === "waiting" && view.need !== null ? `${view.headline} ${view.need}` : view.headline;
+  const announcement = ["waiting", "failed", "done"].includes(view.tone) ? spoken : "";
+  const rememberFocus = useEffectEvent((element: HTMLElement) => {
+    previousFocus.current = {
+      screen: view.screen,
+      element,
+      insideStage: stageContainer.current?.contains(element) ?? false,
+    };
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers the control focused before a server-driven stage replacement.
+  useEffect(() => {
+    const onFocus = (event: FocusEvent) => {
+      if (event.target instanceof HTMLElement) rememberFocus(event.target);
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores keyboard focus after the focused stage or control is removed.
+  useEffect(() => {
+    const previous = previousFocus.current;
+    if (previous === null || previous.screen === view.screen) return;
+    // What the user is still typing into keeps the focus.
+    if (previous.element?.isConnected && previous.element === document.activeElement) return;
+    const vanished = previous.element !== null && !previous.element.isConnected;
+    if (!previous.insideStage && !vanished) return;
+    const heading = stageContainer.current?.querySelector<HTMLElement>(
+      "[data-stage-heading], h1, h2",
+    );
+    if (!heading) return;
+    // Not every stage's heading is focusable by itself, and focus() would then do nothing.
+    if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+    heading.focus();
+  }, [view.screen]);
 
   return (
     <>
+      <p
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        aria-label={gt`Merge status`}
+        className="sr-only"
+      >
+        {announcement}
+      </p>
       <WorkspacePageHeader
         electron={isElectron}
         className="h-auto! min-h-[var(--workspace-topbar-height)]! max-h-none! border-b py-2"
@@ -215,9 +270,9 @@ function RunPage({
               </div>
             ) : null}
           </div>
-          <div className="flex shrink-0 items-center gap-2 @max-[560px]/merge:w-full">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 @max-[560px]/merge:w-full">
             {hasConflicts ? (
-              <div className="hidden @max-[800px]/merge:block">
+              <div className="hidden @max-[801px]/merge:block">
                 <Button
                   variant="outline"
                   size="sm"
@@ -244,7 +299,7 @@ function RunPage({
                 <T>Open AI thread</T>
               </Button>
             )}
-            {view.canDiscard ? (
+            {view.canDiscard && view.screen !== "discard" ? (
               <Button
                 variant="destructive-outline"
                 size="sm"
@@ -257,6 +312,11 @@ function RunPage({
               </Button>
             ) : null}
           </div>
+          {showPushedDiscardNote ? (
+            <p className="w-full text-xs text-muted-foreground">
+              <T>The branch is already pushed. Close it on GitHub instead.</T>
+            </p>
+          ) : null}
         </div>
       </WorkspacePageHeader>
 
@@ -289,16 +349,16 @@ function RunPage({
         <div className="flex min-h-0 flex-1 flex-col @min-[801px]/merge:flex-row">
           <StepList view={view} />
           <div
-            className={`min-w-0 flex-1 p-4 @min-[801px]/merge:p-5 ${hasConflicts && narrowConflicts ? "@max-[800px]/merge:hidden" : ""}`}
+            className={`min-w-0 flex-1 p-4 @min-[801px]/merge:p-5 ${hasConflicts && narrowConflicts ? "@max-[801px]/merge:hidden" : ""}`}
           >
-            <div data-merge-stage className="mx-auto w-full max-w-3xl">
+            <div ref={stageContainer} data-merge-stage className="mx-auto w-full max-w-3xl">
               <stage.stage {...stageProps} />
             </div>
           </div>
           {hasConflicts ? (
             <aside
               aria-label={gt`Conflicts`}
-              className={`w-68 shrink-0 border-t p-4 @max-[1100px]/merge:w-58 @min-[801px]/merge:block @min-[801px]/merge:border-t-0 @min-[801px]/merge:border-l ${
+              className={`w-full shrink-0 border-t p-4 @min-[801px]/merge:block @min-[801px]/merge:w-68 @min-[801px]/merge:border-t-0 @min-[801px]/merge:border-l @min-[801px]/merge:@max-[1100px]/merge:w-58 ${
                 narrowConflicts ? "block" : "hidden"
               }`}
             >
@@ -324,7 +384,10 @@ export function UpstreamMergePage() {
   const markedRun = useRef<string | null>(null);
   const pendingSeenRun = useRef<string | null>(null);
   const run = source.state === "ready" ? source.snapshot.run : null;
-  const doneRunId = run?.status === "done" && run.seenAt === undefined ? run.runId : null;
+  const doneRunId =
+    runView !== null && projectRef !== null && run?.status === "done" && run.seenAt === undefined
+      ? run.runId
+      : null;
   const reportDoneSeen = useEffectEvent(async (runId: string) => {
     // `run` is the newest one: a lost snapshot, or a result another client saw, needs no report.
     if (run === null || run.seenAt !== undefined) return;

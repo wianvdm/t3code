@@ -1,16 +1,22 @@
-import type { Run } from "@t3tools/contracts/plusplus/upstreamMerge";
-import { useGT } from "gt-react";
+import type { Item, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { T, useGT } from "gt-react";
 import { Fragment, useId } from "react";
 
 import { Button, Label, Textarea } from "../../facade";
+import { useItemContent } from "../mergeState";
+import { CopyButton } from "../stages/StageParts";
 import { CodeBlock, type CodeRow } from "./CodeBlock";
 import {
   blankIsUndecided,
   choiceOptions,
+  EMPTY_DRAFT,
+  isDecidedByText,
   isDeleted,
   isEditable,
   refusalText,
   skipWarning,
+  takesWholeText,
+  wholeText,
   type ResolvedChange,
   type ResolvedItem,
 } from "./resolver.logic";
@@ -30,6 +36,8 @@ type ResultProps = {
 
 /** A failed save shows beside each change still holding typed text, or else beside the first. */
 function showsFailure(resolver: ResolverHandle, resolved: ResolvedItem, changeId: string): boolean {
+  // Typed whole-file text has its own editor below the changes, which shows the failure.
+  if (typeof resolver.drafts[resolved.item.path]?.text === "string") return false;
   const edits = resolver.drafts[resolved.item.path]?.changes;
   const typed = resolved.changes.filter((change) => typeof edits?.[change.id]?.text === "string");
   const beside = typed.length > 0 ? typed : resolved.changes.slice(0, 1);
@@ -193,19 +201,10 @@ function BaseLines({
   );
 }
 
-/** Keeping the fork's lines where upstream only deleted skips that deletion, with no line missing. */
-function keepsDeletedLines(
-  { item }: ResolvedItem,
-  { upstream, base, picked, decided }: ResolvedChange,
-) {
+/** Any line saved where upstream only deleted skips that deletion, with no upstream line missing. */
+function keepsDeletedLines({ item }: ResolvedItem, { upstream, base, result }: ResolvedChange) {
   const deletedOnly = upstream.length === 0 && base.length > 0;
-  return (
-    item.kind === "both-changed" &&
-    deletedOnly &&
-    decided &&
-    picked.sides.ours &&
-    !picked.sides.upstream
-  );
+  return item.kind === "both-changed" && deletedOnly && (result?.length ?? 0) > 0;
 }
 
 /** A line selection or an edit can drop upstream lines without any button that says so. */
@@ -323,6 +322,9 @@ function FileResult({ resolved }: { readonly resolved: ResolvedItem }) {
 function Result(props: ResultProps & { readonly change: ResolvedChange | null }) {
   const gt = useGT();
   const { resolved, change } = props;
+  const draft = props.resolver.drafts[resolved.item.path] ?? EMPTY_DRAFT;
+  // The whole text below is what was saved, so no change has lines of its own to show.
+  if (isDecidedByText(resolved.item) && wholeText(resolved, draft) !== null) return null;
   const rebuild = choiceOptions(resolved.item, null, gt).find(
     (option) => option.choice === "rebuild",
   );
@@ -357,6 +359,88 @@ export function ResultPane(props: ResultProps & { readonly change: ResolvedChang
   );
 }
 
+function FixedText({ resolved, text }: { readonly resolved: ResolvedItem; readonly text: string }) {
+  const gt = useGT();
+  const { item, decidedBy } = resolved;
+  const unfinished = gt`Started, not finished`;
+  return (
+    <div className="space-y-1.5">
+      {decidedBy === null ? (
+        <h3 className="text-xs font-semibold">{unfinished}</h3>
+      ) : (
+        <SavedHeading by={decidedBy} />
+      )}
+      <CodeBlock
+        path={item.path}
+        label={decidedBy === null ? unfinished : gt`Lines that will be saved`}
+        rows={fileRows(text)}
+      />
+      <CopyButton text={text} />
+    </div>
+  );
+}
+
+/** Whether a choice is left that would take the text's place. A locked change takes none. */
+function canBeReplaced(run: Run, item: Item): boolean {
+  if (!isEditable(run, item)) return false;
+  return item.changes.length === 0 || item.changes.some((change) => change.locked !== true);
+}
+
+/** Whether a choice made above would replace the started text shown below it. */
+export function replacesStartedText({ run, resolved, resolver }: ResultProps): boolean {
+  const { item } = resolved;
+  if (!resolver.allowed || !canBeReplaced(run, item)) return false;
+  const draft = resolver.drafts[item.path] ?? EMPTY_DRAFT;
+  if (item.changes.length > 0) return wholeText(resolved, draft) !== null;
+  if (!resolved.byHand) return false;
+  if (draft.text !== null) return true;
+  // The loaded content still carries the file "Clear decision" or "Leave for AI" just dropped.
+  if (draft.cleared || resolved.picked === "ai") return false;
+  // The merged file as git left it is not yet the user's text, so no choice can lose it.
+  return item.draft !== undefined || item.decision?.choice === "custom";
+}
+
+/**
+ * The whole-file text of an item with changes, below them. An earlier text the server kept, after a
+ * moved main or a choice taken back, stays in reach here.
+ */
+export function FileText({ run, resolved, resolver }: ResultProps) {
+  const gt = useGT();
+  const { item, decidedBy } = resolved;
+  const content = useItemContent(run, item.path);
+  const draft = resolver.drafts[item.path] ?? EMPTY_DRAFT;
+  const text = wholeText(resolved, draft);
+  if (text === null) return null;
+  // Text loaded before the item last moved must not be sent over what is there now.
+  const current = content !== null && content._tag === "Success" && !content.waiting;
+  const blank = text.trim() === "";
+  return (
+    <section className="space-y-2">
+      {takesWholeText(item) ? (
+        <>
+          {decidedBy === null ? null : <SavedHeading by={decidedBy} />}
+          <HandEditor
+            label={decidedBy === null ? gt`Started, not finished` : gt`Lines that will be saved`}
+            value={text}
+            disabled={!resolver.allowed || !isEditable(run, item)}
+            confirmed={decidedBy !== null}
+            usable={(draft.text !== null || current) && !(blank && blankIsUndecided(item))}
+            onChange={(next) => resolver.editFile(item, next)}
+            onBlur={() => resolver.flush(item)}
+            onUse={() => sendLines(resolver, item, { id: null, text })}
+          />
+        </>
+      ) : (
+        <FixedText resolved={resolved} text={text} />
+      )}
+      {replacesStartedText({ run, resolved, resolver }) ? <ReplaceNotice /> : null}
+      {draft.text === null ? null : (
+        <SaveFailure run={run} resolved={resolved} resolver={resolver} />
+      )}
+    </section>
+  );
+}
+
 type HandEditorProps = {
   readonly label: string;
   readonly value: string;
@@ -369,6 +453,14 @@ type HandEditorProps = {
   onBlur(): void;
   onUse(): void;
 };
+
+function ReplaceNotice() {
+  return (
+    <p className={HELP_CLASS}>
+      <T>Choosing a change replaces this text.</T>
+    </p>
+  );
+}
 
 function HandEditor(props: HandEditorProps) {
   const gt = useGT();
@@ -435,20 +527,23 @@ function WholeFileEditor({ run, resolved, resolver }: ResultProps) {
   const value = text ?? "";
   const blank = value.trim() === "";
   return (
-    <HandEditor
-      label={
-        item.kind === "needs-place"
-          ? gt`Your fork's lines in the rewritten code`
-          : gt`The merged lines`
-      }
-      value={value}
-      disabled={!resolver.allowed || !isEditable(run, item)}
-      confirmed={resolved.decidedBy !== null}
-      usable={!blank || (text !== null && !blankIsUndecided(item))}
-      onChange={(text) => resolver.editFile(item, text)}
-      onBlur={() => resolver.flush(item)}
-      onUse={() => sendLines(resolver, item, { id: null, text: value })}
-    />
+    <>
+      <HandEditor
+        label={
+          item.kind === "needs-place"
+            ? gt`Your fork's lines in the rewritten code`
+            : gt`The merged lines`
+        }
+        value={value}
+        disabled={!resolver.allowed || !isEditable(run, item)}
+        confirmed={resolved.decidedBy !== null}
+        usable={!blank || (text !== null && !blankIsUndecided(item))}
+        onChange={(text) => resolver.editFile(item, text)}
+        onBlur={() => resolver.flush(item)}
+        onUse={() => sendLines(resolver, item, { id: null, text: value })}
+      />
+      {replacesStartedText({ run, resolved, resolver }) ? <ReplaceNotice /> : null}
+    </>
   );
 }
 

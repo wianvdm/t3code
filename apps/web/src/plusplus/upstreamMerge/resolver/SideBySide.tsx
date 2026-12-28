@@ -5,7 +5,7 @@ import { useId } from "react";
 import { Checkbox } from "../../facade.upstreamMerge";
 import { CodeBlock, type CodeRow } from "./CodeBlock";
 import { ItemChoices, ItemHeader } from "./ItemHeader";
-import { HandEditors, ResultPane } from "./ResultPane";
+import { FileText, HandEditors, ResultPane } from "./ResultPane";
 import {
   hasTwoSides,
   isEditable,
@@ -190,6 +190,7 @@ export function SideBySide(props: ViewProps) {
         <ResultPane run={run} resolved={resolved} change={null} resolver={resolver} />
       ) : null}
       <HandEditors run={run} resolved={resolved} resolver={resolver} />
+      <FileText run={run} resolved={resolved} resolver={resolver} />
     </div>
   );
 }

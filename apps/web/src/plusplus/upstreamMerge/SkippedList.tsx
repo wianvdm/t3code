@@ -21,14 +21,16 @@ export function SkippedList({ run }: { readonly run: Run }) {
   return (
     <section aria-label={gt`Skipped upstream changes`} className="mt-4 border-t pt-3 text-xs">
       <Button
-        size="xs"
+        size="xs-multiline"
         variant="ghost"
         aria-expanded={open}
         className="w-full justify-start"
         onClick={() => setOpen((current) => !current)}
       >
         {open ? <ChevronUpIcon aria-hidden="true" /> : <ChevronDownIcon aria-hidden="true" />}
-        <T>Skipped upstream changes</T>
+        <span className="min-w-0 text-left">
+          <T>Skipped upstream changes</T>
+        </span>
         <span className="ml-auto">
           <Badge variant={totals.files > 0 ? "warning" : "secondary"}>
             {gt`${plural(

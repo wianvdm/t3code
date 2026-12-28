@@ -12,15 +12,24 @@ import type {
   Run,
   Ship,
   Snapshot,
+  Step,
+  Stop,
   UnreadableFile,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 
+import type { MergeCommandName } from "./mergeState";
 import type { Review, ScreenName } from "./mergeView.logic";
 
 const TAG = "v9.9.0";
 const PREVIOUS_TAG = "v9.8.0";
 const TIME = "2026-12-27T08:00:00.000Z";
+const CHECK_STARTED = "2026-12-27T08:01:00.000Z";
+const CHECK_ENDED = "2026-12-27T08:03:30.000Z";
+const PR_OPENED = "2026-12-27T08:05:00.000Z";
+const PR_MERGED = "2026-12-27T09:08:00.000Z";
 const FOLDER = "/work/app-sync-v9.9.0";
+const LONG_PATH =
+  "packages/example-client/src/components/merge-review/very-long-folder-name/UpstreamSynchronizationConflictResolutionDetails.tsx";
 const ITEM_KINDS = [
   "both-changed",
   "needs-place",
@@ -46,7 +55,33 @@ export interface MergeFixture {
 export type FixtureName =
   | Exclude<ScreenName, "unavailable" | "loading" | "load-failed">
   | "unreadable"
-  | "newer";
+  | "newer"
+  | "ai-two-requests"
+  | "ai-answered"
+  | "ai-working-resumed"
+  | "ai-yours-only"
+  | "checks-findings"
+  | "checks-pass-warning"
+  | "checks-pass-fixed"
+  | "ci-findings"
+  | "push-fix"
+  | "ship-push-warnings"
+  | "ship-ci-warnings"
+  | "ship-budget-label"
+  | "ship-merge-missing-check"
+  | "ship-merge-other-sha"
+  | "merged-newer"
+  | "outside-no-pr"
+  | "discard-with-commit"
+  | "discard-pr-closed"
+  | "removing-stop-work"
+  | "removing-folder"
+  | "removing-branch"
+  | "removing-verify"
+  | "removal-locked"
+  | "resume-rules"
+  | "resume-checks"
+  | "resume-ship";
 
 function makeItems(
   states: ReadonlyArray<ItemState> = ["undecided", "undecided", "for-ai", "you", "ai"],
@@ -86,13 +121,13 @@ function allByYou(lockDecisions = true): Item[] {
   return makeItems(["you", "you", "you", "you", "you"], lockDecisions);
 }
 
-function makeRequest(kind: Request["kind"]): Request {
+function makeRequest(kind: Request["kind"], id: string = kind): Request {
   return {
-    id: `request-${kind}`,
+    id: `request-${id}`,
     kind,
     path: "src/file-3.ts",
     text: kind === "question" ? "Which result should I keep?" : "May I reconsider this choice?",
-    options: kind === "question" ? ["Keep mine", "Use upstream"] : [],
+    options: kind === "question" ? ["Yes, use upstream's", "No, fit my change in"] : [],
     askedAt: TIME,
   };
 }
@@ -105,20 +140,50 @@ function makeAi(
   return { threadId: ThreadId.make("thread-1"), purpose, state, requests };
 }
 
-function makeCheck(id: string, state: Check["state"]): Check {
+const LOCAL_CHECK_LABELS: Readonly<Record<string, string>> = {
+  check: "Check",
+  types: "Types and lint",
+  tests: "Tests",
+  generated: "Lockfile and generated files",
+};
+
+const CI_CHECK_LABELS: Readonly<Record<string, string>> = {
+  check: "Check",
+  context: "Agent context budget",
+  "fork-boundaries": "Fork Boundaries",
+};
+
+function makeCheck(
+  id: string,
+  state: Check["state"],
+  labels: Readonly<Record<string, string>> = LOCAL_CHECK_LABELS,
+): Check {
+  const ended = state === "passed" || state === "failed" || state === "skipped";
   return {
     id,
-    label: id === "check-1" ? "Check" : "Types",
+    label: labels[id] ?? id,
     state,
+    ...(state === "queued" ? {} : { startedAt: CHECK_STARTED }),
+    ...(ended ? { endedAt: CHECK_ENDED } : {}),
     findings: state === "failed" ? [{ message: "Example failure" }] : [],
     ...(state === "failed" ? { url: `https://example.test/${id}` } : {}),
   };
 }
 
+function withFindings(check: Check, findings: Check["findings"]): Check {
+  return { ...check, findings };
+}
+
 function makeChecks(state: Checks["state"]): Checks {
   if (state === "not-run") return { state, results: [] };
-  const resultState = state === "running" ? "running" : state === "passed" ? "passed" : "failed";
-  return { state, results: [makeCheck("check-1", resultState), makeCheck("check-2", resultState)] };
+  const states: Check["state"][] =
+    state === "failed" ? ["failed", "failed", "passed", "passed"] : [state, state, state, state];
+  return {
+    state,
+    results: ["check", "types", "tests", "generated"].map((id, index) =>
+      makeCheck(id, states[index] ?? "queued"),
+    ),
+  };
 }
 
 function makeFacts(merged = false): Run["facts"] {
@@ -201,14 +266,28 @@ function blockedRelease(kind: "history" | "folder" | "tools" | "app-outdated"): 
 function makeShip(stage: Ship["stage"]): Ship {
   const pushed = stage !== "push";
   const hasPr = stage !== "push" && stage !== "open-pr";
-  const checkState = stage === "ci-failed" ? "failed" : stage === "ready" ? "passed" : "running";
+  const failed = stage === "ci-failed" || stage === "push-fix";
+  const passed = stage === "ready" || stage === "pr-closed" || stage === "main-moved";
+  const states: Check["state"][] = failed
+    ? ["failed", "failed", "passed"]
+    : passed
+      ? ["passed", "passed", "passed"]
+      : ["running", "running", "running"];
   return {
     stage,
     requiredChecks: hasPr
-      ? [makeCheck("check-1", checkState), makeCheck("check-2", checkState)]
+      ? ["check", "context", "fork-boundaries"].map((id, index) =>
+          makeCheck(id, states[index] ?? "queued", CI_CHECK_LABELS),
+        )
       : [],
     ...(pushed ? { pushedSha: "sha-merge" } : {}),
-    ...(hasPr ? { prNumber: 42, prUrl: "https://example.test/pull/42" } : {}),
+    ...(hasPr
+      ? {
+          prNumber: 42,
+          prUrl: "https://example.test/pull/42",
+          openedAt: PR_OPENED,
+        }
+      : {}),
   };
 }
 
@@ -242,6 +321,67 @@ const mergeCommit = {
   parents: ["sha-fork", "sha-upstream"],
   tree: "sha-tree",
 } as const;
+
+const workflowWarning: Check["findings"][number] = {
+  message:
+    "The upstream sync workflow must be disabled in this fork before another push can run it.",
+  userOnly: true,
+  commands: ["gh workflow disable upstream-sync.yml"],
+};
+
+const budgetWarning: Check["findings"][number] = {
+  message:
+    "The context budget grew. Review the added context, then apply the deliberate override label.",
+  userOnly: true,
+  commands: ["gh pr edit 42 --add-label agent-context-increase"],
+};
+
+const findingChecks: Check[] = [
+  withFindings(makeCheck("check", "failed"), [
+    {
+      path: "src/file-1.ts",
+      line: 14,
+      message:
+        "The merged retry guard still contains conflict markers. Choose the intended retry policy and remove every marker before saving.",
+    },
+  ]),
+  withFindings(makeCheck("types", "failed"), [
+    {
+      path: LONG_PATH,
+      line: 128,
+      message:
+        "The upstream prop type and the fork's added accessible description disagree. Update the component signature and its callers together.",
+    },
+    {
+      message:
+        "The full type check found one more project-wide error that is not attached to a source file.",
+    },
+  ]),
+  makeCheck("tests", "passed"),
+  withFindings(makeCheck("generated", "passed"), [workflowWarning]),
+];
+
+const ciFindingChecks: Check[] = [
+  withFindings(makeCheck("check", "failed", CI_CHECK_LABELS), [
+    {
+      path: "src/file-2.ts",
+      line: 42,
+      message:
+        "The pull request check rejected the resolved item because its saved result does not match the merge commit.",
+    },
+  ]),
+  withFindings(makeCheck("context", "failed", CI_CHECK_LABELS), [
+    {
+      path: LONG_PATH,
+      message:
+        "The context comparison includes this generated report and exceeds the allowed budget by 240 lines.",
+    },
+    { message: "The budget summary could not be attached to one file." },
+  ]),
+  withFindings(makeCheck("fork-boundaries", "passed", CI_CHECK_LABELS), [workflowWarning]),
+];
+
+const removalFrom = { step: "decide", status: "waiting" } as const;
 
 export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
   "no-access": fixture({ access: "denied" }),
@@ -301,6 +441,45 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
       hasOutput: true,
     },
   }),
+  "ai-two-requests": runFixture({
+    step: "ai",
+    items: makeItems(["you", "ai", "for-ai", "for-ai", "you"]),
+    ai: makeAi("items", "waiting", [
+      makeRequest("question", "first"),
+      {
+        ...makeRequest("question", "second"),
+        path: "src/file-4.ts",
+        text: "Should the generated client keep the fork's retry policy?",
+        options: ["Keep the fork retry policy", "Use the upstream retry policy"],
+      },
+    ]),
+  }),
+  "ai-answered": runFixture({
+    step: "ai",
+    items: mergedItems,
+    ai: makeAi("items", "finished", [
+      {
+        ...makeRequest("question"),
+        answer: { value: "Yes, use upstream's", at: TIME },
+      },
+      {
+        ...makeRequest("reopen"),
+        answer: { value: "keep", at: TIME },
+      },
+    ]),
+  }),
+  "ai-working-resumed": runFixture({
+    step: "ai",
+    status: "running",
+    items: makeItems(["you", "ai", "for-ai", "for-ai", "you"]),
+    ai: makeAi(),
+    activity: [{ at: TIME, by: "app", text: "AI work resumed from the saved merge state." }],
+  }),
+  "ai-yours-only": runFixture({
+    step: "ai",
+    items: makeItems(["you", "ai", "you", "you-finishing", "you"]),
+    ai: makeAi("items", "waiting"),
+  }),
   checks: runFixture({ step: "checks", items: mergedItems }),
   "checks-running": runFixture({
     step: "checks",
@@ -323,6 +502,31 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     ai: makeAi("checks"),
   }),
   "checks-pass": runFixture({ step: "checks", items: mergedItems, checks: makeChecks("passed") }),
+  "checks-findings": runFixture({
+    step: "checks",
+    items: mergedItems,
+    checks: { state: "failed", results: findingChecks },
+    ai: makeAi("items", "finished"),
+  }),
+  "checks-pass-warning": runFixture({
+    step: "checks",
+    items: mergedItems,
+    checks: {
+      state: "passed",
+      results: [
+        makeCheck("check", "passed"),
+        makeCheck("types", "passed"),
+        makeCheck("tests", "passed"),
+        withFindings(makeCheck("generated", "passed"), [workflowWarning]),
+      ],
+    },
+  }),
+  "checks-pass-fixed": runFixture({
+    step: "checks",
+    items: mergedItems,
+    checks: { ...makeChecks("passed"), fixed: { you: 1, ai: 2 } },
+    ai: makeAi("checks", "finished"),
+  }),
   complete: runFixture({
     step: "commit",
     items: mergedItems,
@@ -402,6 +606,85 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     commit: mergeCommit,
     ship: makeShip("ci-failed"),
   }),
+  "ci-findings": runFixture({
+    step: "ship",
+    items: mergedItems,
+    checks: makeChecks("passed"),
+    commit: mergeCommit,
+    ship: { ...makeShip("ci-failed"), requiredChecks: ciFindingChecks },
+    ai: makeAi("ci", "finished"),
+  }),
+  "push-fix": runFixture({
+    step: "ship",
+    items: mergedItems,
+    checks: { ...makeChecks("passed"), fixed: { you: 0, ai: 2 } },
+    commit: { ...mergeCommit, sha: "sha-merge-fix" },
+    ship: { ...makeShip("push-fix"), pushedSha: "sha-merge" },
+    ai: makeAi("ci", "finished"),
+  }),
+  "ship-push-warnings": runFixture({
+    step: "ship",
+    items: mergedItems,
+    checks: makeChecks("passed"),
+    commit: mergeCommit,
+    ship: {
+      ...makeShip("open-pr"),
+      requiredChecks: [
+        withFindings(makeCheck("check", "passed", CI_CHECK_LABELS), [workflowWarning]),
+        makeCheck("context", "queued", CI_CHECK_LABELS),
+        makeCheck("fork-boundaries", "queued", CI_CHECK_LABELS),
+      ],
+    },
+  }),
+  "ship-ci-warnings": runFixture({
+    step: "ship",
+    status: "running",
+    items: mergedItems,
+    checks: makeChecks("passed"),
+    commit: mergeCommit,
+    ship: {
+      ...makeShip("ci"),
+      requiredChecks: [
+        withFindings(makeCheck("check", "running", CI_CHECK_LABELS), [workflowWarning]),
+        makeCheck("context", "queued", CI_CHECK_LABELS),
+        makeCheck("fork-boundaries", "queued", CI_CHECK_LABELS),
+      ],
+    },
+  }),
+  "ship-budget-label": runFixture({
+    step: "ship",
+    items: mergedItems,
+    checks: makeChecks("passed"),
+    commit: mergeCommit,
+    ship: {
+      ...makeShip("ci-failed"),
+      requiredChecks: [
+        makeCheck("check", "passed", CI_CHECK_LABELS),
+        withFindings(makeCheck("context", "failed", CI_CHECK_LABELS), [budgetWarning]),
+        makeCheck("fork-boundaries", "passed", CI_CHECK_LABELS),
+      ],
+    },
+  }),
+  "ship-merge-missing-check": runFixture({
+    step: "ship",
+    items: mergedItems,
+    checks: makeChecks("passed"),
+    commit: mergeCommit,
+    ship: {
+      ...makeShip("ready"),
+      requiredChecks: [
+        makeCheck("check", "passed", CI_CHECK_LABELS),
+        makeCheck("context", "passed", CI_CHECK_LABELS),
+      ],
+    },
+  }),
+  "ship-merge-other-sha": runFixture({
+    step: "ship",
+    items: mergedItems,
+    checks: makeChecks("passed"),
+    commit: { ...mergeCommit, sha: "sha-merge-newer" },
+    ship: { ...makeShip("ready"), pushedSha: "sha-merge" },
+  }),
   "ship-merge": runFixture({
     step: "ship",
     items: mergedItems,
@@ -441,9 +724,21 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     status: "done",
     items: mergedItems,
     commit: mergeCommit,
-    ship: makeShip("ready"),
+    ship: { ...makeShip("ready"), mergedAt: PR_MERGED },
     facts: makeFacts(true),
     ai: makeAi("items", "finished"),
+  }),
+  "merged-newer": fixture({
+    run: makeRun({
+      step: "land",
+      status: "done",
+      items: mergedItems,
+      commit: mergeCommit,
+      ship: { ...makeShip("ready"), mergedAt: PR_MERGED },
+      facts: makeFacts(true),
+      ai: makeAi("items", "finished"),
+    }),
+    release: makeRelease({ tag: "v9.10.0", previousTag: TAG }),
   }),
   "self-merged": runFixture({
     step: "land",
@@ -461,6 +756,20 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     facts: makeFacts(true),
     outside: true,
   }),
+  "outside-no-pr": runFixture({
+    step: "land",
+    status: "done",
+    items: mergedItems,
+    checks: makeChecks("passed"),
+    commit: mergeCommit,
+    facts: {
+      ...makeFacts(true),
+      "branch-pushed": { state: "no", evidence: "No merge branch was found on origin." },
+      "pr-open": { state: "no", evidence: "No pull request was found for this merge." },
+      "ci-green": { state: "unknown", evidence: "No pull request checks were available." },
+    },
+    outside: true,
+  }),
   stopped: runFixture({
     step: "rules",
     status: "stopped",
@@ -473,12 +782,88 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     },
   }),
   resume: runFixture({ step: "checks", status: "interrupted", items: mergedItems }),
+  "resume-rules": runFixture({
+    step: "rules",
+    status: "interrupted",
+    progress: { label: "Checking files", done: 12_400, total: 34_198 },
+  }),
+  "resume-checks": runFixture({
+    step: "checks",
+    status: "interrupted",
+    items: mergedItems,
+    checks: makeChecks("running"),
+    ai: makeAi("items", "finished"),
+  }),
+  "resume-ship": runFixture({
+    step: "ship",
+    status: "interrupted",
+    items: mergedItems,
+    checks: makeChecks("passed"),
+    commit: mergeCommit,
+    ship: makeShip("ci"),
+    facts: {
+      ...makeFacts(),
+      "no-conflicts": { state: "yes" },
+      "checks-pass": { state: "yes" },
+      "merge-commit": { state: "yes" },
+      "branch-pushed": { state: "yes" },
+      "pr-open": { state: "yes" },
+    },
+  }),
   discard: runFixture({}, "discard"),
+  "discard-with-commit": runFixture(
+    {
+      step: "commit",
+      items: mergedItems,
+      checks: makeChecks("passed"),
+      commit: mergeCommit,
+      ai: makeAi("items", "finished"),
+    },
+    "discard",
+  ),
+  "discard-pr-closed": runFixture(
+    {
+      step: "ship",
+      items: mergedItems,
+      checks: makeChecks("passed"),
+      commit: mergeCommit,
+      ship: makeShip("pr-closed"),
+      facts: { ...makeFacts(), "branch-pushed": { state: "yes" } },
+      ai: makeAi("items", "finished"),
+    },
+    "discard",
+  ),
   "discard-removing": runFixture({
     status: "removing",
     removal: { reason: "discard", stage: "folder", from: { step: "decide", status: "waiting" } },
   }),
   "discard-gone": runFixture({ status: "discarded" }),
+  "removing-stop-work": runFixture({
+    status: "removing",
+    removal: { reason: "discard", stage: "stop-work", from: removalFrom },
+  }),
+  "removing-folder": runFixture({
+    status: "removing",
+    removal: { reason: "discard", stage: "folder", from: removalFrom },
+  }),
+  "removing-branch": runFixture({
+    status: "removing",
+    removal: { reason: "discard", stage: "branch", from: removalFrom },
+  }),
+  "removing-verify": runFixture({
+    status: "removing",
+    removal: { reason: "discard", stage: "verify", from: removalFrom },
+  }),
+  "removal-locked": runFixture({
+    status: "removing",
+    removal: {
+      reason: "discard",
+      stage: "folder",
+      from: removalFrom,
+      error: "Example process (PID 4242) is holding the generated module open.",
+      lockedPath: `${FOLDER}/node_modules/example-generated/locked-module.dll`,
+    },
+  }),
   "removal-failed": runFixture({
     status: "removing",
     removal: {
@@ -505,3 +890,109 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     release: makeRelease({ tag: "v9.10.0", previousTag: TAG }),
   }),
 };
+
+/** A state only a command can end, with the commands the server accepts there. */
+interface StopState {
+  readonly name: string;
+  readonly run: Run;
+  readonly accepts: ReadonlyArray<MergeCommandName>;
+}
+
+const STOP_ACTIONS: ReadonlyArray<Stop["action"]> = ["retry", "rebuild", "none"];
+const WORK_STEPS: ReadonlyArray<Step> = ["rules", "decide", "ai", "checks", "commit"];
+const SHIP_STAGES: ReadonlyArray<Ship["stage"]> = [
+  "push",
+  "push-fix",
+  "open-pr",
+  "ci",
+  "ci-failed",
+  "pr-closed",
+  "ready",
+  "main-moved",
+];
+const REMOVAL_STAGES = ["stop-work", "folder", "branch", "verify"] as const;
+
+/** What a run holds once it has reached a step before shipping. */
+function reached(step: Step): Partial<Run> {
+  if (step === "rules" || step === "decide") return { step };
+  if (step === "ai") {
+    return {
+      step,
+      items: makeItems(["you", "ai", "for-ai", "for-ai", "you"]),
+      ai: makeAi("items", "stopped"),
+    };
+  }
+  if (step === "checks") return { step, items: mergedItems, checks: makeChecks("failed") };
+  return { step, items: mergedItems, checks: makeChecks("passed"), commit: mergeCommit };
+}
+
+function shipped(stage: Ship["stage"]): Partial<Run> {
+  return { ...reached("commit"), step: "ship", ship: makeShip(stage) };
+}
+
+/** A rebuild after a push keeps the branch on origin. */
+function rebuiltAfterPush(step: Step): Partial<Run> {
+  return { ...reached(step), ship: { ...makeShip("push-fix"), requiredChecks: [] } };
+}
+
+function withDiscard(run: Run, accepts: ReadonlyArray<MergeCommandName>): MergeCommandName[] {
+  const onOrigin = run.ship?.pushedSha !== undefined && run.ship.stage !== "pr-closed";
+  return onOrigin ? [...accepts] : [...accepts, "discard"];
+}
+
+function stoppedState(name: string, overrides: Partial<Run>, action: Stop["action"]): StopState {
+  const step = overrides.step ?? "rules";
+  const stop: Stop = {
+    step,
+    code: "tool",
+    lines: ["error: example failure"],
+    action,
+    hasOutput: false,
+  };
+  const run = makeRun({ ...overrides, status: "stopped", stop });
+  const accepts: MergeCommandName[] = [
+    "rebuild",
+    ...(action === "retry" ? (["continueRun"] as const) : []),
+    ...(step === "ai" ? (["takeBack"] as const) : []),
+  ];
+  return { name: `stopped-${name}-${action}`, run, accepts: withDiscard(run, accepts) };
+}
+
+function interruptedState(name: string, overrides: Partial<Run>): StopState {
+  const run = makeRun({ ...overrides, status: "interrupted" });
+  return { name: `interrupted-${name}`, run, accepts: withDiscard(run, ["continueRun"]) };
+}
+
+function failedRemovalStates(stage: (typeof REMOVAL_STAGES)[number]): StopState[] {
+  return (["discard", "close"] as const).map((reason) => ({
+    name: `removal-failed-${reason}-${stage}`,
+    run: makeRun({
+      status: "removing",
+      removal: { reason, stage, from: removalFrom, error: "The folder is locked." },
+    }),
+    accepts: ["continueRun"],
+  }));
+}
+
+const checksFix: Partial<Run> = { ...reached("checks"), ai: makeAi("checks", "stopped") };
+const ciFix: Partial<Run> = { ...shipped("ci-failed"), ai: makeAi("ci", "stopped") };
+/** The folder can turn out broken while the thread still works. */
+const aiStillWorking: Partial<Run> = { ...reached("ai"), ai: makeAi() };
+
+export const STOP_STATES: ReadonlyArray<StopState> = [
+  ...STOP_ACTIONS.flatMap((action) => [
+    ...WORK_STEPS.map((step) => stoppedState(step, reached(step), action)),
+    ...SHIP_STAGES.map((stage) => stoppedState(`ship-${stage}`, shipped(stage), action)),
+    stoppedState("rules-after-push", rebuiltAfterPush("rules"), action),
+    stoppedState("checks-after-push", rebuiltAfterPush("checks"), action),
+    stoppedState("checks-fix", checksFix, action),
+    stoppedState("ci-fix", ciFix, action),
+    stoppedState("ai-working", aiStillWorking, action),
+  ]),
+  ...WORK_STEPS.map((step) => interruptedState(step, reached(step))),
+  ...SHIP_STAGES.map((stage) => interruptedState(`ship-${stage}`, shipped(stage))),
+  interruptedState("checks-fix", checksFix),
+  interruptedState("ci-fix", ciFix),
+  ...REMOVAL_STAGES.flatMap(failedRemovalStates),
+  { name: "waiting-main-moved", run: makeRun(shipped("main-moved")), accepts: ["rebuild"] },
+];

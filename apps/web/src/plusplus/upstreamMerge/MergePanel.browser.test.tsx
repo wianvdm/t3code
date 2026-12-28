@@ -1,15 +1,47 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- only the socket driver is replaced; all merge state crosses the real RPC boundary.
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import type { Snapshot } from "@t3tools/contracts/plusplus/upstreamMerge";
+import {
+  MergeFailure,
+  UPSTREAM_MERGE_WS_METHODS,
+  type Run,
+  type Snapshot,
+} from "@t3tools/contracts/plusplus/upstreamMerge";
+import type * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import { useGT } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
 import { MergePanel, ReleaseOffer, type OfferCommands } from "./MergePanel";
-import { mergeFixtures } from "./mergeFixtures";
-import type { MergeCommand, MergeCommandName, MergeHandle } from "./mergeState";
-import { mergeRunView, mergeView, type MergeSource } from "./mergeView.logic";
+import { mergeFixtures, STOP_STATES } from "./mergeFixtures";
+import {
+  closeReview,
+  openReview,
+  useMerge,
+  type MergeCommand,
+  type MergeCommandName,
+  type MergeHandle,
+} from "./mergeState";
+import { mergeRunView, mergeView, type MergeSource, type ScreenName } from "./mergeView.logic";
+
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
 
 const projectRef = {
   environmentId: EnvironmentId.make("environment-test"),
@@ -404,6 +436,9 @@ it("requires this panel's own refusal for the current tag before confirming file
     .getByText("Confirm again to remove the folder and these files.")
     .element().parentElement;
   expect(confirmation).toHaveFocus();
+  expect(getComputedStyle(confirmation!).boxShadow).not.toBe("none");
+  // The box is the alert; one inside it would be read twice.
+  expect(confirmation!.querySelector('[role="alert"]')).toBeNull();
   expect(
     confirmation!.compareDocumentPosition(
       screen.getByRole("button", { name: "Remove the old folder" }).element(),
@@ -628,7 +663,7 @@ it("uses only the page action for a run after rules", async () => {
   await expect
     .element(screen.getByRole("button", { name: "Skip this release" }))
     .not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "Discard…" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Discard…" })).toBeVisible();
 
   await screen.rerender(<PanelSubject name="stopped" />);
   await expect.element(screen.getByText(/stopped\./)).toBeVisible();
@@ -643,7 +678,7 @@ it("keeps discard available when rules were interrupted", async () => {
   const snapshot: Snapshot = { ...original, run: { ...original.run, status: "interrupted" } };
   await using screen = await render(<PanelSubject name="rules" snapshot={snapshot} />);
   await expect.element(screen.getByRole("button", { name: "Open merge page" })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Discard…" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Discard merge" })).toBeVisible();
 });
 
 it("renders reconnect, access and every unreadable path without Start", async () => {
@@ -680,4 +715,532 @@ it("renders reconnect, access and every unreadable path without Start", async ()
   await screen.rerender(<PanelSubject name="found" snapshot={unknownSnapshot} />);
   await expect.element(screen.getByText("Could not check your GitHub access.")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Start merge" })).not.toBeInTheDocument();
+});
+
+const PROJECT_ID = ProjectId.make("project-panel");
+const TIME = "2026-12-27T08:00:00.000Z";
+
+// The shell stays subscribed across tests, so every test serves this same project.
+const forkProject = {
+  id: PROJECT_ID,
+  title: "fork",
+  workspaceRoot: "/workspace/fork",
+  repositoryIdentity: {
+    canonicalKey: "github.com/wianvdm/t3code",
+    locator: { source: "git-remote", remoteName: "origin", remoteUrl: "https://example.invalid" },
+  },
+  defaultModelSelection: { instanceId: "codex", model: "gpt-5.5" },
+  scripts: [],
+  createdAt: TIME,
+  updatedAt: TIME,
+};
+
+// The app keeps one merge subscription across tests, so each test pushes its run into it.
+let latestSnapshot: Snapshot;
+const subscribers = new Set<Queue.Queue<Snapshot>>();
+const mergeSubscription = () =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const queue = yield* Queue.unbounded<Snapshot>();
+      yield* Queue.offer(queue, latestSnapshot);
+      subscribers.add(queue);
+      yield* Effect.addFinalizer(() => Effect.sync(() => subscribers.delete(queue)));
+      return Stream.fromQueue(queue);
+    }),
+  );
+
+function publish(snapshot: Snapshot) {
+  latestSnapshot = snapshot;
+  for (const queue of subscribers) Queue.offerUnsafe(queue, snapshot);
+}
+
+type Fixture = keyof typeof mergeFixtures;
+
+/** A fixture's run under the fake project, with a run id of its own for the send guard. */
+function snapshotOf(name: Fixture, runId: string, edit: (run: Run) => Partial<Run> = () => ({})) {
+  const { snapshot } = mergeFixtures[name];
+  const run = snapshot.run!;
+  return { ...snapshot, run: { ...run, ...edit(run), runId, projectId: PROJECT_ID } };
+}
+
+const COMMANDS = Object.entries(UPSTREAM_MERGE_WS_METHODS).filter(
+  ([name]) => name !== "subscribe" && name !== "itemContent" && name !== "stopOutput",
+);
+
+function LivePanel({ onClose }: { readonly onClose: () => void }) {
+  const merge = useMerge();
+  return (
+    <>
+      <output data-testid="screen">{(merge.runView ?? merge.view).screen}</output>
+      <MergePanel merge={merge} onClose={onClose} />
+    </>
+  );
+}
+
+async function livePanel(snapshot: Snapshot) {
+  closeReview();
+  const stack = new AsyncDisposableStack();
+  await page.viewport(400, 900);
+  localStorage.setItem("t3code:upstream-merge-preview", "1");
+  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
+  stack.use(installFakeEnvironment([], { extraProjects: [forkProject] }));
+  publish(snapshot);
+  stack.use(answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, mergeSubscription));
+  const sent: Array<readonly [string, unknown]> = [];
+  const answers: { next: Effect.Effect<unknown, MergeFailure> } = {
+    next: Effect.succeed({ runId: snapshot.run?.runId, revision: 1 }),
+  };
+  for (const [name, method] of COMMANDS) {
+    stack.use(
+      answerRpc(method, (input: unknown) => {
+        sent.push([name, input]);
+        return answers.next;
+      }),
+    );
+  }
+  const onClose = vi.fn();
+  const screen = stack.use(
+    await render(
+      <AppAtomRegistryProvider>
+        <LivePanel onClose={onClose} />
+      </AppAtomRegistryProvider>,
+    ),
+  );
+  const actions = () =>
+    Array.from(
+      screen.container.querySelectorAll('[data-slot="merge-panel-actions"] button'),
+      (element) => element.textContent,
+    );
+  const shows = (name: ScreenName) =>
+    expect.poll(() => screen.getByTestId("screen").element().textContent).toBe(name);
+  return {
+    screen,
+    sent,
+    answers,
+    onClose,
+    actions,
+    shows,
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+
+const button = (name: string) => page.getByRole("button", { name, exact: true });
+
+type RunScreen = Exclude<
+  ScreenName,
+  | "unavailable"
+  | "no-access"
+  | "access-unknown"
+  | "loading"
+  | "load-failed"
+  | "idle"
+  | "rest"
+  | "found"
+  | "later"
+  | "skipped"
+  | "release-checking"
+  | "release-check-failed"
+  | "blocked-history"
+  | "blocked-folder"
+  | "blocked-tools"
+  | "blocked-app-outdated"
+>;
+
+interface PanelExpectation {
+  /** The panel's action buttons, the primary first. */
+  readonly buttons: ReadonlyArray<string>;
+  /** What the primary does: a command with its payload besides the run, or a move to the page. */
+  readonly primary: readonly [command: string, payload: object] | "page" | "shut" | null;
+}
+
+const NOTHING: PanelExpectation = { buttons: [], primary: null };
+const CLOSE: PanelExpectation = { buttons: ["Close this merge"], primary: ["close", {}] };
+const TRY_AGAIN: PanelExpectation = { buttons: ["Try again"], primary: ["continueRun", {}] };
+const HAND_OVER: PanelExpectation = { buttons: ["Hand 3 items to AI"], primary: "page" };
+const OPEN_PR: PanelExpectation = {
+  buttons: ["Open the pull request"],
+  primary: ["openPullRequest", {}],
+};
+const PUSH: PanelExpectation = {
+  buttons: ["Push the branch"],
+  primary: ["push", { sha: "sha-merge" }],
+};
+const CONTINUE_TO_SHIP: PanelExpectation = {
+  buttons: ["Continue to push and PR"],
+  primary: ["continueToShip", {}],
+};
+
+const PANEL_ACTIONS: Readonly<Record<RunScreen, PanelExpectation>> = {
+  rules: NOTHING,
+  decide: HAND_OVER,
+  "self-decide": { buttons: ["Continue to checks"], primary: "page" },
+  handoff: HAND_OVER,
+  "ai-question": {
+    buttons: ["Yes, use upstream's", "No, fit my change in", "Leave file-3.ts to me"],
+    primary: ["answerRequest", { requestId: "request-question", answer: "Yes, use upstream's" }],
+  },
+  "ai-working": NOTHING,
+  "ai-reopen": {
+    buttons: ["Let AI decide it", "Keep my choice", "Decide it again myself"],
+    primary: ["answerRequest", { requestId: "request-reopen", answer: "ai" }],
+  },
+  "yours-to-decide": { buttons: ["Decide it on the page"], primary: "page" },
+  "ai-stopped": {
+    buttons: ["Let AI continue", "Decide the rest yourself"],
+    primary: ["continueRun", {}],
+  },
+  checks: { buttons: ["Run the checks"], primary: ["runChecks", {}] },
+  "checks-running": { buttons: ["Cancel"], primary: ["cancel", {}] },
+  // These two fixtures' findings name no file, so there is nothing to fix here.
+  "checks-failed": {
+    buttons: ["Ask AI to fix both", "Run the checks again"],
+    primary: ["askAiToFix", {}],
+  },
+  "self-checks": {
+    buttons: ["Ask AI to fix both", "Run the checks again"],
+    primary: ["askAiToFix", {}],
+  },
+  "ai-fixing-checks": NOTHING,
+  "checks-pass": { buttons: ["Finish the merge locally"], primary: ["commit", {}] },
+  complete: CONTINUE_TO_SHIP,
+  "self-complete": CONTINUE_TO_SHIP,
+  "ship-push": PUSH,
+  "self-ship": PUSH,
+  "push-refused": TRY_AGAIN,
+  "ship-pr": OPEN_PR,
+  "pr-refused": TRY_AGAIN,
+  "pr-closed": OPEN_PR,
+  "ship-ci": { buttons: ["Merge into main"], primary: "shut" },
+  // Its findings name no file, so there is nothing to fix here.
+  "ci-failed": { buttons: ["Ask AI to fix them"], primary: ["askAiToFix", {}] },
+  "ship-merge": {
+    buttons: ["Merge into main"],
+    primary: ["mergeIntoMain", { sha: "sha-merge" }],
+  },
+  "merge-refused": TRY_AGAIN,
+  "main-moved": { buttons: ["Rebuild the merge"], primary: ["rebuild", {}] },
+  merged: CLOSE,
+  "self-merged": CLOSE,
+  outside: CLOSE,
+  stopped: TRY_AGAIN,
+  resume: { buttons: ["Continue this merge", "Discard merge"], primary: ["continueRun", {}] },
+  discard: { buttons: ["Discard merge work", "Keep this merge"], primary: ["discard", {}] },
+  "discard-removing": NOTHING,
+  "discard-gone": CLOSE,
+  "removal-failed": TRY_AGAIN,
+};
+
+async function pressPrimary(
+  panel: Awaited<ReturnType<typeof livePanel>>,
+  { buttons, primary }: PanelExpectation,
+  runId: string,
+) {
+  const [name] = buttons;
+  if (name === undefined || primary === null) return;
+  if (primary === "shut") {
+    await expect.element(button(name)).toBeDisabled();
+    return;
+  }
+  await button(name).click();
+  if (primary === "page") {
+    await vi.waitFor(() =>
+      expect(panel.screen.router?.state.location.pathname).toBe("/upstream-merge"),
+    );
+    expect(panel.onClose).toHaveBeenCalledTimes(1);
+    expect(panel.sent).toStrictEqual([]);
+    return;
+  }
+  const [command, payload] = primary;
+  await expect.poll(() => panel.sent).toStrictEqual([[command, { runId, ...payload }]]);
+}
+
+it.each(Object.entries(PANEL_ACTIONS) as Array<[RunScreen, PanelExpectation]>)(
+  "offers the actions of %s",
+  async (name, expected) => {
+    const runId = `run-${name}`;
+    await using panel = await livePanel(snapshotOf(name, runId));
+    const { review } = mergeFixtures[name];
+    if (review !== null) openReview(review, runId);
+    await panel.shows(name);
+    await expect.poll(panel.actions).toStrictEqual(expected.buttons);
+    await pressPrimary(panel, expected, runId);
+  },
+);
+
+it("sends one push for two clicks and keeps a refusal with the step it was about", async () => {
+  await using panel = await livePanel(snapshotOf("ship-push", "run-push-days"));
+  const refusal = Deferred.makeUnsafe<never, MergeFailure>();
+  panel.answers.next = Deferred.await(refusal);
+
+  await userEvent.dblClick(button("Push the branch"));
+  await expect.element(button("Pushing the branch…")).toBeDisabled();
+  expect(panel.sent).toHaveLength(1);
+  Deferred.doneUnsafe(
+    refusal,
+    Effect.fail(new MergeFailure({ code: "operation_failed", message: "Origin refused it." })),
+  );
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Origin refused it.");
+  await expect.element(button("Push the branch")).toBeEnabled();
+
+  publish(snapshotOf("ship-pr", "run-push-days", () => ({ revision: 2 })));
+  await panel.shows("ship-pr");
+  await expect.element(page.getByText("Origin refused it.")).not.toBeInTheDocument();
+});
+
+it("shows no old error when the answer lands after the run moved on", async () => {
+  await using panel = await livePanel(snapshotOf("ship-push", "run-push-late"));
+  const answer = Deferred.makeUnsafe<never, MergeFailure>();
+  panel.answers.next = Deferred.await(answer);
+
+  await button("Push the branch").click();
+  await expect.poll(() => panel.sent).toHaveLength(1);
+  publish(snapshotOf("ship-pr", "run-push-late", () => ({ revision: 2 })));
+  await panel.shows("ship-pr");
+  Deferred.doneUnsafe(
+    answer,
+    Effect.fail(new MergeFailure({ code: "operation_failed", message: "Too late." })),
+  );
+  await expect.element(button("Open the pull request")).toBeEnabled();
+  await expect.element(page.getByText("Too late.")).not.toBeInTheDocument();
+});
+
+it("says when origin was last read beside the push", async () => {
+  await using panel = await livePanel(
+    snapshotOf("ship-push", "run-push-read", (run) => ({
+      facts: {
+        ...run.facts,
+        "branch-pushed": { state: "no", checkedAt: "2026-12-27T08:00:00.000Z" },
+      },
+    })),
+  );
+
+  await panel.shows("ship-push");
+  await expect.element(page.getByText("Read from origin and GitHub at 10:00 SAST.")).toBeVisible();
+});
+
+it("shows the commit it pushes and what only the user can do beside it", async () => {
+  const warning = {
+    message: "Turn off the added workflow straight after the push.",
+    userOnly: true,
+    commands: ["gh workflow disable example.yml"],
+  };
+  const checks: Run["checks"] = {
+    state: "passed",
+    results: [{ id: "warn", label: "Workflows", state: "passed", findings: [warning] }],
+  };
+  await using panel = await livePanel(
+    snapshotOf("ship-push", "run-warning", (run) => ({
+      checks,
+      ship: { ...run.ship!, requiredChecks: checks.results },
+    })),
+  );
+
+  await panel.shows("ship-push");
+  await expect.element(page.getByText("sha-merge", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(warning.message)).toBeVisible();
+  await expect.element(page.getByText("gh workflow disable example.yml")).toBeVisible();
+  await expect.element(button("Copy")).toBeVisible();
+  await expect.element(button("Push the branch")).toBeEnabled();
+});
+
+it("asks AI to fix the pull request checks and links each failed one", async () => {
+  await using panel = await livePanel(snapshotOf("ci-failed", "run-ci-failed"));
+  await expect
+    .element(page.getByRole("link", { name: "Check", exact: true }))
+    .toHaveAttribute("href", "https://example.test/check");
+  await button("Ask AI to fix them").click();
+  await expect.poll(() => panel.sent).toStrictEqual([["askAiToFix", { runId: "run-ci-failed" }]]);
+});
+
+const notPushed = (run: Run): Partial<Run> => ({
+  facts: { ...run.facts, "branch-pushed": { state: "no" } },
+  ship: { stage: "push", requiredChecks: [] },
+});
+
+it("says what a discard loses and keeps the merge without a command", async () => {
+  await using panel = await livePanel(snapshotOf("ship-push", "run-discard", notPushed));
+  await panel.shows("ship-push");
+  openReview("discard", "run-discard");
+  await panel.shows("discard");
+  await expect
+    .element(
+      page.getByText("You lose your choices, AI's work and the merge folder. main is not touched."),
+    )
+    .toBeVisible();
+  await expect
+    .element(page.getByText("The local merge commit sha-merge is lost too."))
+    .toBeVisible();
+
+  publish(snapshotOf("decide", "run-discard", () => ({ items: [] })));
+  await expect
+    .element(page.getByText("You lose your choices and the merge folder. main is not touched."))
+    .toBeVisible();
+  await expect.element(page.getByText(/local merge commit/)).not.toBeInTheDocument();
+
+  await button("Keep this merge").click();
+  await expect.element(page.getByText(/You lose your choices/)).not.toBeInTheDocument();
+  expect(panel.sent).toStrictEqual([]);
+});
+
+/** The command each panel button sends, or asks the user to confirm. */
+const COMMAND_OF: Readonly<Record<string, string>> = {
+  "Try again": "continueRun",
+  "Let AI continue": "continueRun",
+  "Continue this merge": "continueRun",
+  "Continue closing": "continueRun",
+  "Continue removing": "continueRun",
+  "Decide the rest yourself": "takeBack",
+  "Rebuild the merge": "rebuild",
+  "Discard merge": "discard",
+  "Discard…": "discard",
+  "Ask AI to fix them": "askAiToFix",
+  "Push the branch": "push",
+  "Push the fix": "push",
+  "Open the pull request": "openPullRequest",
+  "Merge into main": "mergeIntoMain",
+  "Run the checks": "runChecks",
+  "Finish the merge locally": "commit",
+  "Continue to push and PR": "continueToShip",
+};
+
+it.each(STOP_STATES)("offers only what the server accepts for $name", async (state) => {
+  const runId = `run-stop-${state.name}`;
+  const base = snapshotOf("stopped", runId);
+  await using panel = await livePanel({
+    ...base,
+    run: { ...state.run, runId: base.run.runId, projectId: PROJECT_ID },
+  });
+  const commands = () =>
+    Array.from(panel.screen.container.querySelectorAll<HTMLButtonElement>("button"))
+      .filter((element) => !element.disabled)
+      .flatMap((element) => COMMAND_OF[element.textContent] ?? []);
+  const accepted = () =>
+    commands().filter((command) => (state.accepts as ReadonlyArray<string>).includes(command));
+
+  await expect.poll(accepted).not.toStrictEqual([]);
+  expect(commands()).toStrictEqual(accepted());
+  // Rebuilding keeps the choices, so a stop that cannot be retried must not leave only discard.
+  if (state.run.stop?.action === "none") expect(commands()).toContain("rebuild");
+});
+
+it("sizes the way out of a stop like the other panel buttons", async () => {
+  await using _panel = await livePanel(snapshotOf("stopped", "run-stop-size"));
+  const height = (name: string) => button(name).element().getBoundingClientRect().height;
+
+  await expect.element(button("Try again")).toBeVisible();
+  expect(height("Try again")).toBe(height("Open merge page"));
+});
+
+it("offers the editor on the page when CI names a merged item", async () => {
+  await using panel = await livePanel(
+    snapshotOf("ci-failed", "run-ci-item", (run) => ({
+      ship: {
+        ...run.ship!,
+        requiredChecks: run.ship!.requiredChecks.map((check) => ({
+          ...check,
+          findings:
+            check.state === "failed" ? [{ path: run.items[0]!.path, message: "Fake." }] : [],
+        })),
+      },
+    })),
+  );
+
+  await expect.poll(panel.actions).toStrictEqual(["Fix it here", "Ask AI to fix them"]);
+});
+
+it("runs the checks again for a warning only the user can clear on a passed check", async () => {
+  await using panel = await livePanel(snapshotOf("checks-pass-warning", "run-pass-warning"));
+
+  await expect
+    .poll(panel.actions)
+    .toStrictEqual(["Finish the merge locally", "Run the checks again"]);
+  await button("Run the checks again").click();
+  await expect.poll(() => panel.sent).toStrictEqual([["runChecks", { runId: "run-pass-warning" }]]);
+});
+
+const stoppedAtCi = (run: Run): Partial<Run> => ({
+  status: "stopped",
+  stop: {
+    step: "ship",
+    code: "tool",
+    lines: ["error: the checks could not be read", "fatal: example"],
+    action: "retry",
+    hasOutput: false,
+  },
+  ship: run.ship!,
+});
+
+it("retries a run that stopped on failed pull request checks instead of offering a fix", async () => {
+  await using panel = await livePanel(snapshotOf("ci-failed", "run-ci-stopped", stoppedAtCi));
+  await expect.element(page.getByRole("heading", { name: /fatal: example/ })).toBeVisible();
+  await expect.poll(panel.actions).toStrictEqual(["Try again"]);
+  await button("Try again").click();
+  await expect.poll(() => panel.sent).toStrictEqual([["continueRun", { runId: "run-ci-stopped" }]]);
+});
+
+it("offers no source fix when the failed check only asks the user for a step", async () => {
+  await using panel = await livePanel(snapshotOf("ship-budget-label", "run-budget"));
+  await panel.shows("ci-failed");
+  await expect.element(page.getByRole("link").first()).toBeVisible();
+  await expect.poll(panel.actions).toStrictEqual([]);
+});
+
+it("counts problems for AI and editable files for the user", async () => {
+  const results: Run["checks"]["results"] = [
+    {
+      id: "types",
+      label: "Types",
+      state: "failed",
+      findings: [
+        { path: "src/file-1.ts", line: 1, message: "First." },
+        { path: "src/file-1.ts", line: 2, message: "Second." },
+      ],
+    },
+    { id: "tests", label: "Tests", state: "failed", findings: [] },
+  ];
+  await using panel = await livePanel(
+    snapshotOf("checks-failed", "run-counts", () => ({ checks: { state: "failed", results } })),
+  );
+  await expect.poll(panel.actions).toStrictEqual(["Ask AI to fix all 3", "Fix it here"]);
+
+  publish(
+    snapshotOf("checks-failed", "run-counts", () => ({
+      checks: { state: "failed", results: [results[1]!] },
+      revision: 2,
+    })),
+  );
+  await expect.poll(panel.actions).toStrictEqual(["Ask AI to fix it", "Run the checks again"]);
+});
+
+it("leads with the editable files when the user decided everything", async () => {
+  const results: Run["checks"]["results"] = [
+    {
+      id: "types",
+      label: "Types",
+      state: "failed",
+      findings: [
+        { path: "src/file-1.ts", message: "First." },
+        { path: "src/file-2.ts", message: "Second." },
+      ],
+    },
+  ];
+  await using panel = await livePanel(
+    snapshotOf("self-checks", "run-self-fix", () => ({ checks: { state: "failed", results } })),
+  );
+  await expect.poll(panel.actions).toStrictEqual(["Fix both here", "Ask AI to fix both"]);
+  await button("Fix both here").click();
+  await vi.waitFor(() =>
+    expect(panel.screen.router?.state.location.pathname).toBe("/upstream-merge"),
+  );
+  expect(panel.sent).toStrictEqual([]);
+});
+
+it("leaves nothing to press once the pull request is merged", async () => {
+  await using panel = await livePanel(
+    snapshotOf("ship-merge", "run-merged-at", (run) => ({
+      ship: { ...run.ship!, mergedAt: TIME },
+    })),
+  );
+  await expect.element(page.getByRole("button", { name: "Open merge page" })).toBeVisible();
+  await expect.poll(panel.actions).toStrictEqual([]);
 });

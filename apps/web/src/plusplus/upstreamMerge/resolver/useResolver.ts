@@ -4,7 +4,11 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  createEnvironmentSessionAtoms,
+  sessionDeniesScope,
+} from "@t3tools/client-runtime/state/session";
+import { clientRpcRequiredScopes, type EnvironmentId } from "@t3tools/contracts";
 import {
   MergeFailure,
   UPSTREAM_MERGE_WS_METHODS,
@@ -54,6 +58,8 @@ type SaveFailure = { readonly code: string; readonly message: string };
 
 export type ResolverHandle = {
   readonly allowed: boolean;
+  /** The host said no. A session still being read is not allowed yet, but not denied either. */
+  readonly denied: boolean;
   readonly drafts: Drafts;
   /** Anything unsent, queued or in flight. A refused save is not: see `failureOf`. */
   readonly saving: boolean;
@@ -78,6 +84,8 @@ export type ResolverHandle = {
   flush(item: Item): void;
   clear(item: Item): void;
   finish(item: Item): void;
+  /** A finish is queued, or answered and not yet shown. */
+  isFinishing(path: string): boolean;
   chooseMany(paths: ReadonlyArray<string>, option: ChoiceOption): void;
   retry(item: Item): void;
 };
@@ -186,6 +194,16 @@ const finishItemCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: `${LABEL}:finish-item`,
   tag: UPSTREAM_MERGE_WS_METHODS.finishItem,
 });
+
+const sessionAtoms = createEnvironmentSessionAtoms(connectionAtomRuntime);
+const decideScopes = clientRpcRequiredScopes(UPSTREAM_MERGE_WS_METHODS.decide, undefined);
+const decideDeniedAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make((get) => {
+    if (environmentId === null) return false;
+    const session = get(sessionAtoms.sessionStateAtom(environmentId));
+    return decideScopes.some((scope) => sessionDeniesScope(session, scope));
+  }),
+);
 
 const isMergeFailure = Schema.is(MergeFailure);
 
@@ -301,7 +319,20 @@ function isDrained(state: PathState): boolean {
   );
 }
 
-/** The newest write for this part that still stands: a whole-item write after it voids it. */
+const isChangeWrite = (write: Write) => changeOf(write.decision) !== undefined;
+const isTextWrite = (write: Write) => targetOf(write) === FILE_TARGET;
+
+/** The server keeps either a file's whole text or its changes' choices, never both. */
+function replacesTarget(write: Write, target: string): boolean {
+  if (isTextWrite(write)) return target.startsWith("change:");
+  return isChangeWrite(write) && target === FILE_TARGET;
+}
+
+/** Whether this write takes the place of an earlier one. */
+const replaces = (next: Write, earlier: Write) =>
+  targetOf(earlier) === targetOf(next) || replacesTarget(next, targetOf(earlier));
+
+/** The newest write for this part that still stands: one that replaces the part voids it. */
 function latestFor(state: PathState, target: string): Write | null {
   const writes = [
     ...state.settling.map((sent) => sent.write),
@@ -310,7 +341,7 @@ function latestFor(state: PathState, target: string): Write | null {
   ];
   let latest: Write | null = null;
   for (const write of writes) {
-    if (isWhole(write)) latest = null;
+    if (isWhole(write) || replacesTarget(write, target)) latest = null;
     if (targetOf(write) === target) latest = write;
   }
   return latest;
@@ -343,7 +374,7 @@ const basedOn = (state: PathState, item: Item) => state.base ?? item.revision;
 function queueWith(queue: ReadonlyArray<Write>, next: Write): ReadonlyArray<Write> {
   const kept = isWhole(next)
     ? queue.filter((write) => write.decision === null || isWhole(write))
-    : queue.filter((write) => targetOf(write) !== targetOf(next));
+    : queue.filter((write) => !replaces(next, write));
   return [...kept, next];
 }
 
@@ -359,7 +390,7 @@ function enqueue(store: Store, path: string, write: Write): void {
     queue: queueWith(current.queue, write),
     failure: isWhole(write)
       ? null
-      : withoutRefused(current.failure, (refused) => targetOf(refused) === targetOf(write)),
+      : withoutRefused(current.failure, (refused) => replaces(write, refused)),
   }));
   pump(store, path);
 }
@@ -410,6 +441,24 @@ async function send(store: Store, write: Write, target: Target): Promise<void> {
   stopWhenDrained(store);
 }
 
+/**
+ * The draft without what a saved write replaced on the server: a change takes the whole-file text's
+ * place, and a text the changes' place. Work still on its way keeps its draft.
+ */
+function withoutReplaced(state: PathState, write: Write): ItemDraft {
+  const { draft, typing, picks, queue } = state;
+  if (isChangeWrite(write)) {
+    const textPending = typing.includes(FILE_TARGET) || queue.some(isTextWrite);
+    return draft.text === null || textPending ? draft : { ...draft, text: null };
+  }
+  if (!isTextWrite(write) || Object.keys(draft.changes).length === 0) return draft;
+  const changePending =
+    picks.length > 0 ||
+    typing.some((target) => target !== FILE_TARGET) ||
+    queue.some(isChangeWrite);
+  return changePending ? draft : { ...draft, changes: {} };
+}
+
 function confirm(store: Store, attempt: Attempt, answered: number): void {
   const { write, path, revision, at, epoch } = attempt;
   // The run was replaced since this was sent, so the state that answered it is gone.
@@ -424,6 +473,7 @@ function confirm(store: Store, attempt: Attempt, answered: number): void {
     return {
       ...state,
       inFlight: null,
+      draft: withoutReplaced(state, write),
       awaiting: { write, revision, answered },
       // A replaced write is never judged: the server no longer holds it, and should not.
       settling: settling.filter((older) => !isSuperseded(saved, older.write)),
@@ -1098,10 +1148,22 @@ function addPick(store: Store, item: Item, pick: LinePick): void {
   }));
 }
 
+/** The awaited answer is dropped only once the run shows the item's new revision. */
+function isFinishing({ queue, inFlight, awaiting }: PathState): boolean {
+  return [...queue, inFlight, awaiting?.write].some((write) => write?.decision === null);
+}
+
+/** A refused finish alone lost no text, so it may simply be asked again. */
+function holdsUnsaved({ failure }: PathState): boolean {
+  if (failure === null) return false;
+  return failure.writes.length === 0 || failure.writes.some((write) => write.decision !== null);
+}
+
 function finish(store: Store, item: Item): void {
   const { path } = note(store, item);
+  const state = stateOf(store, path);
   // Finishing now would lock the item without the text whose save was refused.
-  if (stateOf(store, path).failure !== null) return;
+  if (isFinishing(state) || holdsUnsaved(state)) return;
   flushPath(store, path);
   enqueue(store, path, { decision: null, slot: null, discarded: null });
 }
@@ -1240,11 +1302,19 @@ function flushStore(store: Store): void {
   for (const path of Object.keys(pathsOf(store))) flushPath(store, path);
 }
 
+/** Whether the draft holds lines the user typed, not only picks and ticks. */
+export function holdsText(draft: ItemDraft | undefined): boolean {
+  if (draft === undefined) return false;
+  return draft.text !== null || Object.values(draft.changes).some((edit) => edit.text !== null);
+}
+
 /** Whether something here can still be saved, which a closing tab would lose. */
 function hasUnsent(store: Store): boolean {
   const { run } = store;
   return Object.entries(pathsOf(store)).some(([path, state]) => {
     const item = store.items.get(path);
+    // Refused text stays wanted although the present step no longer takes it.
+    if (state.failure !== null && holdsText(state.draft)) return true;
     if (run !== null && item !== undefined && !isEditable(run, item)) return false;
     return isUnsent(state) || (state.failure !== null && state.failure.writes.length > 0);
   });
@@ -1281,6 +1351,7 @@ export function useResolver(run: Run): ResolverHandle {
   const store = storeFor(environmentId, run);
   const paths = useAtomValue(store.paths);
   const allowed = useAtomValue(decideCommand.permissionAtom(environmentId));
+  const denied = useAtomValue(decideDeniedAtom(environmentId));
   const contentPath = contentPathOf(paths, run);
   const content = useItemContent(run, contentPath);
   // A new line pick on the open item changes this, which applies it without new content.
@@ -1303,6 +1374,7 @@ export function useResolver(run: Run): ResolverHandle {
   };
   return {
     allowed,
+    denied,
     drafts: draftsOf(paths),
     saving: Object.values(paths).some(isUnsent),
     failureOf: (path) => {
@@ -1331,6 +1403,7 @@ export function useResolver(run: Run): ResolverHandle {
         decideWhole(store, item, { decision: { clear: true }, slot: null, discarded: null }),
       ),
     finish: (item) => whenAllowed(() => finish(store, item)),
+    isFinishing: (path) => isFinishing(paths[path] ?? IDLE_PATH),
     chooseMany: (selected, option) => whenAllowed(() => void chooseMany(store, selected, option)),
     retry: (item) => whenAllowed(() => retry(store, item)),
   };

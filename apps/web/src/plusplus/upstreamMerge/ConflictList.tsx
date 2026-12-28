@@ -54,7 +54,7 @@ function FilterButton({
   return (
     <Button
       size="xs-pill"
-      variant={active ? "outline" : "ghost"}
+      variant={active ? "outline" : "ghost-muted"}
       aria-pressed={active}
       onClick={onClick}
     >
@@ -196,8 +196,11 @@ function BulkActions({
 
 function Path({ path }: { readonly path: string }) {
   const characters = Array.from(path);
-  const long = characters.length > PATH_LIMIT;
-  const head = characters.slice(0, long ? PATH_LIMIT - PATH_TAIL - 1 : -PATH_TAIL).join("");
+  // Only a long path is cut. A short one wraps, so a narrow list keeps its start.
+  if (characters.length <= PATH_LIMIT) {
+    return <span className="block font-mono text-xs break-all text-muted-foreground">{path}</span>;
+  }
+  const head = characters.slice(0, PATH_LIMIT - PATH_TAIL - 1).join("");
   const tail = characters.slice(-PATH_TAIL).join("");
   return (
     <Tooltip>
@@ -210,7 +213,7 @@ function Path({ path }: { readonly path: string }) {
           {head}
         </span>
         <span aria-hidden className="shrink-0 whitespace-nowrap">
-          {long ? `…${tail}` : tail}
+          …{tail}
         </span>
         <span className="sr-only">{path}</span>
       </TooltipTrigger>
@@ -332,7 +335,7 @@ export function ConflictList(props: ConflictSelection & { readonly run: Run }) {
         ) : activeFilters.length === 0 ? null : (
           <p className="text-xs text-muted-foreground">{activeFilters.join(", ")}</p>
         )}
-        {deciding ? (
+        {deciding && run.status === "waiting" ? (
           <BulkActions
             items={items}
             drafts={resolver.drafts}

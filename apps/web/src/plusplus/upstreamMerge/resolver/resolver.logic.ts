@@ -144,6 +144,17 @@ function deletedOptions(gt: Translate): ChoiceOption[] {
   ];
 }
 
+/** A fork test too large or binary to re-apply takes the fork's whole file. */
+function keepForkFile(gt: Translate): ChoiceOption {
+  return makeOption({
+    slot: "ours",
+    choice: "ours",
+    label: gt`Keep my file`,
+    help: gt`Your fork keeps its version. Git still records the whole release as merged and will not offer this skipped upstream change again.`,
+    warning: skipWarning(gt),
+  });
+}
+
 function allChoiceOptions(item: Item, gt: Translate): ChoiceOption[] {
   if (isDeleted(item)) return deletedOptions(gt);
   if (item.kind === "both-changed") {
@@ -262,7 +273,10 @@ export function choiceOptions(
 ): ChoiceOption[] {
   const options = allChoiceOptions(item, gt);
   if (limits?.binary !== true && limits?.tooLarge !== true) return options;
-  return options.filter((entry) => entry.choice !== "both" && entry.choice !== "by-hand");
+  return options.flatMap((entry) => {
+    if (entry.choice === "reapply") return [keepForkFile(gt)];
+    return entry.choice === "both" || entry.choice === "by-hand" ? [] : [entry];
+  });
 }
 
 export function kindOptions(
@@ -289,6 +303,8 @@ export function choiceLabel(item: Item, gt: Translate): string | null {
     }
     return gt`Custom line selection`;
   }
+  // Only a file that cannot be re-applied is saved as "ours", and the lists hold no content to say so.
+  if (item.kind === "fork-test" && decision.choice === "ours") return keepForkFile(gt).label;
   return (
     choiceOptions(item, null, gt).find((option) => option.choice === decision.choice)?.label ?? null
   );
@@ -508,13 +524,29 @@ function savedDecision(change: ChangeContent, choice: ChangeDecision["choice"]):
   return choice === "custom" ? savedCustomDecision(change) : { id: change.id, choice };
 }
 
+/** Whether "Re-apply my edit", which shares the fork's slot, is the pick or else the saved choice. */
+function isReapplied(item: Item, draft: ItemDraft): boolean {
+  if (item.kind !== "fork-test" || isDeleted(item)) return false;
+  if (draft.picked !== null) return draft.picked === "ours";
+  return item.decision?.choice === "reapply";
+}
+
+/** As the server re-applies: the fork's lines only where the fork changed them, else upstream's. */
+function reappliedChoice({ ours, base }: ChangeShape): WholeChoice {
+  const untouched =
+    ours.length === base.length && ours.every((line, index) => line === base[index]);
+  return untouched ? "upstream" : "ours";
+}
+
 function decisionForChange(input: {
   readonly item: Item;
   readonly change: ChangeContent;
   readonly draft: ItemDraft;
   readonly whole: WholeChoice | null;
 }): ChangeDecision | null {
-  const { item, change, draft, whole } = input;
+  const { item, change, draft } = input;
+  const reapplied = input.whole !== null && isReapplied(item, draft);
+  const whole = reapplied ? reappliedChoice(change) : input.whole;
   const saved = item.changes.find((candidate) => candidate.id === change.id);
   if (saved?.locked === true && saved.choice !== undefined) {
     return savedDecision(change, saved.choice);
@@ -627,14 +659,12 @@ function isMarkedForAi(item: Item, draft: ItemDraft): boolean {
 function pickedForItem(item: Item, draft: ItemDraft, byHand: boolean): ResolvedItem["picked"] {
   if (isMarkedForAi(item, draft)) return "ai";
   if (byHand) return "ours";
-  if (draft.picked !== null) {
-    if (Object.keys(draft.changes).length > 0 || draft.text !== null) return "custom";
-    return draft.picked;
-  }
-  if (draft.cleared) {
-    return Object.keys(draft.changes).length > 0 || draft.text !== null ? "custom" : null;
-  }
-  if (Object.keys(draft.changes).length > 0 || draft.text !== null) return "custom";
+  // Whole text beside changes is no line selection, and saying so would move the changes on save.
+  const wholeFile = item.changes.length === 0 && draft.text !== null;
+  const edited = wholeFile || Object.keys(draft.changes).length > 0;
+  if (draft.picked !== null) return edited ? "custom" : draft.picked;
+  if (draft.cleared) return edited ? "custom" : null;
+  if (edited) return "custom";
   switch (item.decision?.choice) {
     case "upstream":
     case "rebuild":
@@ -694,7 +724,8 @@ function statusForResolution(input: {
   if (decidedBy !== null) return decidedBy;
   if (item.assigned === "you") return "waiting";
   if (isMarkedForAi(item, draft)) return "for-ai";
-  if (hasUnconfirmedEditor(draft) || byHand) return "started";
+  const keptByServer = item.draft !== undefined && !draft.cleared;
+  if (hasUnconfirmedEditor(draft) || byHand || keptByServer) return "started";
   if (totalChanges > 1 && decidedChanges > 0) return "partial";
   return "undecided";
 }
@@ -742,6 +773,34 @@ export function resolveItem(input: {
     decidedBy,
     locked: item.locked === true,
   };
+}
+
+/** The user decided an item with changes through its whole text, so no change holds a choice. */
+export function isDecidedByText(item: Item): boolean {
+  if (item.decision?.by !== "you" || item.decision.choice !== "custom") return false;
+  return item.changes.length > 0 && item.changes.every((change) => change.choice === undefined);
+}
+
+/**
+ * The whole-file text of an item with changes: what the user typed, else what the server keeps.
+ * Null once another choice has taken its place. Items without changes have their own file editor.
+ */
+export function wholeText(resolved: ResolvedItem, draft: ItemDraft): string | null {
+  const { item } = resolved;
+  if (item.changes.length === 0) return null;
+  if (draft.text !== null) return draft.text;
+  // Opening the hand editors picks nothing until they are used.
+  const picked = draft.picked !== null && !resolved.byHand;
+  if (picked || draft.cleared || Object.keys(draft.changes).length > 0) return null;
+  const kept = item.decision === undefined ? item.draft !== undefined : isDecidedByText(item);
+  // With nothing typed, the resolved text is the loaded content's.
+  return kept ? resolved.text : null;
+}
+
+/** The server refuses a whole-file text over a locked change, a removed file or a rebuilt one. */
+export function takesWholeText(item: Item): boolean {
+  if (isDeleted(item) || item.canRebuild === true) return false;
+  return item.locked !== true && item.changes.every((change) => change.locked !== true);
 }
 
 export function itemStatus(item: Item, draft: ItemDraft): ItemStatus {

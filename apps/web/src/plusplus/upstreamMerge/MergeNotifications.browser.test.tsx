@@ -196,6 +196,25 @@ async function setup(
   };
 }
 
+function settledAiSnapshot(revision: number, involvement: "thread" | "items" | "none"): Snapshot {
+  const base = snapshotAt("checks", revision);
+  const run = base.run;
+  if (run === null) throw new Error("Checks fixture needs a run");
+  const items =
+    involvement === "none" ? mergeFixtures["self-checks"].snapshot.run!.items : run.items;
+  const ai = involvement === "thread" ? mergeFixtures["ai-working"].snapshot.run!.ai : undefined;
+  return {
+    ...base,
+    run: {
+      ...run,
+      step: "ai",
+      status: "waiting",
+      items,
+      ...(ai === undefined ? {} : { ai }),
+    },
+  };
+}
+
 const triggers: ReadonlyArray<FixtureName> = [
   "decide",
   "ai-question",
@@ -374,6 +393,33 @@ it("resets the last attention key when the project changes", async () => {
 
   await app.moveTo("decide", 4);
   expect(app.toasts).toHaveBeenCalledTimes(2);
+});
+
+it("calls once when AI finishes every item and the checks wait", async () => {
+  for (const involvement of ["thread", "items"] as const) {
+    await using app = await setup(snapshotAt("rules", 1), { focused: true, preview: true });
+    await app.holds(1);
+
+    app.server.push(settledAiSnapshot(2, involvement));
+    await app.holds(2);
+    expect(app.toasts).toHaveBeenCalledTimes(1);
+    expect(app.toasts.mock.lastCall?.[0]).toMatchObject({
+      description: "Every item is decided.",
+    });
+
+    app.server.push(settledAiSnapshot(3, involvement));
+    await app.holds(3);
+    expect(app.toasts).toHaveBeenCalledTimes(1);
+  }
+});
+
+it("does not call the checks ready when AI took no part", async () => {
+  await using app = await setup(snapshotAt("rules", 1), { focused: true, preview: true });
+  await app.holds(1);
+
+  app.server.push(settledAiSnapshot(2, "none"));
+  await app.holds(2);
+  expect(app.toasts).not.toHaveBeenCalled();
 });
 
 it("does not ask for the merge state with the preview off", async () => {

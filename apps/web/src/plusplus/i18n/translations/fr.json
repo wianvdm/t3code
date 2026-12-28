@@ -216,6 +216,166 @@
   "e26f0c9b1a738c51": "Moins de filtres",
   "2587d509ab533f80": "Plus de filtres",
   "538a7439b6b10f41": "Rien ne correspond à ces filtres.",
+  "c98bf558c4ff405c": "Lu depuis le dépôt",
+  "8d237c21512045de": "Non",
+  "e0cd8da1b19a11bb": "Pas encore",
+  "85c6fc000e373efc": "Introuvable pour cette fusion.",
+  "c346049e473b5127": "Aucun conflit restant",
+  "28f960f10eccdde2": "Vérifications réussies",
+  "623f1af6870159ee": "Le deuxième parent du commit de fusion est le tag upstream",
+  "dcb161bc17fcd7df": "Branche poussée",
+  "96d6e664ee9ed6b3": "PR ouverte",
+  "4ebd6f217417201f": "CI au vert",
+  "725492ce06defc06": "Tag accessible depuis origin/main",
+  "01f5ee762cb57fa6": "Sera compté une fois que les règles auront vérifié chaque fichier.",
+  "f5d6a125ffd95b32": [
+    ["undecided"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "est",
+        "other": "sont"
+      }
+    ],
+    " indécis. ",
+    ["forAi"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "est",
+        "other": "sont"
+      }
+    ],
+    " pour l’IA."
+  ],
+  "dea51e67a3a4c2c3": ["Restants pour l’IA ou en attente de vous : ", ["left"], "."],
+  "111ff593229d9960": "Le résultat de chaque vérification sera lu.",
+  "14f94abc71407f4c": [
+    ["checks"],
+    " ont échoué. Elles sont affichées ensemble pour pouvoir être corrigées en une seule passe."
+  ],
+  "cf1dec186dbbaba5": "Les deux parents seront lus depuis git une fois le commit de fusion créé.",
+  "d916ea6c5b97b9bf": "La branche de fusion sera lue depuis origin.",
+  "f9de8e64a0fa601d": "La liste des pull requests sera lue.",
+  "5cddcf82c169e6e5": "Les vérifications de la pull request seront lues.",
+  "bede2c6a0ad1153a": ["Il sera vérifié si origin/main atteint ", ["tag"], "."],
+  "76022d064da7e7d3": "Toute la liste de vérifications réussit.",
+  "5a07bbe12745bf08": [["sha"], " a pour parents ", ["forkSha"], " et ", ["upSha"], "."],
+  "e451dea33d9a76ba": "La branche de fusion est sur origin.",
+  "7db09bd5999acbcc": ["La PR #", ["pr"], " a été ouverte."],
+  "1429c98c2ef6af77": ["La PR #", ["pr"], " est ouverte."],
+  "980d5a64b8a3d250": "Les vérifications obligatoires réussissent sur la pull request.",
+  "239ac9e769d16a1d": ["Git atteint ", ["tag"], " depuis origin/main."],
+  "82b2e67bfc0a5494": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " élément a un résultat enregistré."],
+        "other": ["Les ", ["count"], " éléments ont tous un résultat enregistré."]
+      }
+    ]
+  ],
+  "6488a89429ce671f": "Oui",
+  "1168d0b54232a485": "Échec",
+  "216cb13e51775c2c": "Pas encore",
+  "85f11a02707e14fa": ["Ligne ", ["line"]],
+  "251d16c3adfe2fa1": ["Contenu de ", ["path"]],
+  "6241d0f12b0f377d": "Ce fichier est binaire et ne peut donc pas être modifié ici.",
+  "138dd53ba33c7d67": "Ce fichier est trop volumineux pour être modifié ici.",
+  "44d4daceb5112eeb": "Il n’y a pas de texte de fichier à modifier ici.",
+  "5eaca96f6c8b7914": "Vous seul pouvez faire cela.",
+  "a807c540eadaca0f": "Corrigez celui-ci d’abord.",
+  "cea7bdea4a0796d0": "Corrigez-le ci-dessous.",
+  "befbb80a964c650c": "Demandez à l’IA de le corriger.",
+  "8145ea3f7a01b052": "En file d’attente",
+  "75a497b90e7a8b35": "En cours d’exécution",
+  "327258fbc950daa0": "Réussie",
+  "a9c43694bcaed5c3": "Échec",
+  "65e58e63603ef60c": "Ignorée",
+  "b08d76138a9ffcfe": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " seconde"],
+        "other": [["count"], " secondes"]
+      }
+    ]
+  ],
+  "cf569fa5c17be3bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " minute"],
+        "other": [["count"], " minutes"]
+      }
+    ]
+  ],
+  "86df38dc79ddadb3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " heure"],
+        "other": [["count"], " heures"]
+      }
+    ]
+  ],
+  "cf7c178b824576a8": "Aucune vérification ne mentionne ce fichier maintenant. Votre texte est conservé.",
+  "c3ca2bccdc0ba62c": "Ce fichier a changé après que vous avez commencé à saisir. Votre texte est conservé et son enregistrement remplacera le fichier.",
+  "185df133509b421e": "Afficher le fichier dans son état actuel",
+  "d2b1c9df903062e9": "Utiliser le fichier dans son état actuel",
+  "15720e6af3063557": "Impossible de charger le fichier.",
+  "04e0d033d62c665e": "Chargement du fichier…",
+  "22f8e277d8037af4": "Demandez à l’IA de le corriger.",
+  "8ea7ea40f61d0310": "Votre texte est conservé ici, mais ne sera pas enregistré.",
+  "011730dc89413451": "Ce fichier ne fait pas partie des éléments fusionnés et ne peut donc pas être modifié ici.",
+  "0d3b3b85cf66401f": "Ouvrir le journal",
+  "d5e7eb773d1561a4": "Pousser la correction",
+  "a6a96c759ce5c9fc": "Pousser la branche",
+  "feb0d1422cd559af": "Push de la correction…",
+  "166c7e94df7b1cb6": "Push de la branche…",
+  "22a1561e97bdd750": "Ouvrir la pull request",
+  "c4669bfdb40ba8d1": "Ouverture de la pull request…",
+  "4b6f20b50be0e4d7": "Fusionner dans main",
+  "1bde6b4f304692f6": "Fusion dans main…",
+  "aaa9b8709450cb4d": "Terminer la fusion localement",
+  "2df319f1717f1299": "Finalisation de la fusion…",
+  "d48c5111e4e1e36e": "Continuer vers le push et la PR",
+  "d4a6dda40fa4038d": "Poursuite…",
+  "c2945c279877b037": "Exécuter les vérifications",
+  "37d8dc07a198e836": "Démarrage des vérifications…",
+  "5d4b16777d8d0444": "Annulation…",
+  "c97bc020771aefac": "Demande à l’IA…",
+  "8ab071d10c3f2b82": "Décidez le reste vous-même",
+  "e40380d27c80490f": "Reprise en main…",
+  "055fd8f6555afc7e": "Reconstruire la fusion",
+  "be9195b368e24871": "Reconstruction de la fusion…",
+  "63b7bff1aef9c1b2": "Fermer cette fusion",
+  "bdeda96a11a3c51a": "Fermeture de la fusion…",
+  "8af93916990d4716": "Abandonner le travail de fusion",
+  "9a55179b52dd022d": "Abandon en cours…",
+  "3f26df4c4183171b": "Nouvelle tentative…",
+  "025495e2f7728329": ["Lecture depuis origin et GitHub à ", ["time"], " SAST."],
+  "8c3ef1166ef00d87": "Copier le message",
+  "5463f4111daacdc0": "La pull request est fusionnée. origin/main est lu ensuite.",
+  "fb47920767b7e236": "La fusion n’est proposée que lorsque la CI est au vert.",
+  "7defafaba0f5469d": "Le commit poussé n’est pas le commit de fusion local.",
+  "af2ffb8f3b9af6be": "Demander à l’IA de le corriger",
+  "dfa68a20b0133582": "Demander à l’IA de corriger les deux",
+  "b9ee750a4f4d4056": ["Demander à l’IA de corriger tous les ", ["count"]],
+  "4559cdcafac8e5c8": ["La vérification ", ["name"], " n’a pas envoyé de résultat."],
+  "f0760b48743394eb": ["La vérification ", ["name"], " a été ignorée."],
+  "0474eb6b3d2a9055": ["La vérification ", ["name"], " a échoué."],
+  "1e4ffdc25fe7eba1": "Réessayer n’aide pas ici. Reconstruire conserve vos choix ; abandonner repart de zéro.",
+  "b24d8d7d27078ebe": "Réessayer n’aide pas ici. Reconstruisez la fusion ou terminez-la en dehors de l’application ; le résultat est lu dans le dépôt.",
+  "247163f1533c6e71": "La branche a changé. Cette page affiche le nouvel état.",
   "a03e9995af0c2907": ["Ouvrir la fusion de l’upstream : ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "Nouveau",
   "5dc761fa370c125b": "Fusion de l’upstream",
@@ -232,7 +392,8 @@
   ],
   "3027850b514979e3": "Abandonner ?",
   "8add5702a29e5e5a": "Abandonner cette fusion ? Rien ne sera supprimé avant votre confirmation.",
-  "954b156a06125487": ["Arrêt : ", ["step"]],
+  "eacc440a8fa7df3d": "Arrêt : Fermeture",
+  "e84a2c80e7879cd7": "Arrêt : Suppression",
   "fe9eeb222ebca418": "Le dossier n’a pas pu être supprimé.",
   "8d57e22ac3f8a3e6": "Reconstruction de la fusion",
   "10a836f8b4b65e53": "La fusion est en cours de reconstruction. Vos choix sont conservés.",
@@ -240,8 +401,6 @@
   "b30e2db3051c18a1": "Le dossier de fusion est en cours de suppression.",
   "38da0a9a31428de0": "La fusion est abandonnée. Main n’a jamais été modifié.",
   "51343ab00f101e71": "Arrêtée, prête à reprendre",
-  "b42186145daec77f": "L’app a redémarré pendant que l’IA travaillait. Toutes les décisions prises jusqu’ici sont enregistrées.",
-  "7eef607700d432dd": ["L’app a redémarré pendant l’étape ", ["step"], "."],
   "7a07acc8ff4ed932": "Reprenez là où elle s’est arrêtée.",
   "26816359581a73fa": "Les règles sont en cours d’exécution",
   "d644e135d19539f5": "Finalisation locale de la fusion",
@@ -265,12 +424,16 @@
   "00bbfdf5e258e2a7": "Vos décisions",
   "400332c710cab6ac": "Vérifications",
   "dcf3017c7b2e7acd": "Push et PR",
-  "4b6f20b50be0e4d7": "Fusionner dans main",
   "f7513e9f9417793c": ["Vérification de la possibilité de fusionner ", ["tag"], "."],
   "520f3f306cdb41c7": ["Impossible de vérifier ", ["tag"], "."],
   "19ca3dc9a3ba45cb": [["tag"], " est publié, mais ne peut pas encore démarrer."],
   "b2e3dc5ed20d576c": [["tag"], " est là quand vous le souhaitez."],
   "7b1e5d0d84aab480": [["tag"], " est publié."],
+  "7a0ced604faefbc4": "L’application a redémarré pendant la fermeture de la fusion.",
+  "44820c1092cdf376": "L’application a redémarré pendant la suppression.",
+  "b42186145daec77f": "L’app a redémarré pendant que l’IA travaillait. Toutes les décisions prises jusqu’ici sont enregistrées.",
+  "7eef607700d432dd": ["L’app a redémarré pendant l’étape ", ["step"], "."],
+  "954b156a06125487": ["Arrêt : ", ["step"]],
   "486c656388ba945a": ["L’IA s’est arrêtée. Reste à traiter : ", ["items"], "."],
   "e290961a06d058a6": ["Étape arrêtée : ", ["step"], "."],
   "f023e4e734122b4b": "Fusionnée dans main",
@@ -341,21 +504,17 @@
     ["forAi"],
     " à l’IA."
   ],
-  "304575dd541c1184": ["L’IA corrige ", ["checks"]],
-  "7be0698f538bc669": "Vérifications en cours",
-  "f79d21d0e4104fa0": [["checks"], " en échec"],
-  "2b9bb9a723bf910c": [["checks"], " en échec."],
-  "e27c4baab63adf88": "Corrigez-les ici ou laissez l’IA le faire.",
-  "28f960f10eccdde2": "Vérifications réussies",
-  "a85437ff6c2e58fc": "Toutes les vérifications réussissent.",
-  "6c7884150669510b": "Terminez la fusion sur cette machine.",
-  "59a3609305e649fb": "Tous les éléments ont une décision.",
-  "d80a0d5f7e2adb32": "Exécutez ensuite les vérifications.",
   "b648a9ea50e44805": "En attente de vous : 1 question",
   "249e62b6d3e4c1fa": "L’IA a une question.",
   "a8b773e508c6562d": "En attente de vous : 1 choix",
   "ee950b85d77c3126": "L’IA demande à rouvrir l’un de vos choix.",
   "b768a9f1b70f4b0c": [["reason"], " (", ["path"], ")"],
+  "304575dd541c1184": ["L’IA corrige ", ["checks"]],
+  "7be0698f538bc669": "Vérifications en cours",
+  "a85437ff6c2e58fc": "Toutes les vérifications réussissent.",
+  "6c7884150669510b": "Terminez la fusion sur cette machine.",
+  "59a3609305e649fb": "Tous les éléments ont une décision.",
+  "d80a0d5f7e2adb32": "Exécutez ensuite les vérifications.",
   "e3610934b01c1d58": ["En attente de vous : ", ["items"]],
   "26e1cca34758525b": "L’IA continue son travail. Vous devez décider d’un élément.",
   "3e90354a08651544": "Vous devez décider d’un élément.",
@@ -368,9 +527,10 @@
   "e810fb96903b03be": "Ouvrez la pull request.",
   "ffdc1868bb39d5a3": "CI en cours",
   "0be560a21cf6e7bf": ["La PR #", ["pr"], " est ouverte et la CI est en cours."],
-  "ec9b49c41c9bff62": [["checks"], " en échec sur la pull request"],
   "06003ceeae37ef89": "PR fermée",
   "d0a32d69a4ab2d68": ["La PR #", ["pr"], " a été fermée."],
+  "b96aa076206e5a41": "Lecture d’origin/main",
+  "04c86cb8227556be": ["La PR #", ["pr"], " est fusionnée. Lecture d’origin/main."],
   "cd5ecc149906cb2e": "Prêt à fusionner",
   "da89af6db10591a3": "La CI est verte.",
   "bb95c058b29db124": ["Fusionnez la PR #", ["pr"], " dans main."],
@@ -396,7 +556,6 @@
   "3c915eab756904dd": ["PR #", ["pr"], ", CI en cours"],
   "abe440421b74b331": ["PR #", ["pr"], ", CI verte"],
   "a55ddc582e8fb994": ["PR n° ", ["pr"]],
-  "dcb161bc17fcd7df": "Branche poussée",
   "b4a19585a4d29312": [["tag"], " est dans main"],
   "d2168a5a36c2513b": [["tag"], " disponible"],
   "92f9f60957f285e0": [["tag"], " est publié"],
@@ -404,7 +563,41 @@
   "c4b6635d4d971f45": "Nouvelle version",
   "b6d1f21e8c31a5fc": "Main a changé, donc la pull request ne peut pas être fusionnée.",
   "4d78eea9d826c759": "L’étape s’est arrêtée.",
+  "c5ed4ba1a8bc3db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vérification a échoué"],
+        "other": [["count"], " vérifications ont échoué"]
+      }
+    ]
+  ],
+  "98d0b0a455891b76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vérification a échoué."],
+        "other": [["count"], " vérifications ont échoué."]
+      }
+    ]
+  ],
+  "567bebcda412d658": "Vous seul pouvez effectuer ces étapes. Relancez ensuite les vérifications.",
+  "e27c4baab63adf88": "Corrigez-les ici ou laissez l’IA le faire.",
+  "34288affcafbb1d7": "Laissez l’IA les corriger, ou corrigez-les dans le dossier de fusion et relancez les vérifications.",
+  "ca917a6951423f35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vérification a échoué sur la pull request"],
+        "other": [["count"], " vérifications ont échoué sur la pull request"]
+      }
+    ]
+  ],
   "cd139c8134b949ce": ["L’IA a corrigé ", ["checks"]],
+  "a300fe0940348c04": "L’IA les corrige",
   "ccf31c2f20a8563e": [
     [
       "count",
@@ -472,7 +665,6 @@
       }
     ]
   ],
-  "5d4b16777d8d0444": "Annulation…",
   "837c1b7c9f8e221f": [
     "Estimation d’après une fusion d’essai : Git a tenté la fusion en environ ",
     ["duration"],
@@ -490,6 +682,32 @@
   "2614ab7672770705": "Omission…",
   "723ad4d72ba60652": "Ignorer cette version",
   "09cdd20ef79e5ff3": "Moins",
+  "cf3d25aab107d28a": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Confier ", ["leftLabel"], " élément sans décision à l’IA"],
+        "other": ["Confier ", ["leftLabel"], " éléments sans décision à l’IA"]
+      }
+    ]
+  ],
+  "d6af2b0dce622edf": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Confier ", ["leftLabel"], " élément à l’IA"],
+        "other": ["Confier ", ["leftLabel"], " éléments à l’IA"]
+      }
+    ]
+  ],
+  "af02b694bded82de": "Laisser l’IA continuer",
+  "9e4dae5b67d34307": "Exécuter de nouveau les vérifications",
+  "6bc60f6b338b150f": "Demander à l’IA de les corriger",
+  "530dcd9fdda2cbe3": "Vous perdez vos choix, le travail de l’IA et le dossier de fusion. main n’est pas modifiée.",
+  "6ace583832bdace3": "Vous perdez vos choix et le dossier de fusion. main n’est pas modifiée.",
+  "b1301576431c5f15": ["Le commit de fusion local ", ["sha"], " est également perdu."],
   "642880ce60fbcc01": ["Étape ", ["number"], " sur 7 : ", ["name"]],
   "59b59c2eedcad43c": [["tag"], " est aussi disponible. Vous pouvez le fusionner après celui-ci."],
   "12cf5f509ef4466c": "Une partie de l’historique commun avec l’upstream manque ici, donc Git refuse la fusion.",
@@ -498,36 +716,12 @@
   "2bc5607477e9be51": "Suppression de l’ancien dossier",
   "b95e54f164c8e223": "Récupérer l’historique manquant",
   "3053ddc9e5de43e9": "Supprimer l’ancien dossier",
-  "b08d76138a9ffcfe": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " seconde"],
-        "other": [["count"], " secondes"]
-      }
-    ]
-  ],
-  "cf569fa5c17be3bc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " minute"],
-        "other": [["count"], " minutes"]
-      }
-    ]
-  ],
-  "86df38dc79ddadb3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " heure"],
-        "other": [["count"], " heures"]
-      }
-    ]
-  ],
+  "f887e96db8cc2906": "Le corriger ici",
+  "f3d727789785394e": "Corriger les deux ici",
+  "ab0ee5d40b430924": ["Corriger tous les ", ["count"], " ici"],
+  "7df8621bbbe72b37": "Continuer cette fusion",
+  "64c760b379143601": "Continuer la fermeture",
+  "7eb75299cd19f626": "Continuer la suppression",
   "43b6273a36bbbd78": "Reconnexion…",
   "163b7f60f07e16a1": "Impossible de vérifier votre accès à GitHub.",
   "ee83046f685f2a5c": "Publiée",
@@ -538,12 +732,26 @@
   "06b0cb6f36dbf787": "La fusion est-elle possible ?",
   "069e0ccac0aff159": "Dois-je fusionner maintenant ?",
   "9403b3467f339ca4": "Oui, rien ne bloque",
-  "216cb13e51775c2c": "Pas encore",
   "fb04df6d7a221347": "Le lancement ne change rien sur main.",
   "193634bb91a8b327": "Les fichiers ont changé. Vérifiez la nouvelle liste avant de confirmer à nouveau.",
   "91df64e9a35702c5": "Confirmez à nouveau pour supprimer le dossier et ces fichiers.",
   "0bc38a22124851a3": "« Pas maintenant » conserve tout ici. « Ignorer » reste silencieux jusqu’à une version plus récente.",
   "af83fa66360fb673": "« Ignorer » reste silencieux jusqu’à une version plus récente.",
+  "89852cf4644f31a8": "Commit de fusion",
+  "b08d1ce813841a89": "Ouvre la page de fusion, où vous la confirmez.",
+  "86b4fc790e61f9a8": "Passer aux vérifications",
+  "82092da2a7252249": "À vous de décider",
+  "7314ac90e0551793": "Le décider sur la page",
+  "21c6a6f1d9ae481b": "Cela crée un fil de fusion.",
+  "b0fa37a7c2900fc3": "Pour arrêter maintenant, supprimez la branche sur GitHub.",
+  "cb0789dd348acb6e": "Pour arrêter maintenant, fermez la pull request sur GitHub.",
+  "d86031df14db5943": "Le corriger ici",
+  "2e6488b18729b33e": "Réinitialise le bouton et archive le fil de fusion, s’il existe.",
+  "dfb480218048edef": "Conserver cette fusion",
+  "2863d854a35ff41b": "Le démarrage reste indisponible jusqu’à la suppression du dossier.",
+  "5ae8880dc984dbb5": "Abandonner la fusion",
+  "82396afc477ba521": "Copier",
+  "76c1ac49c69ef7f9": "Ouvrir le fil d’IA",
   "aeaff4a195d3748f": "Ouvrir la page de fusion",
   "733cd18990f7105e": "Abandonner…",
   "8a532ea41e93e764": "Chargement de la fusion…",
@@ -555,7 +763,32 @@
   "b6755c0d94f6f04b": ["Impossible de contacter GitHub. ", ["reason"]],
   "446d681828f8ad80": [["tag"], " est fusionné. Votre fork est à jour."],
   "e5b6cc4e3b95ea69": ["Votre fork est à jour avec ", ["tag"], "."],
+  "9cef90786d42419b": "Le serveur n’a envoyé aucune fusion après la reconnexion.",
+  "091da23daeee5193": "La réponse a été perdue avec la connexion. L’état est lu à nouveau.",
   "176fe5038ccf3bd1": "Ouvrir la fusion de l’upstream",
+  "33f8ae6ae924b037": "L’IA a une question",
+  "afa3cc749d897a20": "L’IA demande à rouvrir l’un de vos choix",
+  "0a36da2fb1553ed5": ["1 sur ", ["total"]],
+  "1e2c5a4f9df9bebf": [
+    "Votre réponse à « ",
+    ["question"],
+    " » n’a pas été acceptée : ",
+    ["message"]
+  ],
+  "9a70883ac25d61fc": ["Demande de réouverture traitée : ", ["outcome"]],
+  "8add4081e25298b3": "Répondue",
+  "bff393ac9c6ec264": ["Laissez-moi ", ["file"]],
+  "25910e1cbdc2eb63": "Laisser l’IA le décider",
+  "671352b233df5244": "Conserver mon choix",
+  "abdbebadd78ae171": "Le décider de nouveau moi-même",
+  "1e570877af75c31a": "L’IA le décide",
+  "27b2fb5c42ba7a93": "votre choix reste verrouillé. L’IA travaille autour. Si cela casse quelque chose, les vérifications le montreront.",
+  "bcc049b329d748cb": "votre choix est conservé",
+  "a929d0274ed41849": "vous l’avez décidé vous-même, verrouillé à nouveau",
+  "009fe56a51e308b2": "vous le décidez vous-même",
+  "0903b48fb1323e9d": "Répondre dans le fil",
+  "43ecb94ff7112477": "Tous les autres choix restent verrouillés.",
+  "425fe9f5c4e7e27c": "Questions et réponses de l’IA",
   "c6a6b8fd16c8dd31": "Modifications upstream ignorées",
   "42680e9ecc63ed94": "Votre résultat laisse de côté la modification de l’upstream.",
   "056d3c23e2fc29cf": [
@@ -612,13 +845,17 @@
   "23553f5d808f82a7": "Toutes les étapes",
   "f760578595b9525d": "Masquer les détails de l’étape",
   "64853758efae5411": "Afficher les détails de l’étape",
+  "bd1b3ad128e7c566": "Maintenant :",
+  "e3bfda62f7e6dbd6": "L’ouvrir sur la page",
+  "dbfd7e995905268d": "Les questions trouvent leur réponse dans le panneau, sur la page ou ici.",
   "5daaf3ff63fbd978": "Fil d’Ariane de la fusion de l’upstream",
+  "d1587e189544fa51": "État de la fusion",
   "323615eb78ec9301": "Ouvrir dans le gestionnaire de fichiers",
   "e1609479ef833e4e": "Conflits",
   "9a140350034e3b16": "Fusion de l’upstream",
   "9128db4bc19102f9": "Retour à la phase",
   "6d7ada707cae4c31": "Conflits",
-  "76c1ac49c69ef7f9": "Ouvrir le fil d’IA",
+  "56d6ba42219a954a": "La branche est déjà poussée. Fermez-la plutôt sur GitHub.",
   "2da45002bdd3dea9": "Lancez d’abord la fusion. Il n’y a encore rien à afficher.",
   "fb07544e6bc4977f": "Phases",
   "98f35a7d90093a57": "Impossible de copier la commande.",
@@ -718,11 +955,13 @@
   "fad31d8861abe682": "Ce fichier n’a pas d’étape de régénération. Fusionnez-le à la main ou laissez l’IA le faire.",
   "49c6777ac4ece335": "Il n’y a pas deux côtés à départager. Choisissez ce que doit devenir ce fichier.",
   "dabe3b528411192f": "Sélection de lignes personnalisée. Modifiez le résultat ou les lignes sélectionnées.",
+  "8fab59b744b3946b": "Vous n’avez pas la permission de décider ces éléments.",
   "0d4814684b05d3ac": [
     "Ces boutons décident les ",
     ["count"],
     " modifications de ce fichier. Décidez-les une par une ci-dessous."
   ],
+  "7dfce556ae161223": "Choisir ici remplace le texte que vous avez commencé ci-dessous.",
   "dd01809faf3684da": "Vos choix précédents sont verrouillés. Décidez seulement les modifications restantes.",
   "a4ecd7a4bf76f3c5": "Terminé pour cet élément",
   "d3de3558225993bc": "L’IA a déjà résolu cet élément.",
@@ -763,9 +1002,129 @@
   "9ce6fe29d6812aca": "Saisissez le contenu fusionné du fichier.",
   "026b1e918602b4a2": "Placez à la main la modification de votre fork dans le code réécrit de l’upstream. Modifier ces lignes conserve le reste de la modification upstream.",
   "5d6a45f8250823f4": "Cela compte dès que vous utilisez ces lignes ou saisissez les vôtres.",
+  "23abb851cff6fb85": "Choisir une modification remplace ce texte.",
   "5447a3136c11d619": ["Choisir la ligne ", ["line"], " (", ["side"], ") de ", ["change"]],
   "52c6689700735f97": "Choisir tout ce côté",
   "7070235ea2a5f4a6": "Cela n’a pas été enregistré. Réessayez.",
+  "748a4e89aaaba003": "Progression de l’IA, en pause",
+  "87c763634f116448": "Progression de l’IA",
+  "eb8415541c8d9d25": "Part terminée par l’IA",
+  "b9b5a998dd3ceb2e": "Lire vos choix enregistrés",
+  "fcd6a91b9d73ce6b": [["you"], " conservés comme vous les avez définis"],
+  "ae139c6ab07b8128": "Décider le reste",
+  "0727fd2c95435d88": "Dernier choix décidé",
+  "e36e499d21c3eda0": "Prochaine étape",
+  "951e01ae5e0edbc9": ["L’IA décide les ", ["items"], " qui lui restent"],
+  "1a2be055e430a08c": "Elle pose sa question ici, le cas échéant.",
+  "26e22bd81ee040d3": "Toutes les vérifications s’exécutent en même temps",
+  "f4778a8297aa2aab": "Tous les échecs sont affichés ensemble.",
+  "452460b679955d1f": "Commit de fusion, puis push et PR",
+  "21e2edf52fd38784": "La fusion est proposée une fois la CI au vert.",
+  "e9f09235ba442478": [["path"], " n’est pas enregistré. Ouvrez-le et réessayez."],
+  "25c707d1606c124c": ["Terminé avec ", ["file"]],
+  "8f57af870f42ebb3": ["Décidez ", ["file"]],
+  "107da3352b66689c": "À vous de décider",
+  "ccc251946010f465": ["Ouvrir ", ["path"]],
+  "1efb920411b567a1": [
+    ["path"],
+    " contient du texte non enregistré. Il est conservé ici : vérifiez-le si vous reprenez les éléments."
+  ],
+  "46e954cf7e4ec256": "Sortie complète",
+  "86b0f53716f720b2": "IA : en attente de vous",
+  "c6ebf82a9b6f4f29": "IA : travaille sur le reste",
+  "298c7fb779b39163": "Reprise depuis le travail enregistré. Rien n’est refait.",
+  "ad409f356e93201e": "Vous pouvez répondre ici aux questions et aux demandes de réouverture.",
+  "edbf83b9a7fbd5f8": "Vous avez conservé celui-ci. Décidez-le avant d’exécuter les vérifications.",
+  "9134a0c4957d9d5d": "Impossible de lire toute la sortie.",
+  "987ba459c4ef0af3": "Afficher toute la sortie",
+  "ec76d4ea1679d1db": "Toutes les vérifications s’exécutent en une seule passe et tous les échecs s’affichent en même temps.",
+  "2e2ade647c160af9": [["path"], " contient du texte non enregistré. Il est conservé ici."],
+  "bf379fbab71a3033": [["path"], " contient un choix qui n’est pas enregistré."],
+  "a6fda38751532229": "Ce qui s’exécute",
+  "cec4ec7d0875a970": "Types et lint",
+  "6bf9e5baf12bbf57": "Chaque paquet modifié.",
+  "b8a0c02f35d8ca60": "Suite de tests",
+  "f7eb1f4e8bfb6833": "Y compris ceux ajoutés par votre fork.",
+  "ba4c845f228059b9": "Lockfile et fichiers générés",
+  "9f6553881a5f0e83": "Reconstruits à partir des sources fusionnées.",
+  "9bac6872eefe14d7": "Résultats des vérifications",
+  "b5ec1dababd82d22": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nouveau problème détecté par les vérifications"],
+        "other": [["count"], " nouveaux problèmes détectés par les vérifications"]
+      }
+    ]
+  ],
+  "e7569d99f791817d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " élément est décidé. Il a été détecté par les vérifications, il ne restait pas en suspens."
+        ],
+        "other": [
+          "Les ",
+          ["count"],
+          " éléments sont tous décidés. Ces résultats ont été détectés par les vérifications et ne restaient pas en suspens."
+        ]
+      }
+    ]
+  ],
+  "e9a2697d396f29ca": "Enregistrement de la correction…",
+  "1b2be4857dbbc06a": "Toutes les vérifications réussissent",
+  "ae28469f1e753161": "Corriger cet élément relance les vérifications.",
+  "e1093a7c7f8df88d": "Corriger les deux relance les vérifications.",
+  "980eb039bea16c87": ["Corriger les ", ["count"], " éléments relance les vérifications."],
+  "6c3f22169015485c": ["L’IA a corrigé ", ["checks"], "."],
+  "a3508a921b251522": ["Vous avez corrigé ", ["checks"], "."],
+  "cd24dc0dbcdd9bba": "Rien n’avait besoin d’être corrigé.",
+  "78d4078ba47664a2": "Vous pouvez décider cela lorsque le tour de l’IA se termine.",
+  "0730e04a778b09b5": "La fusion a dépassé l’étape de l’IA, cela ne peut donc pas être décidé ici.",
+  "0d8179d1cdcf78cc": [
+    "Commit complet ",
+    ["sha"],
+    " avec les parents ",
+    ["forkSha"],
+    " et ",
+    ["upSha"]
+  ],
+  "49e40152392351ad": [
+    "Parents : ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (votre fork),",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ")."
+  ],
+  "f8ad182cb332d623": "Pousser la branche de fusion",
+  "d7b79c0a5b9d94e8": "Ouvrir la pull request",
+  "e5dc54c3495e8371": "CI de la pull request",
+  "994be238678d44f4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " accessible depuis origin/main"
+  ],
+  "4ea975e9b6be14b1": "Pas encore.",
+  "43e502e352668a3a": "Fusionnée localement",
+  "897c0db5aae1bd0f": "Lu depuis le dépôt.",
   "ed9d5c34eecbb7ff": [
     [
       "fileCount",
@@ -795,27 +1154,6 @@
   "f3c1e1569d194fdb": "Dans le fichier",
   "1632a8363b6f3ebb": "Un par un",
   "b05df641ed6ace5d": "Mode de décision",
-  "cf3d25aab107d28a": [
-    [
-      "leftCount",
-      "plural",
-      {
-        "one": ["Confier ", ["leftLabel"], " élément sans décision à l’IA"],
-        "other": ["Confier ", ["leftLabel"], " éléments sans décision à l’IA"]
-      }
-    ]
-  ],
-  "d6af2b0dce622edf": [
-    [
-      "leftCount",
-      "plural",
-      {
-        "one": ["Confier ", ["leftLabel"], " élément à l’IA"],
-        "other": ["Confier ", ["leftLabel"], " éléments à l’IA"]
-      }
-    ]
-  ],
-  "e9f09235ba442478": [["path"], " n’est pas enregistré. Ouvrez-le et réessayez."],
   "30cbedc5bed263e2": "Éléments décidés",
   "06e926e81a6a45f0": [["decided"], " sur ", ["total"]],
   "fb6530b558d60744": [
@@ -855,11 +1193,86 @@
   ],
   "a729b9e85ec407a7": "Enregistrement de vos choix…",
   "1bdc79c93ee90d95": "Vos choix sont verrouillés dès que vous continuez.",
-  "86b4fc790e61f9a8": "Passer aux vérifications",
   "26939cf98bac6cd2": "Vos décisions",
-  "9a55179b52dd022d": "Abandon en cours…",
-  "dfb480218048edef": "Conserver cette fusion",
-  "5e1fe35ea6a98807": "Abandonner le travail de fusion",
+  "55dfbb9dc58c15ea": "Ce qui est perdu",
+  "ec370fe53e4657dd": "Vous devriez les décider de nouveau.",
+  "cb971fbea232a7e8": "Le dossier de fusion et sa branche",
+  "42c475c828442faa": "Le commit de fusion local",
+  "245f90f0cd51c2af": "Abandonner cette fusion ?",
+  "92801931e19c49e5": "Vous perdez le travail sur cette fusion",
+  "0594956a755761a1": "Votre fork et upstream restent inchangés.",
+  "d69191f88aa6fda0": "La suppression s’est arrêtée.",
+  "dd761b3e8b808c17": "Fermeture de la fusion",
+  "0a3a60fb2b545ce6": "Suppression de la fusion",
+  "382d4e09f5cce812": [
+    ["done"],
+    " étapes sur 4 terminées. Le dossier et la branche de fusion sont en cours de suppression. Le démarrage reste indisponible jusqu’à ce que les deux soient vérifiés et supprimés."
+  ],
+  "ea39e4eb10d28514": [
+    ["done"],
+    " étapes sur 4 terminées. Le démarrage reste indisponible jusqu’à ce que le dossier soit vérifié et supprimé."
+  ],
+  "e04f13145dc71ca0": "Étapes",
+  "7723db54b2920cf2": "La fusion a disparu",
+  "5564e26ce272ad2e": "Vérifié sur le disque et dans git.",
+  "3f23a197ee64795d": "Suppression vérifiée",
+  "73449596328a6c6e": "Dossier de fusion introuvable",
+  "7e6320f223f30127": "Branche de fusion introuvable",
+  "42d49b81d98e6f9e": "Votre fork est inchangé",
+  "6ae6ca9e165f7c6e": "Aucun push n’a été effectué par cette suppression.",
+  "ba0aa40c71da4a9e": "Abandonner la fusion",
+  "d787f891a382e1eb": "Rien n’est supprimé tant que vous n’avez pas confirmé.",
+  "4782ac66b7c7e352": "Le démarrage reste indisponible jusqu’à la suppression du dossier.",
+  "0a9a614cac0f9559": "Le dossier et la branche ont disparu, vérifiés sur le disque et dans git.",
+  "9210092f160edff6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " choix que vous avez fait"],
+        "other": [["count"], " choix que vous avez faits"]
+      }
+    ]
+  ],
+  "b594287e90634521": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " élément terminé par l’IA"],
+        "other": [["count"], " éléments terminés par l’IA"]
+      }
+    ]
+  ],
+  "5ef1273e708706f8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " était indécis."],
+        "other": [["count"], " étaient indécis."]
+      }
+    ]
+  ],
+  "7abfd249482c2e20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " restait encore pour l’IA."],
+        "other": [["count"], " restaient encore pour l’IA."]
+      }
+    ]
+  ],
+  "06951e48ce09f819": "Arrêter le travail de l’IA",
+  "f345dba7a3e37cec": "Arrêter le travail de fusion",
+  "dbc9057bb9b7b844": "Supprimer le dossier de fusion",
+  "e44f4166fb850f9a": "Supprimer la branche de fusion",
+  "60d03c5e1ba88258": "Vérifier que les deux ont disparu",
+  "59316986da323e21": "Aucune autre modification n’est écrite.",
+  "1567268399b062da": "Cela peut prendre plusieurs minutes.",
+  "f293bc0e04580674": "Après le dossier.",
+  "75b380e3d762d952": "Lu sur le disque et dans git.",
   "63ae373017c8c382": [
     [
       "count",
@@ -905,6 +1318,53 @@
   "6335536b19b2e555": "Chargement des modèles…",
   "bb169627f95180dd": "Tous les choix ne sont pas enregistrés. Continuez à décider pour les renvoyer.",
   "db06b642b96e3965": "Continuer à décider",
+  "9724a0cacb1d57e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " décision est la vôtre."],
+        "other": ["Les ", ["count"], " décisions sont les vôtres."]
+      }
+    ]
+  ],
+  "02ea9bb5de959fe6": "Tests de finalisation",
+  "ef7afce4d81e2a70": "Vous avez tout décidé vous-même",
+  "1ceabf27fd160e00": "Fusionnée dans main",
+  "497c71c3d46c2dee": "Trouvé dans le dépôt. Les mêmes sept tests s’appliquent à une fusion terminée ailleurs.",
+  "4a05ab3c59ea2c23": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " est accessible depuis origin/main. Lu depuis le dépôt."
+  ],
+  "647532f01386ab23": "Terminée hors de l’application",
+  "141adb4480bb235c": "Reconnue depuis le dépôt, pas depuis un rapport.",
+  "b47db4752556024c": "Prêt à reprendre",
+  "8af9c591b62dfbb1": "Étape interrompue",
+  "5a5d77205a79efb1": "Suppression",
+  "e535e8986586122c": "La suppression est en pause",
+  "d8c5287d7ac35be1": "Il reprend lorsque vous reprenez.",
+  "a767cc23811dbb44": "vos choix sont conservés",
+  "ae08025d07253efb": "résultats conservés",
+  "87a237c706c51be8": "résultats de l’IA conservés",
+  "36f35e2c1d576d2d": "restants pour l’IA",
+  "dd393bc7aa2db169": "pas encore décidé",
+  "5b78dcc19051c14a": "Votre fusion est enregistrée sur cette page.",
+  "1fd12c161f4ca2f1": "L’application a redémarré ici. Le travail enregistré est conservé.",
+  "d64fb999476e0e5e": "Les règles reprennent depuis l’état enregistré.",
+  "af4483d38f4100cd": "Le dossier de fusion est intact",
+  "dc32e26df2fa15a9": "Choix et verrous restaurés",
+  "ca4ee10c377aeae2": "Rien n’est refait.",
+  "5e02b585df99417b": "Le travail de l’IA est en pause",
+  "07c4cb884e0a3aba": "Avant que la publication ne reprenne",
+  "b140b1fdb27dad2f": "Poursuite de cette fusion…",
+  "ed78aff46f60fb4e": "Fusion en pause",
+  "6f14c493c64e8041": "L’application a redémarré pendant le travail de l’IA.",
+  "ff5132ab4a9161de": "L’application a redémarré pendant le travail de l’IA. Rien n’est perdu.",
+  "663f7c6660c29ca5": ["L’application a redémarré pendant ", ["step"], ". Rien n’est perdu."],
+  "942ebadd213a1dd1": "Origin et GitHub sont d’abord relus.",
   "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": [["done"], " sur ", ["total"], " fichiers vérifiés"],
   "341f4e7d42c9dc9b": ["sur ", ["total"], " fichiers vérifiés"],
@@ -919,10 +1379,53 @@
   "80ac6c53dfa75b1f": "Préparer le dossier de fusion",
   "45397d1d786b5fed": "Vérifier les fichiers avec les règles",
   "2b9843b0a636d593": "La progression est enregistrée au fur et à mesure.",
-  "46e954cf7e4ec256": "Sortie complète",
-  "be9195b368e24871": "Reconstruction de la fusion…",
-  "055fd8f6555afc7e": "Reconstruire la fusion",
-  "3f26df4c4183171b": "Nouvelle tentative…",
-  "9134a0c4957d9d5d": "Impossible de lire toute la sortie.",
-  "987ba459c4ef0af3": "Afficher toute la sortie"
+  "0acf0405b4b0d472": "Enregistrement des corrections…",
+  "6e5e4290f758924d": [["branch"], " est poussée vers origin."],
+  "bddc52c2282c9e4d": "La pull request est ouverte.",
+  "2eef7ece864d4a1a": ["PR #", ["pr"], " ouverte."],
+  "5bfa8615a9392ca5": ["PR #", ["pr"], " ouverte à ", ["time"], " SAST."],
+  "a08eebf9d74705d5": "La pull request est fusionnée.",
+  "5eec9bdfbce3cdd9": ["Fusionnée à ", ["time"], " SAST."],
+  "65d6263e80f0768f": ["Fusionnée à ", ["time"], " SAST, ", ["duration"], " après l’ouverture."],
+  "d914569349a71e30": "Attendre la CI",
+  "f94c00d200e17492": "Fusionner la pull request",
+  "04014687ccb0d308": "Étape suivante. Ensuite, la branche est lue depuis origin.",
+  "10a9093209d60dfa": "Étape suivante. Ensuite, la pull request est lue depuis GitHub.",
+  "7421cea9475002b6": "Étape suivante. Les résultats des vérifications sont lus ; la fusion n’est proposée que lorsque la CI est au vert.",
+  "df13bad41e12616c": [
+    "Étape suivante. Ensuite, origin/main est lu pour ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "9be6ac8de6cf111b": "Résultats de la CI",
+  "93651d9d4d899c80": "Enregistrer une correction exécute de nouveau les vérifications.",
+  "4922e4aadd57f471": [
+    "Remplace ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sur origin par ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "3da6b4d67821f254": "Vos choix sont conservés.",
+  "74ed85882802b6dc": "L’abandon est de nouveau autorisé.",
+  "7822922e77a64172": "Fusionner dans main",
+  "5eab2498d6247cbe": "Push et PR",
+  "3faa80ad973c069c": "Chaque étape est relue avant de proposer la suivante.",
+  "4f730f6e0f077117": "Étapes",
+  "da0e92b34164f71e": "Terminé",
+  "2d2cf6071959af1e": "Échec",
+  "da2078bdbb726ad5": "Perdu",
+  "e68059e8486305b5": "En attente",
+  "0bc5b68eede403e5": "En cours",
+  "ca339d818328f2a1": "Non démarré",
+  "9e9d9d4664a5d001": "Copier"
 }

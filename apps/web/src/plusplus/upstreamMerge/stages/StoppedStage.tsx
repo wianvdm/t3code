@@ -4,7 +4,8 @@ import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { Button } from "../../facade";
-import { useMergeCommand, useStopOutput, useStopOutputRetry } from "../mergeState";
+import { ActionErrors, StoppedActions } from "../MergeActions";
+import { useStopOutput, useStopOutputRetry } from "../mergeState";
 import type { StageProps } from "../mergeView.logic";
 
 function focusOnAttach(element: HTMLElement | null) {
@@ -66,22 +67,8 @@ function OutputContent({ run }: { readonly run: Run }) {
 }
 
 export function StoppedStage({ run, view }: StageProps) {
-  const gt = useGT();
   const [showOutput, setShowOutput] = useState(false);
-  const [attemptedStop, setAttemptedStop] = useState<string | null>(null);
-  const action = run.stop?.action;
-  const command = useMergeCommand(action === "rebuild" ? "rebuild" : "continueRun");
   const lines = run.stop?.lines ?? [];
-  // Unrelated saves raise the revision, so the stop itself says whether an error is still current.
-  const stopKey = JSON.stringify([run.runId, run.stop?.step, run.stop?.code, lines]);
-  const actionLabel =
-    action === "rebuild"
-      ? command.pending
-        ? gt`Rebuilding the merge…`
-        : gt`Rebuild the merge`
-      : command.pending
-        ? gt`Trying again…`
-        : gt`Try again`;
 
   return (
     <section className="space-y-4">
@@ -103,23 +90,9 @@ export function StoppedStage({ run, view }: StageProps) {
           ))}
         </div>
       )}
-      {command.error === null || attemptedStop !== stopKey ? null : (
-        <p role="alert" className="text-sm text-destructive-foreground">
-          {command.error.message}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {action !== "retry" && action !== "rebuild" ? null : (
-          <Button
-            disabled={!command.allowed || command.pending}
-            onClick={() => {
-              setAttemptedStop(stopKey);
-              void command.run({ runId: run.runId });
-            }}
-          >
-            {actionLabel}
-          </Button>
-        )}
+      <ActionErrors names={["continueRun", "rebuild"]} run={run} />
+      <div className="flex flex-wrap items-start gap-2">
+        <StoppedActions run={run} view={view} />
         {run.stop?.hasOutput && !showOutput ? (
           <Button variant="outline" onClick={() => setShowOutput(true)}>
             <T>Show full output</T>

@@ -32,7 +32,13 @@ import {
 import { render } from "../../../../test/render";
 import { useMerge } from "../mergeState";
 import { ALL_ITEMS, changeResult, openPath, visibleItems, type ViewMode } from "./resolver.logic";
-import { contentFor, decideItems, decideSnapshot, makeDecideRun } from "./resolverFixtures";
+import {
+  contentFor,
+  decideItems,
+  decideSnapshot,
+  makeDecideRun,
+  WHOLE_CHOICE_CASES,
+} from "./resolverFixtures";
 import { Resolver } from "./Resolver";
 
 vi.mock(
@@ -290,10 +296,11 @@ it("keeps the same focused line checkbox while picked content refetches", async 
     name: "Choose Upstream line 1 of Change the retry default",
     exact: true,
   });
-  const original = line.element();
   await line.click();
   await vi.waitFor(() => expect(app.reloads()).toBe(1));
   await expect.element(line).toHaveFocus();
+  // Only now: the first highlighted rows replace the plain ones.
+  const original = line.element();
   const content = contentFor(twoSided.path);
   app.finishRefetch({
     ...content,
@@ -437,6 +444,7 @@ it.each(WHOLE_FILE_CASES)("decides the whole file of $path", async ({ path, choi
 });
 
 type ChangeContent = ItemContent["changes"][number];
+type AppliedChange = ChangeContent & Pick<Item["changes"][number], "choice" | "locked">;
 
 function changeContent(
   id: string,
@@ -462,10 +470,14 @@ const PER_CHANGE = {
   upstream: "upstream",
   ours: "ours",
   both: "both",
-  reapply: "ours",
   rebuild: "upstream",
   custom: "custom",
 } as const;
+
+/** Re-applying keeps the fork's lines only where the fork changed them. */
+function reappliedChoice({ ours, base }: ChangeContent) {
+  return ours.join("\n") === base.join("\n") ? ("upstream" as const) : ("ours" as const);
+}
 
 function decisionsAfter(
   saved: ReadonlyMap<string, ChangeDecision>,
@@ -473,8 +485,13 @@ function decisionsAfter(
   decision: Decision,
 ): Map<string, ChangeDecision> {
   if ("choice" in decision) {
-    const choice = PER_CHANGE[decision.choice];
-    return new Map(changes.map(({ id }) => [id, { id, choice }]));
+    const { choice } = decision;
+    return new Map(
+      changes.map((change) => {
+        const applied = choice === "reapply" ? reappliedChoice(change) : PER_CHANGE[choice];
+        return [change.id, { id: change.id, choice: applied }];
+      }),
+    );
   }
   if (!("changes" in decision)) return new Map();
   const next = new Map(saved);
@@ -487,10 +504,22 @@ function decisionsAfter(
   return next;
 }
 
+type AppliedItem = {
+  readonly item: Partial<Item> & Pick<Item, "kind">;
+  readonly changes: ReadonlyArray<AppliedChange>;
+  /** Content the server does not serve line by line. */
+  readonly limits?: Partial<Pick<ItemContent, "binary" | "tooLarge">>;
+  /** An earlier whole-file text the server kept on the item. */
+  readonly kept?: string;
+  readonly step?: Run["step"];
+};
+
+// Each applying server needs a run of its own: the resolver keeps drafts per run.
+let appliedRuns = 0;
+
 /** A server that applies what was sent, pushes the new revision and serves the saved picks. */
 async function setupApplying(
-  kind: Partial<Item> & Pick<Item, "kind">,
-  changes: ReadonlyArray<ChangeContent>,
+  { item: kind, changes, limits, kept, step = "decide" }: AppliedItem,
   view: ViewMode,
 ) {
   const project = fakeProject();
@@ -501,11 +530,21 @@ async function setupApplying(
     ...kind,
     path,
     title,
-    changes: changes.map(({ id, label, line }) => ({ id, label, line })),
+    changes: changes.map(({ id, label, line, choice, locked }) => ({
+      id,
+      label,
+      line,
+      ...(choice === undefined ? {} : { choice }),
+      ...(locked === undefined ? {} : { locked }),
+    })),
+    ...(kept === undefined ? {} : { draft: "sha-kept" }),
   };
+  let text = kept ?? null;
+  let refusal: MergeFailure | null = null;
   let saved = new Map<string, ChangeDecision>();
-  const runId = `run-applied-${view}-${kind.kind}-${kind.canRebuild ?? "any"}-${changes.length}`;
-  let run = makeDecideRun({ runId, projectId: project.id, items: [item] });
+  appliedRuns += 1;
+  const runId = `run-applied-${appliedRuns}`;
+  let run = makeDecideRun({ runId, projectId: project.id, items: [item], step });
   const queues = new Set<Queue.Queue<ReturnType<typeof decideSnapshot>>>();
   const decisions: Decision[] = [];
   const stack = new AsyncDisposableStack();
@@ -527,9 +566,10 @@ async function setupApplying(
   );
   const content = (): ItemContent => ({
     path,
-    result: null,
+    result: text,
     binary: false,
     tooLarge: false,
+    ...limits,
     changes: changes.map((change) => {
       const picks = saved.get(change.id);
       if (picks?.choice !== "custom") return change;
@@ -540,11 +580,12 @@ async function setupApplying(
   stack.use(answerRpc(UPSTREAM_MERGE_WS_METHODS.itemContent, () => Effect.sync(() => content())));
   const apply = (decision: Decision) => {
     saved = decisionsAfter(saved, changes, decision);
-    const { decision: _old, assigned: _assigned, ...rest } = item;
+    const { decision: _old, assigned: _assigned, draft: _draft, ...rest } = item;
+    text = "text" in decision ? decision.text : null;
     const chosen =
       "choice" in decision
         ? decision.choice
-        : saved.size === changes.length
+        : ("text" in decision ? decision.complete : saved.size === changes.length)
           ? ("custom" as const)
           : null;
     item = {
@@ -552,10 +593,12 @@ async function setupApplying(
       revision: item.revision + 1,
       title: `${title} (saved ${item.revision + 1})`,
       changes: item.changes.map(({ id, label, line }) => {
-        const choice = saved.get(id)?.choice;
+        // The server records no change's choice for a whole choice: the page works it out.
+        const choice = "choice" in decision ? undefined : saved.get(id)?.choice;
         return { id, label, line, ...(choice === undefined ? {} : { choice }) };
       }),
       ...("leaveForAi" in decision ? { assigned: "ai" as const } : {}),
+      ...("text" in decision && !decision.complete ? { draft: "sha-kept" } : {}),
       ...(chosen === null
         ? {}
         : {
@@ -572,10 +615,11 @@ async function setupApplying(
   };
   stack.use(
     answerRpc(UPSTREAM_MERGE_WS_METHODS.decide, (input: DecideInput) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         decisions.push(input.decision);
+        if (refusal !== null) return Effect.fail(refusal);
         apply(input.decision);
-        return { runId, revision: run.revision };
+        return Effect.succeed({ runId, revision: run.revision });
       }),
     ),
   );
@@ -589,6 +633,9 @@ async function setupApplying(
   return {
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
     decisions,
+    refuseFrom: (failure: MergeFailure) => {
+      refusal = failure;
+    },
     title: () => item.title,
     /** The lines the contract saves for each change, from what was sent; null while undecided. */
     expected: () =>
@@ -691,10 +738,29 @@ const chooseRebuild: Step = async (app) => {
   await expect.element(button("Use these lines")).not.toBeInTheDocument();
 };
 
-type Row = {
+/** A choice for a file with no lines to show: the pressed button and what was sent must agree. */
+const chooseWholeFile =
+  (label: string, decision: Decision): Step =>
+  async (app) => {
+    const count = app.decisions.length;
+    await button(label).click();
+    await sent(app, count + 1);
+    expect(app.decisions.at(-1)).toEqual(decision);
+    await expect.element(page.getByRole("heading", { name: app.title() })).toBeVisible();
+    await expect.element(button(label)).toHaveAttribute("aria-pressed", "true");
+  };
+
+const offersNoReapply: Step = async (_app, view) => {
+  await expect.element(button("Keep my file")).toBeVisible();
+  await expect.element(button("Re-apply my edit")).not.toBeInTheDocument();
+  if (view !== "one-at-a-time") return;
+  const bulk = page.getByRole("region", { name: "Settle similar undecided items" });
+  await expect.element(bulk.getByText(/: 1 undecided items can change\./)).toBeVisible();
+  await expect.element(bulk.getByRole("button", { name: "Keep my file" })).not.toBeInTheDocument();
+};
+
+type Row = AppliedItem & {
   readonly name: string;
-  readonly item: Partial<Item> & Pick<Item, "kind">;
-  readonly changes: ReadonlyArray<ChangeContent>;
   readonly steps: ReadonlyArray<Step>;
 };
 
@@ -738,6 +804,18 @@ const APPLIED_ROWS: ReadonlyArray<Row> = [
     ],
   },
   {
+    name: "a fork test too large to re-apply",
+    item: { kind: "fork-test" },
+    changes: [],
+    limits: { tooLarge: true },
+    steps: [
+      offersNoReapply,
+      chooseWholeFile("Keep my file", { choice: "ours" }),
+      chooseWholeFile("Use upstream's file, drop my edit", { choice: "upstream" }),
+      chooseWholeFile("Leave for AI", { leaveForAi: true }),
+    ],
+  },
+  {
     name: "a change that needs a new place",
     item: { kind: "needs-place" },
     changes: TWO_CHANGES,
@@ -765,8 +843,178 @@ const APPLIED_ROWS: ReadonlyArray<Row> = [
 const APPLIED = views.flatMap((view) => APPLIED_ROWS.map((row) => ({ ...row, view })));
 
 it.each(APPLIED)("shows what each choice saves for $name in $view", async (row) => {
-  await using app = await setupApplying(row.item, row.changes, row.view);
+  await using app = await setupApplying(row, row.view);
   for (const step of row.steps) await step(app, row.view);
+});
+
+it("warns over deleted lines while partly ticked or typed fork lines stay", async () => {
+  const changes = [
+    changeContent("change-1", "Deleting change", { upstream: [], ours: ["one", "two"] }),
+  ];
+  await using app = await setupApplying(
+    { item: { kind: "both-changed" }, changes },
+    "side-by-side",
+  );
+  const warning = page.getByText(
+    "Git still records the whole release as merged and will not offer this skipped upstream change again.",
+    { exact: true },
+  );
+  await page
+    .getByRole("checkbox", { name: "Choose Your fork line 1 of Deleting change", exact: true })
+    .click();
+  await sent(app, 1);
+  await showsWhatWasSaved(app);
+  await expect.element(warning).toBeVisible();
+
+  await page.getByRole("textbox", { name: "Lines that will be saved" }).fill("typed");
+  await userEvent.tab();
+  await sent(app, 2);
+  await showsWhatWasSaved(app);
+  await expect.element(warning).toBeVisible();
+});
+
+const KEPT = "kept one\nkept two";
+const KEPT_ITEM: AppliedItem = { item: { kind: "both-changed" }, changes: TWO_CHANGES, kept: KEPT };
+const keptText = () => page.getByRole("textbox", { name: "Started, not finished", exact: true });
+
+const KEPT_CASES = views.flatMap((view) =>
+  (["decide", "ai"] as const).map((step) => ({ view, step })),
+);
+
+it.each(KEPT_CASES)("uses the kept whole-file text in $view in the $step step", async (row) => {
+  await using app = await setupApplying({ ...KEPT_ITEM, step: row.step }, row.view);
+  await expect.element(keptText()).toHaveValue(KEPT);
+  expect(app.decisions).toEqual([]);
+
+  await button("Use these lines").click();
+
+  await sent(app, 1);
+  expect(app.decisions).toEqual([{ text: KEPT, complete: true }]);
+  await expect
+    .element(page.getByRole("textbox", { name: "Lines that will be saved" }))
+    .toHaveValue(KEPT);
+  await expect.element(keptText()).not.toBeInTheDocument();
+  await expect.element(page.getByText("Nothing chosen yet")).not.toBeInTheDocument();
+});
+
+const CHANGE_PICKS = {
+  "side-by-side": () =>
+    page.getByRole("checkbox", { name: "Choose Upstream line 1 of Second change", exact: true }),
+  "in-place": () =>
+    page
+      .getByRole("region", { name: "Second change", exact: true })
+      .getByRole("checkbox", { name: "Choose this change: Upstream", exact: true }),
+  "one-at-a-time": () => button("Take upstream"),
+};
+
+it.each(views)("replaces the kept text only on a choice in %s", async (view) => {
+  await using app = await setupApplying(KEPT_ITEM, view);
+  await expect.element(keptText()).toHaveValue(KEPT);
+  expect(app.decisions).toEqual([]);
+
+  // The click leaves the editor, so the save lands during it: the control must not move away.
+  await keptText().fill("typed over");
+  await CHANGE_PICKS[view]().click();
+
+  await sent(app, 2);
+  expect(app.decisions[0]).toEqual({ text: "typed over", complete: false });
+  expect(app.decisions[1]).not.toHaveProperty("text");
+  await expect.element(keptText()).not.toBeInTheDocument();
+  await showsWhatWasSaved(app);
+  await expect.element(page.getByText("This was not saved. Try again.")).not.toBeInTheDocument();
+  expect(app.decisions).toHaveLength(2);
+});
+
+const CHOOSING = "Choosing here replaces the text you started below.";
+
+it.each(views)("says before a choice that it replaces the kept text in %s", async (view) => {
+  await page.viewport(420, 900);
+  await using _app = await setupApplying(KEPT_ITEM, view);
+
+  await expect.element(page.getByText("Choosing a change replaces this text.")).toBeVisible();
+  const sentence = page.getByText(CHOOSING, { exact: true });
+  await expect.element(sentence).toBeVisible();
+  const first = button("Take upstream").element();
+  expect(sentence.element().compareDocumentPosition(first)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(sentence.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    first.getBoundingClientRect().top,
+  );
+});
+
+it.each(views)("says nothing about replacing where no text was started in %s", async (view) => {
+  await using _app = await setupApplying(
+    { item: { kind: "both-changed" }, changes: TWO_CHANGES },
+    view,
+  );
+
+  await expect.element(button("Take upstream")).toBeVisible();
+  await expect.element(page.getByText(CHOOSING)).not.toBeInTheDocument();
+});
+
+it("says nothing about replacing a locked item's text", async () => {
+  const item = { kind: "both-changed", locked: true } as const;
+  await using _app = await setupApplying({ ...KEPT_ITEM, item }, "side-by-side");
+
+  await expect.element(page.getByRole("group", { name: "Started, not finished" })).toBeVisible();
+  await expect
+    .element(page.getByText("Choosing a change replaces this text."))
+    .not.toBeInTheDocument();
+  await expect.element(page.getByText(CHOOSING)).not.toBeInTheDocument();
+});
+
+it("keeps typed text over the kept one when its save is refused", async () => {
+  await using app = await setupApplying(KEPT_ITEM, "side-by-side");
+  await expect.element(keptText()).toHaveValue(KEPT);
+  app.refuseFrom(new MergeFailure({ code: "operation_failed", message: "The disk is full." }));
+
+  await keptText().fill("typed over");
+  await userEvent.tab();
+
+  await expect.element(page.getByText("The disk is full.", { exact: true })).toBeVisible();
+  await expect.element(keptText()).toHaveValue("typed over");
+});
+
+it("shows the kept text read only beside a locked change", async () => {
+  const [first, second] = TWO_CHANGES;
+  const changes = [{ ...first!, choice: "upstream" as const, locked: true as const }, second!];
+  await using app = await setupApplying({ ...KEPT_ITEM, changes }, "side-by-side");
+
+  const block = page.getByRole("group", { name: "Started, not finished" });
+  await expect.element(block).toBeVisible();
+  const lines = block.element().querySelectorAll("code");
+  expect(Array.from(lines, (line) => line.textContent)).toEqual(["kept one", "kept two"]);
+  await expect.element(button("Copy")).toBeVisible();
+  await expect.element(button("Use these lines")).not.toBeInTheDocument();
+  await expect.element(keptText()).not.toBeInTheDocument();
+  expect(app.decisions).toEqual([]);
+});
+
+function wholeChoiceLabel(item: Partial<Item> & Pick<Item, "kind">, choice: string): string {
+  if (item.kind === "upstream-deleted" || item.upstreamDeleted === true) {
+    return choice === "ours" ? "Keep my file" : "Delete it too, drop my changes";
+  }
+  if (item.kind === "fork-test") {
+    return choice === "reapply" ? "Re-apply my edit" : "Use upstream's file, drop my edit";
+  }
+  if (item.kind === "needs-place") return "Drop my change, use upstream's code";
+  if (item.kind === "generated") return "Keep my file as it is";
+  return { upstream: "Take upstream", ours: "Keep ours", both: "Keep both" }[choice] ?? choice;
+}
+
+const SAVED_BY_SERVER = views.flatMap((view) =>
+  WHOLE_CHOICE_CASES.filter((row) => row.saves.length > 0).map((row) => ({ ...row, view })),
+);
+
+it.each(SAVED_BY_SERVER)("shows what the server saves for $name in $view", async (row) => {
+  await using app = await setupApplying(row, row.view);
+  for (const { choice, lines } of row.saves) {
+    const count = app.decisions.length;
+    await button(wholeChoiceLabel(row.item, choice)).click();
+    await sent(app, count + 1);
+    expect(app.decisions.at(-1)).toEqual({ choice });
+    await expect.element(page.getByRole("heading", { name: app.title() })).toBeVisible();
+    await expect.poll(() => app.shown()).toEqual(lines);
+  }
 });
 
 it.each([

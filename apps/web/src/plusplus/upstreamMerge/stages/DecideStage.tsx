@@ -2,6 +2,7 @@ import type { Item, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { part, plural, T, useGT, useLocale, Var } from "gt-react";
 
 import { Button } from "../../facade";
+import { useGuardedCommand } from "../MergeActions";
 import { closeReview, openReview, useMergeCommand } from "../mergeState";
 import {
   mergeCounts,
@@ -118,7 +119,7 @@ export function goingToAi(items: ReadonlyArray<Item>, drafts: Drafts): Item[] {
   return startedItems(items, drafts).filter((item) => !held.has(item.path));
 }
 
-/** Keeps its height, so a note appearing beside the primary button moves nothing below it. */
+/** Three lines of height, so a note appearing beside the primary button moves nothing below it. */
 export function StatusLine({
   saving,
   items,
@@ -129,7 +130,7 @@ export function StatusLine({
   readonly onOpen?: (path: string) => void;
 }) {
   return (
-    <div className="flex h-8 min-w-48 flex-1 items-center justify-end gap-2 overflow-hidden @max-[560px]/merge:basis-full">
+    <div className="flex h-12 min-w-48 flex-1 items-center justify-end gap-2 overflow-hidden @max-[560px]/merge:basis-full">
       <UnconfirmedNote items={items} onOpen={onOpen} />
       {saving ? (
         <p role="status" className="shrink-0 text-xs text-muted-foreground">
@@ -163,7 +164,7 @@ function ViewSwitch({
         <Button
           key={view.mode}
           size="xs"
-          variant={view.mode === mode ? "outline" : "ghost"}
+          variant={view.mode === mode ? "outline" : "ghost-muted"}
           aria-pressed={view.mode === mode}
           onClick={() => onChange(view.mode)}
         >
@@ -212,15 +213,18 @@ function HandOver({
 
 function ContinueToChecks({
   run,
+  view,
   resolver,
   blocked,
 }: {
   readonly run: Run;
+  readonly view: StageProps["view"];
   readonly resolver: ResolverHandle;
   readonly blocked: boolean;
 }) {
   const gt = useGT();
   const command = useMergeCommand("continueToChecks");
+  const guard = useGuardedCommand("continueToChecks", run);
   // A save refused on a locked item cannot be retried into place, so it does not hold the run.
   const unsaved = run.items.find(
     (item) => resolver.failureOf(item.path) !== null && isEditable(run, item),
@@ -243,9 +247,14 @@ function ContinueToChecks({
       )}
       <Button
         disabled={
-          blocked || !command.allowed || command.pending || resolver.saving || unsaved !== undefined
+          blocked ||
+          view.reconnecting ||
+          !guard.allowed ||
+          guard.busy ||
+          resolver.saving ||
+          unsaved !== undefined
         }
-        onClick={() => void command.run({ runId: run.runId })}
+        onClick={() => void guard.send({ runId: run.runId })}
       >
         <T>Continue to checks</T>
       </Button>
@@ -332,7 +341,12 @@ export function DecideStage({
             onOpen={openItem}
           />
           {view.screen === "self-decide" ? (
-            <ContinueToChecks run={run} resolver={resolver} blocked={unconfirmed.length > 0} />
+            <ContinueToChecks
+              run={run}
+              view={view}
+              resolver={resolver}
+              blocked={unconfirmed.length > 0}
+            />
           ) : (
             <HandOver
               run={run}
@@ -343,7 +357,6 @@ export function DecideStage({
         </div>
       </div>
       <DecidedProgress counts={counts} />
-      <UnfinishedNote count={goingToAi(items, resolver.drafts).length} />
       {path === null ? (
         <p className="text-sm text-muted-foreground">
           <T>Nothing matches these filters.</T>
@@ -353,6 +366,8 @@ export function DecideStage({
           <Resolver run={run} path={path} view={mode} filter={filter} onSelectPath={onSelectPath} />
         </div>
       )}
+      {/* Below the resolver, so coming and going it moves no button under the pointer. */}
+      <UnfinishedNote count={goingToAi(items, resolver.drafts).length} />
     </section>
   );
 }

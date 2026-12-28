@@ -212,6 +212,175 @@
   "e26f0c9b1a738c51": "Mniej filtrów",
   "2587d509ab533f80": "Więcej filtrów",
   "538a7439b6b10f41": "Nic nie pasuje do tych filtrów.",
+  "c98bf558c4ff405c": "Odczytano z repozytorium",
+  "8d237c21512045de": "Nie",
+  "e0cd8da1b19a11bb": "Jeszcze nie",
+  "85c6fc000e373efc": "Nie znaleziono dla tego scalania.",
+  "c346049e473b5127": "Brak pozostałych konfliktów",
+  "28f960f10eccdde2": "Sprawdzenia zaliczone",
+  "623f1af6870159ee": "Commit scalający ma tag upstream jako drugiego rodzica",
+  "dcb161bc17fcd7df": "Push gałęzi wykonany",
+  "96d6e664ee9ed6b3": "PR otwarty",
+  "4ebd6f217417201f": "CI zielone",
+  "725492ce06defc06": "Tag osiągalny z origin/main",
+  "01f5ee762cb57fa6": "Zostaną policzone, gdy reguły sprawdzą każdy plik.",
+  "f5d6a125ffd95b32": [
+    ["undecided"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "nie ma decyzji",
+        "other": "nie mają decyzji"
+      }
+    ],
+    ". ",
+    ["forAi"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "jest przeznaczony dla AI",
+        "other": "są przeznaczone dla AI"
+      }
+    ],
+    "."
+  ],
+  "dea51e67a3a4c2c3": ["Pozostało (dla AI lub do twojej decyzji): ", ["left"], "."],
+  "111ff593229d9960": "Wynik każdego sprawdzenia zostanie odczytany.",
+  "14f94abc71407f4c": [
+    "Niepowodzenia: ",
+    ["checks"],
+    ". Wszystkie wyświetlono razem, aby można je było poprawić za jednym podejściem."
+  ],
+  "cf1dec186dbbaba5": "Rodzice commitu scalającego zostaną odczytani z git, gdy commit powstanie.",
+  "d916ea6c5b97b9bf": "origin zostanie odczytany dla gałęzi scalającej.",
+  "f9de8e64a0fa601d": "Lista pull requestów zostanie odczytana.",
+  "5cddcf82c169e6e5": "Sprawdzenia pull requestu zostaną odczytane.",
+  "bede2c6a0ad1153a": ["Zostanie sprawdzone, czy origin/main osiąga ", ["tag"], "."],
+  "76022d064da7e7d3": "Pełna lista sprawdzeń przechodzi.",
+  "5a07bbe12745bf08": [["sha"], " ma rodziców ", ["forkSha"], " i ", ["upSha"], "."],
+  "e451dea33d9a76ba": "Gałąź scalająca znajduje się na origin.",
+  "7db09bd5999acbcc": ["PR #", ["pr"], " został otwarty."],
+  "1429c98c2ef6af77": ["PR #", ["pr"], " jest otwarty."],
+  "980d5a64b8a3d250": "Wymagane sprawdzenia w pull requeście przechodzą.",
+  "239ac9e769d16a1d": ["Git osiąga ", ["tag"], " z origin/main."],
+  "82b2e67bfc0a5494": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " element ma zapisany wynik."],
+        "few": ["Wszystkie ", ["count"], " elementy mają zapisany wynik."],
+        "many": ["Wszystkie ", ["count"], " elementów ma zapisany wynik."],
+        "other": ["Wszystkie ", ["count"], " elementy mają zapisany wynik."]
+      }
+    ]
+  ],
+  "6488a89429ce671f": "Tak",
+  "1168d0b54232a485": "Nie powiodło się",
+  "216cb13e51775c2c": "Jeszcze nie",
+  "85f11a02707e14fa": ["Linia ", ["line"]],
+  "251d16c3adfe2fa1": ["Zawartość ", ["path"]],
+  "6241d0f12b0f377d": "To jest plik binarny, więc nie można go tutaj edytować.",
+  "138dd53ba33c7d67": "Ten plik jest za duży, aby edytować go tutaj.",
+  "44d4daceb5112eeb": "Nie ma tutaj tekstu pliku do edycji.",
+  "5eaca96f6c8b7914": "Tylko ty możesz to zrobić.",
+  "a807c540eadaca0f": "Najpierw napraw ten.",
+  "cea7bdea4a0796d0": "Napraw go poniżej.",
+  "befbb80a964c650c": "Poproś AI o naprawienie tego.",
+  "8145ea3f7a01b052": "W kolejce",
+  "75a497b90e7a8b35": "Uruchomione",
+  "327258fbc950daa0": "Zaliczone",
+  "a9c43694bcaed5c3": "Nie zaliczone",
+  "65e58e63603ef60c": "Pominięte",
+  "b08d76138a9ffcfe": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sekunda"],
+        "few": [["count"], " sekundy"],
+        "many": [["count"], " sekund"],
+        "other": [["count"], " sekundy"]
+      }
+    ]
+  ],
+  "cf569fa5c17be3bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " minuta"],
+        "few": [["count"], " minuty"],
+        "many": [["count"], " minut"],
+        "other": [["count"], " minuty"]
+      }
+    ]
+  ],
+  "86df38dc79ddadb3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " godzina"],
+        "few": [["count"], " godziny"],
+        "many": [["count"], " godzin"],
+        "other": [["count"], " godziny"]
+      }
+    ]
+  ],
+  "cf7c178b824576a8": "Żadne sprawdzenie nie wskazuje teraz tego pliku. Twój tekst został zachowany.",
+  "c3ca2bccdc0ba62c": "Plik zmienił się po rozpoczęciu pisania. Twój tekst został zachowany, a zapisanie go zastąpi plik.",
+  "185df133509b421e": "Pokaż bieżący plik",
+  "d2b1c9df903062e9": "Użyj bieżącego pliku",
+  "15720e6af3063557": "Nie udało się wczytać pliku.",
+  "04e0d033d62c665e": "Wczytywanie pliku…",
+  "22f8e277d8037af4": "Poproś AI o naprawienie tego.",
+  "8ea7ea40f61d0310": "Twój tekst jest tutaj zachowany, ale nie zostanie zapisany.",
+  "011730dc89413451": "Ten plik nie należy do scalanych elementów, więc nie można go tutaj edytować.",
+  "0d3b3b85cf66401f": "Otwórz dziennik",
+  "d5e7eb773d1561a4": "Zrób push poprawki",
+  "a6a96c759ce5c9fc": "Zrób push gałęzi",
+  "feb0d1422cd559af": "Pushowanie poprawki…",
+  "166c7e94df7b1cb6": "Pushowanie gałęzi…",
+  "22a1561e97bdd750": "Otwórz pull request",
+  "c4669bfdb40ba8d1": "Otwieranie pull requestu…",
+  "4b6f20b50be0e4d7": "Scal z main",
+  "1bde6b4f304692f6": "Scalanie z main…",
+  "aaa9b8709450cb4d": "Zakończ scalanie lokalnie",
+  "2df319f1717f1299": "Kończenie scalania…",
+  "d48c5111e4e1e36e": "Przejdź do push i PR",
+  "d4a6dda40fa4038d": "Kontynuowanie…",
+  "c2945c279877b037": "Uruchom sprawdzenia",
+  "37d8dc07a198e836": "Uruchamianie sprawdzeń…",
+  "5d4b16777d8d0444": "Anulowanie…",
+  "c97bc020771aefac": "Pytanie AI…",
+  "8ab071d10c3f2b82": "Zdecyduj o pozostałych samodzielnie",
+  "e40380d27c80490f": "Przejmowanie ich…",
+  "055fd8f6555afc7e": "Odbuduj scalanie",
+  "be9195b368e24871": "Ponowne budowanie scalania…",
+  "63b7bff1aef9c1b2": "Zamknij to scalanie",
+  "bdeda96a11a3c51a": "Zamykanie scalania…",
+  "8af93916990d4716": "Odrzuć pracę nad scalaniem",
+  "9a55179b52dd022d": "Odrzucanie…",
+  "3f26df4c4183171b": "Ponawianie…",
+  "025495e2f7728329": ["Odczytano z origin i GitHub o ", ["time"], " SAST."],
+  "8c3ef1166ef00d87": "Kopiuj wiadomość",
+  "5463f4111daacdc0": "Pull request jest scalony. Teraz zostanie odczytana gałąź origin/main.",
+  "fb47920767b7e236": "Scalanie jest oferowane dopiero po zielonym CI.",
+  "7defafaba0f5469d": "Pushowany commit nie jest lokalnym commitem scalającym.",
+  "af2ffb8f3b9af6be": "Poproś AI o naprawienie tego",
+  "dfa68a20b0133582": "Poproś AI o naprawienie obu",
+  "b9ee750a4f4d4056": ["Poproś AI o naprawienie wszystkich ", ["count"]],
+  "4559cdcafac8e5c8": ["Sprawdzenie ", ["name"], " nie zgłosiło wyniku."],
+  "f0760b48743394eb": ["Sprawdzenie ", ["name"], " zostało pominięte."],
+  "0474eb6b3d2a9055": ["Sprawdzenie ", ["name"], " nie powiodło się."],
+  "1e4ffdc25fe7eba1": "Ponowna próba tu nie pomoże. Odbudowanie zachowuje twoje wybory; odrzucenie zaczyna od nowa.",
+  "b24d8d7d27078ebe": "Ponowna próba tu nie pomoże. Odbuduj scalanie albo dokończ je poza aplikacją; wynik zostanie odczytany z repozytorium.",
+  "247163f1533c6e71": "Gałąź się zmieniła. Ta strona pokazuje nowy stan.",
   "a03e9995af0c2907": ["Otwórz scalanie upstream: ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "Nowy",
   "5dc761fa370c125b": "Scalanie upstream",
@@ -228,7 +397,8 @@
   ],
   "3027850b514979e3": "Odrzucić?",
   "8add5702a29e5e5a": "Odrzucić to scalanie? Nic nie zostanie usunięte, dopóki nie potwierdzisz.",
-  "954b156a06125487": ["Zatrzymano: ", ["step"]],
+  "eacc440a8fa7df3d": "Zatrzymano: Zamykanie",
+  "e84a2c80e7879cd7": "Zatrzymano: Usuwanie",
   "fe9eeb222ebca418": "Nie udało się usunąć folderu.",
   "8d57e22ac3f8a3e6": "Ponowne budowanie scalania",
   "10a836f8b4b65e53": "Trwa ponowne budowanie scalania. Twoje wybory są zachowane.",
@@ -236,8 +406,6 @@
   "b30e2db3051c18a1": "Folder scalania jest usuwany.",
   "38da0a9a31428de0": "Scalanie zostało odrzucone. Main nigdy nie został zmieniony.",
   "51343ab00f101e71": "Zatrzymano, można kontynuować",
-  "b42186145daec77f": "Aplikacja została ponownie uruchomiona podczas pracy AI. Wszystkie dotychczasowe decyzje są zapisane.",
-  "7eef607700d432dd": ["Aplikacja została ponownie uruchomiona podczas kroku ", ["step"], "."],
   "7a07acc8ff4ed932": "Kontynuuj od miejsca zatrzymania.",
   "26816359581a73fa": "Trwa wykonywanie reguł",
   "d644e135d19539f5": "Kończenie scalania lokalnie",
@@ -264,12 +432,16 @@
   "00bbfdf5e258e2a7": "Twoje decyzje",
   "400332c710cab6ac": "Sprawdzenia",
   "dcf3017c7b2e7acd": "Push i PR",
-  "4b6f20b50be0e4d7": "Scal z main",
   "f7513e9f9417793c": ["Sprawdzanie, czy ", ["tag"], " można scalić."],
   "520f3f306cdb41c7": ["Nie udało się sprawdzić ", ["tag"], "."],
   "19ca3dc9a3ba45cb": [["tag"], " jest dostępny, ale nie można jeszcze rozpocząć."],
   "b2e3dc5ed20d576c": [["tag"], " czeka, aż będziesz gotowy."],
   "7b1e5d0d84aab480": [["tag"], " jest dostępny."],
+  "7a0ced604faefbc4": "Aplikacja uruchomiła się ponownie podczas zamykania scalania.",
+  "44820c1092cdf376": "Aplikacja uruchomiła się ponownie podczas usuwania.",
+  "b42186145daec77f": "Aplikacja została ponownie uruchomiona podczas pracy AI. Wszystkie dotychczasowe decyzje są zapisane.",
+  "7eef607700d432dd": ["Aplikacja została ponownie uruchomiona podczas kroku ", ["step"], "."],
+  "954b156a06125487": ["Zatrzymano: ", ["step"]],
   "486c656388ba945a": ["AI zatrzymało się. Pozostało: ", ["items"], "."],
   "e290961a06d058a6": ["Zatrzymano: ", ["step"], "."],
   "f023e4e734122b4b": "Scalono z main",
@@ -341,21 +513,17 @@
     ["forAi"],
     " dla AI."
   ],
-  "304575dd541c1184": ["AI naprawia ", ["checks"]],
-  "7be0698f538bc669": "Trwa wykonywanie sprawdzeń",
-  "f79d21d0e4104fa0": ["Nieudane: ", ["checks"]],
-  "2b9bb9a723bf910c": ["Nieudane: ", ["checks"], "."],
-  "e27c4baab63adf88": "Napraw je tutaj lub pozwól AI to zrobić.",
-  "28f960f10eccdde2": "Sprawdzenia zaliczone",
-  "a85437ff6c2e58fc": "Wszystkie sprawdzenia przechodzą.",
-  "6c7884150669510b": "Zakończ scalanie na tym komputerze.",
-  "59a3609305e649fb": "Wszystkie elementy mają decyzję.",
-  "d80a0d5f7e2adb32": "Następnie uruchom sprawdzenia.",
   "b648a9ea50e44805": "Czeka na ciebie: 1 pytanie",
   "249e62b6d3e4c1fa": "AI ma pytanie.",
   "a8b773e508c6562d": "Czeka na ciebie: 1 wybór",
   "ee950b85d77c3126": "AI prosi o ponowne otwarcie jednego z twoich wyborów.",
   "b768a9f1b70f4b0c": [["reason"], " (", ["path"], ")"],
+  "304575dd541c1184": ["AI naprawia ", ["checks"]],
+  "7be0698f538bc669": "Trwa wykonywanie sprawdzeń",
+  "a85437ff6c2e58fc": "Wszystkie sprawdzenia przechodzą.",
+  "6c7884150669510b": "Zakończ scalanie na tym komputerze.",
+  "59a3609305e649fb": "Wszystkie elementy mają decyzję.",
+  "d80a0d5f7e2adb32": "Następnie uruchom sprawdzenia.",
   "e3610934b01c1d58": ["Czeka na ciebie: ", ["items"]],
   "26e1cca34758525b": "AI pracuje dalej. Jeden element czeka na twoją decyzję.",
   "3e90354a08651544": "Jeden element czeka na twoją decyzję.",
@@ -368,9 +536,10 @@
   "e810fb96903b03be": "Otwórz pull request.",
   "ffdc1868bb39d5a3": "CI działa",
   "0be560a21cf6e7bf": ["PR #", ["pr"], " jest otwarty, a CI działa."],
-  "ec9b49c41c9bff62": ["Nieudane w pull requeście: ", ["checks"]],
   "06003ceeae37ef89": "PR zamknięty",
   "d0a32d69a4ab2d68": ["PR #", ["pr"], " został zamknięty."],
+  "b96aa076206e5a41": "Odczytywanie origin/main",
+  "04c86cb8227556be": ["PR #", ["pr"], " jest scalony. Odczytywanie origin/main."],
   "cd5ecc149906cb2e": "Gotowe do scalenia",
   "da89af6db10591a3": "CI jest zielone.",
   "bb95c058b29db124": ["Scal PR #", ["pr"], " z main."],
@@ -398,7 +567,6 @@
   "3c915eab756904dd": ["PR #", ["pr"], ", CI działa"],
   "abe440421b74b331": ["PR #", ["pr"], ", CI zielone"],
   "a55ddc582e8fb994": ["PR nr ", ["pr"]],
-  "dcb161bc17fcd7df": "Push gałęzi wykonany",
   "b4a19585a4d29312": [["tag"], " jest w main"],
   "d2168a5a36c2513b": [["tag"], " dostępny"],
   "92f9f60957f285e0": [["tag"], " dostępny"],
@@ -406,7 +574,47 @@
   "c4b6635d4d971f45": "Nowe wydanie",
   "b6d1f21e8c31a5fc": "Main się zmienił, więc pull request nie może zostać scalony.",
   "4d78eea9d826c759": "Krok został zatrzymany.",
+  "c5ed4ba1a8bc3db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sprawdzenie nie powiodło się"],
+        "few": [["count"], " sprawdzenia nie powiodły się"],
+        "many": [["count"], " sprawdzeń nie powiodło się"],
+        "other": [["count"], " sprawdzenia nie powiodły się"]
+      }
+    ]
+  ],
+  "98d0b0a455891b76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sprawdzenie nie powiodło się."],
+        "few": [["count"], " sprawdzenia nie powiodły się."],
+        "many": [["count"], " sprawdzeń nie powiodło się."],
+        "other": [["count"], " sprawdzenia nie powiodły się."]
+      }
+    ]
+  ],
+  "567bebcda412d658": "Tylko ty możesz wykonać te kroki. Potem uruchom sprawdzenia ponownie.",
+  "e27c4baab63adf88": "Napraw je tutaj lub pozwól AI to zrobić.",
+  "34288affcafbb1d7": "Pozwól AI je naprawić albo napraw je w folderze scalania i uruchom sprawdzenia ponownie.",
+  "ca917a6951423f35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sprawdzenie w pull requeście nie powiodło się"],
+        "few": [["count"], " sprawdzenia w pull requeście nie powiodły się"],
+        "many": [["count"], " sprawdzeń w pull requeście nie powiodło się"],
+        "other": [["count"], " sprawdzenia w pull requeście nie powiodły się"]
+      }
+    ]
+  ],
   "cd139c8134b949ce": ["AI naprawiło ", ["checks"]],
+  "a300fe0940348c04": "AI je naprawia",
   "ccf31c2f20a8563e": [
     [
       "count",
@@ -486,7 +694,6 @@
       }
     ]
   ],
-  "5d4b16777d8d0444": "Anulowanie…",
   "837c1b7c9f8e221f": [
     "Szacunek z próbnego scalania: Git próbował scalić przez około ",
     ["duration"],
@@ -504,6 +711,36 @@
   "2614ab7672770705": "Pomijanie…",
   "723ad4d72ba60652": "Pomiń to wydanie",
   "09cdd20ef79e5ff3": "Mniej",
+  "cf3d25aab107d28a": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Przekaż AI ", ["leftLabel"], " element bez decyzji"],
+        "few": ["Przekaż AI ", ["leftLabel"], " elementy bez decyzji"],
+        "many": ["Przekaż AI ", ["leftLabel"], " elementów bez decyzji"],
+        "other": ["Przekaż AI ", ["leftLabel"], " elementu bez decyzji"]
+      }
+    ]
+  ],
+  "d6af2b0dce622edf": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": ["Przekaż AI ", ["leftLabel"], " element"],
+        "few": ["Przekaż AI ", ["leftLabel"], " elementy"],
+        "many": ["Przekaż AI ", ["leftLabel"], " elementów"],
+        "other": ["Przekaż AI ", ["leftLabel"], " elementu"]
+      }
+    ]
+  ],
+  "af02b694bded82de": "Pozwól AI kontynuować",
+  "9e4dae5b67d34307": "Uruchom sprawdzenia ponownie",
+  "6bc60f6b338b150f": "Poproś AI o ich naprawienie",
+  "530dcd9fdda2cbe3": "Utracisz swoje wybory, pracę AI i folder scalania. main nie zostanie zmieniony.",
+  "6ace583832bdace3": "Utracisz swoje wybory i folder scalania. main nie zostanie zmieniony.",
+  "b1301576431c5f15": ["Lokalny commit scalający ", ["sha"], " również zostanie utracony."],
   "642880ce60fbcc01": ["Krok ", ["number"], " z 7: ", ["name"]],
   "59b59c2eedcad43c": [["tag"], " też jest dostępny. Możesz go scalić po tym."],
   "12cf5f509ef4466c": "Brakuje tutaj części historii wspólnej z upstream, więc Git odmawia scalenia.",
@@ -512,42 +749,12 @@
   "2bc5607477e9be51": "Usuwanie starego folderu",
   "b95e54f164c8e223": "Pobierz brakującą historię",
   "3053ddc9e5de43e9": "Usuń stary folder",
-  "b08d76138a9ffcfe": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " sekunda"],
-        "few": [["count"], " sekundy"],
-        "many": [["count"], " sekund"],
-        "other": [["count"], " sekundy"]
-      }
-    ]
-  ],
-  "cf569fa5c17be3bc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " minuta"],
-        "few": [["count"], " minuty"],
-        "many": [["count"], " minut"],
-        "other": [["count"], " minuty"]
-      }
-    ]
-  ],
-  "86df38dc79ddadb3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " godzina"],
-        "few": [["count"], " godziny"],
-        "many": [["count"], " godzin"],
-        "other": [["count"], " godziny"]
-      }
-    ]
-  ],
+  "f887e96db8cc2906": "Napraw to tutaj",
+  "f3d727789785394e": "Napraw oba tutaj",
+  "ab0ee5d40b430924": ["Napraw wszystkie ", ["count"], " tutaj"],
+  "7df8621bbbe72b37": "Kontynuuj to scalanie",
+  "64c760b379143601": "Kontynuuj zamykanie",
+  "7eb75299cd19f626": "Kontynuuj usuwanie",
   "43b6273a36bbbd78": "Ponowne łączenie…",
   "163b7f60f07e16a1": "Nie udało się sprawdzić dostępu do GitHub.",
   "ee83046f685f2a5c": "Opublikowane",
@@ -558,12 +765,26 @@
   "06b0cb6f36dbf787": "Czy można scalić?",
   "069e0ccac0aff159": "Czy scalić teraz?",
   "9403b3467f339ca4": "Tak, nic nie przeszkadza",
-  "216cb13e51775c2c": "Jeszcze nie",
   "fb04df6d7a221347": "Rozpoczęcie niczego nie zmienia w main.",
   "193634bb91a8b327": "Pliki się zmieniły. Sprawdź nową listę przed ponownym potwierdzeniem.",
   "91df64e9a35702c5": "Potwierdź ponownie, aby usunąć folder i te pliki.",
   "0bc38a22124851a3": "„Nie teraz” zostawia wszystko tutaj. „Pomiń” nie przypomina do nowszego wydania.",
   "af83fa66360fb673": "„Pomiń” nie przypomina do nowszego wydania.",
+  "89852cf4644f31a8": "Commit scalający",
+  "b08d1ce813841a89": "Otwiera stronę scalania, na której to potwierdzisz.",
+  "86b4fc790e61f9a8": "Przejdź do sprawdzeń",
+  "82092da2a7252249": "Oczekuje na twoją decyzję",
+  "7314ac90e0551793": "Zdecyduj na stronie",
+  "21c6a6f1d9ae481b": "Spowoduje to utworzenie wątku scalania.",
+  "b0fa37a7c2900fc3": "Aby zatrzymać teraz, usuń gałąź na GitHub.",
+  "cb0789dd348acb6e": "Aby zatrzymać teraz, zamknij pull request na GitHub.",
+  "d86031df14db5943": "Napraw to tutaj",
+  "2e6488b18729b33e": "Przywraca przycisk do stanu spoczynku i archiwizuje wątek scalania, jeśli istnieje.",
+  "dfb480218048edef": "Zachowaj to scalanie",
+  "2863d854a35ff41b": "Start pozostaje niedostępny, dopóki folder nie zniknie.",
+  "5ae8880dc984dbb5": "Odrzuć scalanie",
+  "82396afc477ba521": "Kopiuj",
+  "76c1ac49c69ef7f9": "Otwórz wątek AI",
   "aeaff4a195d3748f": "Otwórz stronę scalania",
   "733cd18990f7105e": "Odrzuć…",
   "8a532ea41e93e764": "Ładowanie scalania…",
@@ -575,7 +796,32 @@
   "b6755c0d94f6f04b": ["Nie można połączyć się z GitHub. ", ["reason"]],
   "446d681828f8ad80": [["tag"], " jest scalony. Twój fork jest aktualny."],
   "e5b6cc4e3b95ea69": ["Twój fork jest na bieżąco z ", ["tag"], "."],
+  "9cef90786d42419b": "Serwer nie wysłał scalania po ponownym połączeniu.",
+  "091da23daeee5193": "Odpowiedź została utracona wraz z połączeniem. Stan jest odczytywany ponownie.",
   "176fe5038ccf3bd1": "Otwórz scalanie upstream",
+  "33f8ae6ae924b037": "AI ma pytanie",
+  "afa3cc749d897a20": "AI prosi o ponowne otwarcie jednego z twoich wyborów",
+  "0a36da2fb1553ed5": ["1 z ", ["total"]],
+  "1e2c5a4f9df9bebf": [
+    "Twoja odpowiedź na „",
+    ["question"],
+    "” nie została zaakceptowana: ",
+    ["message"]
+  ],
+  "9a70883ac25d61fc": ["Odpowiedź na prośbę o ponowne otwarcie: ", ["outcome"]],
+  "8add4081e25298b3": "Odpowiedziano",
+  "bff393ac9c6ec264": ["Zostaw ", ["file"], " mnie"],
+  "25910e1cbdc2eb63": "Pozwól AI zdecydować",
+  "671352b233df5244": "Zachowaj mój wybór",
+  "abdbebadd78ae171": "Zdecyduj ponownie samodzielnie",
+  "1e570877af75c31a": "AI decyduje",
+  "27b2fb5c42ba7a93": "twój wybór pozostaje zablokowany. AI pracuje z jego uwzględnieniem. Jeśli coś się przez to zepsuje, sprawdzenia to pokażą.",
+  "bcc049b329d748cb": "twój wybór pozostaje",
+  "a929d0274ed41849": "zdecydowałeś samodzielnie, ponownie zablokowane",
+  "009fe56a51e308b2": "decydujesz samodzielnie",
+  "0903b48fb1323e9d": "Odpowiedz w wątku",
+  "43ecb94ff7112477": "Wszystkie pozostałe wybory pozostają zablokowane.",
+  "425fe9f5c4e7e27c": "Pytania i odpowiedzi AI",
   "c6a6b8fd16c8dd31": "Pominięte zmiany z upstream",
   "42680e9ecc63ed94": "Twój wynik pomija zmianę z upstream.",
   "056d3c23e2fc29cf": [
@@ -636,13 +882,17 @@
   "23553f5d808f82a7": "Wszystkie kroki",
   "f760578595b9525d": "Ukryj szczegóły kroku",
   "64853758efae5411": "Pokaż szczegóły kroku",
+  "bd1b3ad128e7c566": "Teraz:",
+  "e3bfda62f7e6dbd6": "Otwórz na stronie",
+  "dbfd7e995905268d": "Na pytania można odpowiadać w panelu, na stronie lub tutaj.",
   "5daaf3ff63fbd978": "Ścieżka scalania upstream",
+  "d1587e189544fa51": "Stan scalania",
   "323615eb78ec9301": "Otwórz w menedżerze plików",
   "e1609479ef833e4e": "Konflikty",
   "9a140350034e3b16": "Scalanie upstream",
   "9128db4bc19102f9": "Wróć do fazy",
   "6d7ada707cae4c31": "Konflikty",
-  "76c1ac49c69ef7f9": "Otwórz wątek AI",
+  "56d6ba42219a954a": "Gałąź jest już pushowana. Zamiast tego zamknij ją na GitHub.",
   "2da45002bdd3dea9": "Najpierw rozpocznij scalanie. Nie ma jeszcze nic do pokazania.",
   "fb07544e6bc4977f": "Fazy",
   "98f35a7d90093a57": "Nie udało się skopiować polecenia.",
@@ -742,11 +992,13 @@
   "fad31d8861abe682": "Ten plik nie ma kroku ponownego generowania. Scal go ręcznie lub pozwól zrobić to AI.",
   "49c6777ac4ece335": "Nie ma dwóch stron do wyboru. Wybierz, co ma się stać z tym plikiem.",
   "dabe3b528411192f": "Własny wybór linii. Edytuj wynik lub zmień zaznaczone linie.",
+  "8fab59b744b3946b": "Nie masz uprawnień do decydowania o tych elementach.",
   "0d4814684b05d3ac": [
     "Te przyciski decydują o wszystkich zmianach w tym pliku (",
     ["count"],
     "). Poniżej możesz decydować o każdej osobno."
   ],
+  "7dfce556ae161223": "Wybór tutaj zastąpi tekst rozpoczęty poniżej.",
   "dd01809faf3684da": "Wcześniejsze zmiany są zablokowane. Zdecyduj tylko o tych bez decyzji.",
   "a4ecd7a4bf76f3c5": "Gotowe z tym elementem",
   "d3de3558225993bc": "AI już rozwiązało ten element.",
@@ -787,9 +1039,138 @@
   "9ce6fe29d6812aca": "Wpisz scaloną zawartość pliku.",
   "026b1e918602b4a2": "Ręcznie umieść zmianę swojego forka w przepisanym kodzie z upstream. Edycja tych linii zachowuje resztę zmiany z upstream.",
   "5d6a45f8250823f4": "Liczy się dopiero, gdy użyjesz tych linii lub wpiszesz własne.",
+  "23abb851cff6fb85": "Wybranie zmiany zastąpi ten tekst.",
   "5447a3136c11d619": ["Wybierz linię ", ["line"], " (", ["side"], ") w: ", ["change"]],
   "52c6689700735f97": "Wybierz całą tę stronę",
   "7070235ea2a5f4a6": "Nie zapisano. Spróbuj ponownie.",
+  "748a4e89aaaba003": "Postęp AI, wstrzymany",
+  "87c763634f116448": "Postęp AI",
+  "eb8415541c8d9d25": "Udział ukończonej pracy AI",
+  "b9b5a998dd3ceb2e": "Odczytano twoje zapisane wybory",
+  "fcd6a91b9d73ce6b": ["Zachowano zgodnie z twoimi ustawieniami: ", ["you"]],
+  "ae139c6ab07b8128": "Zdecyduj o pozostałych",
+  "0727fd2c95435d88": "Ostatnio zdecydowane",
+  "e36e499d21c3eda0": "Co dalej",
+  "951e01ae5e0edbc9": ["AI zdecyduje o tym, co dla niego pozostało: ", ["items"]],
+  "1a2be055e430a08c": "Jeśli będzie mieć pytanie, zada je tutaj.",
+  "26e22bd81ee040d3": "Wszystkie sprawdzenia uruchamiają się jednocześnie",
+  "f4778a8297aa2aab": "Wszystkie niepowodzenia wyświetlają się razem.",
+  "452460b679955d1f": "Commit scalający, potem push i PR",
+  "21e2edf52fd38784": "Scalanie jest oferowane po zielonym CI.",
+  "e9f09235ba442478": [["path"], " nie jest zapisany. Otwórz go i spróbuj ponownie."],
+  "25c707d1606c124c": ["Gotowe: ", ["file"]],
+  "8f57af870f42ebb3": ["Zdecyduj: ", ["file"]],
+  "107da3352b66689c": "Oczekuje na twoją decyzję",
+  "ccc251946010f465": ["Otwórz ", ["path"]],
+  "1efb920411b567a1": [
+    ["path"],
+    " ma niezapisany tekst. Jest on zachowany tutaj: sprawdź go, jeśli przejmiesz elementy z powrotem."
+  ],
+  "46e954cf7e4ec256": "Pełne wyjście",
+  "86b0f53716f720b2": "AI: czeka na ciebie",
+  "c6ebf82a9b6f4f29": "AI: pracuje nad pozostałymi",
+  "298c7fb779b39163": "Wznowiono z zapisanej pracy. Nic nie jest wykonywane ponownie.",
+  "ad409f356e93201e": "Na pytania i prośby o ponowne otwarcie można odpowiadać tutaj.",
+  "edbf83b9a7fbd5f8": "Zachowałeś ten element. Zdecyduj o nim przed uruchomieniem sprawdzeń.",
+  "9134a0c4957d9d5d": "Nie udało się odczytać pełnego wyjścia.",
+  "987ba459c4ef0af3": "Pokaż pełne wyjście",
+  "ec76d4ea1679d1db": "Wszystkie sprawdzenia działają w jednym przebiegu, a każde niepowodzenie pokazuje się od razu.",
+  "2e2ade647c160af9": [["path"], " zawiera niezapisany tekst. Zostaje on zachowany tutaj."],
+  "bf379fbab71a3033": [["path"], " ma wybór, który nie został zapisany."],
+  "a6fda38751532229": "Co się uruchamia",
+  "cec4ec7d0875a970": "Typy i lint",
+  "6bf9e5baf12bbf57": "Każdy zmieniony pakiet.",
+  "b8a0c02f35d8ca60": "Testy",
+  "f7eb1f4e8bfb6833": "W tym te dodane przez twój fork.",
+  "ba4c845f228059b9": "Lockfile i pliki generowane",
+  "9f6553881a5f0e83": "Przebudowane ze scalonych źródeł.",
+  "9bac6872eefe14d7": "Wyniki sprawdzeń",
+  "b5ec1dababd82d22": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nowy problem ze sprawdzeń"],
+        "few": [["count"], " nowe problemy ze sprawdzeń"],
+        "many": [["count"], " nowych problemów ze sprawdzeń"],
+        "other": [["count"], " nowego problemu ze sprawdzeń"]
+      }
+    ]
+  ],
+  "e7569d99f791817d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " element jest zdecydowany. Znaleziono go podczas sprawdzeń, nie pozostawiono go."
+        ],
+        "few": [
+          "Wszystkie ",
+          ["count"],
+          " elementy są zdecydowane. Znaleziono je podczas sprawdzeń, nie pozostawiono ich."
+        ],
+        "many": [
+          "Wszystkie ",
+          ["count"],
+          " elementów jest zdecydowanych. Znaleziono je podczas sprawdzeń, nie pozostawiono ich."
+        ],
+        "other": [
+          "Wszystkie ",
+          ["count"],
+          " elementów jest zdecydowanych. Znaleziono je podczas sprawdzeń, nie pozostawiono ich."
+        ]
+      }
+    ]
+  ],
+  "e9a2697d396f29ca": "Zapisywanie poprawki…",
+  "1b2be4857dbbc06a": "Wszystkie sprawdzenia przechodzą",
+  "ae28469f1e753161": "Naprawienie go spowoduje ponowne uruchomienie sprawdzeń.",
+  "e1093a7c7f8df88d": "Naprawienie obu spowoduje ponowne uruchomienie sprawdzeń.",
+  "980eb039bea16c87": [
+    "Naprawienie wszystkich ",
+    ["count"],
+    " spowoduje ponowne uruchomienie sprawdzeń."
+  ],
+  "6c3f22169015485c": ["AI naprawiło: ", ["checks"], "."],
+  "a3508a921b251522": ["Naprawiłeś: ", ["checks"], "."],
+  "cd24dc0dbcdd9bba": "Nic nie wymagało naprawy.",
+  "78d4078ba47664a2": "Możesz to zdecydować po zakończeniu tury AI.",
+  "0730e04a778b09b5": "Scalanie przeszło już etap AI, więc nie można tego tutaj zdecydować.",
+  "0d8179d1cdcf78cc": ["Pełny commit ", ["sha"], " z rodzicami ", ["forkSha"], " i ", ["upSha"]],
+  "49e40152392351ad": [
+    "Rodzice: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (twój fork),",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ")."
+  ],
+  "f8ad182cb332d623": "Zrób push gałęzi scalającej",
+  "d7b79c0a5b9d94e8": "Otwórz pull request",
+  "e5dc54c3495e8371": "CI pull requestu",
+  "994be238678d44f4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " osiągalny z origin/main"
+  ],
+  "4ea975e9b6be14b1": "Jeszcze nie.",
+  "43e502e352668a3a": "Scalone lokalnie",
+  "897c0db5aae1bd0f": "Odczytano z repozytorium.",
   "ed9d5c34eecbb7ff": [
     [
       "fileCount",
@@ -823,31 +1204,6 @@
   "f3c1e1569d194fdb": "W miejscu",
   "1632a8363b6f3ebb": "Po jednym",
   "b05df641ed6ace5d": "Sposób decydowania",
-  "cf3d25aab107d28a": [
-    [
-      "leftCount",
-      "plural",
-      {
-        "one": ["Przekaż AI ", ["leftLabel"], " element bez decyzji"],
-        "few": ["Przekaż AI ", ["leftLabel"], " elementy bez decyzji"],
-        "many": ["Przekaż AI ", ["leftLabel"], " elementów bez decyzji"],
-        "other": ["Przekaż AI ", ["leftLabel"], " elementu bez decyzji"]
-      }
-    ]
-  ],
-  "d6af2b0dce622edf": [
-    [
-      "leftCount",
-      "plural",
-      {
-        "one": ["Przekaż AI ", ["leftLabel"], " element"],
-        "few": ["Przekaż AI ", ["leftLabel"], " elementy"],
-        "many": ["Przekaż AI ", ["leftLabel"], " elementów"],
-        "other": ["Przekaż AI ", ["leftLabel"], " elementu"]
-      }
-    ]
-  ],
-  "e9f09235ba442478": [["path"], " nie jest zapisany. Otwórz go i spróbuj ponownie."],
   "30cbedc5bed263e2": "Zdecydowane elementy",
   "06e926e81a6a45f0": [["decided"], " z ", ["total"]],
   "fb6530b558d60744": [
@@ -888,11 +1244,92 @@
   ],
   "a729b9e85ec407a7": "Zapisywanie twoich wyborów…",
   "1bdc79c93ee90d95": "Po przejściu dalej twoje wybory zostaną zablokowane.",
-  "86b4fc790e61f9a8": "Przejdź do sprawdzeń",
   "26939cf98bac6cd2": "Twoje decyzje",
-  "9a55179b52dd022d": "Odrzucanie…",
-  "dfb480218048edef": "Zachowaj to scalanie",
-  "5e1fe35ea6a98807": "Odrzuć pracę nad scalaniem",
+  "55dfbb9dc58c15ea": "Co zostanie utracone",
+  "ec370fe53e4657dd": "Musiałbyś zdecydować o nich ponownie.",
+  "cb971fbea232a7e8": "Folder scalania i jego gałąź",
+  "42c475c828442faa": "Lokalny commit scalający",
+  "245f90f0cd51c2af": "Odrzucić to scalanie?",
+  "92801931e19c49e5": "Utracisz pracę nad tym scalaniem",
+  "0594956a755761a1": "Twój fork i upstream pozostają bez zmian.",
+  "d69191f88aa6fda0": "Usuwanie zostało zatrzymane.",
+  "dd761b3e8b808c17": "Zamykanie scalania",
+  "0a3a60fb2b545ce6": "Usuwanie scalania",
+  "382d4e09f5cce812": [
+    "Ukończone kroki: ",
+    ["done"],
+    " z 4. Scalony folder i gałąź są usuwane. Start pozostaje niedostępny, dopóki oba nie zostaną sprawdzone i usunięte."
+  ],
+  "ea39e4eb10d28514": [
+    "Ukończone kroki: ",
+    ["done"],
+    " z 4. Start pozostaje niedostępny, dopóki folder nie zostanie sprawdzony i usunięty."
+  ],
+  "e04f13145dc71ca0": "Kroki",
+  "7723db54b2920cf2": "Scalanie zniknęło",
+  "5564e26ce272ad2e": "Sprawdzone na dysku i w git.",
+  "3f23a197ee64795d": "Potwierdzone usunięcie",
+  "73449596328a6c6e": "Nie znaleziono folderu scalania",
+  "7e6320f223f30127": "Nie znaleziono gałęzi scalania",
+  "42d49b81d98e6f9e": "Twój fork jest niezmieniony",
+  "6ae6ca9e165f7c6e": "To usuwanie niczego nie pushowało.",
+  "ba0aa40c71da4a9e": "Odrzuć scalanie",
+  "d787f891a382e1eb": "Nic nie jest usuwane, dopóki nie potwierdzisz.",
+  "4782ac66b7c7e352": "Start pozostaje niedostępny, dopóki folder nie zniknie.",
+  "0a9a614cac0f9559": "Folder i gałąź zniknęły, sprawdzone na dysku i w git.",
+  "9210092f160edff6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dokonany przez ciebie wybór"],
+        "few": [["count"], " dokonane przez ciebie wybory"],
+        "many": [["count"], " dokonanych przez ciebie wyborów"],
+        "other": [["count"], " dokonanego przez ciebie wyboru"]
+      }
+    ]
+  ],
+  "b594287e90634521": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " element ukończony przez AI"],
+        "few": [["count"], " elementy ukończone przez AI"],
+        "many": [["count"], " elementów ukończonych przez AI"],
+        "other": [["count"], " elementu ukończonego przez AI"]
+      }
+    ]
+  ],
+  "5ef1273e708706f8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Bez decyzji: ", ["count"], "."],
+        "other": ["Bez decyzji: ", ["count"], "."]
+      }
+    ]
+  ],
+  "7abfd249482c2e20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wciąż pozostało dla AI: ", ["count"], "."],
+        "other": ["Wciąż pozostało dla AI: ", ["count"], "."]
+      }
+    ]
+  ],
+  "06951e48ce09f819": "Zatrzymaj pracę AI",
+  "f345dba7a3e37cec": "Zatrzymaj pracę scalania",
+  "dbc9057bb9b7b844": "Usuń folder scalania",
+  "e44f4166fb850f9a": "Usuń gałąź scalania",
+  "60d03c5e1ba88258": "Sprawdź, czy oba zniknęły",
+  "59316986da323e21": "Nie są zapisywane żadne dalsze zmiany.",
+  "1567268399b062da": "To może potrwać kilka minut.",
+  "f293bc0e04580674": "Po folderze.",
+  "75b380e3d762d952": "Odczyt z dysku i git.",
   "63ae373017c8c382": [
     [
       "count",
@@ -939,6 +1376,59 @@
   "6335536b19b2e555": "Ładowanie modeli…",
   "bb169627f95180dd": "Nie wszystkie wybory zostały zapisane. Decyduj dalej, aby wysłać je ponownie.",
   "db06b642b96e3965": "Decyduj dalej",
+  "9724a0cacb1d57e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " decyzja została podjęta przez ciebie."],
+        "few": ["Wszystkie ", ["count"], " decyzje zostały podjęte przez ciebie."],
+        "many": ["Wszystkie ", ["count"], " decyzji zostało podjętych przez ciebie."],
+        "other": ["Wszystkie ", ["count"], " decyzje zostały podjęte przez ciebie."]
+      }
+    ]
+  ],
+  "02ea9bb5de959fe6": "Testy zakończenia",
+  "ef7afce4d81e2a70": "Wszystko zdecydowałeś samodzielnie",
+  "1ceabf27fd160e00": "Scalone z main",
+  "497c71c3d46c2dee": "Znaleziono w repozytorium. Te same siedem testów obowiązuje dla scalenia zakończonego gdzie indziej.",
+  "4a05ab3c59ea2c23": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " jest osiągalny z origin/main. Odczytano z repozytorium."
+  ],
+  "647532f01386ab23": "Zakończone poza aplikacją",
+  "141adb4480bb235c": "Rozpoznano na podstawie repozytorium, nie raportu.",
+  "b47db4752556024c": "Gotowe do wznowienia",
+  "8af9c591b62dfbb1": "Przerwany krok",
+  "5a5d77205a79efb1": "Usuwanie",
+  "e535e8986586122c": "Usuwanie jest wstrzymane",
+  "d8c5287d7ac35be1": "Będzie kontynuowana po wznowieniu.",
+  "a767cc23811dbb44": "twoje wybory zachowane",
+  "ae08025d07253efb": "wyniki zachowane",
+  "87a237c706c51be8": "wyniki AI zachowane",
+  "36f35e2c1d576d2d": "pozostawione dla AI",
+  "dd393bc7aa2db169": "jeszcze bez decyzji",
+  "5b78dcc19051c14a": "Twoje scalanie jest zapisane na tej stronie.",
+  "1fd12c161f4ca2f1": "Aplikacja uruchomiła się ponownie w tym miejscu. Zapisana praca jest zachowana.",
+  "d64fb999476e0e5e": "Reguły zaczynają ponownie od zapisanego stanu.",
+  "af4483d38f4100cd": "Folder scalania jest nienaruszony",
+  "dc32e26df2fa15a9": "Wybory i blokady przywrócone",
+  "ca4ee10c377aeae2": "Nic nie jest wykonywane ponownie.",
+  "5e02b585df99417b": "Praca AI jest wstrzymana",
+  "07c4cb884e0a3aba": "Przed kontynuowaniem publikowania",
+  "b140b1fdb27dad2f": "Kontynuowanie tego scalania…",
+  "ed78aff46f60fb4e": "Scalanie wstrzymane",
+  "6f14c493c64e8041": "Aplikacja została ponownie uruchomiona podczas pracy AI.",
+  "ff5132ab4a9161de": "Aplikacja uruchomiła się ponownie podczas pracy AI. Nic nie utracono.",
+  "663f7c6660c29ca5": [
+    "Aplikacja uruchomiła się ponownie w trakcie kroku „",
+    ["step"],
+    "”. Nic nie utracono."
+  ],
+  "942ebadd213a1dd1": "Najpierw ponownie odczytywane są origin i GitHub.",
   "f2f503305fd3e4ef": [["elapsed"], " min"],
   "0e29aa17df4f6eea": ["Sprawdzono ", ["done"], " z ", ["total"], " plików"],
   "341f4e7d42c9dc9b": ["z ", ["total"], " plików sprawdzonych"],
@@ -953,10 +1443,53 @@
   "80ac6c53dfa75b1f": "Przygotuj folder scalania",
   "45397d1d786b5fed": "Sprawdź pliki regułami",
   "2b9843b0a636d593": "Postęp jest zapisywany na bieżąco.",
-  "46e954cf7e4ec256": "Pełne wyjście",
-  "be9195b368e24871": "Ponowne budowanie scalania…",
-  "055fd8f6555afc7e": "Odbuduj scalanie",
-  "3f26df4c4183171b": "Ponawianie…",
-  "9134a0c4957d9d5d": "Nie udało się odczytać pełnego wyjścia.",
-  "987ba459c4ef0af3": "Pokaż pełne wyjście"
+  "0acf0405b4b0d472": "Zapisywanie poprawek…",
+  "6e5e4290f758924d": [["branch"], " trafia na origin."],
+  "bddc52c2282c9e4d": "Pull request jest otwarty.",
+  "2eef7ece864d4a1a": ["PR #", ["pr"], " otwarty."],
+  "5bfa8615a9392ca5": ["PR #", ["pr"], " otwarty o ", ["time"], " SAST."],
+  "a08eebf9d74705d5": "Pull request jest scalony.",
+  "5eec9bdfbce3cdd9": ["Scalono o ", ["time"], " SAST."],
+  "65d6263e80f0768f": ["Scalono o ", ["time"], " SAST, ", ["duration"], " po otwarciu."],
+  "d914569349a71e30": "Poczekaj na CI",
+  "f94c00d200e17492": "Scal pull request",
+  "04014687ccb0d308": "Dalej. Następnie origin zostanie odczytany dla gałęzi.",
+  "10a9093209d60dfa": "Dalej. Następnie pull request zostanie odczytany z GitHub.",
+  "7421cea9475002b6": "Dalej. Wyniki sprawdzeń zostaną odczytane; scalanie będzie oferowane dopiero po zielonym CI.",
+  "df13bad41e12616c": [
+    "Dalej. Następnie origin/main zostanie odczytany dla ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "9be6ac8de6cf111b": "Wyniki CI",
+  "93651d9d4d899c80": "Zapisanie poprawki ponownie uruchamia sprawdzenia.",
+  "4922e4aadd57f471": [
+    "Zastępuje ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " na origin przez ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "3da6b4d67821f254": "Twoje wybory są zachowane.",
+  "74ed85882802b6dc": "Odrzucanie jest ponownie dozwolone.",
+  "7822922e77a64172": "Scal z main",
+  "5eab2498d6247cbe": "Push i PR",
+  "3faa80ad973c069c": "Każdy krok jest odczytywany przed zaoferowaniem następnego.",
+  "4f730f6e0f077117": "Kroki",
+  "da0e92b34164f71e": "Gotowe",
+  "2d2cf6071959af1e": "Nie powiodło się",
+  "da2078bdbb726ad5": "Utracone",
+  "e68059e8486305b5": "Oczekiwanie",
+  "0bc5b68eede403e5": "W toku",
+  "ca339d818328f2a1": "Nie rozpoczęto",
+  "9e9d9d4664a5d001": "Kopiuj"
 }
