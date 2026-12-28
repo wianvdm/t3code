@@ -18,6 +18,7 @@ import { ToastProvider, toastManager } from "~/components/ui/toast";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
 import { render, stubGlobal } from "../../../test/render";
+import { useProjects } from "../facade";
 import { mergeFixtures } from "./mergeFixtures";
 import { useMerge } from "./mergeState";
 import { UpstreamMergeMount } from "./UpstreamMergeMount";
@@ -127,28 +128,29 @@ function HeldRevision() {
   return <output aria-label="revision">{revision ?? "none"}</output>;
 }
 
+function ProjectCount() {
+  return <output aria-label="project count">{useProjects().length}</output>;
+}
+
 interface Setup {
   readonly focused: boolean;
-  readonly preview: boolean;
+  readonly fork?: boolean;
   readonly onMergePage?: boolean;
   readonly inAppNotifications?: boolean;
 }
 
 async function setup(
   first: Snapshot,
-  { focused, preview, onMergePage = false, inAppNotifications = true }: Setup,
+  { focused, fork = true, onMergePage = false, inAppNotifications = true }: Setup,
 ) {
   const stack = new AsyncDisposableStack();
   await page.viewport(375, 812);
-  if (preview) localStorage.setItem("t3code:upstream-merge-preview", "1");
-  else localStorage.removeItem("t3code:upstream-merge-preview");
-  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     notificationMode: "notifications",
     inAppNotificationsEnabled: inAppNotifications,
   });
-  stack.use(installFakeEnvironment([], { extraProjects: [forkProject] }));
+  stack.use(installFakeEnvironment([], { extraProjects: fork ? [forkProject] : [] }));
   const server = stack.use(mergeServer(first));
   TestNotification.permission = "granted";
   TestNotification.sent = [];
@@ -165,6 +167,7 @@ async function setup(
         <ToastProvider>
           <UpstreamMergeMount />
           <HeldRevision />
+          <ProjectCount />
         </ToastProvider>
       </RegistryContext.Provider>,
       { router: onMergePage ? "/upstream-merge" : "/" },
@@ -172,6 +175,7 @@ async function setup(
   );
   const holds = (revision: number) =>
     expect.element(page.getByLabelText("revision")).toHaveTextContent(String(revision));
+  await expect.element(page.getByLabelText("project count")).toHaveTextContent(fork ? "2" : "1");
   return {
     server,
     screen,
@@ -237,8 +241,16 @@ const triggers: ReadonlyArray<FixtureName> = [
   "merged",
 ];
 
+it("does not subscribe or toast without a fork project", async () => {
+  await using app = await setup(snapshotAt("decide", 1), { focused: true, fork: false });
+
+  await expect.element(page.getByLabelText("revision")).toHaveTextContent("none");
+  expect(app.server.subscriptions()).toBe(0);
+  expect(app.toasts).not.toHaveBeenCalled();
+});
+
 it("toasts once for each change that needs the user, without the sidebar", async () => {
-  await using app = await setup(snapshotAt("rules", 1), { focused: true, preview: true });
+  await using app = await setup(snapshotAt("rules", 1), { focused: true });
   await app.holds(1);
   expect(app.toasts).not.toHaveBeenCalled();
 
@@ -254,7 +266,7 @@ it("toasts once for each change that needs the user, without the sidebar", async
 });
 
 it("stays quiet about a state that already needs the user at first load", async () => {
-  await using app = await setup(snapshotAt("decide", 1), { focused: true, preview: true });
+  await using app = await setup(snapshotAt("decide", 1), { focused: true });
   await app.holds(1);
   await app.moveTo("decide", 2);
   expect(app.toasts).not.toHaveBeenCalled();
@@ -264,7 +276,7 @@ it("stays quiet about a state that already needs the user at first load", async 
 });
 
 it("stays quiet on progress", async () => {
-  await using app = await setup(snapshotAt("rules", 1), { focused: true, preview: true });
+  await using app = await setup(snapshotAt("rules", 1), { focused: true });
   await app.holds(1);
   await app.moveTo("rules", 2);
   await app.moveTo("decide", 3);
@@ -272,7 +284,7 @@ it("stays quiet on progress", async () => {
 });
 
 it("does not repeat itself when a reconnect replays the same state", async () => {
-  await using app = await setup(snapshotAt("rules", 1), { focused: true, preview: true });
+  await using app = await setup(snapshotAt("rules", 1), { focused: true });
   await app.holds(1);
   await app.moveTo("decide", 2);
 
@@ -283,7 +295,7 @@ it("does not repeat itself when a reconnect replays the same state", async () =>
 });
 
 it("tells once about a change made while the connection was down", async () => {
-  await using app = await setup(snapshotAt("rules", 1), { focused: true, preview: true });
+  await using app = await setup(snapshotAt("rules", 1), { focused: true });
   await app.holds(1);
 
   await app.reconnectTo("decide", 2);
@@ -293,7 +305,7 @@ it("tells once about a change made while the connection was down", async () => {
 });
 
 it("treats nothing left to decide as the same call as decisions needed", async () => {
-  await using app = await setup(snapshotAt("rules", 1), { focused: true, preview: true });
+  await using app = await setup(snapshotAt("rules", 1), { focused: true });
   await app.holds(1);
 
   await app.moveTo("self-decide", 2);
@@ -305,7 +317,7 @@ it("treats nothing left to decide as the same call as decisions needed", async (
 });
 
 it("opens the merge page from the toast", async () => {
-  await using app = await setup(snapshotAt("rules", 1), { focused: true, preview: true });
+  await using app = await setup(snapshotAt("rules", 1), { focused: true });
   await app.holds(1);
   await app.moveTo("decide", 2);
 
@@ -319,7 +331,6 @@ it("opens the merge page from the toast", async () => {
 it("does not toast while the focused merge page is already open", async () => {
   await using app = await setup(snapshotAt("rules", 1), {
     focused: true,
-    preview: true,
     onMergePage: true,
   });
   await app.holds(1);
@@ -330,7 +341,7 @@ it("does not toast while the focused merge page is already open", async () => {
 });
 
 it("clears the last attention key when access is denied", async () => {
-  await using app = await setup(snapshotAt("decide", 1), { focused: true, preview: true });
+  await using app = await setup(snapshotAt("decide", 1), { focused: true });
   await app.holds(1);
   app.server.push({ ...snapshotAt("decide", 2), access: "denied" });
   await app.holds(2);
@@ -342,7 +353,7 @@ it("clears the last attention key when access is denied", async () => {
 });
 
 it("sends a toast and a system notification when the window is not focused", async () => {
-  await using app = await setup(snapshotAt("rules", 1), { focused: false, preview: true });
+  await using app = await setup(snapshotAt("rules", 1), { focused: false });
   await app.holds(1);
   await app.moveTo("decide", 2);
   await app.moveTo("decide", 3);
@@ -358,7 +369,7 @@ it("sends a toast and a system notification when the window is not focused", asy
 
 it("still toasts when system notification permission is default or denied", async () => {
   for (const permission of ["default", "denied"]) {
-    await using app = await setup(snapshotAt("rules", 1), { focused: false, preview: true });
+    await using app = await setup(snapshotAt("rules", 1), { focused: false });
     TestNotification.permission = permission;
     await app.holds(1);
     await app.moveTo("decide", 2);
@@ -371,7 +382,6 @@ it("still toasts when system notification permission is default or denied", asyn
 it("does not toast with in-app notifications off", async () => {
   await using app = await setup(snapshotAt("rules", 1), {
     focused: true,
-    preview: true,
     inAppNotifications: false,
   });
   await app.holds(1);
@@ -381,7 +391,7 @@ it("does not toast with in-app notifications off", async () => {
 });
 
 it("resets the last attention key when the project changes", async () => {
-  await using app = await setup(snapshotAt("rules", 1), { focused: true, preview: true });
+  await using app = await setup(snapshotAt("rules", 1), { focused: true });
   await app.holds(1);
   await app.moveTo("decide", 2);
   expect(app.toasts).toHaveBeenCalledTimes(1);
@@ -397,7 +407,7 @@ it("resets the last attention key when the project changes", async () => {
 
 it("calls once when AI finishes every item and the checks wait", async () => {
   for (const involvement of ["thread", "items"] as const) {
-    await using app = await setup(snapshotAt("rules", 1), { focused: true, preview: true });
+    await using app = await setup(snapshotAt("rules", 1), { focused: true });
     await app.holds(1);
 
     app.server.push(settledAiSnapshot(2, involvement));
@@ -414,17 +424,10 @@ it("calls once when AI finishes every item and the checks wait", async () => {
 });
 
 it("does not call the checks ready when AI took no part", async () => {
-  await using app = await setup(snapshotAt("rules", 1), { focused: true, preview: true });
+  await using app = await setup(snapshotAt("rules", 1), { focused: true });
   await app.holds(1);
 
   app.server.push(settledAiSnapshot(2, "none"));
   await app.holds(2);
-  expect(app.toasts).not.toHaveBeenCalled();
-});
-
-it("does not ask for the merge state with the preview off", async () => {
-  await using app = await setup(snapshotAt("decide", 1), { focused: true, preview: false });
-  await expect.element(page.getByLabelText("revision")).toHaveTextContent("none");
-  expect(app.server.subscriptions()).toBe(0);
   expect(app.toasts).not.toHaveBeenCalled();
 });

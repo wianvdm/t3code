@@ -27,7 +27,10 @@ Three statuses are required: `Check`, `Agent context budget`, and `Fork Boundari
 of [ci.yml](../../.github/workflows/ci.yml). It fails when any job fails, is cancelled, or is skipped
 with no reason, so it covers every gate above, plus `Shared Persistence Compat` and the release smoke
 run. Persistence compat compares this branch's migrations with a fresh fetch of upstream `main`, and
-fails on fork-only migrations or DDL divergence. `Agent context budget` fails when a PR raises
+fails on fork-only migrations or DDL divergence. Never run `git fetch --depth` or edit `.git/shallow`
+in a clone someone works in: all worktrees share one history, and a cut history removes the common
+ancestor, so git refuses the merge. Reproduce the persistence compatibility check with a full fetch.
+`Agent context budget` fails when a PR raises
 `apps/server/src/provider/agentContextBudget.json` above main's. `Fork Boundaries` enforces the fork's ownership and seam registry rules.
 
 Agent context growth is sometimes correct. The `agent-context-increase` label accepts it on purpose:

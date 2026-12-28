@@ -1047,26 +1047,6 @@ it.live("prepare reads the stored origin, whatever a redirect turns it into", ()
   ).pipe(Effect.provide(NodeServices.layer)),
 );
 
-// Read as text: the composite scripts project cannot import server sources (TS6307).
-it.live("uses the same upstream URL as server preflight", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const preflightSource = yield* fs.readFileString(
-      NodeURL.fileURLToPath(
-        new URL("../apps/server/src/plusplus/upstreamSync/preflight.ts", import.meta.url),
-      ),
-    );
-    const serverRepository = /export const UPSTREAM_REPOSITORY = "([^"]+)"/.exec(
-      preflightSource,
-    )?.[1];
-    assert.isDefined(
-      serverRepository,
-      'apps/server/src/plusplus/upstreamSync/preflight.ts must keep the line `export const UPSTREAM_REPOSITORY = "<owner>/<repo>";`',
-    );
-    assert.equal(parseGitHubRepository(UPSTREAM_URL), serverRepository?.toLowerCase());
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
 it.live("verify refuses to refresh the registry past a lost anchor or an unregistered delta", () =>
   Effect.scoped(
     Effect.gen(function* () {

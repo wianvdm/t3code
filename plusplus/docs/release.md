@@ -354,48 +354,58 @@ replay, and ④ 2 gate failures.
 
 ### Sync runbook
 
-#### Button flow
+#### App flow
 
-The release toast or the sidebar pill opens the merge progress dialog. The server runs preflight,
-setup, prepare, resolve and verify in its own worktree on `sync/upstream-<tag>`, so your checkout stays
-untouched. Prepare already applies the resolver, so resolve is a no-op after a clean prepare and
-matters on resume and re-run. Confirm the strict tag against the newest dry-run report first.
+A new stable upstream release appears on the sidebar's **Upstream merge** button. Its panel and
+**Settings → About** show the offer and the release check. Confirm the strict tag against the newest
+dry-run report, then click **Start merge** to open the merge page. The server works in its own
+worktree on `sync/upstream-<tag>`, so your checkout stays untouched.
 
-- **No stops.** The resolver decided every path. Review the result and click finish.
-- **Stops.** The run halts on a stop or failed gate, and each one is routed to whoever can clear it:
-  - **Service.** When verify fails the i18n overlay gate, the server regenerates the ++ overlay
-    catalogs, stages them and re-verifies once. The dialog lists the fix as applied. A gate that
-    still fails goes to an agent.
-  - **You.** Problems an agent cannot fix: a missing forge sign-in, active or new GitHub
-    workflows, a package the offline store lacks, an existing worktree or partial sync branch, a
-    drifted checkout at finish. The dialog shows the commands to run on the server host in the stated
-    directory, then the button the stop names: Resume, Re-run or Discard.
-  - **Agent.** Paths no rule can decide, and gate failures that need a code fix. The handoff panel
-    offers a new thread (created in the sync worktree, no setup script) or an existing fork
-    thread. Pick the provider and model, edit the generated prompt, and send it. The prompt lists the
-    stopped paths, the worktree and a `git diff` command per path. Its fixed rules: touch only the
-    listed paths, record seam changes in `plusplus/seams.json`, never finish, push, tag or open a
-    PR. The run links the thread.
+Before Start, the app fetches the base and tag and tries the merge without writing a branch. Missing
+shared history and an old merge folder block the start: **Get the missing history** repairs the
+history, and **Remove the old folder** clears the leftover folder after confirmation when it holds
+real files. Tool and app-version blockers offer another release check.
 
-  A halt with only your stops offers no handoff. A mixed halt hands off only the agent's stops;
-  clear yours yourself.
+The page follows seven steps:
 
-- **Re-run.** After the agent reports, click re-run; after your commands, click the button the
-  action names. Re-run runs `resolve`, then `verify`, and never prepares again. A halt in `resolve` leaves `prepare` as
-  the last completed phase, so Resume returns to `resolve` before `verify`.
-- **Finish.** Finish stays a user action behind a confirmation. It reinstalls dependencies, runs the
-  fast checks (format check, fork boundaries, then `vp run check` for lint and types) and stops at the first failure, naming
-  it with its first error lines. It then commits the merge. CI on the sync PR runs the tests. Push and
-  open the sync PR yourself (step 4 below); the app never pushes.
+1. **Rules** checks the upstream-touched files and applies the fork edits that the registry can replay.
+2. **Your decisions** lets you settle each remaining item yourself or leave it for AI. Choices lock
+   when you hand work over or continue to the checks.
+3. **AI** settles only the items handed to it, in one thread. It can ask a question or ask to reopen
+   a locked choice; this step is skipped when nothing needs AI.
+4. **Checks** runs the local gates and tests. Fix failures on the page, in the merge folder, or by
+   asking AI. Once every check passes, create the local merge commit.
+5. **Merged locally** shows the commit and its fork and upstream parents. **Continue to push and PR**
+   opens the shipping step without changing a remote.
+6. **Push and PR** has separate **Push the branch** and **Open the pull request** actions. The app
+   applies the `upstream-sync` label when it opens the PR, then reads CI from GitHub.
+7. **Merge into main** becomes available only after `Check`, `Agent context budget`, and `Fork
+   Boundaries` pass. Your click creates a merge commit, never a squash, and the app reads
+   `origin/main` to confirm the result.
 
-Agents and scheduled tasks read each stop's action from `t3_upstream_sync_status` and fetch the
-same prompt with the `t3_upstream_sync_handoff_prompt` MCP tool, which fails when no agent stop
-remains.
+Push, open the pull request, and merge into main are three separate user clicks. They are never
+automatic and no agent or MCP tool can perform them. Tagging and releasing stay outside the app.
+
+A stopped step shows the tool's own error and offers **Try again** when it can continue safely or
+**Rebuild the merge** when the folder must be recreated. Rebuilding reapplies every saved choice.
+After an app restart, **Continue this merge** resumes saved state; shipping reads origin and GitHub
+again before continuing.
+
+**Discard** asks for confirmation, stops work, and removes the merge folder and branch. It is
+available until the branch is pushed, and again if the PR closes unmerged. After a push, clean up the
+remote branch or PR on GitHub instead. **Close this merge** retires a finished or discarded run;
+closing a merged run also removes its folder and branch and archives any AI thread.
+
+MCP exposes `t3_upstream_sync_start`, `t3_upstream_sync_current`, `t3_upstream_sync_status`,
+`t3_upstream_sync_item`, `t3_upstream_sync_resolved`, and `t3_upstream_sync_ask`. No agent tool can
+discard a run, create the local commit, push, open the pull request, or merge into main.
 
 #### Manual fallback
 
-Use the script when the dialog is unavailable. Work through the phases in order. Each phase refuses
-to run when the state the previous phase owes it is missing.
+Use the script when the app flow is unavailable or you prefer the terminal. Work through the phases
+in order. Each phase refuses to run when the state the previous phase owes it is missing. Never run
+`git fetch --depth` in a clone someone works in: a cut history makes git refuse the merge
+([why](development.md#merging-pull-requests)).
 
 ##### 1. Prepare
 
@@ -461,14 +471,16 @@ node scripts/upstream-sync.ts finish --tag vX.Y.Z
 - A clean merge, or a rerere replay, is not semantic verification. Add focused behavior tests for
   the fork behavior the merge touches, and run the release-note, persistence, and desktop checks
   the change affects. By hand, `check:changed HEAD` (with the tag set, so the fork-boundaries step accepts
-  the merge) covers the fast lane. The app's Finish runs only its own fast checks, and CI covers the rest.
+  the merge) covers the fast lane. The app runs its Checks step before making the local merge commit,
+  and CI validates the pushed pull request.
 
 ##### 4. The sync PR
 
 - Push `sync/upstream-vX.Y.Z` and open a PR to `main` referencing the accepted sync issue.
-- A maintainer applies the protected `upstream-sync` label during triage. The issue form cannot
-  self-apply it, unauthorized additions are removed automatically, and an unauthorized removal
-  restores it. An invalid claim forces full CI and fails `Check`; it can never suppress work.
+- The app applies the protected `upstream-sync` label when it opens the PR. For a manually opened PR,
+  a maintainer applies it during triage. The issue form cannot self-apply it, unauthorized additions
+  are removed automatically, and an unauthorized removal restores it. An invalid claim forces full CI
+  and fails `Check`; it can never suppress work.
 - With a verified designation, CI runs the full pipeline including the Windows lane, the `Upstream
   Sync Merge` job re-validates the exact two-parent merge identity against the payload, and the bot
   publishes one hotspot report comment built from the newest matching trusted dry-run artifact.

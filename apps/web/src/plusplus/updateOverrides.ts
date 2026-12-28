@@ -1,6 +1,5 @@
 import type {
   DesktopUpdateChannel,
-  DesktopUpdateState,
   ServerInstallation,
   ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
@@ -8,7 +7,6 @@ import {
   FORK_VERSION_PRERELEASE_CHANNEL,
   forkCliUpdateCommand,
 } from "@t3tools/plusplus-extensions/forkIdentity";
-import { Atom, AtomRegistry } from "effect/reactivity";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { createElement } from "react";
@@ -56,13 +54,6 @@ export function shouldCompareFullVersions(
     clientChannel === serverChannel &&
     (clientChannel === "nightly" || clientChannel === FORK_VERSION_PRERELEASE_CHANNEL)
   );
-}
-
-export function readDesktopUpdateStateFromAtom<E>(
-  registry: AtomRegistry.AtomRegistry,
-  atom: Atom.Atom<AsyncResult.AsyncResult<DesktopUpdateState | null, E>>,
-): DesktopUpdateState | null {
-  return AsyncResult.getOrElse(registry.get(atom), () => null);
 }
 
 export function channelSwitchRelease(channel: DesktopUpdateChannel, release: ReleaseMetadata) {

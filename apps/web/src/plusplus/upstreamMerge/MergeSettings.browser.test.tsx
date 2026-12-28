@@ -43,8 +43,6 @@ const forkProject = {
 async function setup(snapshot: Snapshot) {
   const stack = new AsyncDisposableStack();
   await page.viewport(375, 812);
-  localStorage.setItem("t3code:upstream-merge-preview", "1");
-  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
   stack.use(installFakeEnvironment([], { extraProjects: [forkProject] }));
   stack.use(
     answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () =>

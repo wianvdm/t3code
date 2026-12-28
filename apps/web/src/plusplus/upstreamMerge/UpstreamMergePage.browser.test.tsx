@@ -101,22 +101,24 @@ function movingSubscription(first: Snapshot) {
 async function setup(
   snapshot: Snapshot,
   subscription?: Subscription,
-  options: { readonly preview?: boolean; readonly strictMode?: boolean } = {},
+  options: { readonly withForkProject?: boolean; readonly strictMode?: boolean } = {},
 ) {
   // Press records outlive a page, and the fixtures share their run id.
   appAtomRegistry.reset();
   closeReview();
   const stack = new AsyncDisposableStack();
   await page.viewport(1200, 900);
-  if (options.preview === false) localStorage.removeItem("t3code:upstream-merge-preview");
-  else localStorage.setItem("t3code:upstream-merge-preview", "1");
-  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
-  stack.use(installFakeEnvironment([], { extraProjects: [forkProject()] }));
   stack.use(
-    answerRpc(
-      UPSTREAM_MERGE_WS_METHODS.subscribe,
-      subscription ?? (() => Stream.concat(Stream.succeed(snapshot), Stream.never)),
-    ),
+    installFakeEnvironment([], {
+      extraProjects: options.withForkProject === false ? [] : [forkProject()],
+    }),
+  );
+  let subscriptionCalls = 0;
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, () => {
+      subscriptionCalls += 1;
+      return (subscription ?? (() => Stream.concat(Stream.succeed(snapshot), Stream.never)))();
+    }),
   );
   const seen: unknown[] = [];
   stack.use(
@@ -133,7 +135,15 @@ async function setup(
   const screen = stack.use(
     await render(options.strictMode ? <StrictMode>{pageElement}</StrictMode> : pageElement),
   );
-  return { stack, screen, seen, [Symbol.asyncDispose]: () => stack.disposeAsync() };
+  return {
+    stack,
+    screen,
+    seen,
+    get subscriptionCalls() {
+      return subscriptionCalls;
+    },
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
 }
 
 function successfulCommand(stack: AsyncDisposableStack, method: string) {
@@ -177,11 +187,14 @@ it("keeps loading, access-unknown and no-run states distinct", async () => {
 });
 
 it("frames unavailable and access-denied visits instead of returning a blank page", async () => {
-  await using unavailable = await setup(mergeFixtures.idle.snapshot, undefined, { preview: false });
+  await using unavailable = await setup(mergeFixtures.idle.snapshot, undefined, {
+    withForkProject: false,
+  });
   await expect.element(page.getByRole("heading", { name: "Upstream merge" })).toBeVisible();
   await expect
     .element(page.getByText("Start the merge first. There is nothing to show yet."))
     .toBeVisible();
+  expect(unavailable.subscriptionCalls).toBe(0);
   await unavailable[Symbol.asyncDispose]();
 
   await using _denied = await setup(mergeFixtures["no-access"].snapshot);

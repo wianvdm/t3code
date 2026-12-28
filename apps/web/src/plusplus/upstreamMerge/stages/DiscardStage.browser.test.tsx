@@ -131,8 +131,6 @@ async function setup(
   closeReview();
   const stack = new AsyncDisposableStack();
   await page.viewport(1000, 900);
-  localStorage.setItem("t3code:upstream-merge-preview", "1");
-  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
   stack.use(installFakeEnvironment([], { extraProjects: [forkProject] }));
   publish(snapshotOf({ ...run, revision: ++nextRevision }));
   stack.use(answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, mergeSubscription));

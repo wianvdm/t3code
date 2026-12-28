@@ -1,11 +1,11 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ScopedProjectRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 
 import { Button, useProjects, useQuietThreadShell } from "../facade";
 import { ThreadDetailsSection } from "../facade.chat";
-import { pickForkProject } from "../upstreamRelease.logic";
-import { useMerge, useUpstreamMergePreview } from "./mergeState";
+import { pickUpstreamMergeProject } from "../upstreamRelease.logic";
+import { useMerge } from "./mergeState";
 import type { MergeView, ScreenName } from "./mergeView.logic";
 import { useOpenUpstreamMerge } from "./openUpstreamMerge";
 
@@ -66,15 +66,10 @@ function MergeThreadStatus({ threadId }: { readonly threadId: ThreadId }) {
   return <StatusSection view={runView} />;
 }
 
-function ProjectThreadStatus({ environmentId, threadId }: ThreadStatusBoxProps) {
+export function ThreadStatusBox({ environmentId, threadId }: ThreadStatusBoxProps) {
   const projects = useProjects();
   const thread = useQuietThreadShell(scopeThreadRef(environmentId, threadId));
-  const fork: ScopedProjectRef | null = pickForkProject(projects);
+  const fork = pickUpstreamMergeProject(projects);
   if (fork?.environmentId !== environmentId || thread?.projectId !== fork.projectId) return null;
   return <MergeThreadStatus threadId={threadId} />;
-}
-
-export function ThreadStatusBox(props: ThreadStatusBoxProps) {
-  if (!useUpstreamMergePreview()) return null;
-  return <ProjectThreadStatus {...props} />;
 }

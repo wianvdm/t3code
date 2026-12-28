@@ -109,8 +109,6 @@ async function setup(
   const stack = new AsyncDisposableStack();
   closeReview();
   await page.viewport(1000, 900);
-  localStorage.setItem("t3code:upstream-merge-preview", "1");
-  stack.defer(() => localStorage.removeItem("t3code:upstream-merge-preview"));
   stack.use(
     installFakeEnvironment([], {
       extraProjects: [forkProject(run.projectId)],
