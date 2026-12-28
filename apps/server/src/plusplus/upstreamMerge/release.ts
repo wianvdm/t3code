@@ -758,22 +758,36 @@ const make = Effect.gen(function* () {
         keptAnswers.push({ leftover: current.leftover, result: answer });
         continue;
       }
+      const firstKept =
+        Result.isFailure(answer) && answer.failure.message.includes("A commit was made while ");
       const fresh = Result.isFailure(answer)
         ? yield* Effect.result(cleanup.clear(current.leftover, undefined))
         : answer;
+      if (Result.isFailure(answer) && Result.isSuccess(fresh) && fresh.success === null) {
+        if (firstKept) keptAnswers.push({ leftover: current.leftover, result: answer });
+        continue;
+      }
+      if (Result.isSuccess(fresh) && fresh.success !== null && "kept" in fresh.success) {
+        if (firstKept) keptAnswers.push({ leftover: current.leftover, result: answer });
+        keptAnswers.push({ leftover: current.leftover, result: fresh });
+        continue;
+      }
+      const keepFirst =
+        Result.isFailure(answer) &&
+        Result.isFailure(fresh) &&
+        (firstKept || answer.failure.message.includes(" was not fully removed."));
       const remaining: Array<ClearAnswer> = [
         ...keptAnswers,
-        { leftover: current.leftover, result: fresh },
+        { leftover: current.leftover, result: keepFirst ? answer : fresh },
         ...losses.slice(index + 1).map(({ leftover, loss }) => ({
           leftover,
           result: Result.succeed(loss),
         })),
       ];
-      if (Result.isFailure(answer) && Result.isSuccess(fresh) && fresh.success === null) {
-        continue;
-      }
       const priorError =
-        Result.isFailure(answer) && Result.isSuccess(fresh) ? answer.failure : undefined;
+        !keepFirst && Result.isFailure(answer) && Result.isSuccess(fresh)
+          ? answer.failure
+          : undefined;
       return yield* answerFolder(project, remaining, priorError);
     }
     return yield* keptAnswers.length === 0

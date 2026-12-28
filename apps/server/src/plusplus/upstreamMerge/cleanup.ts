@@ -550,7 +550,7 @@ const make = Effect.gen(function* () {
       const checkout = yield* branchCheckout(folder);
       if (checkout !== null) {
         return yield* stageFailure("git", [
-          `The branch is checked out at '${checkout}'; switch branch there and try again. If it is locked, first run: git worktree unlock "${checkout}". Or, if that folder no longer exists, run: git worktree remove --force "${checkout}".`,
+          `The branch is checked out at '${checkout}'; switch branch there and try again. If it is locked, first run: git worktree unlock "${checkout}". Or, if that folder no longer exists, run: git worktree remove "${checkout}".`,
         ]);
       }
     }
@@ -1194,7 +1194,7 @@ const make = Effect.gen(function* () {
         const repair = failure.lines.filter((line) => line.startsWith("git worktree repair "));
         return stageFailure(failure.code, [
           ...failure.lines.filter((line) => !repair.includes(line)),
-          `Nothing was removed, because what '${folder.path}' holds cannot be listed.`,
+          `'${folder.path}' was not removed, because what it holds cannot be listed.`,
           ...repair,
         ]);
       }),
@@ -1235,24 +1235,41 @@ const make = Effect.gen(function* () {
     const current = yield* inspectClear(leftover);
     if (!canRemove(current.loss, confirmed)) return current.loss;
     const registration = yield* currentRegistration(current.folder);
-    if (yield* pathExists(current.folder.path)) {
-      yield* removeWithWorkerAndWait(current.folder.path, FOREGROUND_WORKER_TIMEOUT);
-    }
-    const afterWorker = yield* inspectClear(leftover, true);
+    const workerRan = yield* pathExists(current.folder.path);
+    if (workerRan) yield* removeWithWorkerAndWait(current.folder.path, FOREGROUND_WORKER_TIMEOUT);
+    const folderGone = !(yield* pathExists(current.folder.path));
     const kept: string[] = [];
-    for (const sha of afterWorker.loss.commits) {
-      if (!current.loss.commits.includes(sha)) kept.push(yield* keepCommit(current.folder, sha));
-    }
-    yield* dropRegistration(current.folder, registration);
-    if (afterWorker.branch !== null) {
-      yield* Effect.logInfo(
-        `Deleting branch '${current.folder.branch}' at '${afterWorker.branch}'.`,
-      );
-    }
-    yield* deleteRefs(current.folder, { tip: afterWorker.branch });
-    yield* verify(current.folder);
-    yield* scanForDeletes(current.folder.checkout);
-    return kept.length === 0 ? null : { kept };
+    const finish = Effect.gen(function* () {
+      const afterWorker = yield* inspectClear(leftover, true);
+      for (const sha of afterWorker.loss.commits) {
+        if (!current.loss.commits.includes(sha)) kept.push(yield* keepCommit(current.folder, sha));
+      }
+      yield* dropRegistration(current.folder, registration);
+      if (afterWorker.branch !== null) {
+        yield* Effect.logInfo(
+          `Deleting branch '${current.folder.branch}' at '${afterWorker.branch}'.`,
+        );
+      }
+      yield* deleteRefs(current.folder, { tip: afterWorker.branch });
+      yield* verify(current.folder);
+      yield* scanForDeletes(current.folder.checkout);
+      return kept.length === 0 ? null : { kept };
+    });
+    return yield* finish.pipe(
+      Effect.mapError((failure: StageFailure | MergeFailure) => {
+        if (failure._tag !== "StageFailure") return failure;
+        const keptLines = kept.map(
+          (branch) =>
+            `A commit was made while '${path.basename(current.folder.path)}' was being removed. It is now on branch '${branch}'.${folderGone ? " The folder is gone; check again." : ""}`,
+        );
+        const partial = `'${current.folder.path}' was not fully removed.`;
+        return stageFailure(failure.code, [
+          ...keptLines,
+          ...failure.lines,
+          ...(workerRan && !failure.lines.includes(partial) ? [partial] : []),
+        ]);
+      }),
+    );
   });
 
   const clear = Effect.fn("CleanupModule.clear")(

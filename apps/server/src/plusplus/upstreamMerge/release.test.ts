@@ -49,6 +49,7 @@ const MERGED = "v1.0.0";
 const OLDER = "v1.1.0";
 const NEWEST = "v1.2.0";
 const FRESH: Release = { state: "none", attention: "new", skipped: [] };
+const isMergeFailure = Schema.is(MergeFailure);
 
 const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -187,6 +188,10 @@ const makeWorld = Effect.fn("release.test.makeWorld")(function* (options: WorldO
     trialError: null as ScriptFailed | null,
     clearError: null as MergeFailure | null,
     clearErrorOnce: false,
+    clearScript: [] as Array<{
+      readonly confirmed: boolean;
+      readonly result: MergeFailure | { readonly kept: ReadonlyArray<string> };
+    }>,
     onConfirmed: null as ((name: string) => void) | null,
   };
 
@@ -253,6 +258,17 @@ const makeWorld = Effect.fn("release.test.makeWorld")(function* (options: WorldO
       Effect.gen(function* () {
         const name = path.basename(leftover.path);
         cleared.push({ folder: name, confirmed });
+        const scripted = state.clearScript.findIndex(
+          (step) =>
+            step.confirmed === (confirmed !== undefined) &&
+            (step.confirmed || !leftovers.has(leftover.path)),
+        );
+        if (scripted >= 0) {
+          const [step] = state.clearScript.splice(scripted, 1);
+          leftovers.delete(leftover.path);
+          if (isMergeFailure(step!.result)) return yield* step!.result;
+          return step!.result;
+        }
         const current = leftovers.get(leftover.path);
         if (current === undefined) return null;
         if (
@@ -831,6 +847,56 @@ it.layer(layerGit)("ReleaseModule", (it) => {
           confirmed: { realFiles: { paths: ["b.txt"], count: 1 }, commits: [] },
         },
       ]);
+    }),
+  );
+
+  it.effect("reports a kept first failure and continues with another leftover", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld();
+      yield* world.addFolder("v0.8.0", ["a.txt"]);
+      yield* world.addFolder("v0.9.0", ["b.txt"]);
+      const blocked = yield* world.check();
+      yield* Effect.flip(world.fix(blocked));
+      world.state.clearScript = [
+        {
+          confirmed: true,
+          result: new MergeFailure({
+            code: "operation_failed",
+            message:
+              "A commit was made while 't3code-upstream-sync-v0.8.0' was being removed. It is now on branch 'keep-first'. in use",
+          }),
+        },
+        { confirmed: true, result: { kept: ["keep-second"] } },
+      ];
+
+      const stopped = yield* world.fix(world.shown.at(-1)!, 2);
+      expect(stopped.blocker?.error).toContain("keep-first");
+      expect(stopped.blocker?.error).toContain("keep-second");
+      expect(world.cleared.filter(({ confirmed }) => confirmed !== undefined)).toHaveLength(2);
+    }),
+  );
+
+  it.effect("continues when the second clear answers kept", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld();
+      yield* world.addFolder("v0.8.0", ["a.txt"]);
+      yield* world.addFolder("v0.9.0", ["b.txt"]);
+      const blocked = yield* world.check();
+      yield* Effect.flip(world.fix(blocked));
+      world.state.clearScript = [
+        {
+          confirmed: true,
+          result: new MergeFailure({ code: "operation_failed", message: "in use" }),
+        },
+        { confirmed: false, result: { kept: ["keep-retry"] } },
+        { confirmed: true, result: { kept: ["keep-other"] } },
+      ];
+
+      const stopped = yield* world.fix(world.shown.at(-1)!, 2);
+      expect(stopped.blocker?.error).toContain("keep-retry");
+      expect(stopped.blocker?.error).toContain("keep-other");
+      expect(stopped.blocker?.error).not.toContain("in use");
+      expect(world.cleared.filter(({ confirmed }) => confirmed !== undefined)).toHaveLength(2);
     }),
   );
 

@@ -1653,7 +1653,7 @@ it.live("clear names an unreachable detached HEAD in a registered leftover", () 
 
 const expectSafeReadError = (error: MergeFailure, folder: string) => {
   expect(error.message).toContain(
-    `Nothing was removed, because what '${folder}' holds cannot be listed.`,
+    `'${folder}' was not removed, because what it holds cannot be listed.`,
   );
   for (const command of ["remove --force", "update-ref", "branch -D", "prune"]) {
     expect(error.message).not.toContain(command);
@@ -1825,7 +1825,7 @@ it.live.each(["missing", "garbage"] as const)(
           expect(error.message).toBe(
             [
               `HEAD of '${fixture.folder}' cannot be read, so commits only it holds cannot be listed.`,
-              `Nothing was removed, because what '${fixture.folder}' holds cannot be listed.`,
+              `'${fixture.folder}' was not removed, because what it holds cannot be listed.`,
               `git worktree repair "${fixture.folder}" may restore it.`,
             ].join("\n"),
           );
@@ -3126,15 +3126,29 @@ it.live("a prunable branch checkout gets a targeted removal remedy", () =>
         const lines = "stopped" in outcome ? outcome.stopped.lines.join("\n") : "";
         expect(lines).toContain("if that folder no longer exists");
         expect(lines.replaceAll("\\", "/")).toContain(
-          `git worktree remove --force "${other.replaceAll("\\", "/")}"`,
+          `git worktree remove "${other.replaceAll("\\", "/")}"`,
         );
+        expect(lines).not.toContain("remove --force");
         expect(lines.replaceAll("\\", "/")).toContain(
           `git worktree unlock "${other.replaceAll("\\", "/")}"`,
         );
-        realGit(fixture.checkout, "worktree", "remove", "--force", other);
+        realGit(fixture.checkout, "worktree", "remove", other);
         expect(yield* cleanup.remove(yield* Ref.get(harness.current), "close")).toMatchObject({
           status: "closed",
         });
+
+        const dirty = NodePath.join(fixture.root, "dirty");
+        realGit(fixture.checkout, "worktree", "add", "-b", "dirty", dirty, "main");
+        NodeFS.writeFileSync(NodePath.join(dirty, "work.txt"), "keep\n");
+        const refused = NodeChildProcess.spawnSync("git", [
+          "-C",
+          fixture.checkout,
+          "worktree",
+          "remove",
+          dirty,
+        ]);
+        expect(refused.status).not.toBe(0);
+        expect(NodeFS.readFileSync(NodePath.join(dirty, "work.txt"), "utf8")).toBe("keep\n");
       }),
     { realDriver: true },
   ),
