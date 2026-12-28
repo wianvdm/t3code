@@ -149,6 +149,26 @@ describe("run files of another build", () => {
     expect(decodeRunFile(file)).toEqual(minimalRun);
   });
 
+  it("keeps the user mark for new builds and ignores it in older ones", () => {
+    const file = JSON.stringify({
+      ...minimalRun,
+      commit: { sha: "a", parents: ["b", "c"], tree: "d", byUser: true },
+    });
+    expect(decodeRunFile(file).commit).toEqual({
+      sha: "a",
+      parents: ["b", "c"],
+      tree: "d",
+      byUser: true,
+    });
+
+    const OlderRun = Schema.Struct({
+      ...Run.fields,
+      commit: Schema.optionalKey(Contract.MergeCommit),
+    });
+    const decodeOlder = Schema.decodeUnknownSync(Schema.fromJsonString(OlderRun));
+    expect(decodeOlder(file).commit).toEqual({ sha: "a", parents: ["b", "c"], tree: "d" });
+  });
+
   it("refuses a literal it does not know, so the file is listed as unreadable", () => {
     const withStep = JSON.stringify({ ...minimalRun, step: "newer-step" });
     expect(() => decodeRunFile(withStep)).toThrow(/step/);

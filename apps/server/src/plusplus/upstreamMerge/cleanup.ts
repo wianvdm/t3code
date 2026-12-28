@@ -42,19 +42,42 @@ const FOLDER_IDENTITY_FILE = "upstream-merge-folder-identity";
 const FolderIdentity = Schema.Struct({
   device: Schema.String,
   fileId: Schema.String.check(Schema.isPattern(/^[1-9]\d*$/u)),
-  createdAtMs: Schema.String.check(Schema.isPattern(/^-?\d+$/u)),
+  createdAtNs: Schema.String.check(Schema.isPattern(/^-?\d+$/u)),
 });
 type FolderIdentity = typeof FolderIdentity.Type;
 const FolderIdentityJson = Schema.fromJsonString(FolderIdentity);
 const encodeFolderIdentity = Schema.encodeSync(FolderIdentityJson);
 const decodeFolderIdentity = Schema.decodeUnknownOption(FolderIdentityJson);
 
-const lstat = (target: string) => {
+const isMissing = (cause: unknown) =>
+  typeof cause === "object" &&
+  cause !== null &&
+  "code" in cause &&
+  (cause.code === "ENOENT" || cause.code === "ENOTDIR");
+
+const missingAsNull = <A>(read: () => A): A | null => {
   try {
-    return NodeFS.lstatSync(target);
-  } catch {
-    return null;
+    return read();
+  } catch (cause) {
+    if (isMissing(cause)) return null;
+    throw cause;
   }
+};
+
+const lstat = (target: string) => missingAsNull(() => NodeFS.lstatSync(target));
+
+const folderIdentity = (
+  target: string,
+  readStat: (target: string) => NodeFS.BigIntStats,
+): FolderIdentity | null => {
+  if (lstat(target)?.isSymbolicLink() === true) return null;
+  const stats = missingAsNull(() => readStat(target));
+  if (stats === null || !stats.isDirectory() || stats.ino === 0n) return null;
+  return {
+    device: stats.dev.toString(),
+    fileId: stats.ino.toString(),
+    createdAtNs: stats.birthtimeNs.toString(),
+  };
 };
 
 export const readFolderIdentity = (
@@ -63,53 +86,38 @@ export const readFolderIdentity = (
     NodeFS.statSync(value, { bigint: true }),
 ): FolderIdentity | null => {
   try {
-    if (lstat(target)?.isSymbolicLink() === true) return null;
-    const stats = readStat(target);
-    if (!stats.isDirectory() || stats.ino === 0n) return null;
-    return {
-      device: stats.dev.toString(),
-      fileId: stats.ino.toString(),
-      createdAtMs: stats.birthtimeMs.toString(),
-    };
+    return folderIdentity(target, readStat);
   } catch {
     return null;
   }
 };
 
 const readRecordedIdentity = (target: string): FolderIdentity | null => {
-  try {
-    const decoded = decodeFolderIdentity(NodeFS.readFileSync(target, "utf8"));
-    return Option.isSome(decoded) ? decoded.value : null;
-  } catch {
-    return null;
-  }
+  const text = missingAsNull(() => NodeFS.readFileSync(target, "utf8"));
+  if (text === null) return null;
+  const decoded = decodeFolderIdentity(text);
+  return Option.isSome(decoded) ? decoded.value : null;
 };
 
 const workerAsideNames = (parent: string, base: string) => {
   const prefix = `${base}.removing-`;
-  try {
-    return NodeFS.readdirSync(parent).filter(
+  return missingAsNull(() =>
+    NodeFS.readdirSync(parent).filter(
       (name) => name.startsWith(prefix) && BARE_WORKER_ASIDE.test(name.slice(base.length)),
-    );
-  } catch {
-    return null;
-  }
+    ),
+  );
 };
 
 const readGitDirTarget = (source: string) => {
-  try {
-    const contents = NodeFS.readFileSync(source, "utf8");
-    if (!contents.startsWith("gitdir: ")) return null;
-    return contents.slice("gitdir: ".length).replace(/[\r\n]+$/u, "") || null;
-  } catch {
-    return null;
-  }
+  const contents = missingAsNull(() => NodeFS.readFileSync(source, "utf8"));
+  if (contents === null || !contents.startsWith("gitdir: ")) return null;
+  return contents.slice("gitdir: ".length).replace(/[\r\n]+$/u, "") || null;
 };
 
 const sameIdentity = (left: FolderIdentity, right: FolderIdentity) =>
   left.device === right.device &&
   left.fileId === right.fileId &&
-  left.createdAtMs === right.createdAtMs;
+  left.createdAtNs === right.createdAtNs;
 
 class StageFailure extends Schema.TaggedError<StageFailure>()("StageFailure", {
   code: Schema.Literals(["folder", "git", "ai", "timeout"]),
@@ -417,14 +425,23 @@ const make = Effect.gen(function* () {
       Effect.provideService(GitVcsDriver.GitVcsDriver, git),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
-      Effect.option,
+      Effect.mapError((cause) =>
+        causedFailure(
+          cause,
+          stageFailure(
+            "folder",
+            [`Could not find the merge folder identity: ${errorText(cause)}`],
+            run.worktreePath,
+          ),
+        ),
+      ),
     );
-    if (Option.isNone(own) || own.value === null) return;
+    if (own === null) return;
     const identity = readFolderIdentity(run.worktreePath);
     if (identity === null) return;
     yield* fileSystem
       .writeFileString(
-        path.join(own.value.gitDir, FOLDER_IDENTITY_FILE),
+        path.join(own.gitDir, FOLDER_IDENTITY_FILE),
         `${encodeFolderIdentity(identity)}\n`,
       )
       .pipe(
@@ -774,35 +791,66 @@ const make = Effect.gen(function* () {
   });
 
   const restoreInterruptedGit = Effect.fnUntraced(function* (run: Run) {
-    const identity = readFolderIdentity(run.worktreePath);
-    if (identity === null) return null;
-    const target = path.join(run.worktreePath, ".git");
-    if (lstat(target) !== null) return null;
-    const parent = path.dirname(run.worktreePath);
-    const base = path.basename(run.worktreePath);
-    const names = workerAsideNames(parent, base);
-    if (names === null) return null;
-    const candidates: Array<{ readonly aside: string; readonly source: string }> = [];
-    for (const name of names) {
-      const aside = path.join(parent, name);
-      const asideInfo = lstat(aside);
-      if (asideInfo === null || asideInfo.isSymbolicLink()) return null;
-      if (!asideInfo.isDirectory()) continue;
-      const source = path.join(aside, ".git");
-      const sourceInfo = lstat(source);
-      if (sourceInfo === null) continue;
-      if (!sourceInfo.isFile() || sourceInfo.isSymbolicLink()) return null;
-      candidates.push({ aside, source });
-    }
-    if (candidates.length !== 1) return null;
-    const candidate = candidates[0]!;
-    const targetDir = readGitDirTarget(candidate.source);
-    if (targetDir === null) return null;
-    const gitDir = path.resolve(candidate.aside, targetDir);
-    const recorded = readRecordedIdentity(path.join(gitDir, FOLDER_IDENTITY_FILE));
-    if (recorded === null || !sameIdentity(recorded, identity)) return null;
-    const renamed = yield* fileSystem.rename(candidate.source, target).pipe(Effect.option);
-    return Option.isSome(renamed) ? { ...candidate, target } : null;
+    const candidate = yield* Effect.try({
+      try: () => {
+        const identity = folderIdentity(run.worktreePath, (target) =>
+          NodeFS.statSync(target, { bigint: true }),
+        );
+        if (identity === null) return null;
+        const target = path.join(run.worktreePath, ".git");
+        if (lstat(target) !== null) return null;
+        const parent = path.dirname(run.worktreePath);
+        const base = path.basename(run.worktreePath);
+        const names = workerAsideNames(parent, base);
+        if (names === null) return null;
+        const candidates: Array<{ readonly aside: string; readonly source: string }> = [];
+        for (const name of names) {
+          const aside = path.join(parent, name);
+          const asideInfo = lstat(aside);
+          if (asideInfo === null || asideInfo.isSymbolicLink()) return null;
+          if (!asideInfo.isDirectory()) continue;
+          const source = path.join(aside, ".git");
+          const sourceInfo = lstat(source);
+          if (sourceInfo === null) continue;
+          if (!sourceInfo.isFile() || sourceInfo.isSymbolicLink()) return null;
+          candidates.push({ aside, source });
+        }
+        if (candidates.length !== 1) return null;
+        const found = candidates[0]!;
+        const targetDir = readGitDirTarget(found.source);
+        if (targetDir === null) return null;
+        const gitDir = path.resolve(found.aside, targetDir);
+        const recorded = readRecordedIdentity(path.join(gitDir, FOLDER_IDENTITY_FILE));
+        return recorded !== null && sameIdentity(recorded, identity) ? { ...found, target } : null;
+      },
+      catch: (cause) =>
+        causedFailure(
+          cause,
+          stageFailure(
+            "folder",
+            [`Could not inspect the interrupted merge state: ${errorText(cause)}`],
+            quotedPath(errorText(cause)) ?? run.worktreePath,
+          ),
+        ),
+    });
+    if (candidate === null) return null;
+    yield* fileSystem
+      .rename(candidate.source, candidate.target)
+      .pipe(
+        Effect.mapError((cause) =>
+          causedFailure(
+            cause,
+            stageFailure(
+              "folder",
+              [
+                `Could not restore '${candidate.source}' to '${candidate.target}': ${errorText(cause)}`,
+              ],
+              candidate.source,
+            ),
+          ),
+        ),
+      );
+    return candidate;
   });
 
   const undoRestoredGit = (restored: { readonly source: string; readonly target: string }) =>
@@ -917,7 +965,11 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<Outcome, MergeFailure> {
     const fresh = yield* store.get(input.runId);
     const guarded = yield* Effect.result(guard(fresh, reason));
-    if (Result.isFailure(guarded)) return stopAt(fresh, guarded.failure);
+    if (Result.isFailure(guarded)) {
+      const { failure } = guarded;
+      if (failure.lockedPath !== undefined) yield* saveLockedPath(fresh, failure.lockedPath);
+      return stopAt(fresh, failure);
+    }
     if ("outcome" in guarded.success) return guarded.success.outcome;
     const folder = guarded.success;
 
@@ -1029,9 +1081,11 @@ const make = Effect.gen(function* () {
     folder: Leftovers.MergeFolder,
   ) {
     const expendable = new Set(
-      [run.commit?.sha, run.pins.baseSha, run.pins.upstreamSha].filter(
-        (sha): sha is string => sha !== undefined,
-      ),
+      [
+        run.commit?.byUser === true ? undefined : run.commit?.sha,
+        run.pins.baseSha,
+        run.pins.upstreamSha,
+      ].filter((sha): sha is string => sha !== undefined),
     );
     return yield* requireCloseCommits(folder, expendable);
   });

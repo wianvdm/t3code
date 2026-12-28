@@ -241,6 +241,12 @@ export const MergeCommit = Schema.Struct({
 });
 export type MergeCommit = typeof MergeCommit.Type;
 
+const RunCommit = Schema.Struct({
+  ...MergeCommit.fields,
+  /** Made or amended outside the app; absent means the app's own. */
+  byUser: Schema.optionalKey(Schema.Literal(true)),
+});
+
 export const Ship = Schema.Struct({
   stage: Schema.Literals([
     "push",
@@ -319,7 +325,7 @@ const RunOptionalState = Schema.Struct({
   /** Copied from the trial at start. */
   estimate: Schema.Int,
   ai: AiWork,
-  commit: MergeCommit,
+  commit: RunCommit,
   ship: Ship,
   stop: Stop,
   removal: Removal,

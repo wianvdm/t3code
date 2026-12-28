@@ -996,19 +996,28 @@ const layerModules = (host: Host) => {
         { validate: () => Effect.succeed(null) },
       ),
     ),
-    Layer.succeed(
+    Layer.effect(
       RulesModule,
-      recorded<RulesModule["Service"]>(
-        unexpected,
-        { name: "RulesModule", base: RULES_STUB },
-        {
-          run: rulesDone,
-          // A rebuild leaves the branch at the base, with the merge not committed yet.
-          rebuild: () =>
-            host
-              .git(host.checkout, ["update-ref", BRANCH_REF, host.pins.baseSha])
-              .pipe(Effect.orDie, Effect.andThen(rulesDone())),
-        },
+      Effect.map(RunStore, (store) =>
+        recorded<RulesModule["Service"]>(
+          unexpected,
+          { name: "RulesModule", base: RULES_STUB },
+          {
+            run: rulesDone,
+            // A rebuild leaves the branch at the base, with the merge not committed yet.
+            rebuild: (run) =>
+              host.git(host.checkout, ["update-ref", BRANCH_REF, host.pins.baseSha]).pipe(
+                Effect.orDie,
+                Effect.andThen(
+                  store.change(run.runId, {}, (current) => {
+                    const { commit: _commit, ...withoutCommit } = current;
+                    return withoutCommit;
+                  }),
+                ),
+                Effect.andThen(rulesDone()),
+              ),
+          },
+        ),
       ),
     ),
     Layer.succeed(

@@ -641,10 +641,19 @@ it("lists at most five last decided items, AI's first, with who decided and the 
 });
 
 it("offers no hand-over to AI on an item that is yours to decide", async () => {
-  await using _app = await setup({ items: [yoursUndecided], ai: ai("working") });
+  await using app = await setup({ items: [yoursUndecided], ai: ai("working") });
 
   await expect.element(button("Place my change by hand")).toBeVisible();
   await expect.element(button("Let AI place my change")).not.toBeInTheDocument();
+
+  const noRebuild: Item = { ...fixtureItem("src/generated/manual.ts"), assigned: "you" };
+  app.server.setContent(contentFor(noRebuild.path));
+  app.server.push({ items: [noRebuild] });
+  await expect.element(button("Merge it by hand")).toBeVisible();
+  await expect.element(page.getByText("let AI merge it", { exact: false })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByText("There are no two sides to pick from.", { exact: false }))
+    .toBeVisible();
 });
 
 it("lets go of an emptied hand-placed file once the server holds it", async () => {

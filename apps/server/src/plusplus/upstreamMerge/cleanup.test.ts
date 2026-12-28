@@ -1522,6 +1522,24 @@ const stageCutOffRestore = (fixture: Fixture, aside: string) => {
   expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
 };
 
+const writeIdentityRecord = (
+  fixture: Fixture,
+  stats: NodeFS.BigIntStats,
+  overrides: Partial<Record<"device" | "fileId" | "createdAtMs" | "createdAtNs", string>> = {},
+) => {
+  const admin = NodePath.join(fixture.checkout, ".git", "worktrees", "repo");
+  NodeFS.writeFileSync(
+    NodePath.join(admin, IDENTITY_FILE),
+    JSON.stringify({
+      device: stats.dev.toString(),
+      fileId: stats.ino.toString(),
+      createdAtMs: stats.birthtimeMs.toString(),
+      createdAtNs: stats.birthtimeNs.toString(),
+      ...overrides,
+    }),
+  );
+};
+
 it.live("close names a newer unmerged branch tip and preserves a rescued commit", () =>
   withHarness(
     ({ fixture, harness }) =>
@@ -2859,6 +2877,43 @@ it.effect.each(["discard", "close"] as const)(
     }),
 );
 
+it.effect.each(["discard", "close"] as const)(
+  "%s stops when the interrupted .git file cannot be restored, then retries",
+  (reason) =>
+    Effect.gen(function* () {
+      const renameFails = yield* Ref.make(true);
+      yield* withHarness(
+        ({ fixture, harness }) =>
+          Effect.gen(function* () {
+            harness.addFolder(["work.txt"]);
+            if (reason === "close") yield* makeCloseRun(harness, HEAD);
+            const stats = NodeFS.statSync(fixture.folder, { bigint: true });
+            const aside = `${fixture.folder}.removing-abc123`;
+            stageCutOffRestore(fixture, aside);
+            writeIdentityRecord(fixture, stats);
+            const source = NodePath.join(aside, ".git");
+            const cleanup = yield* CleanupModule;
+
+            const first = yield* cleanup.remove(yield* Ref.get(harness.current), reason);
+            expect(first).toMatchObject({ stopped: { code: "folder", action: "retry" } });
+            expect((yield* Ref.get(harness.current)).removal?.lockedPath).toBe(source);
+            expect(NodeFS.existsSync(NodePath.join(fixture.folder, ".git"))).toBe(false);
+            expect(NodeFS.existsSync(source)).toBe(true);
+            expect(yield* Ref.get(harness.workerCalls)).toBe(0);
+
+            yield* Ref.set(renameFails, false);
+            expect(yield* cleanup.remove(yield* Ref.get(harness.current), reason)).toMatchObject({
+              status: reason === "close" ? "closed" : "discarded",
+            });
+            yield* Effect.forEach(harness.workerFinishes.slice(0, 2), Deferred.await);
+            expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+            expect(NodeFS.existsSync(aside)).toBe(false);
+          }),
+        { renameFails },
+      );
+    }),
+);
+
 it.effect("an identity write failure stops before the worker starts", () =>
   Effect.gen(function* () {
     const renameFails = yield* Ref.make(true);
@@ -2886,6 +2941,44 @@ it.effect("an identity write failure stops before the worker starts", () =>
   }),
 );
 
+it.effect("an ownership lookup failure stops before the worker starts", () =>
+  Effect.gen(function* () {
+    const renameFails = yield* Ref.make(true);
+    yield* withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          harness.addFolder(["work.txt"]);
+          const cleanup = yield* CleanupModule;
+          const removing = yield* Effect.forkChild(
+            cleanup.remove(yield* Ref.get(harness.current), "discard"),
+          );
+          yield* Deferred.await(harness.renameFailed);
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("6 seconds");
+          const outcome = yield* Fiber.join(removing);
+          expect(outcome).toMatchObject({ stopped: { code: "folder", action: "retry" } });
+          expect(yield* Ref.get(harness.workerCalls)).toBe(0);
+          expect(NodeFS.existsSync(NodePath.join(fixture.folder, "work.txt"))).toBe(true);
+        }),
+      {
+        renameFails,
+        onRename: (fixture) => {
+          const mark = NodePath.join(
+            fixture.checkout,
+            ".git",
+            "worktrees",
+            "repo",
+            "upstream-merge-run",
+          );
+          if (!NodeFS.statSync(mark).isFile()) return;
+          NodeFS.unlinkSync(mark);
+          NodeFS.mkdirSync(mark);
+        },
+      },
+    );
+  }),
+);
+
 it.effect.each(["zero", "failed-read"] as const)(
   "a %s folder identity produces no record",
   (kind) =>
@@ -2899,57 +2992,80 @@ it.effect.each(["zero", "failed-read"] as const)(
     }),
 );
 
-it.effect.each(["no-record", "two-asides", "recreated"] as const)(
-  "restore changes nothing with %s",
-  (kind) =>
-    withHarness(({ fixture, harness }) =>
-      Effect.gen(function* () {
-        harness.addFolder(["work.txt"]);
-        const original = NodeFS.statSync(fixture.folder, { bigint: true });
-        const aside = `${fixture.folder}.removing-abc123`;
-        stageCutOffRestore(fixture, aside);
-        const admin = NodePath.join(fixture.checkout, ".git", "worktrees", "repo");
-        if (kind !== "no-record") {
-          const current =
-            kind === "recreated"
-              ? (() => {
-                  removeTree(fixture.root, fixture.folder, fixture.sentinel);
-                  NodeFS.mkdirSync(fixture.folder);
-                  NodeFS.writeFileSync(NodePath.join(fixture.folder, "user.txt"), "keep");
-                  return NodeFS.statSync(fixture.folder, { bigint: true });
-                })()
-              : original;
-          NodeFS.writeFileSync(
-            NodePath.join(admin, IDENTITY_FILE),
-            JSON.stringify({
-              device: original.dev.toString(),
-              fileId: original.ino.toString(),
-              createdAtMs: current.birthtimeMs.toString(),
-            }),
-          );
-        }
-        if (kind === "two-asides") {
-          const second = `${fixture.folder}.removing-def456`;
-          NodeFS.mkdirSync(second);
-          NodeFS.writeFileSync(
-            NodePath.join(second, ".git"),
-            NodeFS.readFileSync(NodePath.join(aside, ".git"), "utf8"),
-          );
-        }
-        const cleanup = yield* CleanupModule;
-        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "discard")).toMatchObject({
-          status: "discarded",
+it.effect.each([
+  "no-record",
+  "two-asides",
+  "recreated",
+  "different-creation",
+  "different-device",
+  "linked-folder",
+  "linked-aside",
+  "linked-git",
+] as const)("restore changes nothing with %s", (kind) =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      harness.addFolder(["work.txt"]);
+      const original = NodeFS.statSync(fixture.folder, { bigint: true });
+      const aside = `${fixture.folder}.removing-abc123`;
+      stageCutOffRestore(fixture, aside);
+      if (kind !== "no-record") {
+        writeIdentityRecord(fixture, original, {
+          ...(kind === "recreated" ? { fileId: (original.ino + 1n).toString() } : {}),
+          ...(kind === "different-creation"
+            ? {
+                createdAtMs: (original.birthtimeMs + 1n).toString(),
+                createdAtNs: (original.birthtimeNs + 1n).toString(),
+              }
+            : {}),
+          ...(kind === "different-device" ? { device: (original.dev + 1n).toString() } : {}),
         });
-        expect(NodeFS.existsSync(NodePath.join(fixture.folder, ".git"))).toBe(false);
-        expect(NodeFS.existsSync(NodePath.join(aside, ".git"))).toBe(true);
-        expect(yield* Ref.get(harness.workerCalls)).toBe(0);
-        if (kind === "recreated") {
-          expect(NodeFS.readFileSync(NodePath.join(fixture.folder, "user.txt"), "utf8")).toBe(
-            "keep",
-          );
-        }
-      }),
-    ),
+      }
+      if (kind === "recreated") {
+        removeTree(fixture.root, fixture.folder, fixture.sentinel);
+        NodeFS.mkdirSync(fixture.folder);
+        NodeFS.writeFileSync(NodePath.join(fixture.folder, "user.txt"), "keep");
+      }
+      if (kind === "linked-folder") {
+        const target = NodePath.join(fixture.root, "folder-target");
+        NodeFS.renameSync(fixture.folder, target);
+        NodeFS.symlinkSync(target, fixture.folder, "junction");
+      }
+      if (kind === "linked-aside") {
+        const target = NodePath.join(fixture.root, "aside-target");
+        NodeFS.renameSync(aside, target);
+        NodeFS.symlinkSync(target, aside, "junction");
+      }
+      if (kind === "linked-git") {
+        const source = NodePath.join(aside, ".git");
+        const target = NodePath.join(fixture.root, "git-target");
+        NodeFS.mkdirSync(target);
+        NodeFS.renameSync(source, NodePath.join(target, "git-file"));
+        NodeFS.symlinkSync(target, source, "junction");
+      }
+      if (kind === "two-asides") {
+        const second = `${fixture.folder}.removing-def456`;
+        NodeFS.mkdirSync(second);
+        NodeFS.writeFileSync(
+          NodePath.join(second, ".git"),
+          NodeFS.readFileSync(NodePath.join(aside, ".git"), "utf8"),
+        );
+      }
+      const cleanup = yield* CleanupModule;
+      const outcome = yield* cleanup.remove(yield* Ref.get(harness.current), "discard");
+      if (kind === "linked-folder") {
+        expect(outcome).toMatchObject({ stopped: { code: "folder", action: "retry" } });
+      } else {
+        expect(outcome).toMatchObject({ status: "discarded" });
+      }
+      expect(NodeFS.existsSync(NodePath.join(fixture.folder, ".git"))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(aside, ".git"))).toBe(true);
+      expect(yield* Ref.get(harness.workerCalls)).toBe(0);
+      if (kind === "recreated") {
+        expect(NodeFS.readFileSync(NodePath.join(fixture.folder, "user.txt"), "utf8")).toBe("keep");
+      }
+      expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+    }),
+  ),
 );
 
 it.live.each(["branch", "amended", "detached"] as const)(
@@ -3052,6 +3168,42 @@ it.live("rebuild accepts its recorded commit after main moves", () =>
       }),
     { realDriver: true },
   ),
+);
+
+it.live("rebuild rechecks a user commit that appears before the branch stage", () =>
+  Effect.gen(function* () {
+    let later = "";
+    let checkout = "";
+    yield* withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          checkout = fixture.checkout;
+          const history = addRealMergedWorktree(fixture);
+          later = commitInMerge(fixture, "during-branch.txt");
+          realGit(fixture.folder, "reset", "--hard", history.merged);
+          yield* makeRebuildRun(harness, history.merged);
+          moveBaseAfterMerge(fixture);
+          const cleanup = yield* CleanupModule;
+          const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild");
+          expect("stopped" in refused ? refused.stopped.lines.join("\n") : "").toContain(later);
+          expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(later);
+
+          realGit(fixture.checkout, "branch", "keep-branch-stage", later);
+          expect(yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild")).toMatchObject({
+            next: "rules",
+            status: "removing",
+          });
+          expect(realGit(fixture.checkout, "rev-parse", "keep-branch-stage")).toBe(later);
+        }),
+      {
+        realDriver: true,
+        onSaved: (run) =>
+          run.removal?.stage === "branch" && later !== ""
+            ? Effect.sync(() => realGit(checkout, "update-ref", `refs/heads/${BRANCH}`, later))
+            : Effect.void,
+      },
+    );
+  }),
 );
 
 it.effect("clear cancellation waits for the worker, its timeout, or shutdown", () =>

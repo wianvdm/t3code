@@ -122,14 +122,21 @@ export function ItemHeader({ resolved, position }: ItemHeaderProps) {
   );
 }
 
-function NoTwoSides({ resolved }: { readonly resolved: ResolvedItem }) {
+function NoTwoSides({
+  resolved,
+  options,
+}: {
+  readonly resolved: ResolvedItem;
+  readonly options: ReadonlyArray<ChoiceOption>;
+}) {
   const gt = useGT();
   const { item } = resolved;
   if (hasTwoSides(item)) return null;
   const noRebuild = item.kind === "generated" && item.canRebuild !== true && !isDeleted(item);
+  const offersAi = options.some((option) => option.choice === "ai");
   return (
     <p className="rounded-md border bg-info/8 px-2.5 py-2 text-xs text-info-foreground">
-      {noRebuild
+      {noRebuild && offersAi
         ? gt`This file has no rebuild step. Merge it by hand or let AI merge it.`
         : gt`There are no two sides to pick from. Choose what should happen to this file.`}
     </p>
@@ -187,7 +194,7 @@ export function ItemChoices(props: ItemChoicesProps) {
     editable && run.step === "ai" && resolved.decidedBy === "you" && !resolved.locked;
   return (
     <div className="space-y-2">
-      <NoTwoSides resolved={resolved} />
+      <NoTwoSides resolved={resolved} options={options} />
       {totalChanges > 1 ? (
         <p className={HELP_CLASS}>
           {gt`These buttons decide all ${{ count: totalChanges }} changes in this file. Decide one change at a time below.`}

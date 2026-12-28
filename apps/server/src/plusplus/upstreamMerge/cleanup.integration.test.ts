@@ -52,6 +52,7 @@ import {
   ShipModule,
 } from "./modules.ts";
 import * as Process from "./process.ts";
+import { adopt } from "./outsideMerge.ts";
 import { applyOutcome, createRun } from "./runMachine.ts";
 import * as Rules from "./rules.ts";
 import * as Store from "./runStore.ts";
@@ -939,6 +940,175 @@ it.live("a main-moved rebuild accepts its own commit and a later push names only
         }),
     });
     yield* harness.asidesGone;
+    assertSentinel(fixture);
+  }),
+);
+
+const amendedRebuild = (fixture: Fixture) => {
+  const current = committedRebuild(fixture);
+  NodeFS.writeFileSync(NodePath.join(fixture.folder, "by-user.txt"), "user amend\n");
+  git(fixture.folder, "add", "by-user.txt");
+  git(fixture.folder, "commit", "--amend", "--no-edit");
+  const sha = git(fixture.folder, "rev-parse", "HEAD");
+  const tree = git(fixture.folder, "rev-parse", "HEAD^{tree}");
+  return {
+    ...current,
+    previous: current.run,
+    commit: {
+      sha,
+      parents: [current.run.pins.baseSha, current.run.pins.upstreamSha] as const,
+      tree,
+    },
+  };
+};
+
+it.live("an adopted amend survives a restart and rebuild refuses it until it is rescued", () =>
+  Effect.gen(function* () {
+    const exercise = (mode: "discard" | "retry") =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture;
+        const harness = yield* makeHarness(fixture);
+        const { previous, commit, baseSha, upstreamSha } = amendedRebuild(fixture);
+        const userSha = commit.sha;
+        yield* seed(harness, previous);
+        yield* Effect.gen(function* () {
+          const adopted = yield* adopt(previous, commit);
+          expect(adopted.commit?.byUser).toBe(true);
+          const store = yield* RunStore;
+          yield* store.change(RUN_ID, {}, (current) => ({
+            ...current,
+            status: "stopped",
+            ship: { stage: "main-moved", requiredChecks: [] },
+            stop: {
+              step: "checks",
+              code: "git",
+              lines: [],
+              action: "rebuild",
+              hasOutput: false,
+            },
+          }));
+        }).pipe(Effect.provide(harness.layerFor(harness.defaults)));
+        yield* serve(fixture, harness, {
+          realRules: true,
+          body: ({ service, store }) =>
+            Effect.gen(function* () {
+              yield* service.rebuild({ runId: RUN_ID }, unchanged);
+              const result = yield* Effect.raceFirst(
+                harness
+                  .reached(
+                    (current) =>
+                      current.status === "stopped" &&
+                      current.stop?.lines.join("\n").includes(userSha) === true,
+                  )
+                  .pipe(Effect.as("refused" as const)),
+                harness
+                  .reached((current) => current.step === "decide" && current.status === "waiting")
+                  .pipe(Effect.as("removed" as const)),
+              );
+              expect(result).toBe("refused");
+              const refused = yield* store.get(RUN_ID);
+              expect(refused.stop?.lines.join("\n")).toContain(`git branch keep-1 ${userSha}`);
+              expect(git(fixture.folder, "rev-parse", "HEAD")).toBe(userSha);
+              expect(git(fixture.checkout, "rev-parse", BRANCH)).toBe(userSha);
+            }),
+        });
+
+        if (mode === "retry") git(fixture.checkout, "branch", "keep-adopted", userSha);
+        yield* serve(fixture, harness, {
+          realRules: true,
+          body: ({ service }) =>
+            Effect.gen(function* () {
+              if (mode === "discard") {
+                yield* service.discard({ runId: RUN_ID }, unchanged);
+                yield* harness.reached(isDiscarded);
+                expectGone(fixture);
+                return;
+              }
+              yield* service.rebuild({ runId: RUN_ID }, unchanged);
+              yield* harness.reached(
+                (current) => current.step === "decide" && current.status === "waiting",
+              );
+              expect(git(fixture.checkout, "rev-parse", "keep-adopted")).toBe(userSha);
+              expect(git(fixture.folder, "rev-parse", "HEAD")).toBe(baseSha);
+              expect(git(fixture.folder, "rev-parse", "MERGE_HEAD")).toBe(upstreamSha);
+            }),
+        });
+        yield* harness.asidesGone;
+        assertSentinel(fixture);
+      });
+
+    yield* exercise("discard");
+    yield* exercise("retry");
+  }),
+);
+
+it.live("a rebuild cut off while moving back continues through the real rules", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    const { run } = committedRebuild(fixture);
+    const stats = NodeFS.statSync(fixture.folder, { bigint: true });
+    const aside = `${fixture.folder}.removing-abc123`;
+    assertInside(fixture, aside);
+    NodeFS.mkdirSync(aside);
+    for (const name of NodeFS.readdirSync(fixture.folder)) {
+      NodeFS.renameSync(NodePath.join(fixture.folder, name), NodePath.join(aside, name));
+    }
+    NodeFS.writeFileSync(
+      NodePath.join(adminFolder(fixture), "upstream-merge-folder-identity"),
+      JSON.stringify({
+        device: stats.dev.toString(),
+        fileId: stats.ino.toString(),
+        createdAtMs: stats.birthtimeMs.toString(),
+        createdAtNs: stats.birthtimeNs.toString(),
+      }),
+    );
+    yield* seed(harness, run);
+    yield* serve(fixture, harness, {
+      realRules: true,
+      body: ({ service }) =>
+        Effect.gen(function* () {
+          yield* service.rebuild({ runId: RUN_ID }, unchanged);
+          const result = yield* Effect.raceFirst(
+            harness
+              .reached((current) => current.step === "decide" && current.status === "waiting")
+              .pipe(Effect.as("decide" as const)),
+            harness
+              .reached((current) => current.status === "stopped")
+              .pipe(Effect.as("stopped" as const)),
+          );
+          expect(result).toBe("decide");
+        }),
+    });
+    yield* harness.asidesGone;
+    assertSentinel(fixture);
+  }),
+);
+
+it.live.each(["folder", "branch"] as const)("real rebuild leaves a foreign %s untouched", (kind) =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    const { run } = committedRebuild(fixture);
+    if (kind === "folder") {
+      removeByHand(fixture, fixture.folder);
+      NodeFS.mkdirSync(fixture.folder);
+      NodeFS.writeFileSync(NodePath.join(fixture.folder, "foreign.txt"), "keep\n");
+    } else {
+      git(fixture.checkout, "reflog", "expire", "--expire=all", BRANCH);
+    }
+    const branchBefore = git(fixture.checkout, "rev-parse", BRANCH);
+    yield* seed(harness, run);
+    yield* serve(fixture, harness, {
+      realRules: true,
+      body: ({ service }) =>
+        Effect.gen(function* () {
+          yield* service.rebuild({ runId: RUN_ID }, unchanged);
+          yield* harness.reached((current) => current.status === "stopped");
+          expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+          expect(git(fixture.checkout, "rev-parse", BRANCH)).toBe(branchBefore);
+        }),
+    });
     assertSentinel(fixture);
   }),
 );

@@ -655,6 +655,20 @@ describe("state changes", () => {
     expect(checkRunCommand(command("discard"), committed)?.code).toBe("invalid_state");
   });
 
+  it("forgets the old commit when a rebuild finds the release landed elsewhere", () => {
+    const rebuilding = at("ship", "removing", {
+      commit,
+      removal: { ...removal, reason: "rebuild" },
+    });
+    const landed = applyOutcome(
+      rebuilding,
+      { next: "land", status: "done", patch: { outside: true } },
+      NOW,
+    );
+    expect(landed).not.toHaveProperty("commit");
+    expect(landed.outside).toBe(true);
+  });
+
   it("applies outcomes, dropping what stopped the run", () => {
     const stopped = applyOutcome(at("rules", "running"), { stopped: stop }, NOW);
     expect(stopped).toMatchObject({ status: "stopped", stop });

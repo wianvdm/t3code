@@ -386,7 +386,7 @@ export const adopt: (
       ...shipAfterAdoption(ship, commit.sha),
       items,
       checks: { state: "not-run", results: [] },
-      commit,
+      commit: { ...commit, byUser: true as const },
       step: "checks",
       status: "waiting",
       stepStartedAt: at,

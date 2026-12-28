@@ -471,13 +471,16 @@ export const applyOutcome: (run: Run, outcome: Outcome, now: string) => Run = (
   if ("stopped" in outcome) return applyStop(run, outcome.stopped, now);
   const { next, status, patch } = outcome;
   const removal = status === "removing" ? run.removal : undefined;
-  return {
+  const applied = {
     ...moveTo(run, { step: next, status, now }),
     ...(removal === undefined ? {} : { removal }),
     ...patch,
     // Nothing is met once the folder and branch are gone.
     ...(status === "discarded" ? { facts: factsAll("no") } : {}),
   };
+  if (next !== "land" || status !== "done" || patch?.outside !== true) return applied;
+  const { commit: _commit, ...withoutCommit } = applied;
+  return withoutCommit;
 };
 
 /** Returns the same `run` object when a restart changes nothing in it. */
