@@ -46,6 +46,7 @@ import {
   settleAnswers,
   settlePosition,
   watch as watchThread,
+  type WatchMemory,
   type WatchServices,
 } from "./aiWatch.ts";
 import { hasConflictMarkers } from "./mergeResult.ts";
@@ -99,6 +100,7 @@ const make = Effect.gen(function* () {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const watchMemory: WatchMemory = { settledTurns: new Map() };
 
   const withWatchServices = <A>(effect: Effect.Effect<A, MergeFailure, WatchServices>) =>
     effect.pipe(
@@ -221,6 +223,32 @@ const make = Effect.gen(function* () {
     return run;
   });
 
+  const restoreHandoff = Effect.fn("AiModule.restoreHandoff")(function* (
+    run: Run,
+    purpose: AiPurpose,
+    continued: boolean,
+  ) {
+    if (purpose !== "items" || continued) return;
+    yield* store
+      .change(run.runId, {}, (current) => ({
+        ...current,
+        items: current.items.map((item) => {
+          const original = run.items.find((candidate) => candidate.path === item.path);
+          if (original === undefined || original.revision !== item.revision) return item;
+          return {
+            ...Struct.omit(item, ["assigned", "draft"]),
+            ...(original.assigned === undefined ? {} : { assigned: original.assigned }),
+            ...(original.draft === undefined ? {} : { draft: original.draft }),
+          };
+        }),
+      }))
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logError("Could not restore the user's drafts after the AI handoff failed", error),
+        ),
+      );
+  });
+
   const prepare = Effect.fn("AiModule.prepare")(function* (input: {
     readonly run: Run;
     readonly purpose: AiPurpose;
@@ -263,16 +291,21 @@ const make = Effect.gen(function* () {
         now,
       );
     });
-    if (thread !== null && thread.archivedAt !== null) yield* unarchive(saved, threadId);
-    if (thread === null) return yield* launch(saved, threadId, defaults!);
-    return yield* send({
-      run: saved,
-      threadId,
-      text: buildUpstreamMergePrompt(saved, { continued: input.continued }),
-      key: `continue:${threadId}:${saved.revision}`,
-      createdBy: "system",
-      model,
+    const handoff = Effect.gen(function* () {
+      if (thread !== null && thread.archivedAt !== null) yield* unarchive(saved, threadId);
+      if (thread === null) return yield* launch(saved, threadId, defaults!);
+      return yield* send({
+        run: saved,
+        threadId,
+        text: buildUpstreamMergePrompt(saved, { continued: input.continued }),
+        key: `continue:${threadId}:${saved.revision}`,
+        createdBy: "system",
+        model,
+      });
     });
+    return yield* handoff.pipe(
+      Effect.tapError(() => restoreHandoff(run, purpose, input.continued)),
+    );
   });
 
   const start = Effect.fn("AiModule.start")(function* (
@@ -280,7 +313,19 @@ const make = Effect.gen(function* () {
     purpose: AiPurpose,
     model?: ModelSelection,
   ) {
-    if (purpose !== "items" && checksForAi(run).length === 0) {
+    const checking =
+      run.ai === undefined
+        ? {
+            ...run,
+            ai: {
+              threadId: ThreadId.make("pending"),
+              purpose,
+              state: "stopped" as const,
+              requests: [],
+            },
+          }
+        : { ...run, ai: { ...run.ai, purpose } };
+    if (purpose !== "items" && checksForAi(checking).length === 0) {
       return yield* invalid("Only you can fix these checks.");
     }
     const thread = yield* requireInactive(run);
@@ -293,10 +338,32 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const saveResumeFailure = Effect.fn("AiModule.saveResumeFailure")(function* (
+    run: Run,
+    error: MergeFailure,
+  ) {
+    const now = yield* timestamp;
+    return yield* store.change(run.runId, {}, (current) =>
+      applyOutcome(
+        { ...current, ai: { ...current.ai!, state: "stopped" } },
+        {
+          stopped: {
+            step: run.step,
+            code: "ai",
+            lines: [error.message],
+            action: "retry",
+            hasOutput: false,
+          },
+        },
+        now,
+      ),
+    );
+  });
+
   const resume = Effect.fn("AiModule.resume")(function* (run: Run) {
     if (run.ai === undefined) return yield* invalid("This merge has no AI thread to continue.");
     const thread = yield* requireInactive(run);
-    const settled = yield* withWatchServices(settleAnswers(run));
+    const settled = yield* withWatchServices(settleAnswers(run, thread));
     if (settled.misused) return settled.run;
     const purpose = settled.run.ai!.purpose;
     const remaining = purpose === "items" ? itemsForAi(settled.run) : checksForAi(settled.run);
@@ -308,13 +375,21 @@ const make = Effect.gen(function* () {
       itemsForAi(settled.run).every((item) =>
         settled.run.ai!.requests.some((request) => request.path === item.path && isOpen(request)),
       );
-    if (allWaiting) return yield* withWatchServices(settlePosition(settled.run, thread));
+    const answerUndelivered = settled.run.ai!.requests.some(
+      (request) =>
+        request.answer !== undefined &&
+        (thread?.latestUserMessageAt == null ||
+          Date.parse(request.answer.at) > DateTime.toEpochMillis(thread.latestUserMessageAt)),
+    );
+    if (allWaiting && !answerUndelivered) {
+      return yield* withWatchServices(settlePosition(settled.run, thread));
+    }
     return yield* prepare({
       run: settled.run,
       purpose,
       thread,
       continued: true,
-    });
+    }).pipe(Effect.catchTags({ MergeFailure: (error) => saveResumeFailure(settled.run, error) }));
   });
 
   const answer = Effect.fn("AiModule.answer")(function* (run: Run, request: Request) {
@@ -352,7 +427,7 @@ const make = Effect.gen(function* () {
       run: applied,
       threadId: applied.ai!.threadId,
       text: buildUpstreamMergeAnswer(applied, answered),
-      key: `answer:${request.id}`,
+      key: `answer:${applied.ai!.threadId}:${request.id}`,
       createdBy: "user",
     });
   });
@@ -391,17 +466,32 @@ const make = Effect.gen(function* () {
     const unchanged =
       (ai.state === "stopped" || ai.state === "finished") && !ai.requests.some(isOpen);
     if (unchanged) return run;
+    const now = yield* timestamp;
     return yield* store.change(run.runId, {}, (current) => {
       if (current.ai === undefined) return current;
       const currentAi = current.ai;
-      return {
-        ...current,
-        ai: {
-          ...currentAi,
-          state: currentAi.state === "finished" ? "finished" : "stopped",
-          requests: currentAi.requests.filter((request) => !isOpen(request)),
-        },
+      const ai = {
+        ...currentAi,
+        state: currentAi.state === "finished" ? ("finished" as const) : ("stopped" as const),
+        requests: currentAi.requests.filter((request) => !isOpen(request)),
       };
+      const watched =
+        (current.status === "running" || current.status === "waiting") &&
+        (currentAi.state === "working" || currentAi.state === "waiting");
+      if (!watched) return { ...current, ai };
+      return applyOutcome(
+        { ...current, ai },
+        {
+          stopped: {
+            step: current.step,
+            code: "ai",
+            lines: [],
+            action: "retry",
+            hasOutput: false,
+          },
+        },
+        now,
+      );
     });
   });
 
@@ -520,10 +610,24 @@ const make = Effect.gen(function* () {
     if (outside) return yield* invalid(`${candidate} is outside the merge folder.`);
   });
 
+  const requireAgentOpen = (run: Run) => {
+    if (run.ai === undefined) return invalid("This merge has no work for AI now.");
+    if (
+      run.ai.state === "stopped" ||
+      run.ai.state === "finished" ||
+      (run.ai.purpose === "items" && run.step !== "ai")
+    ) {
+      return invalid("The user took this work back.");
+    }
+    return null;
+  };
+
   const resolved = Effect.fn("AiModule.agent.resolved")(function* (run: Run, itemPath: string) {
-    if (run.ai === undefined) return yield* invalid("This merge has no work for AI now.");
+    const refused = requireAgentOpen(run);
+    if (refused !== null) return yield* refused;
+    const ai = run.ai!;
     const found = run.items.find((candidate) => candidate.path === itemPath);
-    if (run.ai.purpose === "items") {
+    if (ai.purpose === "items") {
       if (found === undefined) return yield* invalid("This merge has no such item.");
       if (found.locked === true) {
         return yield* failure("locked", "This choice is locked. Ask to reopen it first.");
@@ -533,7 +637,7 @@ const make = Effect.gen(function* () {
       }
     }
     yield* requireInside(run, itemPath);
-    if (run.ai.purpose === "items") {
+    if (ai.purpose === "items") {
       const staged = yield* git
         .execute({
           operation: "AiModule.resolved",
@@ -550,7 +654,7 @@ const make = Effect.gen(function* () {
       }
     }
     const settled = yield* decisions.settleFromFolder(run);
-    if (run.ai.purpose !== "items") return settled;
+    if (ai.purpose !== "items") return settled;
     const after = settled.items.find((candidate) => candidate.path === itemPath);
     if (after?.decision !== undefined) return settled;
     const bytes = yield* fileSystem
@@ -565,7 +669,9 @@ const make = Effect.gen(function* () {
   });
 
   const ask = Effect.fn("AiModule.agent.ask")(function* (run: Run, input: AgentRequest) {
-    if (run.ai === undefined) return yield* invalid("This merge has no work for AI now.");
+    const refused = requireAgentOpen(run);
+    if (refused !== null) return yield* refused;
+    const ai = run.ai!;
     if (input.text.trim() === "") {
       return yield* invalid("Write a question that tells the user what you need.");
     }
@@ -588,7 +694,7 @@ const make = Effect.gen(function* () {
       return yield* invalid(`Leave ${LEAVE_TO_ME} out of the options; the app offers it.`);
     }
     const found = run.items.find((candidate) => candidate.path === input.path);
-    if (run.ai.purpose === "items") {
+    if (ai.purpose === "items") {
       if (found === undefined) return yield* invalid("This merge has no such item.");
       if (input.kind === "question" && found.locked === true) {
         return yield* failure("locked", "This choice is locked; use kind reopen instead.");
@@ -605,7 +711,7 @@ const make = Effect.gen(function* () {
     } else if (input.kind === "reopen") {
       return yield* invalid("Change the file directly; the user asked for this fix, not a reopen.");
     }
-    const duplicate = run.ai.requests.some(
+    const duplicate = ai.requests.some(
       (request) => request.path === input.path && request.kind === input.kind && isOpen(request),
     );
     if (duplicate) return run;
@@ -630,7 +736,7 @@ const make = Effect.gen(function* () {
   });
 
   const watch = Effect.fn("AiModule.watch")(function* (run: Run) {
-    return yield* withWatchServices(watchThread(run));
+    return yield* withWatchServices(watchThread(run, watchMemory));
   });
 
   return AiModule.of({

@@ -380,9 +380,10 @@ it.effect(
 
       const forbidden =
         /\b(discard|commit|push|pull request|merge-into-main|merge into main|resume|rerun)\b/i;
+      const forbiddenNamePart = /(?:^|_)(?:discard|commit|push|resume|rerun)(?:_|$)/i;
       for (const tool of Object.values(UpstreamSyncToolkit.tools)) {
         const description = Tool.getDescription(tool) ?? "";
-        expect(tool.name).not.toMatch(forbidden);
+        expect(tool.name).not.toMatch(forbiddenNamePart);
         expect(description).not.toMatch(forbidden);
       }
 

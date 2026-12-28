@@ -1622,3 +1622,52 @@ it.effect("a repair refused for real files keeps the fresh list to confirm", () 
     expect((yield* world.release).blocker).toEqual(blocker);
   }),
 );
+
+it.effect("denied access refuses agent ask and resolved without calling the AI module", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({
+      run: runOf({ step: "ai", status: "waiting", ai: aiOf() }),
+      access: "denied",
+    });
+
+    const asked = yield* Effect.flip(
+      world.service.agent.ask({
+        ...INPUT,
+        kind: "question",
+        path: "a.ts",
+        text: "Which one?",
+        options: ["first"],
+      }),
+    );
+    const resolved = yield* Effect.flip(world.service.agent.resolved({ ...INPUT, path: "a.ts" }));
+
+    expect(asked.code).toBe("access_denied");
+    expect(resolved.code).toBe("access_denied");
+    expect(yield* world.calls).toEqual(["resumeDeletes"]);
+  }),
+);
+
+it.effect("a watch tick after runChecks keeps the check outcome", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({
+      run: runOf({
+        step: "ai",
+        status: "waiting",
+        items: [itemOf("a.ts", DECIDED)],
+        ai: aiOf({ state: "waiting" }),
+      }),
+      behaviour: { watch: (run) => run },
+    });
+
+    yield* world.service.runChecks(INPUT);
+    yield* world.reached((run) => run.step === "checks" && run.checks.state === "passed");
+    yield* TestClock.adjust("10 seconds");
+
+    expect(yield* world.count("ai.watch")).toBe(1);
+    expect(yield* world.run).toMatchObject({
+      step: "checks",
+      status: "waiting",
+      checks: { state: "passed" },
+    });
+  }),
+);

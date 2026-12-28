@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   type ModelSelection,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
@@ -18,6 +19,8 @@ import {
   type Request,
   type Run,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -148,6 +151,7 @@ interface WorldOptions {
   readonly settingsError?: boolean;
   readonly noDefaultModel?: boolean;
   readonly interruptError?: boolean;
+  readonly interruptLater?: boolean;
   readonly cancelError?: boolean;
   readonly detachError?: "missing" | "fatal";
   readonly headSha?: string;
@@ -170,10 +174,20 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
     [],
   );
   const commands = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([]);
+  const detachStatuses = yield* Ref.make<ReadonlyArray<string>>([]);
   const gitCalls = yield* Ref.make<ReadonlyArray<ReadonlyArray<string>>>([]);
-  const receipts = yield* Ref.make<ReadonlyMap<string, "accepted" | "rejected">>(new Map());
+  const receipts = yield* Ref.make<
+    ReadonlyMap<string, { readonly threadId: string; readonly status: "accepted" | "rejected" }>
+  >(new Map());
+  const messages = yield* Ref.make<
+    ReadonlyMap<string, ReadonlyArray<OrchestrationV2ConversationMessage>>
+  >(new Map());
   const launchModes = yield* Ref.make<ReadonlyArray<LaunchMode>>(options.launches ?? ["succeed"]);
   const failSends = yield* Ref.make(false);
+  const interruptRequested = yield* Ref.make(false);
+  const turnPolls = yield* Ref.make(0);
+  const interruptResults = yield* Ref.make<ReadonlyArray<string>>([]);
+  const interruptSignal = yield* Deferred.make<void>();
   const keepSessions = yield* Ref.make(false);
   const detachFailures = yield* Ref.make(options.detachError);
   const settleBehavior = yield* Ref.make<Settle>((run) => Effect.succeed(run));
@@ -189,8 +203,23 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
     current: () => Ref.get(saved),
     byWorktree: () => Effect.succeed(null),
     create: (run) => Ref.set(saved, run).pipe(Effect.as(run)),
-    change: (_runId, _allowed, change) =>
-      Ref.updateAndGet(saved, (run) => ({ ...change(run), revision: run.revision + 1 })),
+    change: (_runId, allowed, change) =>
+      Effect.gen(function* () {
+        const before = yield* Ref.get(saved);
+        const refused =
+          allowed.step?.includes(before.step) === false ||
+          allowed.status?.includes(before.status) === false;
+        if (refused) {
+          return yield* new MergeFailure({ code: "invalid_state", message: "not allowed" });
+        }
+        const next = {
+          ...change(before),
+          revision: before.revision + 1,
+          updatedAt: DateTime.formatIso(yield* DateTime.now),
+        };
+        yield* Ref.set(saved, next);
+        return next;
+      }),
     report: () => Effect.void,
     putBlob: () => Effect.succeed(SHA),
     getBlob: () => Effect.succeed(new Uint8Array()),
@@ -213,32 +242,46 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
       updateShell(id, { status: "running", activeRunId: runId(`turn-${id}`) }),
       Ref.update(runs, (all) => new Map(all).set(id, [threadRun(`turn-${id}`, "running")])),
     ]);
+  const readShell = (id: string) =>
+    Effect.gen(function* () {
+      if (options.interruptLater === true && (yield* Ref.get(interruptRequested))) {
+        const polls = yield* Ref.getAndUpdate(turnPolls, (count) => count + 1);
+        if (polls > 0) {
+          yield* updateShell(id, { status: "idle", activeRunId: null, activityRunStatus: null });
+        }
+      }
+      return (yield* Ref.get(shells)).get(id) ?? null;
+    });
 
   const launch = ((input: ThreadLaunchService.ThreadLaunchInput) =>
     Effect.gen(function* () {
       yield* Ref.update(launchCalls, (all) => [...all, input]);
       const commandId = input.commandId;
       const previous = (yield* Ref.get(receipts)).get(commandId);
-      if (previous === "rejected") {
+      if (previous?.status === "rejected") {
         return yield* Effect.fail({
           _tag: "OrchestratorCommandPreviouslyRejectedError",
           message: "rejected",
         });
       }
-      if (previous === "accepted") {
+      if (previous?.status === "accepted") {
         return { threadId: input.threadId!, projection: {}, resumed: true };
       }
+      const id = input.threadId!;
       const mode = yield* Ref.getAndUpdate(launchModes, (modes) => modes.slice(1));
       if (mode[0] === "fail") return yield* fakeFailure("launch lost");
       if (mode[0] === "reject") {
-        yield* Ref.update(receipts, (all) => new Map(all).set(commandId, "rejected"));
+        yield* Ref.update(receipts, (all) =>
+          new Map(all).set(commandId, { threadId: id, status: "rejected" }),
+        );
         return yield* Effect.fail({
           _tag: "OrchestratorCommandPreviouslyRejectedError",
           message: "rejected",
         });
       }
-      const id = input.threadId!;
-      yield* Ref.update(receipts, (all) => new Map(all).set(commandId, "accepted"));
+      yield* Ref.update(receipts, (all) =>
+        new Map(all).set(commandId, { threadId: id, status: "accepted" }),
+      );
       yield* Ref.update(firstPrompts, (all) => [...all, input.initialMessage!.text]);
       yield* putShell(shellOf(id, { status: "running", activeRunId: runId(`turn-${id}`) }));
       yield* activate(id);
@@ -248,12 +291,19 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
 
   const send = ((input: ThreadManagementService.ThreadManagementSendInput) =>
     Effect.gen(function* () {
+      const archived = (yield* Ref.get(shells)).get(input.threadId)?.archivedAt != null;
+      if (archived) return yield* fakeFailure("The thread is archived.");
       const previous = (yield* Ref.get(receipts)).get(input.commandId);
       if (previous !== undefined) {
-        if (previous === "rejected") return yield* fakeFailure("previously rejected");
+        if (previous.threadId !== input.threadId) {
+          return yield* fakeFailure(`Command ${input.commandId} was used for another thread.`);
+        }
+        if (previous.status === "rejected") return yield* fakeFailure("previously rejected");
         return {};
       }
-      yield* Ref.update(receipts, (all) => new Map(all).set(input.commandId, "accepted"));
+      yield* Ref.update(receipts, (all) =>
+        new Map(all).set(input.commandId, { threadId: input.threadId, status: "accepted" }),
+      );
       yield* Ref.update(sent, (all) => [...all, input]);
       yield* activate(input.threadId);
       if (yield* Ref.getAndUpdate(failSends, () => false)) {
@@ -285,6 +335,8 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
           });
           break;
         case "provider-session.detach": {
+          const shell = (yield* Ref.get(shells)).get(id);
+          yield* Ref.update(detachStatuses, (all) => [...all, shell?.status ?? "missing"]);
           const detachError = yield* Ref.get(detachFailures);
           if (detachError === "missing") {
             return yield* fakeFailure(
@@ -314,21 +366,29 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
     interruptThread: (input: { readonly threadId: string }) =>
       options.interruptError === true
         ? Effect.fail(fakeFailure("interrupt failed"))
-        : Effect.all([
-            updateShell(input.threadId, {
-              status: "idle",
-              activeRunId: null,
-              activityRunStatus: null,
-            }),
-            Ref.update(runs, (all) => {
-              const updated = (all.get(input.threadId) ?? []).map((run) =>
-                run.status === "running" || run.status === "queued"
-                  ? ({ ...run, status: "interrupted" } as OrchestrationV2Run)
-                  : run,
-              );
-              return new Map(all).set(input.threadId, updated);
-            }),
-          ]).pipe(Effect.as({ type: "no_active_run" })),
+        : options.interruptLater === true
+          ? Ref.set(interruptRequested, true).pipe(
+              Effect.andThen(
+                Ref.update(interruptResults, (all) => [...all, "interrupt_requested"]),
+              ),
+              Effect.andThen(Deferred.succeed(interruptSignal, undefined)),
+              Effect.as({ type: "interrupt_requested" }),
+            )
+          : Effect.all([
+              updateShell(input.threadId, {
+                status: "idle",
+                activeRunId: null,
+                activityRunStatus: null,
+              }),
+              Ref.update(runs, (all) => {
+                const updated = (all.get(input.threadId) ?? []).map((run) =>
+                  run.status === "running" || run.status === "queued"
+                    ? ({ ...run, status: "interrupted" } as OrchestrationV2Run)
+                    : run,
+                );
+                return new Map(all).set(input.threadId, updated);
+              }),
+            ]).pipe(Effect.as({ type: "no_active_run" })),
     getThreadRecords: (id: string) =>
       Effect.map(Ref.get(shells), (all) => {
         const thread = all.get(id);
@@ -392,8 +452,10 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
         Layer.succeed(ThreadLaunchService.ThreadLaunchService, { launch } as never),
         Layer.succeed(ThreadManagementService.ThreadManagementService, threads as never),
         Layer.succeed(ProjectionStore.ProjectionStoreV2, {
-          getThreadShell: (id: string) => Effect.map(Ref.get(shells), (all) => all.get(id) ?? null),
+          getThreadShell: readShell,
           findThread: (id: string) => Effect.map(Ref.get(shells), (all) => all.get(id) ?? null),
+          getThreadRecords: (id: string) =>
+            Effect.map(Ref.get(messages), (all) => ({ messages: all.get(id) ?? [] })),
         } as never),
         Layer.succeed(DecisionsModule, decisions),
         Layer.succeed(ProjectService.ProjectService, {
@@ -502,10 +564,14 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
     firstPrompts,
     sent,
     commands,
+    detachStatuses,
+    messages,
     gitCalls,
     failSends,
     keepSessions,
     detachFailures,
+    interruptResults,
+    interruptSignal,
     settleBehavior,
     layer,
     putShell,
@@ -531,13 +597,27 @@ it.effect("a launch failure after the save retries with one thread", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("a failed first handoff restores the original drafts and assignments", () =>
+  Effect.gen(function* () {
+    const initial = runOf({ items: [itemOf("a.ts", { assigned: "you", draft: SHA })] });
+    const world = yield* makeWorld(initial, { launches: ["fail"] });
+    const error = yield* Effect.flip(world.ai.start(initial, "items", MODEL));
+    expect(error.message).toContain("launch lost");
+    expect((yield* Ref.get(world.saved)).items[0]).toMatchObject({ assigned: "you", draft: SHA });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("a cut-off after thread creation keeps one thread and one first prompt", () =>
   Effect.gen(function* () {
     const world = yield* makeWorld(runOf(), { launches: ["fail-after-create"] });
     const before = runOf();
-    yield* start(world, before).pipe(Effect.ignore);
+    const launchError = yield* Effect.flip(start(world, before));
+    expect(launchError.message).toContain("reply lost");
     const saved = yield* Ref.get(world.saved);
-    yield* start(world, saved).pipe(Effect.ignore);
+    const activeError = yield* Effect.flip(start(world, saved));
+    expect(activeError.code).toBe("invalid_state");
+    yield* world.putShell(shellOf(saved.ai!.threadId));
+    yield* start(world, saved);
 
     expect(yield* Ref.get(world.launchCalls)).toHaveLength(1);
     expect(yield* Ref.get(world.firstPrompts)).toHaveLength(1);
@@ -667,6 +747,23 @@ it.effect("a deleted thread gets a new id saved before launch", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("start ci reads failed required checks rather than stale local checks", () =>
+  Effect.gen(function* () {
+    const initial = runOf({
+      step: "ship",
+      ship: {
+        stage: "ci-failed",
+        requiredChecks: [{ id: "ci", label: "Required CI", state: "failed", findings: [] }],
+      },
+      ai: { threadId: THREAD_ID, purpose: "checks", state: "finished", requests: [] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    yield* world.ai.start(initial, "ci", MODEL);
+    expect((yield* Ref.get(world.sent))[0]?.text).toContain("Required CI");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("checks without AI findings are refused", () =>
   Effect.gen(function* () {
     const initial = runOf({ step: "checks", checks: { state: "failed", results: [] } });
@@ -679,7 +776,7 @@ it.effect("checks without AI findings are refused", () =>
 
 it.effect("ask records zero-option questions once and returns without waiting", () =>
   Effect.gen(function* () {
-    const initial = aiRun({ status: "running" });
+    const initial = workingRun();
     const world = yield* makeWorld(initial);
     const ai = world.ai;
     const request: AgentRequest = { kind: "question", path: "a.ts", text: "Why?", options: [] };
@@ -734,7 +831,7 @@ it.effect.each([
   },
 ] as const)("ask refuses $name", ({ input, match }) =>
   Effect.gen(function* () {
-    const initial = aiRun({ status: "running" });
+    const initial = workingRun();
     const world = yield* makeWorld(initial);
     const ai = world.ai;
     const error = yield* Effect.flip(ai.agent.ask(initial, input));
@@ -746,8 +843,7 @@ it.effect("ask enforces locked, held, and reopen rules", () =>
   Effect.gen(function* () {
     const lockedItem = itemOf("locked.ts", decided());
     const heldItem = itemOf("held.ts", { assigned: "you" });
-    const initial = aiRun({
-      status: "running",
+    const initial = workingRun({
       items: [lockedItem, heldItem, itemOf("open.ts", { assigned: "ai" })],
     });
     const world = yield* makeWorld(initial);
@@ -827,6 +923,32 @@ it.effect.each(["ours", "leave-to-me"] as const)("saves and sends question answe
     const messages = yield* Ref.get(world.sent);
     expect(messages[0]?.commandId).toContain(request.id);
     expect(messages[0]?.text).toContain(value === "ours" ? "Answer: ours" : "Leave this file");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("leave-to-me reopens an AI decision with its text as the user's draft", () =>
+  Effect.gen(function* () {
+    const request = questionOf();
+    const initial = aiRun({
+      status: "waiting",
+      items: [
+        itemOf("a.ts", {
+          decision: { by: "ai", choice: "custom", result: SHA, at: BEFORE },
+        }),
+      ],
+      ai: { threadId: THREAD_ID, purpose: "items", state: "waiting", requests: [request] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    const answered = yield* world.ai.answer(initial, {
+      ...request,
+      answer: { value: "leave-to-me", at: NOW },
+    });
+    expect(answered.items[0]).toMatchObject({ assigned: "you", draft: SHA });
+    expect(answered.items[0]?.decision).toBeUndefined();
+    yield* world.putShell(shellOf());
+    const resumed = yield* world.ai.resume(answered);
+    expect(resumed.items[0]).toMatchObject({ assigned: "you", draft: SHA });
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -1085,6 +1207,8 @@ it.effect("a detach failure is reported after every detach was attempted", () =>
       "two",
     ]);
     expect((yield* Ref.get(world.saved)).ai?.state).toBe("stopped");
+    expect((yield* Ref.get(world.saved)).stop).toMatchObject({ code: "ai", action: "retry" });
+    expect((yield* Ref.get(world.saved)).status).toBe("stopped");
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -1164,35 +1288,33 @@ it.effect("resume twice with the branch still pushed sends nothing", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect.each(["edited-unstaged", "unedited-accepted"] as const)(
-  "resolved stages and accepts an %s file",
-  (_kind) =>
-    Effect.gen(function* () {
-      const initial = workingRun();
-      const world = yield* makeWorld(initial);
-      yield* Ref.set(world.settleBehavior, (_run) =>
-        Ref.updateAndGet(world.saved, (current) => ({
-          ...current,
-          items: current.items.map((item: Item) =>
-            item.path === "a.ts"
-              ? {
-                  ...item,
-                  decision: { by: "ai" as const, choice: "custom" as const, result: SHA, at: NOW },
-                }
-              : item,
-          ),
-        })),
-      );
-      const settled = yield* world.ai.agent.resolved(initial, "a.ts");
-      expect(settled.items[0]?.decision?.by).toBe("ai");
-      expect(yield* Ref.get(world.gitCalls)).toContainEqual([
-        "--literal-pathspecs",
-        "add",
-        "-A",
-        "--",
-        "a.ts",
-      ]);
-    }).pipe(Effect.provide(NodeServices.layer)),
+it.effect("resolved stages and accepts an edited-unstaged file", () =>
+  Effect.gen(function* () {
+    const initial = workingRun();
+    const world = yield* makeWorld(initial);
+    yield* Ref.set(world.settleBehavior, (_run) =>
+      Ref.updateAndGet(world.saved, (current) => ({
+        ...current,
+        items: current.items.map((item: Item) =>
+          item.path === "a.ts"
+            ? {
+                ...item,
+                decision: { by: "ai" as const, choice: "custom" as const, result: SHA, at: NOW },
+              }
+            : item,
+        ),
+      })),
+    );
+    const settled = yield* world.ai.agent.resolved(initial, "a.ts");
+    expect(settled.items[0]?.decision?.by).toBe("ai");
+    expect(yield* Ref.get(world.gitCalls)).toContainEqual([
+      "--literal-pathspecs",
+      "add",
+      "-A",
+      "--",
+      "a.ts",
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("resolved reports conflict markers left in the folder", () =>
@@ -1284,4 +1406,165 @@ it.effect("a CI question on a locked item is recorded and answered without reope
     expect(answered.items[0]?.decision).toEqual(lockedItem.decision);
     expect((yield* Ref.get(world.sent))[0]?.text).toContain("Answer: yes");
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("answer command ids are unique across merge threads", () =>
+  Effect.gen(function* () {
+    const request = questionOf();
+    const initial = aiRun({
+      status: "waiting",
+      ai: { threadId: THREAD_ID, purpose: "items", state: "waiting", requests: [request] },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    yield* world.ai.answer(initial, { ...request, answer: { value: "ours", at: NOW } });
+    const otherThread = ThreadId.make("thread-2");
+    const second = {
+      ...initial,
+      ai: { ...initial.ai!, threadId: otherThread },
+    };
+    yield* Ref.set(world.saved, second);
+    yield* world.putShell(shellOf(otherThread));
+    yield* world.ai.answer(second, { ...request, answer: { value: "ours", at: NOW } });
+    const ids = (yield* Ref.get(world.sent)).map((input) => input.commandId);
+    expect(new Set(ids).size).toBe(2);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a lasting resume send failure returns a retry stop", () =>
+  Effect.gen(function* () {
+    const initial = aiRun();
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf());
+    yield* Ref.set(world.failSends, true);
+    const resumed = yield* world.ai.resume(initial);
+    expect(resumed).toMatchObject({
+      status: "stopped",
+      stop: { code: "ai", action: "retry", hasOutput: false },
+      ai: { state: "stopped" },
+    });
+    expect(resumed.stop?.lines[0]).toContain("answer lost");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("resume delivers a late answer even when every remaining item has a question", () =>
+  Effect.gen(function* () {
+    const initial = aiRun({
+      ai: {
+        threadId: THREAD_ID,
+        purpose: "items",
+        state: "stopped",
+        requests: [
+          questionOf(),
+          questionOf({ id: "answered", answer: { value: "ours", at: NOW } }),
+        ],
+      },
+    });
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf(THREAD_ID, { latestUserMessageAt: DateTime.makeUnsafe(BEFORE) }));
+    yield* world.ai.resume(initial);
+    expect((yield* Ref.get(world.sent)).at(-1)?.text).toContain("Answer: ours");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("ask and resolved refuse work the user took back", () =>
+  Effect.gen(function* () {
+    const initial = aiRun();
+    const world = yield* makeWorld(initial);
+    const question = yield* Effect.flip(
+      world.ai.agent.ask(initial, { kind: "question", path: "a.ts", text: "Why?", options: [] }),
+    );
+    const resolved = yield* Effect.flip(world.ai.agent.resolved(initial, "a.ts"));
+    expect(question.message).toBe("The user took this work back.");
+    expect(resolved.message).toBe("The user took this work back.");
+    const outside = {
+      ...initial,
+      step: "decide" as const,
+      ai: { ...initial.ai!, state: "working" as const },
+    };
+    const error = yield* Effect.flip(world.ai.agent.resolved(outside, "a.ts"));
+    expect(error.message).toBe("The user took this work back.");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each(["checks", "ci"] as const)(
+  "start and resume keep the $purpose step and failed checks",
+  (purpose) =>
+    Effect.gen(function* () {
+      const failed = {
+        id: purpose,
+        label: `${purpose}-required`,
+        state: "failed" as const,
+        findings: [],
+      };
+      const initial = runOf({
+        step: purpose === "checks" ? "checks" : "ship",
+        checks:
+          purpose === "checks"
+            ? { state: "failed", results: [failed] }
+            : { state: "passed", results: [] },
+        ...(purpose === "ci"
+          ? { ship: { stage: "ci-failed" as const, requiredChecks: [failed] } }
+          : {}),
+        ai: { threadId: THREAD_ID, purpose, state: "stopped", requests: [] },
+      });
+      const world = yield* makeWorld(initial);
+      yield* world.putShell(shellOf());
+      const started = yield* world.ai.start(initial, purpose, MODEL);
+      expect(started.step).toBe(initial.step);
+      yield* world.putShell(shellOf());
+      const resumed = yield* world.ai.resume(started);
+      expect(resumed.step).toBe(initial.step);
+      const prompts = yield* Ref.get(world.sent);
+      expect(prompts[0]?.text).toContain(`${purpose}-required`);
+      expect(prompts.at(-1)?.text).toContain(`${purpose}-required`);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("resume unarchives the AI thread before sending", () =>
+  Effect.gen(function* () {
+    const initial = aiRun();
+    const world = yield* makeWorld(initial);
+    yield* world.putShell(shellOf(THREAD_ID, { archivedAt: NOW }));
+    yield* world.ai.resume(initial);
+    expect((yield* Ref.get(world.commands)).map((command) => command.type)).toContain(
+      "thread.unarchive",
+    );
+    expect(yield* Ref.get(world.sent)).toHaveLength(1);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("stop waits for the interrupted turn before detaching", () =>
+  Effect.gen(function* () {
+    const initial = workingRun();
+    const world = yield* makeWorld(initial, { interruptLater: true });
+    yield* world.putShell(shellOf(THREAD_ID, { status: "running", activeRunId: "turn-1" }));
+    yield* Ref.set(world.sessions, new Map([[THREAD_ID, [session("session-1")]]]));
+    const stopping = yield* world.ai.stop(initial).pipe(Effect.forkChild);
+    yield* Deferred.await(world.interruptSignal);
+    expect(yield* Ref.get(world.commands)).toEqual([]);
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.join(stopping);
+    expect(yield* Ref.get(world.interruptResults)).toEqual(["interrupt_requested"]);
+    expect((yield* Ref.get(world.commands)).map((command) => command.type)).toEqual([
+      "provider-session.detach",
+    ]);
+    expect(yield* Ref.get(world.detachStatuses)).toEqual(["idle"]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each(["checks", "ci"] as const)(
+  "resolved accepts a check path that is no item",
+  (purpose) =>
+    Effect.gen(function* () {
+      const initial = runOf({
+        step: purpose === "checks" ? "checks" : "ship",
+        status: "running",
+        items: [],
+        ai: { threadId: THREAD_ID, purpose, state: "working", requests: [] },
+      });
+      const world = yield* makeWorld(initial);
+      expect(yield* world.ai.agent.resolved(initial, "other.ts")).toEqual(initial);
+      expect(yield* Ref.get(world.gitCalls)).toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

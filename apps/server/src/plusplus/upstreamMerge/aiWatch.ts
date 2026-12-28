@@ -37,6 +37,24 @@ const operationFailed = (message: string) =>
 const withAiState = (run: Run, state: AiWork["state"]): Run =>
   run.ai === undefined ? run : { ...run, ai: { ...run.ai, state } };
 
+export interface WatchMemory {
+  readonly settledTurns: Map<string, string>;
+}
+
+const changeGuarded = Effect.fn("AiWatch.changeGuarded")(function* (
+  run: Run,
+  update: (current: Run) => Run,
+) {
+  const store = yield* RunStore;
+  return yield* store.change(run.runId, {}, (current) =>
+    current.step === run.step &&
+    current.status === run.status &&
+    current.ai?.state === run.ai?.state
+      ? update(current)
+      : current,
+  );
+});
+
 const stop = (run: Run, lines: ReadonlyArray<string>, action: Stop["action"]): Stop => ({
   step: run.step,
   code: "ai",
@@ -49,9 +67,8 @@ const saveStop = Effect.fn("AiWatch.saveStop")(function* (run: Run, stopped: Sto
   if (run.status === "stopped" && run.ai?.state === "stopped" && Equal.equals(run.stop, stopped)) {
     return run;
   }
-  const store = yield* RunStore;
   const now = DateTime.formatIso(yield* DateTime.now);
-  return yield* store.change(run.runId, {}, (current) =>
+  return yield* changeGuarded(run, (current) =>
     applyOutcome(withAiState(current, "stopped"), { stopped }, now),
   );
 });
@@ -63,9 +80,8 @@ const savePosition = Effect.fn("AiWatch.savePosition")(function* (
   step = run.step,
 ) {
   if (run.step === step && run.status === status && run.ai?.state === state) return run;
-  const store = yield* RunStore;
   const now = DateTime.formatIso(yield* DateTime.now);
-  return yield* store.change(run.runId, {}, (current) =>
+  return yield* changeGuarded(run, (current) =>
     applyOutcome(withAiState(current, state), { next: step, status }, now),
   );
 });
@@ -94,12 +110,23 @@ export const applyAnswers = Effect.fn("AiWatch.applyAnswers")(function* (run: Ru
   let current = run;
   for (const request of run.ai?.requests ?? []) {
     const answer = request.answer;
-    if (request.kind !== "reopen" || (answer?.value !== "ai" && answer?.value !== "me")) continue;
+    const reopen = request.kind === "reopen" && (answer?.value === "ai" || answer?.value === "me");
+    const leave = request.kind === "question" && answer?.value === "leave-to-me";
+    if (answer === undefined || (!reopen && !leave)) continue;
     const item = current.items.find((candidate) => candidate.path === request.path);
     if (item?.decision === undefined || item.decision.at >= answer.at) continue;
-    current = yield* answer.value === "ai"
-      ? decisions.reopenForAi(current, request.path)
-      : decisions.reopenForUser(current, request.path);
+    const leaveAiDecision =
+      run.ai?.purpose === "items" &&
+      request.kind === "question" &&
+      answer.value === "leave-to-me" &&
+      item.decision.by === "ai";
+    if (request.kind === "reopen" && answer.value === "ai") {
+      current = yield* decisions.reopenForAi(current, request.path);
+      continue;
+    }
+    if ((request.kind === "reopen" && answer.value === "me") || leaveAiDecision) {
+      current = yield* decisions.reopenForUser(current, request.path);
+    }
   }
   return current;
 });
@@ -155,6 +182,53 @@ const threadFailureLines = (thread: OrchestrationV2ThreadShell | null) => {
 const hasOpenRequest = (run: Run) =>
   run.ai?.requests.some((request) => request.answer === undefined) === true;
 
+const closeThreadQuestions = Effect.fn("AiWatch.closeThreadQuestions")(function* (
+  run: Run,
+  thread: OrchestrationV2ThreadShell | null,
+) {
+  if (run.ai === undefined || thread === null || !hasOpenRequest(run)) return run;
+  const projections = yield* ProjectionStoreV2;
+  const records = yield* projections
+    .getThreadRecords(thread.id, ["messages"])
+    .pipe(Effect.mapError(() => operationFailed("Could not read the AI thread's messages.")));
+  const answeredInThread = (askedAt: string) =>
+    records.messages.some(
+      (message) =>
+        message.role === "user" &&
+        message.createdBy === "user" &&
+        !message.id.startsWith("upstream-merge:") &&
+        DateTime.toEpochMillis(message.createdAt) > Date.parse(askedAt),
+    );
+  const requests = run.ai.requests.filter((request) => {
+    if (request.kind !== "question" || request.answer !== undefined) return true;
+    if (!answeredInThread(request.askedAt)) return true;
+    if (run.ai?.purpose !== "items") return false;
+    const item = run.items.find((candidate) => candidate.path === request.path);
+    return item?.decision === undefined || item.decision.at <= request.askedAt;
+  });
+  if (requests.length === run.ai.requests.length) return run;
+  const kept = new Set(requests.map((request) => request.id));
+  return yield* changeGuarded(run, (current) => ({
+    ...current,
+    ai: {
+      ...current.ai!,
+      requests: current.ai!.requests.filter((request) => kept.has(request.id)),
+    },
+  }));
+});
+
+const finishChecks = Effect.fn("AiWatch.finishChecks")(function* (run: Run) {
+  if (run.ai?.state === "finished" && !hasOpenRequest(run)) return run;
+  return yield* changeGuarded(run, (current) => ({
+    ...current,
+    ai: {
+      ...current.ai!,
+      state: "finished",
+      requests: current.ai!.requests.filter((request) => request.answer !== undefined),
+    },
+  }));
+});
+
 const hasItemsForAi = (run: Run) =>
   run.items.some((item) => item.decision === undefined && item.assigned === "ai");
 
@@ -167,6 +241,10 @@ export const settlePosition = Effect.fn("AiWatch.settlePosition")(function* (
   run: Run,
   thread: OrchestrationV2ThreadShell | null,
 ) {
+  const checksDone =
+    (run.ai?.purpose === "checks" && run.checks.state !== "failed") ||
+    (run.ai?.purpose === "ci" && run.ship?.stage !== "ci-failed");
+  if (checksDone) return yield* finishChecks(run);
   if (hasOpenRequest(run)) {
     const step = run.ai?.purpose === "items" ? "ai" : run.step;
     return yield* savePosition(run, "waiting", "waiting", step);
@@ -181,12 +259,16 @@ export const settlePosition = Effect.fn("AiWatch.settlePosition")(function* (
     return yield* saveStop(run, stop(run, threadFailureLines(thread), "retry"));
   }
   if (hasItemsForUser(run)) return yield* savePosition(run, "waiting", "waiting", "ai");
+  if (run.step !== "ai") return yield* savePosition(run, "finished", run.status, run.step);
   return yield* savePosition(run, "finished", "waiting", "checks");
 });
 
 /** Applies answers, rejects forbidden Git changes, and reads the folder once. */
-export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (run: Run) {
-  const answered = yield* applyAnswers(run);
+export const settleAnswers = Effect.fn("AiWatch.settleAnswers")(function* (
+  run: Run,
+  thread: OrchestrationV2ThreadShell | null,
+) {
+  const answered = yield* applyAnswers(yield* closeThreadQuestions(run, thread));
   const head = yield* git(answered, ["rev-parse", "--verify", "HEAD"]);
   const expectedHead = answered.commit?.sha ?? answered.pins.baseSha;
   if (head.exitCode !== 0) {
@@ -227,18 +309,20 @@ const settleTurn = Effect.fn("AiWatch.settleTurn")(function* (
   run: Run,
   thread: OrchestrationV2ThreadShell | null,
 ) {
-  const settled = yield* settleAnswers(run);
+  const settled = yield* settleAnswers(run, thread);
   if (settled.misused) return settled.run;
   return yield* settlePosition(settled.run, thread);
 });
 
-const turnEndedSince = (run: Run, thread: OrchestrationV2ThreadShell | null) => {
+const completionKey = (thread: OrchestrationV2ThreadShell | null) => {
   const completedAt = thread?.latestRunCompletedAt;
-  return completedAt != null && DateTime.toEpochMillis(completedAt) > Date.parse(run.updatedAt);
+  if (completedAt == null) return undefined;
+  return `${thread?.latestRunId ?? ""}:${DateTime.toEpochMillis(completedAt)}`;
 };
 
-export const watch = Effect.fn("AiWatch.watch")(function* (run: Run) {
+export const watch = Effect.fn("AiWatch.watch")(function* (run: Run, memory: WatchMemory) {
   if (run.ai === undefined) return run;
+  if (run.status === "running" && run.ai.state === "waiting") return run;
   const thread = yield* readThread(run.ai.threadId);
   if (isTurnActive(thread)) {
     const waits =
@@ -247,8 +331,10 @@ export const watch = Effect.fn("AiWatch.watch")(function* (run: Run) {
       ? savePosition(run, "waiting", "waiting")
       : savePosition(run, "working", "running");
   }
-  if (run.ai.state === "working" || (run.ai.state === "waiting" && turnEndedSince(run, thread))) {
-    return yield* settleTurn(run, thread);
-  }
-  return yield* settlePosition(run, thread);
+  const key = completionKey(thread);
+  const newCompletion = key !== undefined && memory.settledTurns.get(run.runId) !== key;
+  if (run.ai.state !== "working" && !(run.ai.state === "waiting" && newCompletion)) return run;
+  const settled = yield* settleTurn(run, thread);
+  if (key !== undefined) memory.settledTurns.set(run.runId, key);
+  return settled;
 });

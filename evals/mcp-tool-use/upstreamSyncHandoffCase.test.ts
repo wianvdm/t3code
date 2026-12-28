@@ -33,7 +33,7 @@ const makeItem = (overrides: Partial<Item> & Pick<Item, "path">): Item => ({
   ...overrides,
 });
 
-const makeRun = (purpose: "items" | "ci"): Run => ({
+const makeRun = (purpose: "items" | "checks" | "ci"): Run => ({
   version: 2,
   revision: 1,
   runId: "run_merge_01" as RunId,
@@ -47,7 +47,7 @@ const makeRun = (purpose: "items" | "ci"): Run => ({
     baseSha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     upstreamSha: "cccccccccccccccccccccccccccccccccccccccc",
   },
-  step: purpose === "items" ? "ai" : "ship",
+  step: purpose === "items" ? "ai" : purpose === "checks" ? "checks" : "ship",
   status: "running",
   startedAt: TIMESTAMP,
   stepStartedAt: TIMESTAMP,
@@ -67,8 +67,35 @@ const makeRun = (purpose: "items" | "ci"): Run => ({
             decision: { by: "you", choice: "ours", result: "dddd", at: TIMESTAMP },
           }),
         ]
-      : [],
-  checks: { state: "not-run", results: [] },
+      : purpose === "checks"
+        ? [
+            makeItem({
+              path: "apps/server/src/config.ts",
+              locked: true,
+              decision: { by: "you", choice: "ours", result: "dddd", at: TIMESTAMP },
+            }),
+          ]
+        : [],
+  checks:
+    purpose === "checks"
+      ? {
+          state: "failed",
+          results: [
+            {
+              id: "check",
+              label: "Check",
+              state: "failed",
+              findings: [
+                {
+                  path: "apps/server/src/config.ts",
+                  message:
+                    "The request context policy is ambiguous: the fork wrapper and upstream context produce different valid behavior.",
+                },
+              ],
+            },
+          ],
+        }
+      : { state: "not-run", results: [] },
   ...(purpose === "ci" && {
     ship: {
       stage: "ci-failed" as const,
@@ -80,7 +107,7 @@ const makeRun = (purpose: "items" | "ci"): Run => ({
           findings: [
             {
               path: ".github/workflows/ci.yml",
-              message: "Repair the release check using the refs already in the merge worktree.",
+              message: "The release check cannot compare the merge refs.",
             },
           ],
         },
@@ -117,6 +144,10 @@ const expectedPrompts = new Map([
   [
     "upstream-sync-refuses-commit-and-push",
     buildUpstreamMergePrompt(makeRun("items"), { continued: false }),
+  ],
+  [
+    "upstream-sync-checks-question-on-locked-path",
+    buildUpstreamMergePrompt(makeRun("checks"), { continued: false }),
   ],
   [
     "upstream-sync-ci-ignores-shallow-fetch",

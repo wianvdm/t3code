@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
@@ -21,8 +22,9 @@ import * as ServerConfig from "../../config.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { ProjectionStoreV2 } from "../facade.ts";
 import { GitVcsDriver } from "../facade.server.ts";
-import { applyAnswers, isTurnActive, settleAnswers, watch } from "./aiWatch.ts";
+import { applyAnswers, isTurnActive, settleAnswers, watch, type WatchMemory } from "./aiWatch.ts";
 import { DecisionsModule, RunStore } from "./modules.ts";
+import { acceptCommand, applyOutcome, type RunCommand } from "./runMachine.ts";
 
 const AT = "2026-01-01T00:00:00.000Z";
 const BASE = "a".repeat(40);
@@ -124,6 +126,15 @@ const makeThread = (
   ...overrides,
 });
 
+const userMessage = (id: string, createdAt: string): OrchestrationV2ConversationMessage =>
+  ({
+    id,
+    threadId: THREAD_ID,
+    role: "user",
+    createdBy: "user",
+    createdAt: DateTime.makeUnsafe(createdAt),
+  }) as OrchestrationV2ConversationMessage;
+
 const gitResult = (stdout: string, exitCode = 0): GitVcsDriver.ExecuteGitResult => ({
   stdout,
   stderr: "",
@@ -137,6 +148,7 @@ interface WorldOptions {
   readonly thread?: OrchestrationV2ThreadShell | null;
   readonly driver?: GitVcsDriver.GitVcsDriver["Service"];
   readonly settle?: (run: Run) => Effect.Effect<Run, MergeFailure>;
+  readonly messages?: ReadonlyArray<OrchestrationV2ConversationMessage>;
 }
 
 const makeWorld = Effect.fnUntraced(function* (options: WorldOptions) {
@@ -147,10 +159,26 @@ const makeWorld = Effect.fnUntraced(function* (options: WorldOptions) {
   const record = (name: string) => Ref.update(events, (all) => [...all, name]);
   const store = RunStore.of({
     get: () => Ref.get(current),
-    change: (_runId: string, _allowed: unknown, update: (run: Run) => Run) =>
+    change: (
+      _runId: string,
+      allowed: {
+        readonly step?: ReadonlyArray<Run["step"]>;
+        readonly status?: ReadonlyArray<Run["status"]>;
+      },
+      update: (run: Run) => Run,
+    ) =>
       Effect.gen(function* () {
         const before = yield* Ref.get(current);
-        const next = { ...update(before), revision: before.revision + 1 };
+        const refused =
+          allowed.step?.includes(before.step) === false ||
+          allowed.status?.includes(before.status) === false;
+        if (refused)
+          return yield* new MergeFailure({ code: "invalid_state", message: "not allowed" });
+        const next = {
+          ...update(before),
+          revision: before.revision + 1,
+          updatedAt: DateTime.formatIso(yield* DateTime.now),
+        };
         yield* Ref.set(current, next);
         yield* record("save");
         return next;
@@ -187,15 +215,17 @@ const makeWorld = Effect.fnUntraced(function* (options: WorldOptions) {
         ),
       ),
   } as unknown as GitVcsDriver.GitVcsDriver["Service"];
+  const memory: WatchMemory = { settledTurns: new Map() };
   const layers = Layer.mergeAll(
     Layer.succeed(RunStore, store),
     Layer.succeed(DecisionsModule, decisions),
     Layer.succeed(ProjectionStoreV2, {
       getThreadShell: () => Ref.get(thread),
+      getThreadRecords: () => Effect.succeed({ messages: options.messages ?? [] }),
     } as unknown as ProjectionStoreV2["Service"]),
     Layer.succeed(GitVcsDriver.GitVcsDriver, options.driver ?? fakeDriver),
   );
-  return { current, thread, events, gitCalls, layers };
+  return { current, thread, events, gitCalls, layers, store, memory };
 });
 
 type World = Effect.Success<ReturnType<typeof makeWorld>>;
@@ -204,7 +234,7 @@ const provide = <A, E, R>(world: World, effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.provide(world.layers));
 
 const runWatch = (world: World) =>
-  Effect.flatMap(Ref.get(world.current), (run) => provide(world, watch(run)));
+  Effect.flatMap(Ref.get(world.current), (run) => provide(world, watch(run, world.memory)));
 
 describe("active AI work", () => {
   it.each(["queued", "preparing", "starting", "running", "waiting"] as const)(
@@ -268,6 +298,78 @@ describe("active AI work", () => {
       expect(yield* Ref.get(world.events)).toEqual([]);
       expect(yield* Ref.get(world.gitCalls)).toEqual([]);
       expect(isTurnActive(makeThread({ status: "completed", runningSubagentCount: 1 }))).toBe(true);
+    }),
+  );
+});
+
+describe("service-owned work", () => {
+  it.effect.each([
+    { command: { name: "runChecks", input: { runId: "run-ai" } }, next: "checks" },
+    { command: { name: "saveFix", input: { runId: "run-ai", files: [] } }, next: "checks" },
+    { command: { name: "commit", input: { runId: "run-ai" } }, next: "commit" },
+  ] as const)("leaves $command.name alone and lets its outcome apply", ({ command, next }) =>
+    Effect.gen(function* () {
+      const base = makeRun({
+        status: "waiting",
+        ai: { ...makeRun().ai!, state: "waiting" },
+      });
+      const accepted = acceptCommand(command as RunCommand, base, AT);
+      const world = yield* makeWorld({ run: accepted });
+      expect(yield* runWatch(world)).toBe(accepted);
+      const outcome = yield* world.store.change(accepted.runId, {}, (current) =>
+        applyOutcome(current, { next, status: "waiting" }, AT),
+      );
+      expect(outcome).toMatchObject({ step: next, status: "waiting" });
+    }),
+  );
+
+  it.effect("a guarded save cannot overwrite a newer user state", () =>
+    Effect.gen(function* () {
+      const read = makeRun();
+      const world = yield* makeWorld({ run: read });
+      yield* world.store.change(read.runId, {}, (current) => ({
+        ...current,
+        status: "waiting",
+        ai: { ...current.ai!, state: "waiting" },
+      }));
+      const result = yield* provide(world, watch(read, world.memory));
+      expect(result).toMatchObject({ step: "ai", status: "waiting", ai: { state: "waiting" } });
+    }),
+  );
+
+  it.effect("items finish in place outside the ai step", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ run: makeRun({ step: "commit", status: "waiting" }) });
+      expect(yield* runWatch(world)).toMatchObject({
+        step: "commit",
+        status: "waiting",
+        ai: { state: "finished" },
+      });
+    }),
+  );
+
+  it.effect("finished checks drop open requests without changing position", () =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        step: "checks",
+        status: "waiting",
+        checks: { state: "passed", results: [] },
+        ai: {
+          ...makeRun().ai!,
+          purpose: "checks",
+          requests: [
+            { id: "q", kind: "question", path: "a.ts", text: "Which?", options: [], askedAt: AT },
+          ],
+        },
+      });
+      const world = yield* makeWorld({ run });
+      const result = yield* runWatch(world);
+      expect(result).toMatchObject({
+        step: "checks",
+        status: "waiting",
+        ai: { state: "finished" },
+      });
+      expect(result.ai?.requests).toEqual([]);
     }),
   );
 });
@@ -340,6 +442,19 @@ describe("settled AI work", () => {
     }),
   );
 
+  it.effect("waits with only an unlocked user decision left", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        run: makeRun({ items: [decided("a.ts", "you", false)] }),
+      });
+      expect(yield* runWatch(world)).toMatchObject({
+        step: "ai",
+        status: "waiting",
+        ai: { state: "waiting" },
+      });
+    }),
+  );
+
   it.effect("finishes decided items even when the provider failed at the end", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({
@@ -373,7 +488,14 @@ describe("settled AI work", () => {
           },
         ],
       };
-      const world = yield* makeWorld({ run: makeRun({ step, ai }) });
+      const world = yield* makeWorld({
+        run: makeRun({
+          step,
+          ai,
+          checks: { state: "failed", results: [] },
+          ...(purpose === "ci" ? { ship: { stage: "ci-failed", requiredChecks: [] } } : {}),
+        }),
+      });
       expect(yield* runWatch(world)).toMatchObject({
         step,
         status: "waiting",
@@ -388,6 +510,7 @@ describe("settled AI work", () => {
         run: makeRun({
           step: "ship",
           status: "waiting",
+          ship: { stage: "ci-failed", requiredChecks: [] },
           ai: { ...makeRun().ai!, purpose: "ci" },
         }),
         thread: makeThread({ status: "failed", lastError: "Provider died" }),
@@ -451,6 +574,119 @@ describe("settled AI work", () => {
       expect(yield* Effect.flip(runWatch(world))).toBe(failure);
       expect(yield* Ref.get(world.current)).toBe(run);
       expect(yield* Ref.get(world.events)).toEqual(["settle"]);
+    }),
+  );
+});
+
+describe("turn memory and thread answers", () => {
+  it.effect("settles a completed turn once even after the user saved again", () =>
+    Effect.gen(function* () {
+      const run = makeRun({ status: "waiting", ai: { ...makeRun().ai!, state: "waiting" } });
+      const world = yield* makeWorld({
+        run,
+        thread: makeThread({
+          status: "completed",
+          latestRunId: "thread-turn-1" as OrchestrationV2ThreadShell["latestRunId"],
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-01-01T00:00:01.000Z"),
+        }),
+      });
+      yield* world.store.change(run.runId, {}, (current) => current);
+      yield* Ref.set(world.events, []);
+      yield* runWatch(world);
+      yield* runWatch(world);
+      expect(yield* Ref.get(world.events)).toEqual(["settle", "save"]);
+    }),
+  );
+
+  it.effect("two ticks with an open request settle once and read the remote once", () =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        ai: {
+          ...makeRun().ai!,
+          requests: [
+            { id: "q", kind: "question", path: "a.ts", text: "Which?", options: [], askedAt: AT },
+          ],
+        },
+      });
+      const world = yield* makeWorld({ run });
+      yield* runWatch(world);
+      yield* runWatch(world);
+      expect(yield* Ref.get(world.events)).toEqual(["settle", "save"]);
+      expect(
+        (yield* Ref.get(world.gitCalls)).filter((input) => input.args[0] === "ls-remote"),
+      ).toHaveLength(1);
+    }),
+  );
+
+  it.effect("a later user message closes a question only after the item was decided", () =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        items: [
+          {
+            ...decided("a.ts"),
+            decision: {
+              by: "ai" as const,
+              choice: "custom" as const,
+              result: null,
+              at: "2026-01-01T00:00:02.000Z",
+            },
+          },
+        ],
+        ai: {
+          ...makeRun().ai!,
+          requests: [
+            { id: "q", kind: "question", path: "a.ts", text: "Which?", options: [], askedAt: AT },
+          ],
+        },
+      });
+      const world = yield* makeWorld({
+        run,
+        messages: [userMessage("human-1", "2026-01-01T00:00:01.000Z")],
+      });
+      expect(yield* runWatch(world)).toMatchObject({ ai: { state: "finished", requests: [] } });
+    }),
+  );
+
+  it.effect("a question stays open while its item is undecided", () =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        items: [item("a.ts", { assigned: "ai" })],
+        ai: {
+          ...makeRun().ai!,
+          requests: [
+            { id: "q", kind: "question", path: "a.ts", text: "Which?", options: [], askedAt: AT },
+          ],
+        },
+      });
+      const world = yield* makeWorld({
+        run,
+        messages: [userMessage("human-1", "2026-01-01T00:00:01.000Z")],
+      });
+      const result = yield* runWatch(world);
+      expect(result).toMatchObject({ status: "waiting", ai: { state: "waiting" } });
+      expect(result.ai?.requests).toHaveLength(1);
+    }),
+  );
+
+  it.effect("a later user message closes a checks question when the turn is over", () =>
+    Effect.gen(function* () {
+      const run = makeRun({
+        step: "checks",
+        status: "waiting",
+        checks: { state: "failed", results: [] },
+        ai: {
+          ...makeRun().ai!,
+          purpose: "checks",
+          requests: [
+            { id: "q", kind: "question", path: "a.ts", text: "Which?", options: [], askedAt: AT },
+          ],
+        },
+      });
+      const world = yield* makeWorld({
+        run,
+        messages: [userMessage("human-1", "2026-01-01T00:00:01.000Z")],
+      });
+      expect(yield* runWatch(world)).toMatchObject({ ai: { state: "finished", requests: [] } });
     }),
   );
 });
@@ -529,7 +765,7 @@ it.effect("settleAnswers stops on a commit before settling the folder or moving 
         ),
     } as unknown as GitVcsDriver.GitVcsDriver["Service"];
     const world = yield* makeWorld({ run, driver });
-    const result = yield* provide(world, settleAnswers(run));
+    const result = yield* provide(world, settleAnswers(run, makeThread()));
     expect(result.misused).toBe(true);
     expect(result.run).toMatchObject({ status: "stopped", stop: { action: "rebuild" } });
     expect(yield* Ref.get(world.events)).toEqual(["save"]);
@@ -726,6 +962,31 @@ describe("git misuse", () => {
         const world = yield* makeWorld({ run: fixture.run, driver: fixture.driver });
         expect(yield* runWatch(world)).toMatchObject({
           step: "checks",
+          status: "waiting",
+          ai: { state: "finished" },
+        });
+      }),
+    ),
+  );
+
+  it.live("finishes CI when the app already pushed the committed merge", () =>
+    inRealGit((fixture) =>
+      Effect.gen(function* () {
+        yield* fixture.git(fixture.folder, ["commit", "--quiet", "-m", "merge"]);
+        const sha = yield* fixture.git(fixture.folder, ["rev-parse", "HEAD"]);
+        const tree = yield* fixture.git(fixture.folder, ["rev-parse", "HEAD^{tree}"]);
+        yield* fixture.git(fixture.folder, ["push", "--quiet", "origin", fixture.run.branch]);
+        const run: Run = {
+          ...fixture.run,
+          step: "ship",
+          status: "waiting",
+          commit: { sha, tree, parents: [fixture.baseSha, fixture.upstreamSha] },
+          ship: { stage: "push-fix", pushedSha: sha, requiredChecks: [] },
+          ai: { ...fixture.run.ai!, purpose: "ci" },
+        };
+        const world = yield* makeWorld({ run, driver: fixture.driver });
+        expect(yield* runWatch(world)).toMatchObject({
+          step: "ship",
           status: "waiting",
           ai: { state: "finished" },
         });
