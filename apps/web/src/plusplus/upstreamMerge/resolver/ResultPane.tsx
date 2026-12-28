@@ -386,6 +386,20 @@ function canBeReplaced(run: Run, item: Item): boolean {
   return item.changes.length === 0 || item.changes.some((change) => change.locked !== true);
 }
 
+/** Whether a choice made above would replace the started text shown below it. */
+export function replacesStartedText({ run, resolved, resolver }: ResultProps): boolean {
+  const { item } = resolved;
+  if (!resolver.allowed || !canBeReplaced(run, item)) return false;
+  const draft = resolver.drafts[item.path] ?? EMPTY_DRAFT;
+  if (item.changes.length > 0) return wholeText(resolved, draft) !== null;
+  if (!resolved.byHand) return false;
+  if (draft.text !== null) return true;
+  // The loaded content still carries the file "Clear decision" or "Leave for AI" just dropped.
+  if (draft.cleared || resolved.picked === "ai") return false;
+  // The merged file as git left it is not yet the user's text, so no choice can lose it.
+  return item.draft !== undefined || item.decision?.choice === "custom";
+}
+
 /**
  * The whole-file text of an item with changes, below them. An earlier text the server kept, after a
  * moved main or a choice taken back, stays in reach here.
@@ -419,7 +433,7 @@ export function FileText({ run, resolved, resolver }: ResultProps) {
       ) : (
         <FixedText resolved={resolved} text={text} />
       )}
-      {resolver.allowed && canBeReplaced(run, item) ? <ReplaceNotice /> : null}
+      {replacesStartedText({ run, resolved, resolver }) ? <ReplaceNotice /> : null}
       {draft.text === null ? null : (
         <SaveFailure run={run} resolved={resolved} resolver={resolver} />
       )}
@@ -512,9 +526,6 @@ function WholeFileEditor({ run, resolved, resolver }: ResultProps) {
   const text = typed ?? (dropped ? null : resolved.text);
   const value = text ?? "";
   const blank = value.trim() === "";
-  // The merged file as git left it is not yet the user's text, so no choice can lose it.
-  const own = typed !== undefined && typed !== null;
-  const kept = item.draft !== undefined || item.decision?.choice === "custom";
   return (
     <>
       <HandEditor
@@ -531,9 +542,7 @@ function WholeFileEditor({ run, resolved, resolver }: ResultProps) {
         onBlur={() => resolver.flush(item)}
         onUse={() => sendLines(resolver, item, { id: null, text: value })}
       />
-      {(own || (kept && !dropped)) && resolver.allowed && canBeReplaced(run, item) ? (
-        <ReplaceNotice />
-      ) : null}
+      {replacesStartedText({ run, resolved, resolver }) ? <ReplaceNotice /> : null}
     </>
   );
 }

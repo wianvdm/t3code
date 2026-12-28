@@ -370,7 +370,7 @@
   "f0760b48743394eb": ["A verificação ", ["name"], " foi ignorada."],
   "0474eb6b3d2a9055": ["A verificação ", ["name"], " falhou."],
   "1e4ffdc25fe7eba1": "Tentar novamente não ajuda aqui. Refazer mantém suas escolhas; descartar recomeça do zero.",
-  "b24d8d7d27078ebe": "Tentar novamente não ajuda aqui. Refaça o merge ou conclua-o fora do aplicativo; o resultado é lido do repositório.",
+  "b24d8d7d27078ebe": "Tentar novamente não ajuda aqui. Refaça o merge ou conclua-o fora do app; o resultado é lido do repositório.",
   "247163f1533c6e71": "A branch mudou. Esta página mostra o novo estado.",
   "a03e9995af0c2907": ["Abrir merge do upstream: ", ["label"], ", ", ["detail"]],
   "0475363ab0dea4b0": "Novo",
@@ -576,7 +576,7 @@
   ],
   "567bebcda412d658": "Só você pode executar estas etapas. Depois, execute as verificações novamente.",
   "e27c4baab63adf88": "Corrija-as aqui ou deixe a IA fazer isso.",
-  "34288affcafbb1d7": "Deixe a IA corrigi-los, ou corrija-os na pasta de merge e execute as verificações novamente.",
+  "34288affcafbb1d7": "Deixe a IA corrigi-las, ou corrija-as na pasta de merge e execute as verificações novamente.",
   "ca917a6951423f35": [
     [
       "count",
@@ -947,6 +947,7 @@
     ["count"],
     " mudanças deste arquivo. Decida uma de cada vez abaixo."
   ],
+  "7dfce556ae161223": "Escolher aqui substitui o texto que você começou abaixo.",
   "dd01809faf3684da": "Suas mudanças anteriores estão bloqueadas. Decida apenas as que faltam.",
   "a4ecd7a4bf76f3c5": "Concluir este item",
   "d3de3558225993bc": "A IA já resolveu este item.",

@@ -908,10 +908,30 @@ it.each(views)("replaces the kept text only on a choice in %s", async (view) => 
   expect(app.decisions).toHaveLength(2);
 });
 
+const CHOOSING = "Choosing here replaces the text you started below.";
+
 it.each(views)("says before a choice that it replaces the kept text in %s", async (view) => {
+  await page.viewport(420, 900);
   await using _app = await setupApplying(KEPT_ITEM, view);
 
   await expect.element(page.getByText("Choosing a change replaces this text.")).toBeVisible();
+  const sentence = page.getByText(CHOOSING, { exact: true });
+  await expect.element(sentence).toBeVisible();
+  const first = button("Take upstream").element();
+  expect(sentence.element().compareDocumentPosition(first)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(sentence.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    first.getBoundingClientRect().top,
+  );
+});
+
+it.each(views)("says nothing about replacing where no text was started in %s", async (view) => {
+  await using _app = await setupApplying(
+    { item: { kind: "both-changed" }, changes: TWO_CHANGES },
+    view,
+  );
+
+  await expect.element(button("Take upstream")).toBeVisible();
+  await expect.element(page.getByText(CHOOSING)).not.toBeInTheDocument();
 });
 
 it("says nothing about replacing a locked item's text", async () => {
@@ -922,6 +942,7 @@ it("says nothing about replacing a locked item's text", async () => {
   await expect
     .element(page.getByText("Choosing a change replaces this text."))
     .not.toBeInTheDocument();
+  await expect.element(page.getByText(CHOOSING)).not.toBeInTheDocument();
 });
 
 it("keeps typed text over the kept one when its save is refused", async () => {

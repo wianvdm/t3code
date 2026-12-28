@@ -733,6 +733,20 @@ it("says when origin and GitHub were last read beside the push", async () => {
 
 const readLine = () => page.getByText(/^Read from origin and GitHub/);
 
+it("says the oldest read opening the pull request depends on", async () => {
+  const facts = mergeFixtures["ship-pr"].snapshot.run!.facts;
+  await using _app = await setup("ship-pr", {
+    facts: {
+      ...facts,
+      "branch-pushed": { state: "yes", checkedAt: "2026-12-27T09:00:00.000Z" },
+      "pr-open": { state: "no", checkedAt: "2026-12-27T07:00:00.000Z" },
+    },
+  });
+
+  await expect.element(button("Open the pull request")).toBeVisible();
+  await expect.element(page.getByText("Read from origin and GitHub at 09:00 SAST.")).toBeVisible();
+});
+
 it("says the oldest read the merge button depends on, and nothing when one is missing", async () => {
   const facts = mergeFixtures["ship-merge"].snapshot.run!.facts;
   const read = (hour: string) => ({

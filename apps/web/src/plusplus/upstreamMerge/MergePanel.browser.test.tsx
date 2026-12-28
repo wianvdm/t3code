@@ -1004,6 +1004,20 @@ it("shows no old error when the answer lands after the run moved on", async () =
   await expect.element(page.getByText("Too late.")).not.toBeInTheDocument();
 });
 
+it("says when origin was last read beside the push", async () => {
+  await using panel = await livePanel(
+    snapshotOf("ship-push", "run-push-read", (run) => ({
+      facts: {
+        ...run.facts,
+        "branch-pushed": { state: "no", checkedAt: "2026-12-27T08:00:00.000Z" },
+      },
+    })),
+  );
+
+  await panel.shows("ship-push");
+  await expect.element(page.getByText("Read from origin and GitHub at 10:00 SAST.")).toBeVisible();
+});
+
 it("shows the commit it pushes and what only the user can do beside it", async () => {
   const warning = {
     message: "Turn off the added workflow straight after the push.",

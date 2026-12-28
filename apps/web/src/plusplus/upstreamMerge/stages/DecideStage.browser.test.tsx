@@ -1360,11 +1360,14 @@ it("keeps the resolver in place while a started item is typed, saved and kept", 
   await using app = await setup([keptItem]);
   await expect.element(keptLines()).toBeVisible();
   const release = holdNextWrite(app.server);
-  const resolverTop = () => keptLines().element().getBoundingClientRect().top;
+  const top = (element: Element) => element.getBoundingClientRect().top;
+  const heading = page.getByRole("heading", { level: 1, name: "Your decisions" });
+  // Measured from the heading: typing scrolls the page, which moves both.
+  const resolverTop = () => top(keptLines().element()) - top(heading.element());
 
+  const before = resolverTop();
   await keptLines().fill("typed by hand");
   await expect.element(unfinishedNote()).toBeVisible();
-  const before = resolverTop();
   keptLines().element().blur();
   await vi.waitFor(() => expect(app.server.writes).toHaveLength(1));
   release();

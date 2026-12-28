@@ -13,6 +13,7 @@ import {
   type ResolvedItem,
   type Slot,
 } from "./resolver.logic";
+import { replacesStartedText } from "./ResultPane";
 import type { ResolverHandle } from "./useResolver";
 
 const PATH_LIMIT = 52;
@@ -191,6 +192,9 @@ export function ItemChoices(props: ItemChoicesProps) {
         <p className={HELP_CLASS}>
           {gt`These buttons decide all ${{ count: totalChanges }} changes in this file. Decide one change at a time below.`}
         </p>
+      ) : null}
+      {replacesStartedText({ run, resolved, resolver }) ? (
+        <p className={HELP_CLASS}>{gt`Choosing here replaces the text you started below.`}</p>
       ) : null}
       <div className="flex flex-wrap gap-1.5">
         {options.map((option) => {

@@ -576,7 +576,7 @@
   ],
   "567bebcda412d658": "Solo tú puedes hacer estos pasos. Después vuelve a ejecutar las comprobaciones.",
   "e27c4baab63adf88": "Corrígelas aquí o deja que lo haga la IA.",
-  "34288affcafbb1d7": "Deja que la IA los corrija, o corrígelos en la carpeta de fusión y vuelve a ejecutar las comprobaciones.",
+  "34288affcafbb1d7": "Deja que la IA las corrija, o corrígelas en la carpeta de fusión y vuelve a ejecutar las comprobaciones.",
   "ca917a6951423f35": [
     [
       "count",
@@ -948,6 +948,7 @@
     ["count"],
     " cambios de este archivo. Abajo puedes decidir uno a uno."
   ],
+  "7dfce556ae161223": "Elegir aquí reemplaza el texto que empezaste abajo.",
   "dd01809faf3684da": "Tus cambios anteriores están bloqueados. Decide solo los que faltan.",
   "a4ecd7a4bf76f3c5": "Terminar con este elemento",
   "d3de3558225993bc": "La IA ya ha resuelto este elemento.",
