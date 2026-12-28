@@ -1014,28 +1014,13 @@ const make = Effect.gen(function* () {
       : { next: current.step, status: reason === "close" ? "closed" : "discarded" };
   });
 
-  const unreadableCommit = (folder: Leftovers.MergeFolder, name: string) =>
-    stageFailure("git", [
-      `Commit '${name}' cannot be read, so it cannot be listed. Restore the object, or give the commit up: delete the folder yourself, run git worktree remove --force "${folder.path}", then run git update-ref -d refs/heads/${folder.branch}. Then try again.`,
-    ]);
-
   const branchTip = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
-    unreadable: "list" | "fail" = "list",
   ): Effect.fn.Return<string | null, StageFailure> {
     const ref = `refs/heads/${folder.branch}`;
-    const describe = (failure: StageFailure) =>
-      unreadable === "fail" ? unreadableCommit(folder, ref) : failure;
-    const exists = yield* refExists(folder, ref).pipe(Effect.mapError(describe));
-    if (!exists) return null;
-    const result = yield* execute(folder, ["show-ref", "--verify", "--hash", ref]).pipe(
-      Effect.mapError(describe),
-    );
-    if (result.exitCode !== 0) {
-      return yield* unreadable === "fail"
-        ? unreadableCommit(folder, ref)
-        : stageFailure("git", outputLines(result));
-    }
+    if (!(yield* refExists(folder, ref))) return null;
+    const result = yield* execute(folder, ["show-ref", "--verify", "--hash", ref]);
+    if (result.exitCode !== 0) return yield* stageFailure("git", outputLines(result));
     const sha = result.stdout.trim();
     return sha === "" ? null : sha;
   });
@@ -1061,6 +1046,31 @@ const make = Effect.gen(function* () {
     return yield* stageFailure("git", outputLines(reachable));
   });
 
+  const worktreeState = Effect.fnUntraced(function* (folder: Leftovers.MergeFolder) {
+    const realParent = yield* fileSystem
+      .realPath(path.dirname(folder.path))
+      .pipe(
+        Effect.mapError((cause) =>
+          causedFailure(cause, stageFailure("folder", errorLines(cause), folder.path)),
+        ),
+      );
+    const alternate = path.join(realParent, path.basename(folder.path));
+    const result = yield* execute(folder, ["worktree", "list", "--porcelain", "-z"]);
+    if (result.exitCode !== 0) return yield* stageFailure("git", outputLines(result));
+    for (const record of result.stdout.split("\0\0")) {
+      const fields = record.split("\0");
+      const worktree = fields.find((field) => field.startsWith("worktree "));
+      if (worktree === undefined) continue;
+      const listed = worktree.slice(9);
+      if (!samePath(folder.path, listed) && !samePath(alternate, listed)) continue;
+      return {
+        head: fields.find((field) => field.startsWith("HEAD "))?.slice(5) ?? null,
+        branch: fields.find((field) => field.startsWith("branch "))?.slice(7) ?? null,
+      };
+    }
+    return null;
+  });
+
   const looseCommits = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
     unreadable: "list" | "fail" = "list",
@@ -1068,23 +1078,18 @@ const make = Effect.gen(function* () {
     { readonly branch: string | null; readonly tip: string | null; readonly head: string | null },
     StageFailure
   > {
-    const unreachable = (sha: string) =>
-      unreachableCommit(folder, sha, unreadable).pipe(
-        Effect.mapError((failure) =>
-          unreadable === "fail" ? unreadableCommit(folder, sha) : failure,
-        ),
-      );
-    const branch = yield* branchTip(folder, unreadable);
-    const tip = branch !== null && (yield* unreachable(branch)) !== null ? branch : null;
-    const worktreeHead = yield* leftovers
-      .worktreeHead(folder)
-      .pipe(
-        Effect.mapError((cause) => causedFailure(cause, stageFailure("git", errorLines(cause)))),
-      );
+    const branch = yield* branchTip(folder);
+    const tip =
+      branch !== null && (yield* unreachableCommit(folder, branch, unreadable)) !== null
+        ? branch
+        : null;
+    const state = yield* worktreeState(folder);
+    const head = state?.head ?? null;
     if (unreadable === "fail") {
       const unreadableHead = () =>
         stageFailure("git", [
-          `HEAD of '${folder.path}' cannot be read, so commits only it holds cannot be listed. Run git worktree repair "${folder.path}". If that does not help, delete the folder yourself, then run git worktree remove --force "${folder.path}". Deleting it gives up what only its HEAD held. Then try again.`,
+          `HEAD of '${folder.path}' cannot be read, so commits only it holds cannot be listed.`,
+          `git worktree repair "${folder.path}" may restore it.`,
         ]);
       if ((yield* currentRegistration(folder)) === "none") {
         const orphanedAdmin = yield* Effect.try({
@@ -1099,34 +1104,18 @@ const make = Effect.gen(function* () {
         if (orphanedAdmin) return yield* unreadableHead();
         return { branch, tip, head: null };
       }
-      if (worktreeHead === null || /^0+$/u.test(worktreeHead)) {
-        const symbolic = yield* git
-          .execute({
-            operation: "CleanupModule.worktreeHead",
-            cwd: folder.path,
-            args: ["symbolic-ref", "-q", "HEAD"],
-            allowNonZeroExit: true,
-          })
-          .pipe(Effect.mapError((cause) => causedFailure(cause, unreadableHead())));
-        if (symbolic.exitCode !== 0 && symbolic.exitCode !== 1) {
-          return yield* unreadableHead();
-        }
-        if (symbolic.exitCode === 0) {
-          const ref = symbolic.stdout.trim();
-          if (ref === "") return yield* unreadableHead();
-          const exists = yield* refExists(folder, ref).pipe(Effect.mapError(unreadableHead));
-          if (!exists) return { branch, tip, head: null };
+      if (head === null || /^0+$/u.test(head)) {
+        if (state?.branch !== null && state?.branch !== undefined) {
+          if (!(yield* refExists(folder, state.branch))) return { branch, tip, head: null };
         }
         return yield* unreadableHead();
       }
     }
-    if (worktreeHead === null || /^0+$/u.test(worktreeHead)) {
+    if (head === null || /^0+$/u.test(head)) return { branch, tip, head: null };
+    if (head === branch || (yield* unreachableCommit(folder, head, unreadable)) === null) {
       return { branch, tip, head: null };
     }
-    if (worktreeHead === branch || (yield* unreachable(worktreeHead)) === null) {
-      return { branch, tip, head: null };
-    }
-    return { branch, tip, head: worktreeHead };
+    return { branch, tip, head };
   });
 
   const closeLooseCommits = Effect.fnUntraced(function* (
@@ -1143,11 +1132,7 @@ const make = Effect.gen(function* () {
       if (
         sha !== null &&
         !(options.expendable ?? new Set()).has(sha) &&
-        !(yield* containedElsewhere(folder, sha, options.excludedRef).pipe(
-          Effect.mapError((failure) =>
-            options.unreadable === "fail" ? unreadableCommit(folder, sha) : failure,
-          ),
-        ))
+        !(yield* containedElsewhere(folder, sha, options.excludedRef))
       ) {
         commits.push(sha);
       }
@@ -1188,10 +1173,7 @@ const make = Effect.gen(function* () {
     return yield* requireCloseCommits(folder, expendable, `refs/remotes/origin/${folder.branch}`);
   });
 
-  const inspectClear = Effect.fnUntraced(function* (
-    leftover: Leftover,
-    unreadable: "list" | "fail" = "fail",
-  ) {
+  const inspectClear = Effect.fnUntraced(function* (leftover: Leftover, afterWorker = false) {
     const fresh = yield* leftovers.inspect(leftover.path);
     if (fresh.ownedBy === null) {
       return yield* operationFailed("Ownership of this folder could not be proven.");
@@ -1206,7 +1188,17 @@ const make = Effect.gen(function* () {
     if (folder === null) {
       return yield* operationFailed(`'${fresh.path}' is not an owned upstream merge folder.`);
     }
-    const loose = yield* closeLooseCommits(folder, { unreadable });
+    const loose = yield* closeLooseCommits(folder, { unreadable: "fail" }).pipe(
+      Effect.mapError((failure) => {
+        if (afterWorker) return failure;
+        const repair = failure.lines.filter((line) => line.startsWith("git worktree repair "));
+        return stageFailure(failure.code, [
+          ...failure.lines.filter((line) => !repair.includes(line)),
+          `Nothing was removed, because what '${folder.path}' holds cannot be listed.`,
+          ...repair,
+        ]);
+      }),
+    );
     return {
       fresh,
       folder,
@@ -1215,35 +1207,62 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const keepCommit = Effect.fnUntraced(function* (folder: Leftovers.MergeFolder, sha: string) {
+    const base = `keep-${sha.slice(0, 7)}`;
+    for (let index = 1; ; index++) {
+      const name = index === 1 ? base : `${base}-${index}`;
+      const ref = `refs/heads/${name}`;
+      if (yield* refExists(folder, ref)) {
+        const existing = yield* execute(folder, ["show-ref", "--verify", "--hash", ref]);
+        if (existing.exitCode !== 0) return yield* stageFailure("git", outputLines(existing));
+        if (existing.stdout.trim() === sha) return name;
+        continue;
+      }
+      const created = yield* execute(folder, ["branch", name, sha], true);
+      if (created.exitCode !== 0) return yield* stageFailure("git", outputLines(created));
+      yield* Effect.logInfo(`Kept commit '${sha}' on branch '${name}'.`);
+      return name;
+    }
+  });
+
   const clearWork = Effect.fnUntraced(function* (
     leftover: Leftover,
     confirmed: Loss | undefined,
-  ): Effect.fn.Return<Loss | null, StageFailure | MergeFailure> {
+  ): Effect.fn.Return<
+    Loss | { readonly kept: ReadonlyArray<string> } | null,
+    StageFailure | MergeFailure
+  > {
     const current = yield* inspectClear(leftover);
     if (!canRemove(current.loss, confirmed)) return current.loss;
     const registration = yield* currentRegistration(current.folder);
     if (yield* pathExists(current.folder.path)) {
       yield* removeWithWorkerAndWait(current.folder.path, FOREGROUND_WORKER_TIMEOUT);
     }
-    const afterWorker = yield* inspectClear(leftover, "list");
-    if (afterWorker.loss.commits.some((sha) => !current.loss.commits.includes(sha))) {
-      return afterWorker.loss;
+    const afterWorker = yield* inspectClear(leftover, true);
+    const kept: string[] = [];
+    for (const sha of afterWorker.loss.commits) {
+      if (!current.loss.commits.includes(sha)) kept.push(yield* keepCommit(current.folder, sha));
     }
     yield* dropRegistration(current.folder, registration);
-    if (current.branch !== null) {
-      yield* Effect.logInfo(`Deleting branch '${current.folder.branch}' at '${current.branch}'.`);
+    if (afterWorker.branch !== null) {
+      yield* Effect.logInfo(
+        `Deleting branch '${current.folder.branch}' at '${afterWorker.branch}'.`,
+      );
     }
-    yield* deleteRefs(current.folder, { tip: current.branch });
+    yield* deleteRefs(current.folder, { tip: afterWorker.branch });
     yield* verify(current.folder);
     yield* scanForDeletes(current.folder.checkout);
-    return null;
+    return kept.length === 0 ? null : { kept };
   });
 
   const clear = Effect.fn("CleanupModule.clear")(
     function* (
       leftover: Leftover,
       confirmed: Loss | undefined,
-    ): Effect.fn.Return<Loss | null, StageFailure | MergeFailure> {
+    ): Effect.fn.Return<
+      Loss | { readonly kept: ReadonlyArray<string> } | null,
+      StageFailure | MergeFailure
+    > {
       const current = yield* inspectClear(leftover);
       if (!canRemove(current.loss, confirmed)) return current.loss;
       return yield* clearWork(leftover, confirmed);

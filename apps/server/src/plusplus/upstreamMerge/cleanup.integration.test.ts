@@ -260,6 +260,7 @@ interface Hooks {
   readonly workerGate: Effect.Effect<void>;
   /** Runs after the worker moved the files but before it moved .git. */
   readonly duringWorker?: Effect.Effect<void>;
+  readonly leaveWorkerAside?: boolean;
   readonly children: Store.ChildProcesses["Service"];
   readonly failDeregistration: Ref.Ref<boolean>;
 }
@@ -353,7 +354,7 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture) {
                     Effect.tap(() => hooks.duringWorker!),
                     Effect.tap((aside) =>
                       Effect.sync(() => {
-                        removeByHand(fixture, aside);
+                        if (hooks.leaveWorkerAside !== true) removeByHand(fixture, aside);
                         removeByHand(fixture, fixture.folder);
                       }),
                     ),
@@ -622,15 +623,18 @@ it.live("fixBlocker loss confirmation names an unpushed detached HEAD beside fil
   }),
 );
 
-it.live.each(["retry", "restart", "rescued"] as const)(
-  "a detached commit written while files move survives clear and can continue on %s",
+it.live.each(["detached", "branch", "collision", "restart"] as const)(
+  "a commit written while files move is kept and removal finishes: %s",
   (mode) =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture;
       const harness = yield* makeHarness(fixture);
       addMergeFolder(fixture);
       configureReleaseCheck(fixture);
-      git(fixture.folder, "checkout", "--detach");
+      if (mode !== "branch") {
+        git(fixture.folder, "checkout", "--detach");
+        git(fixture.checkout, "update-ref", "-d", `refs/heads/${BRANCH}`);
+      }
       const shown: Array<Release> = [];
       let later = "";
       const duringWorker = Effect.sync(() => {
@@ -638,8 +642,12 @@ it.live.each(["retry", "restart", "rescued"] as const)(
         git(fixture.folder, "add", "during-worker.txt");
         git(fixture.folder, "commit", "-m", "during worker");
         later = git(fixture.folder, "rev-parse", "HEAD");
+        if (mode === "collision") {
+          git(fixture.checkout, "branch", `keep-${later.slice(0, 7)}`, fixture.head);
+        }
       });
       const initial = blockedFolderRelease();
+      let interrupted: Release | undefined;
 
       yield* inReleaseServer(
         fixture,
@@ -651,79 +659,96 @@ it.live.each(["retry", "restart", "rescued"] as const)(
               release.fixBlocker(releaseProject(fixture, initial, shown), "folder", undefined),
             );
             const first = shown.at(-1)!;
-            const refusal = yield* Effect.flip(
-              release.fixBlocker(
-                releaseProject(fixture, first, shown),
-                "folder",
-                confirmationOf(first.blocker!),
-              ),
+            interrupted = yield* release.fixBlocker(
+              releaseProject(fixture, first, shown),
+              "folder",
+              confirmationOf(first.blocker!),
             );
-            expect(refusal.code).toBe("has_files");
-            expect(shown.at(-1)?.blocker).toMatchObject({ fileCount: 0, commits: [later] });
-            expect(refusal.message).toContain(`git branch keep-${later.slice(0, 7)} ${later}`);
-            expect(NodeFS.existsSync(fixture.folder)).toBe(false);
-            expect(isRegistered(fixture, fixture.folder)).toBe(true);
-            expect(git(fixture.checkout, "worktree", "list", "--porcelain")).toContain(later);
-            if (mode === "retry") {
-              const interrupted = shown.at(-1)!;
-              yield* Effect.flip(
-                release.fixBlocker(
+            const keep = `keep-${later.slice(0, 7)}${mode === "collision" ? "-2" : ""}`;
+            expect(interrupted).toMatchObject({
+              state: "blocked",
+              blocker: {
+                fix: "failed",
+                error: `A commit was made while '${NodePath.basename(fixture.folder)}' was being removed. It is now on branch '${keep}'. The folder is gone; check again.`,
+              },
+            });
+            expectGone(fixture);
+            expect(git(fixture.checkout, "rev-parse", keep)).toBe(later);
+            git(fixture.checkout, "worktree", "prune");
+            expect(git(fixture.checkout, "rev-parse", keep)).toBe(later);
+            if (mode !== "restart") {
+              expect(
+                yield* release.fixBlocker(
                   releaseProject(fixture, interrupted, shown),
                   "folder",
                   undefined,
                 ),
-              );
-              const retry = shown.at(-1)!;
-              expect(retry.blocker?.commits).toEqual([later]);
-              expect(
-                yield* release.fixBlocker(
-                  releaseProject(fixture, retry, shown),
-                  "folder",
-                  confirmationOf(retry.blocker!),
-                ),
               ).toMatchObject({ checkedAt: expect.any(String) });
-              expectGone(fixture);
+            } else {
+              expect(asidesOf(fixture)).not.toEqual([]);
             }
           }),
-        { duringWorker },
+        { duringWorker, leaveWorkerAside: mode === "restart" },
       );
-      if (mode === "retry") return;
 
-      yield* inReleaseServer(fixture, harness, ({ cleanup, release }) =>
-        Effect.gen(function* () {
-          yield* cleanup.resumeDeletes();
-          expect(isRegistered(fixture, fixture.folder)).toBe(true);
-          const interrupted = shown.at(-1)!;
-          if (mode === "rescued") {
-            git(fixture.checkout, "branch", `keep-${later.slice(0, 7)}`, later);
+      if (mode === "restart") {
+        yield* inReleaseServer(fixture, harness, ({ cleanup, release }) =>
+          Effect.gen(function* () {
+            yield* cleanup.resumeDeletes();
+            yield* harness.asidesGone;
             expect(
               yield* release.fixBlocker(
-                releaseProject(fixture, interrupted, shown),
+                releaseProject(fixture, interrupted!, shown),
                 "folder",
                 undefined,
               ),
             ).toMatchObject({ checkedAt: expect.any(String) });
-          } else {
-            yield* Effect.flip(
-              release.fixBlocker(releaseProject(fixture, interrupted, shown), "folder", undefined),
-            );
-            const retry = shown.at(-1)!;
-            expect(retry.blocker?.commits).toEqual([later]);
-            expect(
-              yield* release.fixBlocker(
-                releaseProject(fixture, retry, shown),
-                "folder",
-                confirmationOf(retry.blocker!),
-              ),
-            ).toMatchObject({ checkedAt: expect.any(String) });
-          }
-          expectGone(fixture);
-        }),
-      );
-      if (mode === "rescued") {
-        expect(git(fixture.checkout, "rev-parse", `keep-${later.slice(0, 7)}`)).toBe(later);
+            expect(git(fixture.checkout, "rev-parse", `keep-${later.slice(0, 7)}`)).toBe(later);
+          }),
+        );
       }
     }),
+);
+
+it.live("clear stops when the second reading fails after the worker", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    addMergeFolder(fixture);
+    configureReleaseCheck(fixture);
+    const shown: Array<Release> = [];
+    const baseObject = NodePath.join(
+      fixture.checkout,
+      ".git",
+      "objects",
+      fixture.head.slice(0, 2),
+      fixture.head.slice(2),
+    );
+    yield* inReleaseServer(
+      fixture,
+      harness,
+      ({ release, store }) =>
+        Effect.gen(function* () {
+          yield* holdReleaseElsewhere(store, fixture);
+          const initial = blockedFolderRelease();
+          yield* Effect.flip(
+            release.fixBlocker(releaseProject(fixture, initial, shown), "folder", undefined),
+          );
+          const first = shown.at(-1)!;
+          const stopped = yield* release.fixBlocker(
+            releaseProject(fixture, first, shown),
+            "folder",
+            confirmationOf(first.blocker!),
+          );
+          expect(stopped.blocker?.error).toContain("fatal:");
+          expect(isRegistered(fixture, fixture.folder)).toBe(true);
+          expect(git(fixture.checkout, "rev-parse", BRANCH)).toBe(fixture.head);
+        }),
+      {
+        duringWorker: Effect.sync(() => NodeFS.unlinkSync(baseObject)),
+      },
+    );
+  }),
 );
 
 it.live.each(["commit", "file"] as const)(

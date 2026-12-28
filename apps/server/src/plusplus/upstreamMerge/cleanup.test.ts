@@ -54,6 +54,11 @@ const filesOnly = (leftover: Leftover): Loss => ({
   commits: [],
 });
 
+const asLoss = (answer: Loss | { readonly kept: ReadonlyArray<string> } | null) => {
+  if (answer !== null && !("commits" in answer)) throw new Error("unexpected kept answer");
+  return answer;
+};
+
 const assertInside = (root: string, target: string) => {
   const relative = NodePath.relative(root, NodePath.resolve(target));
   expect(relative).not.toBe("");
@@ -744,7 +749,7 @@ it.effect("clear reports both the real files and unreachable commit before remov
       );
       const cleanup = yield* CleanupModule;
       const leftover = yield* cleanup.inspect(fixture.folder);
-      const loss = yield* cleanup.clear(leftover, undefined);
+      const loss = asLoss(yield* cleanup.clear(leftover, undefined));
       expect(loss).toEqual({ realFiles: leftover.realFiles, commits: [unreachable] });
       expect(NodeFS.readFileSync(NodePath.join(fixture.folder, "work.txt"), "utf8")).toBe(
         "work.txt",
@@ -1034,7 +1039,7 @@ it.effect("clear names an unreachable real commit and accepts it after the base 
         );
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
-        const loss = yield* cleanup.clear(leftover, undefined);
+        const loss = asLoss(yield* cleanup.clear(leftover, undefined));
         expect(loss?.commits).toEqual([history.merged]);
         expect(NodeFS.existsSync(fixture.folder)).toBe(true);
 
@@ -1057,7 +1062,7 @@ it.effect("clear accepts the exact loss for an unreachable branch-only leftover"
       );
       const cleanup = yield* CleanupModule;
       const leftover = yield* cleanup.inspect(fixture.folder);
-      const loss = yield* cleanup.clear(leftover, undefined);
+      const loss = asLoss(yield* cleanup.clear(leftover, undefined));
       expect(loss).toEqual({ realFiles: leftover.realFiles, commits: [unreachable] });
       expect(yield* cleanup.clear(leftover, loss!)).toBeNull();
       expect(NodeFS.existsSync(fixture.folder)).toBe(false);
@@ -1636,7 +1641,7 @@ it.live("clear names an unreachable detached HEAD in a registered leftover", () 
         const detached = realGit(fixture.folder, "rev-parse", "HEAD");
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
-        const loss = yield* cleanup.clear(leftover, undefined);
+        const loss = asLoss(yield* cleanup.clear(leftover, undefined));
         expect(loss?.commits).toEqual([detached]);
         expect(loss?.realFiles).toEqual(leftover.realFiles);
         expect(realGit(fixture.folder, "rev-parse", "HEAD")).toBe(detached);
@@ -1646,36 +1651,73 @@ it.live("clear names an unreachable detached HEAD in a registered leftover", () 
   ),
 );
 
-it.live("clear refuses an unreadable branch commit without removing its folder or ref", () =>
+const expectSafeReadError = (error: MergeFailure, folder: string) => {
+  expect(error.message).toContain(
+    `Nothing was removed, because what '${folder}' holds cannot be listed.`,
+  );
+  for (const command of ["remove --force", "update-ref", "branch -D", "prune"]) {
+    expect(error.message).not.toContain(command);
+  }
+  expect(error.message).not.toContain("delete the folder");
+};
+
+it.live.each(["branch", "detached HEAD"] as const)(
+  "clear reports an unreadable %s without deletion advice",
+  (kind) =>
+    withHarness(
+      ({ fixture }) =>
+        Effect.gen(function* () {
+          addRealMergedWorktree(fixture);
+          const tip = commitInMerge(fixture, "readable-tip.txt");
+          if (kind === "detached HEAD") realGit(fixture.folder, "checkout", "--detach");
+          const loose = commitInMerge(fixture, "unreadable.txt");
+          const object = NodePath.join(
+            fixture.checkout,
+            ".git",
+            "objects",
+            loose.slice(0, 2),
+            loose.slice(2),
+          );
+          assertInside(fixture.root, object);
+          NodeFS.unlinkSync(object);
+          const cleanup = yield* CleanupModule;
+          const leftover = yield* cleanup.inspect(fixture.folder);
+          const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
+          expect(error.code).toBe("operation_failed");
+          expect(error.message).toContain("fatal:");
+          expectSafeReadError(error, fixture.folder);
+          expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+          expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(
+            kind === "branch" ? loose : tip,
+          );
+          expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+        }),
+      { realDriver: true },
+    ),
+);
+
+it.live("clear reports a broken base ref as a read failure without deletion advice", () =>
   withHarness(
     ({ fixture }) =>
       Effect.gen(function* () {
-        addRealMergedWorktree(fixture);
-        const loose = commitInMerge(fixture, "unreadable.txt");
+        const history = addRealMergedWorktree(fixture);
+        const loose = commitInMerge(fixture, "loose.txt");
         const object = NodePath.join(
           fixture.checkout,
           ".git",
           "objects",
-          loose.slice(0, 2),
-          loose.slice(2),
+          history.base.slice(0, 2),
+          history.base.slice(2),
         );
-        assertInside(fixture.root, object);
         NodeFS.unlinkSync(object);
         const cleanup = yield* CleanupModule;
-        const leftover = yield* cleanup.inspect(fixture.folder);
-        const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
-        expect(error.code).toBe("operation_failed");
-        expect(error.message).toBe(
-          `Commit 'refs/heads/${BRANCH}' cannot be read, so it cannot be listed. Restore the object, or give the commit up: delete the folder yourself, run git worktree remove --force "${fixture.folder}", then run git update-ref -d refs/heads/${BRANCH}. Then try again.`,
-        );
-        expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+        const error = yield* cleanup
+          .clear(yield* cleanup.inspect(fixture.folder), undefined)
+          .pipe(Effect.flip);
+        expect(error.message).toContain(history.base);
+        expect(error.message).not.toContain(`Commit '${loose}' cannot be read`);
+        expectSafeReadError(error, fixture.folder);
         expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(loose);
-        expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
-
-        removeTree(fixture.root, fixture.folder, fixture.sentinel);
-        realGit(fixture.checkout, "worktree", "remove", "--force", fixture.folder);
-        realGit(fixture.checkout, "update-ref", "-d", `refs/heads/${BRANCH}`);
-        expect(yield* cleanup.clear(yield* cleanup.inspect(fixture.folder), undefined)).toBeNull();
       }),
     { realDriver: true },
   ),
@@ -1720,7 +1762,7 @@ it.live.each([
           const cleanup = yield* CleanupModule;
           const leftover = yield* cleanup.inspect(fixture.folder);
           expect(leftover.registered).toBe(false);
-          const loss = yield* cleanup.clear(leftover, undefined);
+          const loss = asLoss(yield* cleanup.clear(leftover, undefined));
           if (files || loose) expect(loss?.commits).toEqual(loose ? [looseSha] : []);
           if (files) {
             expect(loss?.realFiles.count).toBe(1);
@@ -1758,39 +1800,68 @@ it.live("clear accepts a registered worktree with an unborn HEAD and no confirma
   ),
 );
 
-it.live("clear refuses a registered worktree whose admin HEAD is missing", () =>
+it.live.each(["missing", "garbage"] as const)(
+  "clear refuses a registered worktree whose admin HEAD is %s",
+  (state) =>
+    withHarness(
+      ({ fixture }) =>
+        Effect.gen(function* () {
+          const history = addRealMergedWorktree(fixture);
+          const gitFile = NodePath.join(fixture.folder, ".git");
+          const contents = NodeFS.readFileSync(gitFile, "utf8");
+          const admin = NodePath.resolve(fixture.folder, contents.replace(/^gitdir: /u, "").trim());
+          const adminHead = NodePath.join(admin, "HEAD");
+          assertInside(fixture.root, adminHead);
+          if (state === "missing") NodeFS.unlinkSync(adminHead);
+          else NodeFS.writeFileSync(adminHead, "garbage\n");
+          const cleanup = yield* CleanupModule;
+          const leftover = yield* cleanup.inspect(fixture.folder);
+          const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
+          expect(error.code).toBe("operation_failed");
+          expect(error.message).toContain(
+            `HEAD of '${fixture.folder}' cannot be read, so commits only it holds cannot be listed.`,
+          );
+          expect(error.message).toContain(`git worktree repair "${fixture.folder}"`);
+          expect(error.message).toBe(
+            [
+              `HEAD of '${fixture.folder}' cannot be read, so commits only it holds cannot be listed.`,
+              `Nothing was removed, because what '${fixture.folder}' holds cannot be listed.`,
+              `git worktree repair "${fixture.folder}" may restore it.`,
+            ].join("\n"),
+          );
+          expectSafeReadError(error, fixture.folder);
+          expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+          expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(history.merged);
+          expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+        }),
+      { realDriver: true },
+    ),
+);
+
+it.live("clear accepts an unborn HEAD on another branch after the folder is gone", () =>
   withHarness(
     ({ fixture }) =>
       Effect.gen(function* () {
-        const history = addRealMergedWorktree(fixture);
-        const gitFile = NodePath.join(fixture.folder, ".git");
-        const contents = NodeFS.readFileSync(gitFile, "utf8");
-        const admin = NodePath.resolve(fixture.folder, contents.replace(/^gitdir: /u, "").trim());
-        const adminHead = NodePath.join(admin, "HEAD");
-        assertInside(fixture.root, adminHead);
-        NodeFS.unlinkSync(adminHead);
-        const cleanup = yield* CleanupModule;
-        const leftover = yield* cleanup.inspect(fixture.folder);
-        const error = yield* cleanup.clear(leftover, undefined).pipe(Effect.flip);
-        expect(error.code).toBe("operation_failed");
-        expect(error.message).toContain(
-          `HEAD of '${fixture.folder}' cannot be read, so commits only it holds cannot be listed.`,
-        );
-        expect(error.message).toContain(`git worktree repair "${fixture.folder}"`);
-        expect(error.message).toBe(
-          `HEAD of '${fixture.folder}' cannot be read, so commits only it holds cannot be listed. Run git worktree repair "${fixture.folder}". If that does not help, delete the folder yourself, then run git worktree remove --force "${fixture.folder}". Deleting it gives up what only its HEAD held. Then try again.`,
-        );
-        expect(NodeFS.existsSync(fixture.folder)).toBe(true);
-        expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(history.merged);
-        const other = NodePath.join(fixture.root, "other");
-        realGit(fixture.checkout, "worktree", "add", "-b", "other", other, "main");
-        removeTree(fixture.root, other, fixture.sentinel);
+        const history = makeRealHistory(fixture);
+        realGit(fixture.checkout, "update-ref", BASE_REF, history.merged);
+        realGit(fixture.checkout, "worktree", "add", "--no-checkout", fixture.folder, BRANCH);
+        realGit(fixture.folder, "symbolic-ref", "HEAD", "refs/heads/unborn-other");
         removeTree(fixture.root, fixture.folder, fixture.sentinel);
-        realGit(fixture.checkout, "worktree", "remove", "--force", fixture.folder);
-        const registered = realGit(fixture.checkout, "worktree", "list", "--porcelain");
-        expect(registered).not.toContain(fixture.folder.replaceAll("\\", "/"));
-        expect(registered).toContain(other.replaceAll("\\", "/"));
-        expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
+        const listed = realGit(fixture.checkout, "worktree", "list", "--porcelain");
+        expect(listed).toContain("HEAD 0000000000000000000000000000000000000000");
+        expect(listed).toContain("branch refs/heads/unborn-other");
+        const cleanup = yield* CleanupModule;
+        expect(yield* cleanup.clear(yield* cleanup.inspect(fixture.folder), undefined)).toBeNull();
+        expect(
+          NodeChildProcess.spawnSync("git", [
+            "-C",
+            fixture.checkout,
+            "show-ref",
+            "--verify",
+            "--quiet",
+            `refs/heads/${BRANCH}`,
+          ]).status,
+        ).toBe(1);
       }),
     { realDriver: true },
   ),
@@ -1814,7 +1885,7 @@ it.live.each(["folder", "gitfile"] as const)(
           const cleanup = yield* CleanupModule;
           const leftover = yield* cleanup.inspect(fixture.folder);
           expect(leftover.registered).toBe(true);
-          const loss = yield* cleanup.clear(leftover, undefined);
+          const loss = asLoss(yield* cleanup.clear(leftover, undefined));
           expect(loss?.commits).toEqual([detached]);
           expect(yield* cleanup.clear(leftover, loss!)).toBeNull();
           expect(NodeFS.readFileSync(fixture.sentinel, "utf8")).toBe(SENTINEL);
@@ -1846,7 +1917,7 @@ it.live("clear refuses an unregistered gitfile whose admin directory still exist
         expect(NodeFS.existsSync(fixture.folder)).toBe(true);
         realGit(fixture.checkout, "worktree", "repair", fixture.folder);
         const repaired = yield* cleanup.inspect(fixture.folder);
-        const loss = yield* cleanup.clear(repaired, undefined);
+        const loss = asLoss(yield* cleanup.clear(repaired, undefined));
         expect(loss?.realFiles).toEqual(repaired.realFiles);
         expect(yield* cleanup.clear(repaired, loss!)).toBeNull();
       }),
@@ -2174,7 +2245,7 @@ it.live.each(["clear", "close"] as const)(
             });
           } else {
             const leftover = yield* cleanup.inspect(fixture.folder);
-            const loss = yield* cleanup.clear(leftover, undefined);
+            const loss = asLoss(yield* cleanup.clear(leftover, undefined));
             expect(loss?.commits).toEqual([]);
             expect(yield* cleanup.clear(leftover, loss!)).toBeNull();
           }
@@ -2516,7 +2587,7 @@ it.live("unconfirmed clear deletes only the branch value it checked", () =>
           const cleanup = yield* CleanupModule;
           const leftover = yield* cleanup.inspect(fixture.folder);
           expect(leftover.realFiles.count).toBe(0);
-          const loss = yield* cleanup.clear(leftover, undefined);
+          const loss = asLoss(yield* cleanup.clear(leftover, undefined));
           expect(loss?.commits).toEqual([later]);
           expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(later);
           realGit(fixture.checkout, "branch", "keep", later);
@@ -2529,7 +2600,13 @@ it.live("unconfirmed clear deletes only the branch value it checked", () =>
         onGit: (args, fixture) =>
           Effect.sync(() => {
             if (!racing) return;
-            if (args[0] === "show-ref" && args.includes("--hash")) reads++;
+            if (
+              args[0] === "show-ref" &&
+              args.includes("--hash") &&
+              args.at(-1) === `refs/heads/${BRANCH}`
+            ) {
+              reads++;
+            }
             if (
               reads === 2 ||
               (args[0] === "update-ref" && args.includes(`refs/heads/${BRANCH}`))
@@ -2676,7 +2753,7 @@ it.live.each(["t3", "stash"] as const)("clear names a detached commit held only 
         );
         const cleanup = yield* CleanupModule;
         const leftover = yield* cleanup.inspect(fixture.folder);
-        const loss = yield* cleanup.clear(leftover, undefined);
+        const loss = asLoss(yield* cleanup.clear(leftover, undefined));
         expect(loss?.commits).toEqual([detached]);
         realGit(fixture.checkout, "branch", "keep", detached);
         expect(yield* cleanup.clear(leftover, filesOnly(leftover))).toBeNull();

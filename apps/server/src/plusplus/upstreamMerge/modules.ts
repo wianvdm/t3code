@@ -339,11 +339,11 @@ export class CleanupModule extends Context.Service<
      */
     readonly inspect: (path: string) => Effect.Effect<Leftover, MergeFailure>;
     readonly remove: (run: Run, reason: RemovalReason) => Effect.Effect<Outcome, MergeFailure>;
-    /** Null means removed; a loss means nothing was removed and is what must be confirmed. */
+    /** Null or kept means removed; a loss means nothing was removed and must be confirmed. */
     readonly clear: (
       leftover: Leftover,
       confirmed: Loss | undefined,
-    ) => Effect.Effect<Loss | null, MergeFailure>;
+    ) => Effect.Effect<Loss | { readonly kept: ReadonlyArray<string> } | null, MergeFailure>;
     /** The service calls it once at boot. */
     readonly resumeDeletes: () => Effect.Effect<void, MergeFailure>;
   }

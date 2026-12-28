@@ -75,7 +75,10 @@ type Setting = Result.Result<string | null, MergeFailure>;
 type FolderLoss = { readonly leftover: Leftover; readonly loss: Loss };
 type ClearAnswer = {
   readonly leftover: Leftover;
-  readonly result: Result.Result<Loss | null, MergeFailure>;
+  readonly result: Result.Result<
+    Loss | { readonly kept: ReadonlyArray<string> } | null,
+    MergeFailure
+  >;
 };
 
 interface LocalState {
@@ -664,8 +667,18 @@ const make = Effect.gen(function* () {
 
   const lossesOf = (answers: ReadonlyArray<ClearAnswer>): ReadonlyArray<FolderLoss> =>
     answers.flatMap(({ leftover, result }) =>
-      Result.isSuccess(result) && result.success !== null
+      Result.isSuccess(result) && result.success !== null && !("kept" in result.success)
         ? [{ leftover, loss: result.success }]
+        : [],
+    );
+
+  const keptMessagesOf = (answers: ReadonlyArray<ClearAnswer>) =>
+    answers.flatMap(({ leftover, result }) =>
+      Result.isSuccess(result) && result.success !== null && "kept" in result.success
+        ? result.success.kept.map(
+            (branch) =>
+              `A commit was made while '${nameOf(leftover)}' was being removed. It is now on branch '${branch}'. The folder is gone; check again.`,
+          )
         : [],
     );
 
@@ -702,9 +715,10 @@ const make = Effect.gen(function* () {
     priorError?: MergeFailure,
   ) {
     const losses = lossesOf(answers);
+    const kept = keptMessagesOf(answers);
     const errors = [...errorsOf(answers), ...(priorError === undefined ? [] : [priorError])];
-    if (errors.length > 0) {
-      const error = errors.map((failure) => failure.message).join(" ");
+    if (kept.length > 0 || errors.length > 0) {
+      const error = [...kept, ...errors.map((failure) => failure.message)].join(" ");
       const message = [...lossMessages(losses), error].filter((part) => part !== "").join(" ");
       return failedFix(project, lossBlocker(losses, message), error);
     }
@@ -727,18 +741,28 @@ const make = Effect.gen(function* () {
     if (Result.isFailure(found)) return failedFix(project, blocker, found.failure.message);
     const answers = yield* clearAll(found.success);
     const losses = lossesOf(answers);
-    if (errorsOf(answers).length > 0 || !isConfirmed(losses, confirmation)) {
+    if (
+      keptMessagesOf(answers).length > 0 ||
+      errorsOf(answers).length > 0 ||
+      !isConfirmed(losses, confirmation)
+    ) {
       return yield* answerFolder(project, answers);
     }
 
+    const keptAnswers: ClearAnswer[] = [];
     for (let index = 0; index < losses.length; index++) {
       const current = losses[index]!;
       const answer = yield* Effect.result(cleanup.clear(current.leftover, current.loss));
       if (Result.isSuccess(answer) && answer.success === null) continue;
+      if (Result.isSuccess(answer) && answer.success !== null && "kept" in answer.success) {
+        keptAnswers.push({ leftover: current.leftover, result: answer });
+        continue;
+      }
       const fresh = Result.isFailure(answer)
         ? yield* Effect.result(cleanup.clear(current.leftover, undefined))
         : answer;
       const remaining: Array<ClearAnswer> = [
+        ...keptAnswers,
         { leftover: current.leftover, result: fresh },
         ...losses.slice(index + 1).map(({ leftover, loss }) => ({
           leftover,
@@ -752,7 +776,9 @@ const make = Effect.gen(function* () {
         Result.isFailure(answer) && Result.isSuccess(fresh) ? answer.failure : undefined;
       return yield* answerFolder(project, remaining, priorError);
     }
-    return yield* checkAgain(project);
+    return yield* keptAnswers.length === 0
+      ? checkAgain(project)
+      : answerFolder(project, keptAnswers);
   });
 
   const fixBlocker: ReleaseModule["Service"]["fixBlocker"] = Effect.fn("ReleaseModule.fixBlocker")(
