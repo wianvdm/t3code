@@ -692,6 +692,27 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
         ),
     );
 
+    it.effect("strips any existing remote prefix when the upstream is deleted", () =>
+      withRealRepository(({ cwd, remote }) =>
+        Effect.gen(function* () {
+          const branch = `origin/${SYNC_BRANCH}`;
+          yield* git(cwd, ["checkout", "-b", branch]);
+          yield* git(cwd, ["config", `branch.${branch}.remote`, "origin"]);
+          yield* git(cwd, ["config", `branch.${branch}.merge`, "refs/heads/gone"]);
+          const harness = yield* makeHarness({
+            realGit: true,
+            pushOnly: true,
+            thread: { ...makeThread(), worktreePath: cwd },
+          });
+          const error = yield* harness
+            .call("pull_request_create", { title: "Sync", body: "Merge." })
+            .pipe(Effect.flip);
+          expect(error.message).toBe(`Branch ${SYNC_BRANCH} is an upstream merge head. ${REFUSAL}`);
+          expect(yield* remoteHasRef(remote, SYNC_BRANCH)).toBe(false);
+        }),
+      ),
+    );
+
     it.effect.each(["url", "pushurl"] as const)(
       "reads the stored remote %s behind insteadOf",
       (kind) =>

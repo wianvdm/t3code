@@ -50,12 +50,6 @@ export const create = Effect.fn("agentPullRequestGuard.create")(function* (input
   const target = yield* driver
     .resolvePushTarget(input.cwd, { branch, hasUpstream: merge !== null })
     .pipe(Effect.mapError(() => unreadable));
-  const names = new Set(
-    [branch, shortBranch, upstream, target?.branchName].filter((name) => name !== undefined),
-  );
-  const sync = [...names].find(isSyncBranch);
-  if (sync === undefined) return;
-
   const remotes = yield* driver
     .execute({
       operation: "agentPullRequestGuard.create.remotes",
@@ -63,7 +57,25 @@ export const create = Effect.fn("agentPullRequestGuard.create")(function* (input
       args: ["remote", "-v"],
       allowNonZeroExit: true,
     })
-    .pipe(Effect.mapError(() => refusal(`Branch ${sync}'s remotes could not be read.`)));
+    .pipe(Effect.mapError(() => refusal(`Branch ${branch}'s remotes could not be read.`)));
+  if (remotes.exitCode !== 0) {
+    return yield* refusal(`Branch ${branch}'s remotes could not be read.`);
+  }
+  const rewritten = remotes.stdout.split(/\r?\n/).map((line) => line.trim().split(/\s+/)[1]);
+  const withoutRemote = remotes.stdout.split(/\r?\n/).flatMap((line) => {
+    const remote = line.trim().split(/\s+/)[0];
+    return remote !== undefined && branch.startsWith(`${remote}/`)
+      ? [branch.slice(remote.length + 1)]
+      : [];
+  });
+  const names = new Set(
+    [branch, shortBranch, upstream, target?.branchName, ...withoutRemote].filter(
+      (name) => name !== undefined,
+    ),
+  );
+  const sync = [...names].find(isSyncBranch);
+  if (sync === undefined) return;
+
   const stored = yield* driver
     .execute({
       operation: "agentPullRequestGuard.create.storedRemotes",
@@ -72,7 +84,6 @@ export const create = Effect.fn("agentPullRequestGuard.create")(function* (input
       allowNonZeroExit: true,
     })
     .pipe(Effect.mapError(() => refusal(`Branch ${sync}'s remotes could not be read.`)));
-  const rewritten = remotes.stdout.split(/\r?\n/).map((line) => line.trim().split(/\s+/)[1]);
   const configured = stored.stdout
     .split("\0")
     .map((record) => record.slice(record.indexOf("\n") + 1));

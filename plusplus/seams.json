@@ -6167,6 +6167,130 @@
         }
       ]
     },
+    "apps/server/src/workflows/WorkflowForge.test.ts": {
+      "delta": [62, 3],
+      "seams": [
+        {
+          "id": "upstream-sync.workflow-forge-test-import",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/forkRepository",
+            "names": ["FORK_HOST", "FORK_REPOSITORY"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/contracts"
+            }
+          },
+          "reason": "Registered fork-only test import in an upstream zero-delta test file.",
+          "issue": 168,
+          "permanent": true,
+          "fingerprint": "sha256:a56d3a8f46c914d1"
+        },
+        {
+          "id": "upstream-sync.workflow-forge-test-options",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "makeForge = (\n  workspaceRoot: string,\n  options: {\n    readonly detail?: ProviderChangeRequestDetail;\n    readonly actions?: Array<string>;\n  } = {},\n) =>\n  Layer.unwrap(\n    Effect.gen(function* () {\n      const prHarness = yield* makePullRequestServiceHarness({\n        projects: [makeProject(workspaceRoot)],\n        providers: [\n          fakePullRequestProvider(SourceControlProviderKind.make(\"github\"), {\n            getChangeRequest: () => Effect.succeed(options.detail ?? changeRequestDetail),\n            runAction: (input) => Effect.sync(() => void options.actions?.push(input.action)),\n          }),\n        ],\n      });\n      const projectServiceLayer = Layer.succeed(\n        ProjectService.ProjectService,\n        prHarness.projectService,\n      );\n      const issueServiceLayer = IssueService.layer.pipe(\n        Layer.provide(\n          Layer.mergeAll(\n            IssueTrackerBindings.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),\n            Layer.succeed(\n              IssueTrackerRegistry.IssueTrackerRegistry,\n              IssueTrackerRegistry.fromTrackers([fakeGithubTracker]),\n            ),\n            projectServiceLayer,\n            Layer.succeed(\n              RepositoryIdentityResolver.RepositoryIdentityResolver,\n              RepositoryIdentityResolver.RepositoryIdentityResolver.of({\n                resolve: () => Effect.succeed(null),\n              }),\n            ),\n          ),\n        ),\n      );\n      return WorkflowForge.layer.pipe(\n        Layer.provide(Layer.mergeAll(issueServiceLayer, prHarness.layer, projectServiceLayer)),\n      );\n    }),\n  )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "makeForge ="
+            }
+          },
+          "reason": "The existing real forge harness needs per-test host detail and action recording; one replacement preserves the multiline signature.",
+          "issue": 168,
+          "permanent": true,
+          "fingerprint": "sha256:9a41b52aa5b9caba"
+        },
+        {
+          "id": "upstream-sync.workflow-forge-test-cases",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "\nconst syncChangeRequest: ProviderChangeRequestDetail = {\n  ...changeRequestDetail,\n  state: \"open\",\n  headBranch: \"sync/upstream-v1.2.3\",\n  headRepositoryNameWithOwner: FORK_REPOSITORY,\n  url: `https://${FORK_HOST}/${FORK_REPOSITORY}/pull/7`,\n};\n\nit.effect.each([\"merge\", \"enable-auto-merge\"] as const)(\n  \"refuses to %s an upstream merge pull request through a workflow\",\n  (action) =>\n    Effect.gen(function* () {\n      const fs = yield* FileSystem.FileSystem;\n      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: \"t3-workflow-forge-\" });\n      const actions: Array<string> = [];\n      const error = yield* Effect.gen(function* () {\n        const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n        return yield* pullRequests.act(\n          { project: workspaceRoot, url: syncChangeRequest.url },\n          action,\n        );\n      }).pipe(\n        Effect.flip,\n        Effect.provide(makeForge(workspaceRoot, { detail: syncChangeRequest, actions })),\n      );\n      assert.strictEqual(error._tag, \"WorkflowForgeError\");\n      assert.strictEqual(\n        error.message,\n        \"Pull request #7 is an upstream merge. Only you can do this, on the merge page.\",\n      );\n      assert.deepStrictEqual(actions, []);\n    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),\n);\n\nit.effect(\"keeps ready, close and an ordinary pull request merge unchanged\", () =>\n  Effect.gen(function* () {\n    const fs = yield* FileSystem.FileSystem;\n    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: \"t3-workflow-forge-\" });\n    const actions: Array<string> = [];\n    yield* Effect.gen(function* () {\n      const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n      yield* pullRequests.act({ project: workspaceRoot, url: syncChangeRequest.url }, \"ready\");\n      yield* pullRequests.act({ project: workspaceRoot, url: syncChangeRequest.url }, \"close\");\n    }).pipe(Effect.provide(makeForge(workspaceRoot, { detail: syncChangeRequest, actions })));\n    yield* Effect.gen(function* () {\n      const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n      yield* pullRequests.act({ project: workspaceRoot, url: changeRequestDetail.url }, \"merge\");\n    }).pipe(Effect.provide(makeForge(workspaceRoot, { actions })));\n    assert.deepStrictEqual(actions, [\"ready\", \"close\", \"merge\"]);\n  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),\n);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "makeForge ="
+            }
+          },
+          "reason": "Registered fork-only workflow guard cases in an upstream zero-delta test file.",
+          "issue": 168,
+          "permanent": true,
+          "fingerprint": "sha256:9a41b52aa5b9caba"
+        }
+      ]
+    },
+    "apps/server/src/workflows/WorkflowForge.ts": {
+      "delta": [12, 0],
+      "seams": [
+        {
+          "id": "upstream-sync.workflow-forge-error-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../mcp/toolkits/pullRequests/tools.ts",
+            "names": ["PullRequestForgeError"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../pullRequest/PullRequestService.ts"
+            }
+          },
+          "reason": "The workflow guard shares the MCP forge error at its linkStack error boundary.",
+          "fingerprint": "sha256:f087a72031bc1900"
+        },
+        {
+          "id": "upstream-sync.workflow-forge-guard-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/upstreamMerge/agentPullRequestGuard.ts",
+            "names": ["AgentPullRequestGuard"],
+            "statement": "import * as AgentPullRequestGuard from \"../plusplus/upstreamMerge/agentPullRequestGuard.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../mcp/toolkits/pullRequests/tools.ts"
+            }
+          },
+          "reason": "Workflow merge and auto-merge actions share the MCP guard; the merge page and user WS actions stay direct.",
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "upstream-sync.workflow-forge-guard-merge",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "if (action === \"merge\" || action === \"enable-auto-merge\") {\n            yield* AgentPullRequestGuard.merge({\n              pullRequests,\n              ref,\n              input: {},\n              forgeFailure: (cause) => new PullRequestForgeError({ detail: cause.message, cause }),\n            }).pipe(\n              Effect.mapError((cause) => new WorkflowForgeError({ reason: cause.message, cause })),\n            );\n          }",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "Identifier",
+              "text": "runAction"
+            }
+          },
+          "reason": "An agent-started workflow must not merge an upstream-sync pull request; other actions keep their direct host calls.",
+          "fingerprint": "sha256:6da788d27b95aecf"
+        }
+      ]
+    },
     "apps/server/src/ws.test.ts": {
       "delta": [24, 0],
       "legacy": true,

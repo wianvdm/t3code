@@ -28,6 +28,7 @@ import * as Schema from "effect/Schema";
 import * as IssueService from "../issue/IssueService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import { PullRequestForgeError } from "../mcp/toolkits/pullRequests/tools.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -36,6 +37,7 @@ import {
 import { issueReference, noteReference, pullRequestReference } from "./runReferences.ts";
 import { isProjectPath } from "./WorkflowAgents.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";
+import * as AgentPullRequestGuard from "../plusplus/upstreamMerge/agentPullRequestGuard.ts";
 
 export class WorkflowForgeError extends Schema.TaggedError<WorkflowForgeError>()(
   "WorkflowForgeError",
@@ -605,6 +607,16 @@ export const layer = Layer.effect(
         }),
         act: Effect.fn("WorkflowForge.pullRequests.act")(function* (pullRequest, action, options) {
           const ref = yield* pullRequestRef(pullRequest);
+          if (action === "merge" || action === "enable-auto-merge") {
+            yield* AgentPullRequestGuard.merge({
+              pullRequests,
+              ref,
+              input: {},
+              forgeFailure: (cause) => new PullRequestForgeError({ detail: cause.message, cause }),
+            }).pipe(
+              Effect.mapError((cause) => new WorkflowForgeError({ reason: cause.message, cause })),
+            );
+          }
           yield* pullRequests
             .runAction({
               ...ref,
