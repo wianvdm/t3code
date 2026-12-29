@@ -79,11 +79,14 @@ function Content(input: ContentProps) {
   }
   const item = run.items.find((candidate) => candidate.path === path);
   if (item === undefined) return null;
-  const resolved = resolveItem({
-    item,
-    content,
-    draft: resolver.drafts[path] ?? EMPTY_DRAFT,
-  });
+  const resolved = {
+    ...resolveItem({
+      item,
+      content,
+      draft: resolver.drafts[path] ?? EMPTY_DRAFT,
+    }),
+    tooLarge: content.tooLarge,
+  };
   // The server takes a file left for AI only while the user decides.
   const options = choiceOptions(item, content, gt).filter(
     (option) => option.choice !== "ai" || run.step === "decide",

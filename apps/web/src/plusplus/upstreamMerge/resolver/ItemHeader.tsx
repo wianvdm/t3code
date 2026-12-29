@@ -23,6 +23,7 @@ const PATH_TAIL = 25;
 const HELP_CLASS = "text-xs text-muted-foreground";
 const WARNING_CLASS =
   "rounded-md border border-warning/50 bg-warning/8 px-2.5 py-1.5 text-xs text-warning-foreground";
+const INFO_CLASS = "rounded-md border bg-info/8 px-2.5 py-2 text-xs text-info-foreground";
 
 const KEY_OF: Readonly<Record<Slot, string>> = { upstream: "U", ours: "O", both: "B", ai: "A" };
 
@@ -122,20 +123,25 @@ export function ItemHeader({ resolved, position }: ItemHeaderProps) {
   );
 }
 
+type ItemResolution = ResolvedItem & { readonly tooLarge?: boolean };
+
 function NoTwoSides({
   resolved,
   options,
 }: {
-  readonly resolved: ResolvedItem;
+  readonly resolved: ItemResolution;
   readonly options: ReadonlyArray<ChoiceOption>;
 }) {
   const gt = useGT();
   const { item } = resolved;
+  if (resolved.tooLarge === true) {
+    return <p className={INFO_CLASS}>{gt`This file is too large to edit here.`}</p>;
+  }
   if (hasTwoSides(item)) return null;
   const noRebuild = item.kind === "generated" && item.canRebuild !== true && !isDeleted(item);
   const offersAi = options.some((option) => option.choice === "ai");
   return (
-    <p className="rounded-md border bg-info/8 px-2.5 py-2 text-xs text-info-foreground">
+    <p className={INFO_CLASS}>
       {noRebuild && offersAi
         ? gt`This file has no rebuild step. Merge it by hand or let AI merge it.`
         : gt`There are no two sides to pick from. Choose what should happen to this file.`}
@@ -170,7 +176,7 @@ function ChoiceHelp({
 
 type ItemChoicesProps = {
   readonly run: Run;
-  readonly resolved: ResolvedItem;
+  readonly resolved: ItemResolution;
   readonly options: ReadonlyArray<ChoiceOption>;
   readonly resolver: ResolverHandle;
   /** The choices that show their key. */

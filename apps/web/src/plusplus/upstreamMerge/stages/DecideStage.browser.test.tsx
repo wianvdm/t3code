@@ -368,6 +368,17 @@ function answerWithReadOnlySession(stack: AsyncDisposableStack) {
   stack.defer(() => void (globalThis.fetch = fakeFetch));
 }
 
+it("explains when a file is too large to edit", async () => {
+  await using _app = await setup([{ ...byHand, path: "assets/large.txt" }]);
+
+  await expect
+    .element(page.getByText("This file is too large to edit here.", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByText(/There are no two sides to pick from/))
+    .not.toBeInTheDocument();
+});
+
 it("shows the decide page copy and counts an unfinished item", async () => {
   await using _app = await setup([byHand, twoSided], { files: 34_198, noted: 46, estimate: 63 });
 
