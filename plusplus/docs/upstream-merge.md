@@ -506,9 +506,18 @@ removal. Stopping old-folder repair can take up to 15 minutes; never kill a git 
 reads origin and GitHub again before acting.
 
 Before **Rebuild the merge**, close editors and terminals in the merge folder. Every Rebuild leaves
-one local `keep-<sha>` branch with the whole old folder. The merge page names the branch below the
-step, with **Copy**, and lists changes in files outside the decision list that it did not carry over.
-These lines stay visible; the closed **Activity** list below them holds everything the app did.
+one local `keep-<sha>` branch with the whole old folder. The merge page and the panel name the branch
+above the step, with **Copy**, and list what was not carried over. The closed **Activity** list below
+the step holds everything the app did.
+
+After **Close this merge** no screen names these branches. They stay until you delete them:
+
+```powershell
+git -C "$Work/clone" branch --list "keep-*"
+git -C "$Work/clone" show --stat keep-1234567          # what the branch holds
+git -C "$Work/clone" show keep-1234567:path/to/file    # one file of it
+git -C "$Work/clone" branch -D keep-1234567            # only when you no longer need it
+```
 
 ### Discard
 
