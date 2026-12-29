@@ -510,13 +510,15 @@ one local `keep-<sha>` branch with the whole old folder. The merge page and the 
 above the step, with **Copy**, and list what was not carried over. The closed **Activity** list below
 the step holds everything the app did.
 
-After **Close this merge** no screen names these branches. They stay until you delete them:
+Before **Close this merge**, note the files the page names as not carried over: afterwards no screen names
+them or the branches. The branches stay until you delete them. `show --stat` lists **only** edits in files
+outside the decision list; read a file that was on the list by its path:
 
 ```powershell
 git -C "$Work/clone" branch --list "keep-*"
-git -C "$Work/clone" show --stat keep-1234567          # what the branch holds
-git -C "$Work/clone" show keep-1234567:path/to/file    # one file of it
-git -C "$Work/clone" branch -D keep-1234567            # only when you no longer need it
+git -C "$Work/clone" show --stat keep-1234567          # edits outside the decision list only
+git -C "$Work/clone" show keep-1234567:path/to/file    # any file, also one from the list
+git -C "$Work/clone" branch -D keep-1234567            # only when you have read all you need
 ```
 
 ### Discard
