@@ -103,6 +103,7 @@ function New-ShippingClone {
   Assert-Work
   Assert-RehearsalBranchesAbsent
   $Clone = Join-Path $Work "shipping"
+  if (Test-Path -LiteralPath $Clone) { throw "Shipping clone exists; remove the test folder first" }
   Invoke-Checked git clone --no-tags $ForkUrl $Clone
   Assert-NoGitRedirect $Clone
   Invoke-Checked git -C $Clone push origin 91a3b221454a17c83d6134e7d4ea35dfd66369a9:refs/heads/rehearsal/upstream-merge-v0.1.16
@@ -157,6 +158,7 @@ function New-Work {
 
 function New-EpicClone {
   New-Work
+  if (Test-Path -LiteralPath "$Work/epic") { throw "Epic already exists; remove the test folder first" }
   Invoke-Checked git clone --no-tags --branch epic/upstream-merge-flow $ForkUrl "$Work/epic"
   Set-Location -LiteralPath "$Work/epic"
   Invoke-Checked vp i
@@ -165,6 +167,9 @@ function New-EpicClone {
 function New-LocalClones {
   param([string]$BaseSha = "fe020b7d9c04b7dc1ceffb1fdad4b8e34c6a2ee1")
   New-Work
+  if ((Test-Path "$Work/source") -or (Test-Path "$Work/origin.git") -or (Test-Path "$Work/clone")) {
+    throw "Local clones already exist; remove the test folder first"
+  }
   Invoke-Checked git clone --no-tags $ForkUrl "$Work/source"
   Invoke-Checked git init --bare -b main "$Work/origin.git"
   Invoke-Checked git -C "$Work/source" push "$Work/origin.git" "${BaseSha}:refs/heads/main"
@@ -250,8 +255,13 @@ function Select-RehearsalPr {
 }
 
 function Close-RehearsalPrIfOpen {
-  $Pr = Show-RehearsalPr $PrNumber
-  if ($Pr.state -ceq "OPEN") { Close-RehearsalPr $PrNumber }
+  param([string]$Number)
+  $Pr = Show-RehearsalPr $Number
+  if ($Pr.state -ceq "OPEN") {
+    Close-RehearsalPr $Number
+    return
+  }
+  Write-Output "PR $Number is $($Pr.state); nothing to close"
 }
 
 function Remove-RehearsalBranches {
@@ -273,20 +283,31 @@ function Assert-ShippingClean {
   $Remaining = Invoke-Checked git ls-remote $ForkUrl refs/heads/sync/upstream-v0.1.16 refs/heads/rehearsal/upstream-merge-v0.1.16
   if ($Remaining) { throw "A rehearsal branch still exists" }
   Save-GitHubSnapshot after
-  if (Compare-Object (Get-Content "$Work/github-before.txt") (Get-Content "$Work/github-after.txt")) {
-    throw "main or an existing sync branch changed"
-  }
+  $Before = @(Get-Content "$Work/github-before.txt")
+  $After = @(Get-Content "$Work/github-after.txt")
+  if (Compare-Object $Before $After) { throw "main or an existing sync branch changed" }
+}
+
+function Show-Work {
+  $Full = Assert-SafeWork
+  Write-Output "Test folder: $Full"
+  Get-ChildItem -LiteralPath $Full -Force | Select-Object Name,FullName
 }
 
 function Remove-Work {
   $Full = Assert-SafeWork
-  if (-not (Test-Path -LiteralPath (Join-Path $Full ".t3-upstream-merge-rehearsal"))) {
-    throw "Missing rehearsal marker in $Full"
-  }
+  $Marker = Join-Path $Full ".t3-upstream-merge-rehearsal"
+  if (-not (Test-Path -LiteralPath $Marker)) { throw "Missing rehearsal marker in $Full" }
+  $Typed = Read-Host "Type the full test folder path to delete it"
+  if ($Typed -cne $Full) { throw "Typed path does not match $Full" }
   Set-Location $env:USERPROFILE
   Write-Output "Removing test folder: $Full"
-  Get-ChildItem -LiteralPath $Full -Force | Select-Object Name,FullName
+  Set-Content -LiteralPath $Marker -Value "Disposable upstream-merge rehearsal"
   Invoke-Checked cmd /c rmdir /s /q "$Full"
+  if (Test-Path -LiteralPath $Full) {
+    Set-Content -LiteralPath $Marker -Value "Disposable upstream-merge rehearsal"
+    throw "Folder still exists; close its files and repeat Remove-Work"
+  }
 }
 ```
 
@@ -299,7 +320,9 @@ a successful read. Removal accepts only the two rehearsal refs and tolerates an 
 Create the epic and local clones with one call. A separate epic clone leaves the real repository's
 worktree list untouched. The call creates `$Work` and its marker, refuses an existing non-test
 folder, installs dependencies (usually 6 to 13 minutes), sets every redirect and proves the dry run
-lands in `$Work/origin.git`. Any failure stops the call:
+lands in `$Work/origin.git`. Any failure stops the call. New setup calls do not resume partial work:
+after a failure, inspect with `Show-Work`, remove with `Remove-Work`, then start again. If shipping
+has started, finish its PR and branch cleanup first.
 
 ```powershell
 New-Rehearsal
@@ -404,9 +427,9 @@ After the release check fetches the tag, cut history only in the disposable clon
 Test-CutHistory
 ```
 
-The second command should print nothing. Restart the dev server. **Cannot start yet** appears; **Get
-the missing history** repairs it without first creating a merge folder. Never shallow-fetch a real
-checkout or worktree.
+`Test-CutHistory` throws when shared history remains or git cannot check it. Restart the dev server.
+**Cannot start yet** appears; **Get the missing history** repairs it without first creating a merge
+folder. Never shallow-fetch a real checkout or worktree.
 
 ### Old folder with a junction, then a real file
 
@@ -498,8 +521,9 @@ Walk to **Merged locally**. The parents must be `91a3b221454a17c83d6134e7d4ea35d
 
 1. Click **Continue to push and PR**, then **Push the branch**. This creates exactly
    `refs/heads/sync/upstream-v0.1.16`; the app uses a lease that expects it to be absent.
-2. Before **Open the pull request**, the app must show **The branch is pushed.** Compare the local
-   merge commit with the remote branch. These two SHAs must be equal:
+2. Before **Open the pull request**, the app must show **The branch is pushed.**
+   `Assert-MergeBranchPushed` throws unless the local merge commit and remote branch have the same
+   SHA:
 
    ```powershell
    Assert-MergeBranchPushed
@@ -547,7 +571,7 @@ Inspect the checked number again and close it only when open. The Close helper
 repeats all number, head, base and state checks immediately before closing:
 
 ```powershell
-Close-RehearsalPrIfOpen
+Close-RehearsalPrIfOpen $PrNumber
 ```
 
 Delete exactly the two branches created by this test, each in its own call. An absent branch is
@@ -564,15 +588,22 @@ The checks below must produce no output: the two branches are gone, and `main` a
 Assert-ShippingClean
 ```
 
-Every command must succeed, `$Remaining` must be empty and the comparison must throw nothing. If the
-comparison shows a change, stop and investigate; do not delete or reset any other branch.
+`Assert-ShippingClean` throws if either branch remains or the snapshot comparison differs. In that
+case stop and investigate; do not delete or reset any other branch.
 
 ### For every run
 
-Close or discard the local run in the app, then stop each dev server with Ctrl+C. `Remove-Work`
-requires the marker, prints the full path and top-level contents, refuses a drive root, user profile
-or repository root, then uses `cmd /c rmdir /s /q` so junctions are removed as links. Check that the
-list contains only this test:
+Close or discard the local run in the app, then stop each dev server with Ctrl+C. First inspect the
+full path and contents. Every entry must belong to this test:
+
+```powershell
+Show-Work
+```
+
+After checking that list, call `Remove-Work` and type the full path it requests. It requires the
+marker, refuses a drive root, user profile or repository root, and uses `cmd /c rmdir /s /q` so
+junctions are removed as links. If anything remains, it restores the marker and throws; close the
+held file and repeat:
 
 ```powershell
 Remove-Work
