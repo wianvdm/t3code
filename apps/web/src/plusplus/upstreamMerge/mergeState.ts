@@ -112,6 +112,8 @@ interface CommandTarget<Name extends MergeCommandName> {
   readonly onAnswered?: ((revision: number) => void) | undefined;
 }
 
+const RESTARTS: ReadonlySet<MergeCommandName> = new Set(["rebuild", "continueRun"]);
+
 const IDLE_COMMAND: CommandState = { pending: false, error: null };
 
 const isMergeFailure = Schema.is(MergeFailure);
@@ -302,6 +304,23 @@ export function createUpstreamMergeAtoms<R, E>(
     return error;
   };
 
+  /** A restart can bring a run back to the step it left, which then says nothing about its errors. */
+  const forgetErrors = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    runId: Run["runId"],
+  ) => {
+    for (const name of Object.keys(commands) as MergeCommandName[]) {
+      const stateKey = `${environmentId}:${name}`;
+      const errors = commandErrors.get(stateKey) ?? new Map();
+      const old = [...errors].filter(([, { input }]) => input.runId === runId);
+      for (const [targetKey] of old) errors.delete(targetKey);
+      if (old.length === 0) continue;
+      const error = newestError(stateKey);
+      registry.update(commandState(name, environmentId), (state) => ({ ...state, error }));
+    }
+  };
+
   const run = async <Name extends MergeCommandName>(
     registry: AtomRegistry.AtomRegistry,
     { name, environmentId, onAnswered }: CommandTarget<Name>,
@@ -328,6 +347,7 @@ export function createUpstreamMergeAtoms<R, E>(
     registry.set(state, { pending: pendingCount > 0, error: newestError(stateKey) });
     if (!AsyncResult.isSuccess(result)) return false;
     if (name === "start" || name === "discard" || name === "handToAi") registry.set(review, null);
+    if (RESTARTS.has(name) && "runId" in input) forgetErrors(registry, environmentId, input.runId);
     if (isRunRevision(result.value)) onAnswered?.(result.value.revision);
     return true;
   };

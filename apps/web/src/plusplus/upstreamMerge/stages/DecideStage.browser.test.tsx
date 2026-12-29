@@ -230,11 +230,12 @@ function mergeServer(first: Run) {
       current = { ...first, items: first.items.map(edit) };
       for (const queue of queues) Queue.offerUnsafe(queue, decideSnapshot(current));
     },
-    /** What a rebuild leaves: the same step, started again. */
-    startAgain: () => {
-      const revision = current.revision + 1;
-      current = { ...current, revision, stepStartedAt: "2026-12-27T10:00:00.000Z" };
+    /** Saves the run where a command left it. */
+    moveTo: (move: Pick<Run, "status"> & Partial<Pick<Run, "stop" | "removal">>) => {
+      const { stop: _stop, removal: _removal, ...rest } = current;
+      current = { ...rest, ...move, revision: current.revision + 1 };
       for (const queue of queues) Queue.offerUnsafe(queue, decideSnapshot(current));
+      return { runId: current.runId, revision: current.revision };
     },
     decide: (input: DecideInput): Effect.Effect<unknown, MergeFailure> =>
       Effect.sync(() => save(input)),
@@ -452,7 +453,7 @@ it("continues to the checks once everything is decided", async () => {
   await vi.waitFor(() => expect(app.continued).toEqual([{ runId: app.server.runId }]));
 });
 
-it("says that it continues, and drops a refusal once a rebuild started the step again", async () => {
+it("says that it continues, and drops a refusal once the merge is rebuilt", async () => {
   await using app = await setup([
     { ...twoSided, decision: { ...handDecision, choice: "upstream" } },
   ]);
@@ -462,13 +463,27 @@ it("says that it continues, and drops a refusal once a rebuild started the step 
   await button("Continue to checks").click();
   await expect.element(button("Continuing…")).toBeDisabled();
 
-  const message = "The lockfile could not be rebuilt.";
+  // The server saves the stop, then refuses. A rebuild from here never leaves the step, so the
+  // run comes back with the same start time.
+  const message = "The merge folder is on other instead of sync/upstream-v9.9.0.";
+  const stop = { step: "decide", code: "folder", action: "rebuild", hasOutput: false } as const;
+  app.server.moveTo({ status: "stopped", stop: { ...stop, lines: [message] } });
   const failure = new MergeFailure({ code: "operation_failed", message });
   Deferred.doneUnsafe(refusal, Effect.fail(failure));
-  await expect.element(page.getByText(message)).toBeVisible();
-  await expect.element(button("Continue to checks")).toBeEnabled();
+  const from = { step: "decide", status: "stopped" } as const;
+  app.answer(UPSTREAM_MERGE_WS_METHODS.rebuild, () =>
+    Effect.sync(() =>
+      app.server.moveTo({
+        status: "removing",
+        removal: { reason: "rebuild", stage: "stop-work", from },
+      }),
+    ),
+  );
+  await button("Rebuild the merge").click();
+  await expect.element(button("Rebuild the merge")).not.toBeInTheDocument();
 
-  app.server.startAgain();
+  app.server.moveTo({ status: "waiting" });
+  await expect.element(button("Continue to checks")).toBeEnabled();
   await expect.element(page.getByText(message)).not.toBeInTheDocument();
 });
 
