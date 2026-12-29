@@ -272,6 +272,8 @@ interface Hooks {
   readonly failDeregistration: Ref.Ref<boolean>;
   /** Called at each named point of a rebuild. Hanging there and closing the server is a kill. */
   readonly at: (point: string) => Effect.Effect<void>;
+  /** Whether the disk refuses to save this run. */
+  readonly refusesSave?: (run: Run) => boolean;
 }
 
 const noChildren: Store.ChildProcesses["Service"] = {
@@ -346,7 +348,13 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture) {
         ...real,
         create: (run: Run) => real.create(run).pipe(Effect.flatMap(publish)),
         change: (...args: Parameters<typeof real.change>) =>
-          real.change(...args).pipe(Effect.flatMap(publish), Effect.tap(hooks.onSaved)),
+          Effect.gen(function* () {
+            const [runId, , change] = args;
+            if (hooks.refusesSave?.(change(yield* real.get(runId))) === true) {
+              return yield* new MergeFailure({ code: "save_failed", message: "The disk is full." });
+            }
+            return yield* real.change(...args);
+          }).pipe(Effect.flatMap(publish), Effect.tap(hooks.onSaved)),
       })),
     ).pipe(Layer.provideMerge(layerState));
     const layerRunner = Layer.effect(
@@ -1227,13 +1235,22 @@ it.live.each([
 interface RulesHooks {
   readonly at?: Hooks["at"];
   readonly prepareFails?: () => boolean;
+  readonly stopsAfterMerge?: () => boolean;
+  /** What the script writes and stages where it does not keep git's merge. */
+  readonly applies?: (folder: string) => void;
   readonly items?: () => ReadonlyArray<Item>;
 }
 
 const layerOtherModules = (
   rebuildWithCleanup = false,
   realRules = false,
-  { at = () => Effect.void, prepareFails = () => false, items = () => [PREPARED_ITEM] }: RulesHooks,
+  {
+    at = () => Effect.void,
+    prepareFails = () => false,
+    stopsAfterMerge = () => false,
+    applies = () => {},
+    items = () => [PREPARED_ITEM],
+  }: RulesHooks,
 ) => {
   const folder = realRules
     ? Folder.layer
@@ -1250,7 +1267,13 @@ const layerOtherModules = (
         if (prepareFails()) {
           return yield* new ScriptFailed({ code: "git", lines: ["injected prepare failure"] });
         }
-        git(folder, "merge", "--no-commit", "--no-ff", upstream);
+        if (!gitSucceeds(folder, "rev-parse", "--quiet", "--verify", "MERGE_HEAD")) {
+          git(folder, "merge", "--no-commit", "--no-ff", upstream);
+        }
+        if (stopsAfterMerge()) {
+          return yield* new ScriptFailed({ code: "tool", lines: ["injected stop"] });
+        }
+        applies(folder);
         yield* at("during prepare");
         for (const item of items()) yield* onEvent({ _tag: "item", item });
         return {};
@@ -2609,7 +2632,7 @@ it.live("a pruned rules result carries nothing, also not an older branch", () =>
       Effect.fnUntraced(function* (services) {
         const marker = NodePath.join(adminFolder(fixture), "upstream-merge-rules");
         const text = NodeFS.readFileSync(marker, "utf8");
-        NodeFS.writeFileSync(marker, text.replace(/"rules":"\w+"/u, `"rules":"${"1".repeat(40)}"`));
+        NodeFS.writeFileSync(marker, text.replace(/"tree":"\w+"/u, `"tree":"${"1".repeat(40)}"`));
         writeFiles(fixture.folder, { "new.txt": "newer work\n" });
         const run = yield* rebuildAgain(harness, services);
         expect(run.step).toBe("decide");
@@ -2826,6 +2849,14 @@ it.live("a rebuild killed with open conflicts saves that folder and carries agai
 const AS_TEST = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
 const UNSAVABLE = [
   {
+    name: "a repository without a commit",
+    put: (folder: string) => {
+      git(folder, "init", "--quiet", "empty");
+      writeFiles(folder, { "empty/work.txt": "inside\n" });
+    },
+    path: "another repository in empty,",
+  },
+  {
     name: "an untracked repository",
     put: (folder: string) => {
       git(folder, "init", "--quiet", "nested");
@@ -2848,7 +2879,7 @@ const UNSAVABLE = [
       );
       const rules = git(folder, "write-tree");
       const text = NodeFS.readFileSync(marker, "utf8");
-      NodeFS.writeFileSync(marker, text.replace(/"rules":"\w+"/u, `"rules":"${rules}"`));
+      NodeFS.writeFileSync(marker, text.replace(/"tree":"\w+"/u, `"tree":"${rules}"`));
     },
     path: "sub",
   },
@@ -2889,7 +2920,6 @@ it.live.each(UNSAVABLE)("$name stops the rebuild before anything changes", ({ pu
         const stopped = yield* rebuildAgain(harness, services);
         expect(stopped.stop?.lines.join("\n")).toContain(path);
         expect(stopped.stop?.lines.join("\n")).toContain(fixture.folder);
-        expect(NodeFS.existsSync(NodePath.join(fixture.folder, path))).toBe(true);
         expect(keepBranches(fixture)).toEqual([]);
         expect(asidesOf(fixture)).toEqual([]);
       }),
@@ -3015,6 +3045,282 @@ it.live.each(["discard", "close"] as const)("%s names a folder an old rebuild le
         expect(NodeFS.existsSync(NodePath.join(old, "work.txt"))).toBe(true);
         yield* harness.asidesGone;
       }),
+    );
+  }),
+);
+
+it.live("an edit staged while prepare runs is somebody's work", () =>
+  Effect.gen(function* () {
+    const world = yield* makeRebuildWorld();
+    const { fixture } = world;
+    let isFirst = true;
+    yield* rebuildTwice(
+      world,
+      () => {
+        isFirst = false;
+        commitMain(fixture, movedMain);
+      },
+      (_services, run) =>
+        Effect.sync(() => {
+          expectCarried(fixture);
+          const [branch] = keepBranches(fixture);
+          expect(activityOf(run)).toContain(`in 2 files from branch ${branch}.`);
+        }),
+      {
+        hooks: {
+          at: (point) =>
+            isFirst && point === "during prepare"
+              ? Effect.sync(() => {
+                  writeFiles(fixture.folder, worked);
+                  git(fixture.folder, "add", "--all");
+                })
+              : Effect.void,
+        },
+      },
+    );
+  }),
+);
+
+it.live("an edit staged after a stopped first rules step is somebody's work", () =>
+  Effect.gen(function* () {
+    const { fixture, harness, during } = yield* makeRebuildWorld();
+    let stops = true;
+    yield* during(
+      Effect.fnUntraced(function* (services) {
+        const { service, store } = services;
+        yield* store.change(RUN_ID, {}, (run) => ({
+          ...stoppedAt(run),
+          stop: { step: "rules", code: "tool", lines: [], action: "retry", hasOutput: false },
+        }));
+        yield* service.continueRun({ runId: RUN_ID }, THREADS);
+        yield* harness.reached(({ stop }) => stop?.lines.includes("injected stop") === true);
+        writeFiles(fixture.folder, worked);
+        git(fixture.folder, "add", "--all");
+        stops = false;
+        yield* service.continueRun({ runId: RUN_ID }, THREADS);
+        yield* harness.reached(({ step }) => step === "decide");
+        commitMain(fixture, movedMain);
+        const run = yield* rebuildAgain(harness, services);
+        expectCarried(fixture);
+        const [branch] = keepBranches(fixture);
+        expect(activityOf(run)).toContain(`in 2 files from branch ${branch}.`);
+        yield* harness.asidesGone;
+      }),
+      { rules: { stopsAfterMerge: () => stops } },
+    );
+  }),
+);
+
+it.live("a failing activity write leaves the old folder where its text says", () =>
+  Effect.gen(function* () {
+    const { fixture, harness, during } = yield* makeRebuildWorld();
+    let isFull = false;
+    const aside = `${fixture.folder}${REBUILDING}${RUN_ID}`;
+    yield* during(
+      Effect.fnUntraced(function* (services) {
+        yield* rebuildAgain(harness, services);
+        writeFiles(fixture.folder, { ...worked, "a.txt": "half done\n" });
+        commitMain(fixture, movedMain);
+        isFull = true;
+        const stopped = yield* rebuildAgain(harness, services);
+        const text = stopped.stop?.lines.join("\n");
+        expect(text).toContain("The disk is full.");
+        expect(text).toContain(`'${aside}'`);
+        expect(NodeFS.readFileSync(NodePath.join(aside, "a.txt"), "utf8")).toBe("half done\n");
+        isFull = false;
+        const run = yield* rebuildAgain(harness, services);
+        expect(activityOf(run)).toContain("Unfinished work in files on the list");
+        expectCarried(fixture);
+        yield* harness.asidesGone;
+      }),
+      { hooks: { refusesSave: (run) => isFull && activityOf(run).includes("Unfinished work") } },
+    );
+  }),
+);
+
+it.live("generated files and translation catalogs are no outside work", () =>
+  Effect.gen(function* () {
+    const generated = "apps/web/src/routeTree.gen.ts";
+    const catalog = "apps/web/src/plusplus/i18n/translations/de.json";
+    const seams = { files: { [generated]: { seams: [{ mechanism: "generated" }] } } };
+    const output = "src/plusplus/i18n/translations/[locale].json";
+    const world = yield* makeRebuildWorld({
+      "plusplus/seams.json": JSON.stringify(seams),
+      "apps/web/gt.plusplus.config.json": JSON.stringify({ files: { gt: { output } } }),
+      [generated]: "base\n",
+      [catalog]: "{}\n",
+    });
+    const { fixture } = world;
+    yield* rebuildTwice(
+      world,
+      () => writeFiles(fixture.folder, { [generated]: "new\n", [catalog]: '{ "a": "b" }\n' }),
+      (_services, run) =>
+        Effect.sync(() => {
+          const [branch] = keepBranches(fixture);
+          expect(git(fixture.checkout, "show", `${branch}:${generated}`)).toBe("new");
+          expect(git(fixture.folder, "show", `:${generated}`)).toBe("base");
+          expect(git(fixture.folder, "show", `:${catalog}`)).toBe("{}");
+          expect(run.activity.map(({ text }) => text)).toEqual([
+            `The old merge folder is saved on branch ${branch}.`,
+          ]);
+        }),
+    );
+  }),
+);
+
+// Where the script does not keep git's own merge: it takes a side, or replays the registry's seams.
+
+const DECIDED = {
+  "side.txt": KEEPER_LINES,
+  "ours.txt": KEEPER_LINES,
+  "seam.txt": KEEPER_LINES,
+  "ported.txt": KEEPER_LINES,
+  "plusplus/seams.json": JSON.stringify({
+    files: {
+      "seam.txt": { seams: [{ mechanism: "hook" }] },
+      "ported.txt": { seams: [{ mechanism: "hook" }] },
+    },
+  }),
+};
+
+const replay = (main: string) => `seam of ${main}\n${KEEPER_LINES}`;
+
+/** The base of the merge has a fork change, upstream another, and the script writes a third text. */
+const makeDecidedWorld = Effect.fnUntraced(function* () {
+  const world = yield* makeRebuildWorld(DECIDED);
+  const { fixture, harness } = world;
+  const forkText = KEEPER_LINES.replace("one", "one-fork");
+  const upstreamText = KEEPER_LINES.replace("five", "five-upstream");
+  const mergeBaseSha = git(fixture.checkout, "rev-parse", "HEAD");
+  git(fixture.checkout, "checkout", "--quiet", "--detach");
+  writeFiles(fixture.checkout, {
+    "upstream.txt": "release\n",
+    "side.txt": upstreamText,
+    "ours.txt": upstreamText,
+    "seam.txt": upstreamText,
+    "ported.txt": upstreamText,
+  });
+  git(fixture.checkout, "add", "--all");
+  git(fixture.checkout, "commit", "--quiet", "-m", "release");
+  const upstreamSha = git(fixture.checkout, "rev-parse", "HEAD");
+  git(fixture.checkout, "checkout", "--quiet", "main");
+  const texts = {
+    "side.txt": forkText,
+    "ours.txt": forkText,
+    "seam.txt": forkText,
+    "ported.txt": forkText,
+  };
+  const baseSha = commitMain(fixture, texts);
+  yield* inServer(harness, {}, ({ store }) =>
+    store.change(RUN_ID, {}, (run) => ({ ...run, pins: { baseSha, upstreamSha, mergeBaseSha } })),
+  );
+  let main = "first main";
+  const applies = (folder: string) => {
+    git(folder, "checkout", upstreamSha, "--", "side.txt");
+    git(folder, "checkout", "HEAD", "--", "ours.txt");
+    writeFiles(folder, { "seam.txt": replay(main), "ported.txt": replay(main) });
+    git(folder, "add", "seam.txt", "ported.txt");
+  };
+  const read = (name: string) =>
+    NodeFS.readFileSync(NodePath.join(fixture.folder, name), "utf8").replaceAll("\r\n", "\n");
+  const moveMain = (name: string) => {
+    main = name;
+    commitMain(fixture, {
+      "side.txt": forkText.replace("two", "two-moved"),
+      "ours.txt": forkText.replace("two", "two-moved"),
+      "main.txt": `${name}\n`,
+    });
+  };
+  return { ...world, applies, read, moveMain, upstreamText, forkText };
+});
+
+it.live(
+  "what the script decides is not carried again, inverted or named when main stands still",
+  () =>
+    Effect.gen(function* () {
+      const world = yield* makeDecidedWorld();
+      const { fixture, applies, read, upstreamText, forkText } = world;
+      yield* rebuildTwice(
+        world,
+        () => writeFiles(fixture.folder, { "new.txt": "new work\n" }),
+        (_services, run) =>
+          Effect.sync(() => {
+            const [branch] = keepBranches(fixture);
+            expect([read("side.txt"), read("ours.txt")]).toEqual([upstreamText, forkText]);
+            expect([read("seam.txt"), read("new.txt")]).toEqual([
+              replay("first main"),
+              "new work\n",
+            ]);
+            expect(run.activity.map(({ text }) => text)).toEqual([
+              `The old merge folder is saved on branch ${branch}.`,
+              `Carried over your and AI's changes in 1 file from branch ${branch}.`,
+            ]);
+            expect(git(fixture.checkout, "show", "--name-only", "--format=", branch!)).toBe(
+              "new.txt",
+            );
+          }),
+        { rules: { applies } },
+      );
+    }),
+);
+
+it.live("after main moved the script's new text stands, and only work on top is carried", () =>
+  Effect.gen(function* () {
+    const world = yield* makeDecidedWorld();
+    const { fixture, applies, read, moveMain, upstreamText, forkText } = world;
+    yield* rebuildTwice(
+      world,
+      () => {
+        writeFiles(fixture.folder, {
+          "ported.txt": replay("first main").replace("four", "four-port"),
+        });
+        moveMain("second main");
+      },
+      (_services, run) =>
+        Effect.sync(() => {
+          const [branch] = keepBranches(fixture);
+          expect(run.stop?.lines).toBeUndefined();
+          expect(read("side.txt")).toBe(upstreamText);
+          expect(read("ours.txt")).toBe(forkText.replace("two", "two-moved"));
+          expect(read("seam.txt")).toBe(replay("second main"));
+          expect(read("ported.txt")).toBe(replay("second main").replace("four", "four-port"));
+          expect(unmergedIn(fixture.folder)).toEqual([]);
+          expect(activityOf(run)).toContain("Not carried over, check it: ported.txt, seam.txt.");
+          expect(activityOf(run)).toContain(`in 1 file from branch ${branch}.`);
+        }),
+      { rules: { applies } },
+    );
+  }),
+);
+
+it.live("an edit in a replayed file while the rules run is named, not carried", () =>
+  Effect.gen(function* () {
+    const world = yield* makeDecidedWorld();
+    const { fixture, applies, read } = world;
+    let isFirst = true;
+    yield* rebuildTwice(
+      world,
+      () => void (isFirst = false),
+      (_services, run) =>
+        Effect.sync(() => {
+          const [branch] = keepBranches(fixture);
+          expect(read("seam.txt")).toBe(replay("first main"));
+          expect(git(fixture.checkout, "show", `${branch}:seam.txt`)).toBe("somebody's text");
+          expect(activityOf(run)).toContain("Not carried over, check it: seam.txt.");
+          expect(activityOf(run)).toContain(`The old text is on branch ${branch}.`);
+        }),
+      {
+        rules: { applies },
+        hooks: {
+          at: (point) =>
+            isFirst && point === "during prepare"
+              ? Effect.sync(() => {
+                  writeFiles(fixture.folder, { "seam.txt": "somebody's text\n" });
+                  git(fixture.folder, "add", "seam.txt");
+                })
+              : Effect.void,
+        },
+      },
     );
   }),
 );

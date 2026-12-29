@@ -546,10 +546,11 @@ const make = Effect.gen(function* () {
     function* (run: Run, folder: Leftovers.MergeFolder, place: KeptWork.Place) {
       const { left } = yield* kept(KeptWork.save(run, place));
       const aside = yield* firstFreeName(`${folder.path}.removing-${run.runId}`);
+      // Before the rename, so that a failure still finds the folder where the text says it is.
+      yield* kept(KeptWork.note(run, left));
       yield* Effect.uninterruptible(
         renameFolder(place.workTree, aside).pipe(Effect.andThen(startDelete(aside))),
       );
-      yield* kept(KeptWork.note(run, left));
     },
     (effect, _run, _folder, place) =>
       effect.pipe(
