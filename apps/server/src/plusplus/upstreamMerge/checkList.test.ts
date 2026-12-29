@@ -510,6 +510,40 @@ describe("commandChecks", () => {
     ),
   );
 
+  it.live("says that a test browser that could not start is no failing test", () =>
+    withFixture(
+      Effect.fnUntraced(function* (test) {
+        const error =
+          'Error: Failed to connect to the browser session "fdd119f0-0656-4369-85f5-2fc97469a745" [@t3tools/web (browser) (chromium)] within the timeout.';
+        test.behave(
+          failing([
+            "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯",
+            "",
+            "Vitest caught 1 unhandled error during the test run.",
+            "This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.",
+            "",
+            "⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯",
+            error,
+            " ❯ Timeout.<anonymous> node_modules/.pnpm/vitest@5.1.2/node_modules/vitest/dist/chunks/cli-api.9v9AxcPO.js:5619:33",
+            " ❯ listOnTimeout node:internal/timers:685:17",
+            "",
+            " Test Files  119 passed | 5 skipped (135)",
+            "      Tests  1093 passed | 124 skipped (1217)",
+            "     Errors  1 error",
+          ]),
+        );
+
+        const { findings } = yield* test.check("tests");
+
+        expect(findings).toEqual([
+          {
+            message: `The test browser could not start. This is not a failing test. Close other programs, then run the checks again.\n${error}`,
+          },
+        ]);
+      }),
+    ),
+  );
+
   it.live("reads paths and lines from what each tool prints", () =>
     withFixture(
       Effect.fnUntraced(function* (test) {
@@ -695,7 +729,12 @@ describe("commandChecks", () => {
           Effect.fail(new Process.ProcessSpawnError({ command: "vp", cause: "missing" })),
         );
         const absent = yield* test.check("check");
-        expect(absent.findings[0]!.message).toBe("Failed to start vp.\nmissing");
+        expect(absent.findings).toEqual([
+          {
+            message:
+              "vp could not start. This is not a failing test. Close other programs, then run the checks again.\nFailed to start vp.\nmissing",
+          },
+        ]);
       }),
     ),
   );

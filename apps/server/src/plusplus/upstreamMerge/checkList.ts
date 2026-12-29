@@ -340,6 +340,10 @@ const withoutDependency = (finding: Finding): Finding => {
   return Struct.omit(finding, ["path", "line"]);
 };
 
+const notStarted = (what: string, message: string) =>
+  `${what} could not start. This is not a failing test. Close other programs, then run the checks again.\n${message}`;
+
+const BROWSER_NOT_STARTED = "Failed to connect to the browser session";
 const VITEST_FAILURE = /^\s*FAIL\s+/;
 // Vitest's banner over each error that no test caught. The message is on the next line.
 const VITEST_UNHANDLED = /^⎯+ (?:Unhandled (?:Rejection|Error)|Uncaught Exception) ⎯+$/;
@@ -353,7 +357,10 @@ const parseFindings = (lines: ReadonlyArray<string>, where: Where): ReadonlyArra
     const unhandled = VITEST_UNHANDLED.test(line) ? lines[index + 1]?.trim() : undefined;
     if (unhandled) {
       previousKey = `unhandled:${index}`;
-      found.set(previousKey, { message: unhandled });
+      const message = unhandled.includes(BROWSER_NOT_STARTED)
+        ? notStarted("The test browser", unhandled)
+        : unhandled;
+      found.set(previousKey, { message });
       return;
     }
     const parsed = lineFinding(lines, index, where);
@@ -447,7 +454,8 @@ const runCommand = Effect.fn("upstreamMerge.checkList.runCommand")(function* (
   ).pipe(
     Effect.map((result): Ran => ({ exitCode: result.exitCode, lines: output.lines() })),
     Effect.catchTags({
-      ProcessSpawnError: (error) => broken(error.message, [spawnCause(error)]),
+      ProcessSpawnError: (error) =>
+        broken(notStarted(error.command, error.message), [spawnCause(error)]),
       ProcessTimeoutError: (error) => {
         const limit = error.limit === "idle" ? command.idleLimit : command.totalLimit;
         const reason = `${name} exceeded its ${error.limit} time limit of ${Duration.format(limit)}.`;

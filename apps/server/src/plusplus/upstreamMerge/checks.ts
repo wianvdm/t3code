@@ -27,6 +27,7 @@ import {
   type CheckEnd,
   type CheckId,
   type CheckServices,
+  type CommandCheck,
   commandChecks,
   isDependencyPath,
   MAX_PARALLEL_CHECKS,
@@ -81,6 +82,11 @@ const NEEDS_INSTALL: ReadonlySet<CheckId> = new Set<CheckId>([
   "release-smoke",
   "persistence-compat",
 ]);
+/**
+ * These run one after the other: beside "Format, lint and types", which takes up to 16 GB, the test
+ * browser cannot start on a 16 GB machine. The shortest comes first, so that a failure shows early.
+ */
+const HEAVY_CHECKS: ReadonlyArray<CheckId> = ["typecheck", "release-smoke", "check", "tests"];
 const INSTALL_FAILED = "Not run: the dependencies could not be installed.";
 const STATE_FAILED = "Not run: the merge state checks did not pass.";
 const NO_RESULT = "The script ended without a result for this check.";
@@ -328,14 +334,18 @@ interface Judged {
   readonly prepared: Prepared;
 }
 
-/** The checks that only read the folder, at most `MAX_PARALLEL_CHECKS` at once. */
+/** The checks that only read the folder, at most `MAX_PARALLEL_CHECKS` and one heavy one at once. */
 const judge = Effect.fn("ChecksModule.judge")(function* (run: Run, judged: Judged) {
-  const commands = commandChecks(run, judged.subject).map(({ id, run: work }) =>
+  const commands = commandChecks(run, judged.subject);
+  const judgeOne = ({ id, run: work }: CommandCheck) =>
     !judged.prepared.installed && NEEDS_INSTALL.has(id)
       ? skipCheck(run, id, INSTALL_FAILED)
-      : runOne(run, id, work),
-  );
-  yield* Effect.all([gates(run, judged.prepared), ...commands], {
+      : runOne(run, id, work);
+  const heavy = HEAVY_CHECKS.flatMap((id) => commands.filter((command) => command.id === id));
+  const light = commands.filter(({ id }) => !HEAVY_CHECKS.includes(id));
+  // One member, so that a heavy check that waits takes no place from a light one.
+  const heavyLane = Effect.forEach(heavy, judgeOne, { discard: true });
+  yield* Effect.all([gates(run, judged.prepared), heavyLane, ...light.map(judgeOne)], {
     concurrency: MAX_PARALLEL_CHECKS,
     discard: true,
   });
