@@ -593,7 +593,9 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
         const error = yield* harness
           .call("pull_request_create", { title: "Sync", body: "Merge." })
           .pipe(Effect.flip);
-        expect(error.message).toBe("The checked-out branch could not be read. Try again.");
+        expect(error.message).toBe(
+          "The checked-out branch could not be read. Git command failed in test (/workspace/worktree): Unreadable. Try again.",
+        );
         expect(error.message).not.toContain(REFUSAL);
         expect(creates).toEqual([]);
       }),
@@ -1059,7 +1061,9 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
         const error = yield* harness
           .call("pull_request_merge", { expectedHeadSha: "abc123" })
           .pipe(Effect.flip);
-        expect(error.message).toBe("Pull request #42's head could not be read. Try again.");
+        expect(error.message).toBe(
+          "Pull request #42's head could not be read. Pull request operation detail failed: Unreadable. Try again.",
+        );
         expect(error.message).not.toContain(REFUSAL);
         expect(actions).toEqual([]);
       }),
@@ -1171,7 +1175,7 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
       }),
     );
 
-    it.effect("allows a sync-named branch when the host names another head repository", () =>
+    it.effect("allows a sync-named branch when the host names another canonical repository", () =>
       Effect.gen(function* () {
         const actions: Array<PullRequestActionInput> = [];
         const harness = yield* makeHarness({
@@ -1181,6 +1185,8 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
                 makeDetail({
                   headBranch: GitRefName.make(SYNC_BRANCH),
                   headRepositoryNameWithOwner: "another/t3code",
+                  repository: "another/t3code",
+                  url: "https://github.com/another/t3code/pull/42",
                 }),
               ),
             runAction: recordAction(actions),

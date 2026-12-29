@@ -612,7 +612,14 @@ export const layer = Layer.effect(
               pullRequests,
               ref,
               input: {},
-              forgeFailure: (cause) => new PullRequestForgeError({ detail: cause.message, cause }),
+              forgeFailure: (cause) =>
+                new PullRequestForgeError({
+                  detail:
+                    "reason" in cause && cause.reason === "not-found"
+                      ? `Could not ${action} the pull request`
+                      : cause.message,
+                  cause,
+                }),
             }).pipe(
               Effect.mapError((cause) => new WorkflowForgeError({ reason: cause.message, cause })),
             );

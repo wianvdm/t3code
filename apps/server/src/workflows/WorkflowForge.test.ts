@@ -29,6 +29,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import { StepReferences } from "./runReferences.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 const projectId = ProjectId.make("project-1");
 const TIMESTAMP = "2026-07-01T00:00:00.000Z";
@@ -142,6 +143,8 @@ const makeForge = (
     readonly detail?: ProviderChangeRequestDetail;
     readonly actions?: Array<string>;
     readonly identity?: RepositoryIdentity;
+    readonly reads?: Array<string>;
+    readonly readError?: PullRequestProviderError;
   } = {},
 ) =>
   Layer.unwrap(
@@ -155,7 +158,13 @@ const makeForge = (
         ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            getChangeRequest: () => Effect.succeed(options.detail ?? changeRequestDetail),
+            getChangeRequest: (input) =>
+              Effect.suspend(() => {
+                options.reads?.push(input.repository);
+                return options.readError === undefined
+                  ? Effect.succeed(options.detail ?? changeRequestDetail)
+                  : Effect.fail(options.readError);
+              }),
             runAction: (input) => Effect.sync(() => void options.actions?.push(input.action)),
           }),
         ],
@@ -276,6 +285,138 @@ it.effect.each(
       "Pull request #7 is an upstream merge. Only you can do this, on the merge page.",
     );
     assert.deepStrictEqual(actions, []);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each([
+  `${FORK_REPOSITORY}/`,
+  "WianVDM//t3code",
+  `github.com/${FORK_REPOSITORY}`,
+  `${FORK_REPOSITORY}.git`,
+])("judges the host answer rather than the repository spelling %s", (repository) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    const error = yield* Effect.gen(function* () {
+      const { pullRequests } = yield* WorkflowForge.WorkflowForge;
+      return yield* pullRequests.act(
+        { projectId, host: "github.com", repository, number: 7 },
+        "merge",
+      );
+    }).pipe(
+      Effect.flip,
+      Effect.provide(
+        makeForge(workspaceRoot, { detail: syncChangeRequest, identity: forkIdentity }),
+      ),
+    );
+    assert.strictEqual(
+      error.message,
+      "Pull request #7 is an upstream merge. Only you can do this, on the merge page.",
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("reads a sync head on an unknown host before refusing it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    const error = yield* Effect.gen(function* () {
+      const { pullRequests } = yield* WorkflowForge.WorkflowForge;
+      return yield* pullRequests.act(
+        {
+          projectId,
+          host: "git.example.com",
+          repository: FORK_REPOSITORY,
+          number: 7,
+        },
+        "merge",
+      );
+    }).pipe(
+      Effect.flip,
+      Effect.provide(
+        makeForge(workspaceRoot, {
+          detail: syncChangeRequest,
+          identity: {
+            ...forkIdentity,
+            canonicalKey: `git.example.com/${FORK_REPOSITORY}`,
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: `https://git.example.com/${FORK_REPOSITORY}.git`,
+            },
+          },
+        }),
+      ),
+    );
+    assert.strictEqual(
+      error.message,
+      "Pull request #7 is an upstream merge. Only you can do this, on the merge page.",
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("keeps the workflow not-found text after the guard reads", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    const error = yield* Effect.gen(function* () {
+      const { pullRequests } = yield* WorkflowForge.WorkflowForge;
+      return yield* pullRequests.act(
+        { projectId, host: "github.com", repository: FORK_REPOSITORY, number: 7 },
+        "merge",
+      );
+    }).pipe(
+      Effect.flip,
+      Effect.provide(
+        makeForge(workspaceRoot, {
+          identity: forkIdentity,
+          readError: new PullRequestProviderError({
+            provider: SourceControlProviderKind.make("github"),
+            operation: "detail",
+            detail: "Missing.",
+            reason: "not-found",
+          }),
+        }),
+      ),
+    );
+    assert.strictEqual(error.message, "Could not merge the pull request");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("adds a guard read only for the fork, not another owner or repository", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    const reads: Array<string> = [];
+    const ordinary = (owner: string): ProviderChangeRequestDetail => ({
+      ...changeRequestDetail,
+      state: "open",
+      url: `https://github.com/${owner}/t3code/pull/7`,
+    });
+    yield* Effect.gen(function* () {
+      const { pullRequests } = yield* WorkflowForge.WorkflowForge;
+      yield* pullRequests.act(
+        { projectId, host: "github.com", repository: FORK_REPOSITORY, number: 7 },
+        "merge",
+      );
+      yield* pullRequests.act(
+        { projectId, host: "github.com", repository: "another/t3code", number: 7 },
+        "merge",
+      );
+    }).pipe(
+      Effect.provide(
+        makeForge(workspaceRoot, { reads, detail: ordinary("another"), identity: forkIdentity }),
+      ),
+    );
+    assert.deepStrictEqual(reads, [FORK_REPOSITORY, FORK_REPOSITORY, "another/t3code"]);
+    yield* Effect.gen(function* () {
+      const { pullRequests } = yield* WorkflowForge.WorkflowForge;
+      yield* pullRequests.act(
+        { projectId, host: "github.com", repository: "me/app", number: 7 },
+        "merge",
+      );
+    }).pipe(Effect.provide(makeForge(workspaceRoot, { reads })));
+    assert.deepStrictEqual(reads, [FORK_REPOSITORY, FORK_REPOSITORY, "another/t3code", "Me/App"]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
