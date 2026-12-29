@@ -232,11 +232,11 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
       Effect.provideService(RunStore, store),
     );
-  const keptWork = Option.getOrElse(yield* Effect.serviceOption(KeptWork.KeptWorkModule), () => ({
-    saveKept: (run: Run, stage?: NonNullable<Run["removal"]>["stage"]) =>
-      provideKept(KeptWork.saveKept(run, stage)),
+  const keptWork = {
+    saveKept: (run: Run) => provideKept(KeptWork.saveKept(run)),
+    keptCovers: (run: Run) => provideKept(KeptWork.keptCovers(run)),
     dropPrivateRefs: (run: Run) => provideKept(KeptWork.dropPrivateRefs(run)),
-  }));
+  };
   const scope = yield* Effect.scope;
   const deletionPermit = yield* Semaphore.make(1);
   const deleting = yield* Ref.make<ReadonlySet<string>>(new Set());
@@ -430,7 +430,7 @@ const make = Effect.gen(function* () {
   const renameAside = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
     runId: string,
-  ): Effect.fn.Return<Result.Result<void, StageFailure>, StageFailure> {
+  ): Effect.fn.Return<Result.Result<string, StageFailure>, StageFailure> {
     const aside = yield* firstFreeAside(folder, runId);
     const renamed = yield* fileSystem.rename(folder.path, aside).pipe(
       Effect.retry(RENAME_RETRY),
@@ -446,9 +446,8 @@ const make = Effect.gen(function* () {
       ),
       Effect.result,
     );
-    if (Result.isFailure(renamed)) return renamed;
-    yield* startDelete(aside);
-    return renamed;
+    if (Result.isFailure(renamed)) return Result.fail(renamed.failure);
+    return Result.succeed(aside);
   });
 
   const recordFolderIdentity = Effect.fnUntraced(function* (run: Run) {
@@ -489,6 +488,12 @@ const make = Effect.gen(function* () {
       );
   });
 
+  const saveWork = Effect.fnUntraced(function* (run: Run): Effect.fn.Return<void, StageFailure> {
+    yield* keptWork
+      .saveKept(run)
+      .pipe(Effect.mapError((error) => stageFailure("git", [error.message])));
+  });
+
   const folderStage = Effect.fnUntraced(function* (
     run: Run,
     folder: Leftovers.MergeFolder,
@@ -501,10 +506,24 @@ const make = Effect.gen(function* () {
     if (yield* pathExists(folder.path)) {
       const renamed = yield* Effect.uninterruptible(renameAside(folder, run.runId));
       renameFailed = Result.isFailure(renamed);
+      if (Result.isSuccess(renamed)) {
+        const aside = renamed.success;
+        if (reason === "rebuild") {
+          const saved = yield* Effect.result(saveWork({ ...run, worktreePath: aside }));
+          if (Result.isFailure(saved)) {
+            yield* fileSystem
+              .rename(aside, folder.path)
+              .pipe(Effect.mapError((cause) => causedFailure(cause, saved.failure)));
+            return yield* saved.failure;
+          }
+        }
+        yield* startDelete(aside);
+      }
     }
     if (renameFailed) {
       if (reason === "close") yield* requireClose(folder);
       if (yield* pathExists(folder.path)) {
+        if (reason === "rebuild") yield* saveWork(run);
         yield* recordFolderIdentity(run);
         yield* removeWithWorker(folder.path, FOREGROUND_WORKER_TIMEOUT);
       }
@@ -900,10 +919,27 @@ const make = Effect.gen(function* () {
         ),
       );
 
+  const restoreRenamedAside = Effect.fnUntraced(function* (run: Run) {
+    if (yield* pathExists(run.worktreePath)) return;
+    const aside = `${run.worktreePath}.removing-${run.runId}`;
+    if (!(yield* pathExists(aside))) return;
+    yield* fileSystem
+      .rename(aside, run.worktreePath)
+      .pipe(
+        Effect.mapError((cause) =>
+          causedFailure(
+            cause,
+            stageFailure("folder", [`Could not restore '${aside}': ${errorText(cause)}`], aside),
+          ),
+        ),
+      );
+  });
+
   const guard = Effect.fnUntraced(function* (
     run: Run,
     reason: RemovalReason,
   ): Effect.fn.Return<Leftovers.MergeFolder | { outcome: Outcome }, StageFailure> {
+    if (reason === "rebuild") yield* restoreRenamedAside(run);
     const folder = yield* leftovers
       .mergeFolder(run.worktreePath)
       .pipe(
@@ -1003,7 +1039,20 @@ const make = Effect.gen(function* () {
       if (failure.lockedPath !== undefined) yield* saveLockedPath(fresh, failure.lockedPath);
       return stopAt(fresh, failure);
     }
-    if ("outcome" in guarded.success) return guarded.success.outcome;
+    if ("outcome" in guarded.success) {
+      const outcome = guarded.success.outcome;
+      if ("status" in outcome && (outcome.status === "closed" || outcome.status === "discarded")) {
+        const dropped = yield* keptWork.dropPrivateRefs(fresh).pipe(
+          Effect.as<Outcome | null>(null),
+          Effect.catchTags({
+            MergeFailure: ({ message }) =>
+              Effect.succeed(stopAt(fresh, stageFailure("git", [message]))),
+          }),
+        );
+        if (dropped !== null) return dropped;
+      }
+      return outcome;
+    }
     const folder = guarded.success;
 
     let current = yield* saveStage(fresh, "stop-work");
@@ -1014,7 +1063,7 @@ const make = Effect.gen(function* () {
     if (stoppedWorking !== null) return stoppedWorking;
 
     if (reason === "rebuild") {
-      const savedWork = yield* keptWork.saveKept(current, input.removal?.stage).pipe(
+      const savedWork = yield* keptWork.saveKept(current).pipe(
         Effect.as<Outcome | null>(null),
         Effect.catchTags({
           MergeFailure: ({ message }) =>
@@ -1356,6 +1405,19 @@ const make = Effect.gen(function* () {
       }
       const aside = path.join(parent, entry.name);
       if (Option.isSome(yield* fileSystem.readLink(aside).pipe(Effect.option))) continue;
+      const owner = yield* store
+        .byWorktree(original)
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not find an aside's merge run", cause).pipe(Effect.as(null)),
+          ),
+        );
+      if (owner?.removal?.reason === "rebuild") {
+        const covered = yield* keptWork
+          .keptCovers({ ...owner, worktreePath: aside })
+          .pipe(Effect.orElseSucceed(() => false));
+        if (!covered) continue;
+      }
       // Recovered asides were not created by this process; inspect them before deleting them.
       const inspected = yield* fileSystem.readDirectory(aside).pipe(Effect.option);
       if (Option.isSome(inspected)) yield* startDelete(aside);

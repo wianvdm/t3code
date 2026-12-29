@@ -7,7 +7,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts";
-import type { Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import type { Item, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -87,6 +87,17 @@ const makeRepository = Effect.fnUntraced(function* () {
   return cwd;
 });
 
+const item = (path: string): Item => ({
+  path,
+  kind: "both-changed",
+  area: "web",
+  title: path,
+  summary: path,
+  inputs: { base: "base", ours: "ours", theirs: "theirs" },
+  changes: [],
+  revision: 0,
+});
+
 const makeRun = (cwd: string): Run => ({
   ...createRun({
     runId: RUN_ID,
@@ -146,7 +157,9 @@ it.live("saves tracked, deleted and untracked work without touching the real ind
       expect(git(cwd, "rev-parse", `${KEPT}^3`)).toBe(kept);
       expect(git(cwd, "show", `${KEPT}:new.txt`)).toBe("newer");
       write(cwd, "new.txt", "written after deletion began\n");
-      expect(yield* KeptWork.saveKept(run, "folder")).toBe(second);
+      NodeFS.mkdirSync(`${cwd}.removing-abc123`);
+      expect(yield* KeptWork.saveKept(run)).toBe(second);
+      NodeFS.rmSync(`${cwd}.removing-abc123`, { recursive: true });
       expect(git(cwd, "show", `${KEPT}:new.txt`)).toBe("newer");
     }),
   ),
@@ -205,7 +218,7 @@ it.live("leaves rules unmerged paths out and drops only private refs", () =>
       expect(git(cwd, "ls-tree", "--name-only", RULES)).not.toContain("tracked.txt");
       yield* KeptWork.saveKept(run);
       git(cwd, "branch", `keep-${git(cwd, "rev-parse", "--short=7", KEPT)}`, KEPT);
-      yield* KeptWork.dropPrivateRefs(run);
+      yield* withStore(run, KeptWork.dropPrivateRefs(run));
       expect(
         NodeChildProcess.spawnSync("git", ["-C", cwd, "show-ref", "--verify", "--quiet", RULES])
           .status,
@@ -312,6 +325,16 @@ it.live(
           { shas: run.pins },
         ).pipe(Effect.flip);
         expect(unmergedRefusal.message).toContain("Unmerged paths remain");
+        const secondRun = { ...run, activity: saved.activity };
+        yield* KeptWork.saveRules(secondRun);
+        yield* KeptWork.saveKept(secondRun);
+        yield* withStore(secondRun, KeptWork.carry(secondRun));
+        expect(git(cwd, "diff", "--name-only", "--diff-filter=U").split("\n").sort()).toEqual([
+          "binary.dat",
+          "delete.txt",
+          "ours-delete.txt",
+        ]);
+        expect(git(cwd, "rev-parse", KEPT)).not.toBe("");
         git(cwd, "add", "binary.dat");
         git(cwd, "rm", "--force", "--quiet", "delete.txt", "ours-delete.txt");
         const markerGate = yield* mergeStateGate(cwd, TAG, subject);
@@ -411,16 +434,150 @@ it.live("keeps an old run on a branch when it has no RULES ref", () =>
       const cwd = yield* makeRepository();
       const run = makeRun(cwd);
       write(cwd, "tracked.txt", "old work\n");
-      const kept = yield* KeptWork.saveKept(run);
+      git(cwd, "add", "tracked.txt");
+      const head = git(cwd, "rev-parse", "HEAD");
+      const kept = git(
+        cwd,
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        head,
+        "-m",
+        "Keep upstream merge work\n\nBase: none\nPrevious: none\nActivity: 0\nItems: []",
+      );
+      git(cwd, "update-ref", KEPT, kept);
       const { result, run: saved } = yield* withStore(run, KeptWork.carry(run));
       expect(result).toMatchObject({
         carried: 0,
         conflicts: [],
         branch: `keep-${kept!.slice(0, 7)}`,
       });
-      expect(git(cwd, "show", ":tracked.txt")).toBe("base");
+      expect(git(cwd, "show", ":tracked.txt")).toBe("old work");
       expect(saved.activity.at(-1)?.text).toContain("no saved rules result");
       expect(saved.activity.at(-1)?.text).toContain(`keep-${kept!.slice(0, 7)}`);
+    }),
+  ),
+);
+
+it.live("records the same carried count again on a second rebuild", () =>
+  live(
+    Effect.gen(function* () {
+      const cwd = yield* makeRepository();
+      const run = makeRun(cwd);
+      yield* KeptWork.saveRules(run);
+      write(cwd, "tracked.txt", "work\n");
+      yield* KeptWork.saveKept(run);
+      write(cwd, "tracked.txt", "base\n");
+      git(cwd, "add", "tracked.txt");
+      const first = yield* withStore(run, KeptWork.carry(run));
+
+      write(cwd, "tracked.txt", "base\n");
+      git(cwd, "add", "tracked.txt");
+      yield* KeptWork.saveRules(first.run);
+      write(cwd, "tracked.txt", "work\n");
+      yield* KeptWork.saveKept(first.run);
+      write(cwd, "tracked.txt", "base\n");
+      git(cwd, "add", "tracked.txt");
+      const second = yield* withStore(first.run, KeptWork.carry(first.run));
+      expect(second.run.activity.map((entry) => entry.text)).toEqual([
+        "Carried over your and AI's changes in 1 files that are not on the list.",
+        "Carried over your and AI's changes in 1 files that are not on the list.",
+      ]);
+    }),
+  ),
+);
+
+it.live("keeps an edit when its path becomes an item in the rebuild", () =>
+  live(
+    Effect.gen(function* () {
+      const cwd = yield* makeRepository();
+      const first = makeRun(cwd);
+      yield* KeptWork.saveRules(first);
+      write(cwd, "tracked.txt", "user edit\n");
+      const kept = yield* KeptWork.saveKept(first);
+      write(cwd, "tracked.txt", "base\n");
+      git(cwd, "add", "tracked.txt");
+      const run = { ...first, items: [item("tracked.txt")] };
+
+      const { result, run: saved } = yield* withStore(run, KeptWork.carry(run));
+      expect(result.branch).toBe(`keep-${kept!.slice(0, 7)}`);
+      expect(git(cwd, "show", ":tracked.txt")).toBe("base");
+      expect(git(cwd, "rev-parse", KEPT)).toBe(kept);
+      expect(saved.activity.at(-1)?.text).toContain("now on the list to decide");
+    }),
+  ),
+);
+
+it.live("refuses to snapshot an untracked nested repository", () =>
+  live(
+    Effect.gen(function* () {
+      const cwd = yield* makeRepository();
+      const run = makeRun(cwd);
+      yield* KeptWork.saveRules(run);
+      git(cwd, "init", "--quiet", "--initial-branch=main", "nested");
+      write(cwd, "nested/work.txt", "work\n");
+      const nested = NodePath.join(cwd, "nested");
+      git(nested, "add", "work.txt");
+      git(
+        nested,
+        "-c",
+        "user.name=Nested",
+        "-c",
+        "user.email=nested@example.invalid",
+        "commit",
+        "--quiet",
+        "-m",
+        "nested",
+      );
+      const error = yield* KeptWork.saveKept(run).pipe(Effect.flip);
+      expect(error.message).toContain("nested");
+      expect(error.message).toContain("nested repository");
+    }),
+  ),
+);
+
+it.live("rehashes a same-size edit with the same timestamp", () =>
+  live(
+    Effect.gen(function* () {
+      const cwd = yield* makeRepository();
+      const run = makeRun(cwd);
+      yield* KeptWork.saveRules(run);
+      const file = NodePath.join(cwd, "tracked.txt");
+      NodeFS.utimesSync(file, 1, 1);
+      git(cwd, "add", "tracked.txt");
+      write(cwd, "tracked.txt", "edit\n");
+      NodeFS.utimesSync(file, 1, 1);
+      yield* KeptWork.saveKept(run);
+      expect(git(cwd, "show", `${KEPT}:tracked.txt`)).toBe("edit");
+    }),
+  ),
+);
+
+it.live("protects hundreds of literal item paths without pathspec expansion", () =>
+  live(
+    Effect.gen(function* () {
+      const cwd = yield* makeRepository();
+      const bracketed = "apps/web/src/routes/[id].tsx";
+      write(cwd, bracketed, "item base\n");
+      write(cwd, "non-item.txt", "base\n");
+      git(cwd, "add", ".");
+      git(cwd, "commit", "--quiet", "-m", "protected paths");
+      const items = [
+        bracketed,
+        ...Array.from({ length: 599 }, (_, index) => `items/file-${index}.tsx`),
+      ];
+      const run = { ...makeRun(cwd), items: items.map(item) };
+      yield* KeptWork.saveRules(run);
+      write(cwd, bracketed, "user item\n");
+      write(cwd, "non-item.txt", "user non-item\n");
+      yield* KeptWork.saveKept(run);
+      write(cwd, bracketed, "item base\n");
+      write(cwd, "non-item.txt", "base\n");
+      git(cwd, "add", ".");
+
+      yield* withStore(run, KeptWork.carry(run));
+      expect(git(cwd, "show", `:${bracketed}`)).toBe("item base");
+      expect(git(cwd, "show", ":non-item.txt")).toBe("user non-item");
     }),
   ),
 );

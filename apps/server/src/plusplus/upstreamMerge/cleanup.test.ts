@@ -27,7 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ProjectService, ServerConfig } from "../facade.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import * as Cleanup from "./cleanup.ts";
-import { KeptWorkModule } from "./keptWork.ts";
+import * as KeptWork from "./keptWork.ts";
 import { LegacyRuns } from "./legacyRuns.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import { CleanupModule, type Leftover, type Loss, RunStore } from "./modules.ts";
@@ -214,7 +214,7 @@ interface HarnessOptions {
   readonly reflogFails?: boolean;
   readonly branchForeign?: boolean;
   readonly identityWriteFails?: boolean;
-  readonly saveKeptFails?: boolean;
+  readonly onWorker?: (fixture: Fixture) => void;
 }
 
 const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: HarnessOptions = {}) {
@@ -564,6 +564,7 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
             });
           }
           yield* Deferred.succeed(workerStarted, undefined);
+          yield* Effect.sync(() => options.onWorker?.(fixture));
           yield* options.workerGate ?? Effect.void;
           if (yield* Ref.get(workerFails)) {
             return {
@@ -616,13 +617,6 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
         Layer.succeed(FileSystem.FileSystem, fileSystem),
         Layer.succeed(Path.Path, pathService),
         Layer.succeed(RunStore, store),
-        Layer.succeed(KeptWorkModule, {
-          saveKept: () =>
-            options.saveKeptFails === true
-              ? new MergeFailure({ code: "operation_failed", message: "injected save failure" })
-              : Ref.update(events, (entries) => [...entries, "kept-saved"]).pipe(Effect.as(null)),
-          dropPrivateRefs: () => Effect.void,
-        }),
         Layer.succeed(GitVcsDriver.GitVcsDriver, hookedGit ?? git),
         Layer.succeed(ProcessRunner.ProcessRunner, runner),
         Layer.succeed(LegacyRuns, { read: Effect.succeed({ runs: [], unreadable: [] }) }),
@@ -688,13 +682,13 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
 });
 type Harness = Effect.Success<ReturnType<typeof makeHarness>>;
 
-const withHarness = <A, E>(
+const withHarness = <A, E, R>(
   body: (context: {
     readonly fixture: Fixture;
     readonly harness: Harness;
-  }) => Effect.Effect<A, E, CleanupModule | Scope.Scope>,
+  }) => Effect.Effect<A, E, CleanupModule | Scope.Scope | R>,
   options: HarnessOptions = {},
-): Effect.Effect<A, E> =>
+) =>
   Effect.scoped(
     Effect.gen(function* () {
       const fixture = yield* makeFixture;
@@ -947,45 +941,18 @@ it.effect("close of an outside merge checks the upstream pin", () =>
   ),
 );
 
-it.effect("rebuild removes an unmerged owned run", () =>
-  withHarness(({ fixture, harness }) =>
-    Effect.gen(function* () {
-      harness.addFolder([]);
-      yield* Ref.update(harness.current, (run): Run => ({
-        ...run,
-        commit: {
-          sha: "5555555555555555555555555555555555555555",
-          parents: [HEAD, HEAD],
-          tree: HEAD,
-        },
-        removal: {
-          reason: "rebuild",
-          stage: "stop-work",
-          from: { step: "rules", status: "stopped" },
-        },
-      }));
-      const cleanup = yield* CleanupModule;
-      expect(yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild")).toEqual({
-        next: "rules",
-        status: "removing",
-      });
-      expect(NodeFS.existsSync(fixture.folder)).toBe(false);
-      expect((yield* Ref.get(harness.current)).commit).toBeUndefined();
-      const events = yield* Ref.get(harness.events);
-      expect(events.indexOf("saved:stop-work")).toBeLessThan(events.indexOf("kept-saved"));
-      expect(events.indexOf("kept-saved")).toBeLessThan(events.indexOf("saved:folder"));
-    }),
-  ),
-);
-
-it.effect("removes nothing when saving the rebuild work fails", () =>
+it.live("rebuild removes an unmerged owned run", () =>
   withHarness(
     ({ fixture, harness }) =>
       Effect.gen(function* () {
-        harness.addFolder(["work.txt"]);
-        const before = yield* Ref.get(harness.refs);
+        const history = addRealMergedWorktree(fixture);
         yield* Ref.update(harness.current, (run): Run => ({
           ...run,
+          commit: {
+            sha: history.merged,
+            parents: [history.base, history.merged],
+            tree: history.merged,
+          },
           removal: {
             reason: "rebuild",
             stage: "stop-work",
@@ -993,19 +960,181 @@ it.effect("removes nothing when saving the rebuild work fails", () =>
           },
         }));
         const cleanup = yield* CleanupModule;
-        const outcome = yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild");
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild")).toEqual({
+          next: "rules",
+          status: "removing",
+        });
+        expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+        expect((yield* Ref.get(harness.current)).commit).toBeUndefined();
+      }),
+    { realDriver: true },
+  ),
+);
+
+it.live("removes nothing when saving the rebuild work fails", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        const history = addRealMergedWorktree(fixture);
+        yield* makeRebuildRun(harness, history.merged);
+        const run = yield* Ref.get(harness.current);
+        yield* KeptWork.saveRules(run);
+        const before = realGit(fixture.checkout, "rev-parse", BRANCH);
+        const cleanup = yield* CleanupModule;
+        const outcome = yield* cleanup.remove(run, "rebuild");
         expect(outcome).toMatchObject({ stopped: { code: "git", action: "retry" } });
-        expect("stopped" in outcome ? outcome.stopped.lines : []).toContain(
+        expect("stopped" in outcome ? outcome.stopped.lines.join("\n") : "").toContain(
           "injected save failure",
         );
-        expect(NodeFS.readFileSync(NodePath.join(fixture.folder, "work.txt"), "utf8")).toBe(
-          "work.txt",
+        expect(NodeFS.readFileSync(NodePath.join(fixture.folder, "history.txt"), "utf8")).toBe(
+          "base\nmerged\n",
         );
         expect(yield* Ref.get(harness.workerCalls)).toBe(0);
-        expect(yield* Ref.get(harness.refs)).toEqual(before);
+        expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(before);
       }),
-    { saveKeptFails: true },
+    {
+      realDriver: true,
+      onGit: (args, fixture) =>
+        args[0] === "update-ref" && args[1] === "refs/upstream-sync-run/run-1/kept"
+          ? Effect.fail(
+              new GitCommandError({
+                operation: "cleanup.test",
+                command: "git update-ref",
+                cwd: fixture.checkout,
+                detail: "injected save failure",
+              }),
+            )
+          : Effect.void,
+    },
   ),
+);
+
+it.live("saves a newer edit when a failed worker restored the whole folder", () =>
+  Effect.gen(function* () {
+    const renameFails = yield* Ref.make(true);
+    const workerFails = yield* Ref.make(true);
+    yield* withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          const history = addRealMergedWorktree(fixture);
+          yield* makeRebuildRun(harness, history.merged);
+          yield* KeptWork.saveRules(yield* Ref.get(harness.current));
+          const cleanup = yield* CleanupModule;
+          const first = yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild");
+          expect(first).toHaveProperty("stopped");
+          expect(NodeFS.existsSync(fixture.folder)).toBe(true);
+          const firstKept = realGit(
+            fixture.checkout,
+            "rev-parse",
+            "refs/upstream-sync-run/run-1/kept",
+          );
+          expect(realGit(fixture.checkout, "show", `${firstKept}:history.txt`)).toBe(
+            "edited during failed rename",
+          );
+
+          NodeFS.writeFileSync(NodePath.join(fixture.folder, "a.txt"), "new editor save\n");
+          yield* Ref.set(renameFails, false);
+          yield* Ref.set(workerFails, false);
+          expect(yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild")).toMatchObject({
+            next: "rules",
+            status: "removing",
+          });
+          const secondKept = realGit(
+            fixture.checkout,
+            "rev-parse",
+            "refs/upstream-sync-run/run-1/kept",
+          );
+          expect(secondKept).not.toBe(firstKept);
+          expect(realGit(fixture.checkout, "show", `${secondKept}:a.txt`)).toBe("new editor save");
+          expect(
+            realGit(fixture.checkout, "rev-list", "--parents", "-n", "1", secondKept),
+          ).toContain(firstKept);
+        }),
+      {
+        realDriver: true,
+        renameFails,
+        workerFails,
+        onRename: (fixture) =>
+          NodeFS.writeFileSync(
+            NodePath.join(fixture.folder, "history.txt"),
+            "edited during failed rename\n",
+          ),
+      },
+    );
+  }),
+);
+
+it.live("saves an edit made between the first snapshot and the rename", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        const history = addRealMergedWorktree(fixture);
+        yield* makeRebuildRun(harness, history.merged);
+        yield* KeptWork.saveRules(yield* Ref.get(harness.current));
+        const cleanup = yield* CleanupModule;
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild")).toMatchObject({
+          next: "rules",
+          status: "removing",
+        });
+        const kept = realGit(fixture.checkout, "rev-parse", "refs/upstream-sync-run/run-1/kept");
+        expect(realGit(fixture.checkout, "show", `${kept}:a.txt`)).toBe("edited during rename");
+      }),
+    {
+      realDriver: true,
+      onRename: (fixture) =>
+        NodeFS.writeFileSync(NodePath.join(fixture.folder, "a.txt"), "edited during rename\n"),
+    },
+  ),
+);
+
+it.live("does not snapshot files already moved out by an interrupted worker", () =>
+  Effect.gen(function* () {
+    const workerFails = yield* Ref.make(true);
+    const renameFails = yield* Ref.make(true);
+    let moved = false;
+    yield* withHarness(
+      ({ fixture, harness }) =>
+        Effect.gen(function* () {
+          const history = addRealMergedWorktree(fixture);
+          yield* makeRebuildRun(harness, history.merged);
+          yield* KeptWork.saveRules(yield* Ref.get(harness.current));
+          const cleanup = yield* CleanupModule;
+          const first = yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild");
+          expect(first).toHaveProperty("stopped");
+          const kept = realGit(fixture.checkout, "rev-parse", "refs/upstream-sync-run/run-1/kept");
+
+          yield* Ref.update(harness.current, (run): Run => ({
+            ...run,
+            removal: { ...run.removal!, stage: "stop-work" },
+          }));
+          yield* Ref.set(workerFails, false);
+          yield* Ref.set(renameFails, false);
+          expect(yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild")).toMatchObject({
+            next: "rules",
+            status: "removing",
+          });
+          expect(realGit(fixture.checkout, "rev-parse", "refs/upstream-sync-run/run-1/kept")).toBe(
+            kept,
+          );
+          expect(realGit(fixture.checkout, "show", `${kept}:history.txt`)).toBe("base\nmerged");
+        }),
+      {
+        realDriver: true,
+        workerFails,
+        renameFails,
+        onWorker: (fixture) => {
+          if (moved) return;
+          moved = true;
+          const aside = `${fixture.folder}.removing-abc123`;
+          NodeFS.mkdirSync(aside);
+          NodeFS.renameSync(
+            NodePath.join(fixture.folder, "history.txt"),
+            NodePath.join(aside, "history.txt"),
+          );
+        },
+      },
+    );
+  }),
 );
 
 it.effect("stops after 60 seconds with the working thread id", () =>

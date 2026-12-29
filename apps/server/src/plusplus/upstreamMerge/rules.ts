@@ -269,9 +269,11 @@ const make = Effect.gen(function* () {
       progress: { label: CHANGES_LABEL },
     }));
     yield* log(current, CHANGES_LABEL);
-    yield* keptWork.saveRules(saved);
     const logFailure = (lines: ReadonlyArray<string>) =>
       log(current, [...lines, CHANGES_FAILED].join("\n"));
+    yield* keptWork
+      .saveRules(saved)
+      .pipe(Effect.catchTags({ MergeFailure: ({ message }) => logFailure([message]) }));
     yield* limited(decisions.reapply(saved), {
       duration: REAPPLY_LIMIT,
       name: CHANGES_LABEL,

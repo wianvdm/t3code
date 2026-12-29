@@ -36,6 +36,7 @@ import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
 import * as Cleanup from "./cleanup.ts";
 import * as Folder from "./folder.ts";
+import * as KeptWork from "./keptWork.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
@@ -50,6 +51,7 @@ import {
   RulesModule,
   RunStore,
   Script,
+  ScriptFailed,
   ShipModule,
 } from "./modules.ts";
 import * as Process from "./process.ts";
@@ -1071,11 +1073,11 @@ it.live.each(["discard", "close"] as const)(
       const root = `refs/upstream-sync-run/${RUN_ID}`;
       git(fixture.checkout, "update-ref", `${root}/rules`, saved);
       git(fixture.checkout, "update-ref", `${root}/kept`, saved);
-      git(fixture.checkout, "branch", `keep-${saved.slice(0, 7)}`, saved);
       yield* inServer(harness, {}, (services) =>
         Effect.gen(function* () {
           const run = yield* services.store.create(removingRun(fixture, RUN_ID, reason));
-          yield* removeAndSave(services, fixture, run);
+          const done = yield* removeAndSave(services, fixture, run);
+          expect(done.activity.at(-1)?.text).toContain(`keep-${saved.slice(0, 7)}`);
           expect(
             gitSucceeds(fixture.checkout, "show-ref", "--verify", "--quiet", `${root}/rules`),
           ).toBe(false);
@@ -1228,7 +1230,11 @@ it.live.each([
 
 // The real service
 
-const layerOtherModules = (rebuildWithCleanup = false, realRules = false) => {
+const layerOtherModules = (
+  rebuildWithCleanup = false,
+  realRules = false,
+  prepareFails?: Ref.Ref<boolean>,
+) => {
   const folder = realRules
     ? Folder.layer
     : Layer.succeed(FolderModule, { validate: () => Effect.succeed(null) });
@@ -1236,6 +1242,9 @@ const layerOtherModules = (rebuildWithCleanup = false, realRules = false) => {
     run: (command, args, { onEvent }) =>
       Effect.gen(function* () {
         if (command !== "prepare") return yield* Effect.die(`Unexpected script: ${command}`);
+        if (prepareFails !== undefined && (yield* Ref.get(prepareFails))) {
+          return yield* new ScriptFailed({ code: "git", lines: ["injected prepare failure"] });
+        }
         const folder = args[args.indexOf("--cwd") + 1];
         const upstream = args[args.indexOf("--upstream-sha") + 1];
         if (folder === undefined || upstream === undefined) {
@@ -1366,6 +1375,7 @@ const serve = <A, E>(
     readonly hooks?: Partial<Hooks>;
     readonly rebuildWithCleanup?: boolean;
     readonly realRules?: boolean;
+    readonly prepareFails?: Ref.Ref<boolean>;
     readonly body: (services: {
       readonly service: Service.UpstreamMergeService["Service"];
       readonly store: RunStore["Service"];
@@ -1377,7 +1387,11 @@ const serve = <A, E>(
       const layer = Service.layer.pipe(
         Layer.provide(Cleanup.layer),
         Layer.provide(
-          layerOtherModules(options.rebuildWithCleanup === true, options.realRules === true),
+          layerOtherModules(
+            options.rebuildWithCleanup === true,
+            options.realRules === true,
+            options.prepareFails,
+          ),
         ),
         Layer.provideMerge(harness.layerFor({ ...harness.defaults, ...options.hooks })),
       );
@@ -1413,15 +1427,19 @@ const committedRebuild = (fixture: Fixture) => {
   addMergeFolder(fixture);
   git(fixture.checkout, "remote", "add", "origin", FORK_URL);
   git(fixture.checkout, "config", `url.${fixture.checkout}.insteadOf`, FORK_URL);
+  NodeFS.writeFileSync(NodePath.join(fixture.checkout, "upstream.txt"), "release\n");
+  git(fixture.checkout, "add", "upstream.txt");
+  const releaseTree = git(fixture.checkout, "write-tree");
   const upstreamSha = git(
     fixture.checkout,
     "commit-tree",
-    "HEAD^{tree}",
+    releaseTree,
     "-p",
     "HEAD",
     "-m",
     "release",
   );
+  git(fixture.checkout, "reset", "--hard", "--quiet", fixture.head);
   git(fixture.checkout, "update-ref", TAG_REF, upstreamSha);
   git(fixture.folder, "merge", "--no-ff", "--no-edit", upstreamSha);
   const oldCommit = git(fixture.folder, "rev-parse", "HEAD");
@@ -1442,6 +1460,152 @@ const committedRebuild = (fixture: Fixture) => {
   };
   return { run, oldCommit, upstreamSha, baseSha };
 };
+
+it.live("rebuild keeps chained work that was saved without a rules base", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    const { run } = committedRebuild(fixture);
+    const head = git(fixture.folder, "rev-parse", "HEAD");
+    git(fixture.folder, "add", "untracked.txt");
+    const first = git(
+      fixture.folder,
+      "commit-tree",
+      "HEAD^{tree}",
+      "-p",
+      head,
+      "-m",
+      "Keep upstream merge work\n\nBase: none\nPrevious: none\nActivity: 0",
+    );
+    git(fixture.checkout, "update-ref", `refs/upstream-sync-run/${RUN_ID}/kept`, first);
+    NodeFS.writeFileSync(NodePath.join(fixture.folder, "untracked.txt"), "newer work\n");
+    git(fixture.folder, "add", "untracked.txt");
+    const second = git(
+      fixture.folder,
+      "commit-tree",
+      "HEAD^{tree}",
+      "-p",
+      head,
+      "-p",
+      first,
+      "-m",
+      `Keep upstream merge work\n\nBase: none\nPrevious: ${first}\nActivity: 0`,
+    );
+    git(fixture.checkout, "update-ref", `refs/upstream-sync-run/${RUN_ID}/kept`, second);
+    yield* seed(harness, run);
+    yield* serve(fixture, harness, {
+      realRules: true,
+      body: ({ service, store }) =>
+        Effect.gen(function* () {
+          yield* service.rebuild({ runId: RUN_ID }, unchanged);
+          yield* harness.reached(
+            (current) => current.step === "decide" && current.status === "waiting",
+          );
+          const rebuilt = yield* store.get(RUN_ID);
+          expect(rebuilt.activity.at(-1)?.text).toContain("no saved rules result");
+          expect(NodeFS.existsSync(NodePath.join(fixture.folder, "untracked.txt"))).toBe(false);
+          expect(git(fixture.checkout, "rev-parse", `keep-${second.slice(0, 7)}`)).toBe(second);
+          expect(git(fixture.checkout, "rev-list", "--parents", "-n", "1", second)).toContain(
+            first,
+          );
+          expect(
+            gitSucceeds(
+              fixture.checkout,
+              "show-ref",
+              "--verify",
+              "--quiet",
+              `refs/upstream-sync-run/${RUN_ID}/kept`,
+            ),
+          ).toBe(false);
+        }),
+    });
+    yield* harness.asidesGone;
+  }),
+);
+
+it.live("a failed prepare followed by rebuild does not revert upstream", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    const { run } = committedRebuild(fixture);
+    const prepareFails = yield* Ref.make(true);
+    yield* seed(harness, run);
+    yield* serve(fixture, harness, {
+      realRules: true,
+      prepareFails,
+      body: ({ service, store }) =>
+        Effect.gen(function* () {
+          yield* service.rebuild({ runId: RUN_ID }, unchanged);
+          yield* harness.reached((current) => current.status === "stopped");
+          expect((yield* store.get(RUN_ID)).stop?.lines).toContain("injected prepare failure");
+
+          yield* Ref.set(prepareFails, false);
+          yield* service.rebuild({ runId: RUN_ID }, unchanged);
+          yield* harness.reached(
+            (current) => current.step === "decide" && current.status === "waiting",
+          );
+          expect(NodeFS.readFileSync(NodePath.join(fixture.folder, "upstream.txt"), "utf8")).toBe(
+            "release\n",
+          );
+        }),
+    });
+    yield* harness.asidesGone;
+  }),
+);
+
+it.live("a service rebuild leaves a binary conflict open with KEPT preserved", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    const { run } = committedRebuild(fixture);
+    yield* seed(harness, run);
+    yield* serve(fixture, harness, {
+      realRules: true,
+      body: ({ service, store }) =>
+        Effect.gen(function* () {
+          yield* service.rebuild({ runId: RUN_ID }, unchanged);
+          yield* harness.reached(
+            (current) => current.step === "decide" && current.status === "waiting",
+          );
+          const decided = yield* store.get(RUN_ID);
+          NodeFS.writeFileSync(NodePath.join(fixture.folder, "binary.dat"), "base\0binary");
+          git(fixture.folder, "add", "binary.dat");
+          yield* KeptWork.saveRules(decided).pipe(
+            Effect.provide(harness.layerFor(harness.defaults)),
+          );
+          NodeFS.writeFileSync(NodePath.join(fixture.folder, "binary.dat"), "user\0binary");
+          yield* KeptWork.saveKept(decided).pipe(
+            Effect.provide(harness.layerFor(harness.defaults)),
+          );
+
+          NodeFS.writeFileSync(NodePath.join(fixture.checkout, "binary.dat"), "ours\0binary");
+          git(fixture.checkout, "add", "binary.dat");
+          git(fixture.checkout, "commit", "--quiet", "-m", "binary on main");
+          git(fixture.checkout, "update-ref", "refs/remotes/origin/main", "HEAD");
+          yield* store.change(RUN_ID, {}, (current) => ({
+            ...current,
+            status: "stopped",
+            stop: { step: "rules", code: "git", lines: [], action: "rebuild", hasOutput: false },
+          }));
+          yield* service.rebuild({ runId: RUN_ID }, unchanged);
+          yield* harness.reached(
+            (current) => current.step === "decide" && current.status === "waiting",
+          );
+          expect(git(fixture.folder, "diff", "--name-only", "--diff-filter=U")).toBe("binary.dat");
+          expect(
+            gitSucceeds(
+              fixture.checkout,
+              "show-ref",
+              "--verify",
+              "--quiet",
+              `refs/upstream-sync-run/${RUN_ID}/kept`,
+            ),
+          ).toBe(true);
+        }),
+    });
+    yield* harness.asidesGone;
+  }),
+);
 
 it.live("a main-moved rebuild accepts its own commit and a later push names only the new one", () =>
   Effect.gen(function* () {

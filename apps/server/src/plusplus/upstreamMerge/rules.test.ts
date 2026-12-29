@@ -500,6 +500,35 @@ describe("run", () => {
     ),
   );
 
+  it.live("logs a failed rules snapshot and still reads the choices", () =>
+    withRules(
+      Effect.fnUntraced(function* (test) {
+        const started = yield* test.create();
+        test.behave({
+          events: found(FOUND),
+          git: (input) =>
+            input.args[0] === "update-ref" &&
+            input.args[1] === `refs/upstream-sync-run/${RUN_ID}/rules`
+              ? Effect.fail(
+                  new GitCommandError({
+                    operation: "rules.test",
+                    command: "git update-ref",
+                    cwd: input.cwd,
+                    detail: "injected rules snapshot failure",
+                  }),
+                )
+              : undefined,
+        });
+
+        expect(yield* test.rules.run(started)).toEqual(DECIDE_NEXT);
+        expect(test.calls).toEqual(["prepare", "reapply"]);
+        expect((yield* test.state.readOutput(RUN_ID, "rules")).text).toContain(
+          "injected rules snapshot failure",
+        );
+      }),
+    ),
+  );
+
   it.live.each(FOREIGN_NAMES)(
     "never adopts a foreign %s, also after a restart before the names were looked at",
     (kind) =>
