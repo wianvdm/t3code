@@ -215,6 +215,42 @@ function Compare-KnownMerge {
   Invoke-Checked git -C "$Work/source" diff 55fc5abc7e FETCH_HEAD
 }
 
+function Repair-WindowsChecks {
+  Assert-Work
+  $Merge = "$Work/clone-upstream-sync-v0.1.17"
+  $Files = @(
+    "apps/server/src/provider/Drivers/antigravityUsageReader.test.ts"
+    "packages/provider-cursor/src/server/CursorAgentSdk.ts"
+    "packages/provider-cursor/src/server/adapter.test.ts"
+    "packages/provider-pi/src/server/adapter.test.ts"
+    "packages/provider-pi/src/server/driver.test.ts"
+    "packages/provider-testing/src/adapterContract.ts"
+    "scripts/build-desktop-artifact.test.ts"
+  )
+  $Patch = Join-Path $Work ([IO.Path]::GetRandomFileName())
+  try {
+    Invoke-Checked git -C "$Work/epic" diff 0520f7ee7c HEAD "--output=$Patch" "--" $Files
+    Invoke-Checked git -C $Merge apply $Patch
+  } finally {
+    Remove-Item -LiteralPath $Patch -Force -ErrorAction SilentlyContinue
+  }
+  $Script = @'
+const fs = require('node:fs');
+const [from, to, list] = process.argv.slice(1);
+const source = JSON.parse(fs.readFileSync(from, 'utf8'));
+const target = JSON.parse(fs.readFileSync(to, 'utf8'));
+for (const name of list.split('|')) {
+  if (!(name in source.files)) throw new Error('Missing seam entry: ' + name);
+  target.files[name] = source.files[name];
+}
+target.files = Object.fromEntries(Object.keys(target.files).sort().map((name) => [name, target.files[name]]));
+fs.writeFileSync(to, JSON.stringify(target, null, 2) + '\n');
+'@
+  Invoke-Checked node -e $Script "$Work/epic/plusplus/seams.json" "$Merge/plusplus/seams.json" ($Files -join "|")
+  Invoke-Checked vp fmt "$Merge/plusplus/seams.json"
+  Invoke-Checked git -C $Merge add --all
+}
+
 function Test-CutHistory {
   Assert-Work
   Invoke-Checked git -C "$Work/clone" fetch --depth 1 origin main
@@ -396,9 +432,20 @@ Skipped if AI receives nothing.
 
 ### 4. Checks
 
+On Windows, close editors and terminals in the merge folder, then run this once before the first pass.
+macOS and Linux do not need it. It applies the seven Windows test fixes from the epic, copies their
+seven entries from the epic's `plusplus/seams.json` into the merge folder's JSON with the same
+formatting, and stages all work so **Fork boundaries** and **Merge state** can pass.
+
+```powershell
+Repair-WindowsChecks
+```
+
 - **Click:** **Run the checks**, then **Finish the merge locally** after they pass.
 - **See:** every failure from one pass together, then **All checks pass**. Work stays in the merge
-  folder.
+  folder. A pass took 16 minutes on a 16 GB Windows machine, longer when it was busy; the first one also installs. If a
+  check says a time limit was exceeded or `Failed to start vp` on a busy machine, run the checks
+  again with nothing else running.
 
 ### 5. Merged locally
 
@@ -457,6 +504,10 @@ removal. Stopping old-folder repair can take up to 15 minutes; never kill a git 
 
 **Continue this merge** keeps every choice and lock. **Continue removing** finishes removal. Shipping
 reads origin and GitHub again before acting.
+
+Before **Rebuild the merge**, close editors and terminals in the merge folder. Every Rebuild leaves
+one local `keep-<sha>` branch with the whole old folder and names it in the activity. Changes in
+files outside the decision list are carried over or named.
 
 ### Discard
 
@@ -623,5 +674,9 @@ shipping remains unproven until the first real merge.
 - With two fork checkouts as projects, the button can show the first checkout's release answer for up
   to six hours. Use **Check now** in **Settings → About** to refresh it; this guide avoids the problem
   by allowing only one project.
+- **Ask AI to fix all** without an AI thread needs the project's default model in **Settings**; the
+  checks page has no picker.
+- The newer-release line is proven by tests only.
+- An old merge folder is found by its name.
 
 TODO after the final replay: add measured times and any scenarios still not reached.
