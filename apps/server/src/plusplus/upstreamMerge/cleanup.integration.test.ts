@@ -2841,7 +2841,7 @@ it.live("a folder without the marker that only misses files is saved too", () =>
         Effect.sync(() => {
           const [branch] = keepBranches(fixture);
           expect(git(fixture.checkout, "ls-tree", "--name-only", branch!)).not.toContain("b.txt");
-          expect(activityOf(run)).toContain(`saved on branch ${branch}.`);
+          expect(activityOf(run)).toContain(`saved on branch ${branch} in `);
           expect(importanceOf(run)).toContainEqual([
             "always",
             `The changes on branch ${branch} were not carried over, because nothing tells them from what the rules did.`,
@@ -2958,7 +2958,7 @@ it.live("a rebuild killed with open conflicts saves that folder and carries agai
         );
         const other = keepBranches(fixture).find((branch) => branch !== first.branch);
         expect(git(fixture.checkout, "show", `${other}:lines.txt`)).toContain("<<<<<<<");
-        expect(activityOf(run)).toContain(`saved on branch ${other}.`);
+        expect(activityOf(run)).toContain(`saved on branch ${other} in `);
         yield* store.change(RUN_ID, {}, stoppedAt);
         const refused = yield* service.rebuild({ runId: RUN_ID }, unchanged).pipe(Effect.flip);
         expect(refused.message).toContain("lines.txt");
