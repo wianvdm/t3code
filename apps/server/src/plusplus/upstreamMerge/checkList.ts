@@ -340,14 +340,30 @@ const withoutDependency = (finding: Finding): Finding => {
   return Struct.omit(finding, ["path", "line"]);
 };
 
+const VITEST_FAILURE = /^\s*FAIL\s+/;
+const STACK_LOCATION = /^\s*(?:at\s|❯\s)/;
+
 const parseFindings = (lines: ReadonlyArray<string>, where: Where): ReadonlyArray<Finding> => {
   const found = new Map<string, Finding>();
+  let previousKey: string | undefined;
   lines.forEach((_, index) => {
+    const line = lines[index]!;
     const parsed = lineFinding(lines, index, where);
     if (parsed === undefined) return;
     const finding = withoutDependency(parsed);
-    const key = `${finding.path}:${finding.line ?? ""}:${finding.message}`;
-    found.set(key, finding);
+    if (STACK_LOCATION.test(line)) {
+      if (previousKey === undefined || finding.line === undefined) return;
+      const previous = found.get(previousKey);
+      if (previous === undefined || previous.line !== undefined) return;
+      if (previous.path !== undefined && previous.path !== finding.path) return;
+      found.set(previousKey, { ...finding, message: previous.message });
+      return;
+    }
+    const detail = VITEST_FAILURE.test(line) ? lines[index + 1]?.trim() : undefined;
+    const withDetail = detail ? { ...finding, message: `${finding.message}\n${detail}` } : finding;
+    const key = `${withDetail.path}:${withDetail.line ?? ""}:${withDetail.message}`;
+    found.set(key, withDetail);
+    previousKey = key;
   });
   return [...found.values()];
 };

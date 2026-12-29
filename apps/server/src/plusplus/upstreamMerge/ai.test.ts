@@ -751,14 +751,30 @@ it.effect("settings failures fall back to approval-required", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("a missing model is refused before launch", () =>
+it.effect.each([
+  { purpose: "items", message: "Choose a model for the AI merge thread first." },
+  {
+    purpose: "checks",
+    message: "Set a default model for this project in Settings first, then ask AI again.",
+  },
+] as const)("a missing model for $purpose is refused before launch", ({ purpose, message }) =>
   Effect.gen(function* () {
-    const world = yield* makeWorld(runOf(), { noDefaultModel: true });
+    const failedCheck = {
+      id: "tests",
+      label: "Targeted tests",
+      state: "failed",
+      findings: [{ message: "One test failed" }],
+    } as const;
+    const initial =
+      purpose === "items"
+        ? runOf()
+        : runOf({ step: "checks", checks: { state: "failed", results: [failedCheck] } });
+    const world = yield* makeWorld(initial, { noDefaultModel: true });
     const error = yield* AiModule.pipe(
-      Effect.flatMap((ai) => Effect.flip(ai.start(runOf(), "items"))),
+      Effect.flatMap((ai) => Effect.flip(ai.start(initial, purpose))),
       Effect.provide(world.layer),
     );
-    expect(error.message).toBe("Choose a model for the AI merge thread first.");
+    expect(error.message).toBe(message);
     expect(yield* Ref.get(world.launchCalls)).toHaveLength(0);
   }).pipe(Effect.provide(NodeServices.layer)),
 );

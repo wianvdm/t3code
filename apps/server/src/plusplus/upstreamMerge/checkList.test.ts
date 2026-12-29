@@ -411,6 +411,42 @@ describe("commandChecks", () => {
     ),
   );
 
+  it.live("reports each failing vitest test once, with its assertion and location", () =>
+    withFixture(
+      Effect.fnUntraced(function* (test) {
+        const root = test.folder.replaceAll("\\", "/");
+        const file = "scripts/build-desktop-artifact.test.ts";
+        const first = ` FAIL  |root| ${file} > build-desktop-artifact > rejects a sidecar whose extracted server bundle cannot resolve`;
+        const second = ` FAIL  |root| ${file} > build-desktop-artifact > rejects a macOS app whose packaged server bundle cannot resolve`;
+        const assertion =
+          "AssertionError: expected 'Refusing to report success: C:\\Users\\…' to include 't3code-deliberately-missing-package'";
+        test.behave(
+          failing([
+            `stdout | ${file} > build-desktop-artifact > rejects a sidecar whose extracted server bundle cannot resolve`,
+            `    at ${root}/${file}:802:16 {`,
+            "⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯",
+            first,
+            assertion,
+            ` ❯ ${file}:802:16`,
+            '    802|         assert.include(error.output, "t3code-deliberately-missing-pack…',
+            " ❯ ~effect/Effect/successCont node_modules/.pnpm/effect@4.2.0/node_modules/effect/src/internal/effect.ts:1587:28",
+            second,
+            assertion,
+            ` ❯ ${file}:836:16`,
+            " ❯ FiberImpl.runLoop node_modules/.pnpm/effect@4.2.0/node_modules/effect/src/internal/effect.ts:741:43",
+          ]),
+        );
+
+        const { findings } = yield* test.check("tests");
+
+        expect(findings).toEqual([
+          { path: file, line: 802, message: `${first.trim()}\n${assertion}` },
+          { path: file, line: 836, message: `${second.trim()}\n${assertion}` },
+        ]);
+      }),
+    ),
+  );
+
   it.live("reads paths and lines from what each tool prints", () =>
     withFixture(
       Effect.fnUntraced(function* (test) {
@@ -431,9 +467,9 @@ describe("commandChecks", () => {
         );
         const tested = yield* test.check("tests");
         expect(tested.findings.map(({ path, line }) => [path, line])).toEqual([
-          ["apps/server/src/a.test.ts", undefined],
           ["apps/server/src/a.test.ts", 8],
         ]);
+        expect(tested.findings[0]!.message).toContain("AssertionError: expected 1 to be 2");
 
         test.behave((name) =>
           name === "vp run typecheck"
