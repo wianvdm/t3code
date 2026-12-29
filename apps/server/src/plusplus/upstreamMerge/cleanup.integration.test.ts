@@ -15,6 +15,7 @@ import {
   type RemovalReason,
   type Run,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -2103,6 +2104,8 @@ const unmergedIn = (folder: string) =>
   git(folder, "diff", "--name-only", "--diff-filter=U").split("\n").filter(Boolean).toSorted();
 
 const activityOf = (run: Run) => run.activity.map(({ text }) => text).join("\n");
+const importanceOf = (run: Run) =>
+  run.activity.map(({ text }) => [isImportantActivity(text), text] as const);
 
 const settledRebuild = (harness: Harness) =>
   harness.reached(({ step, status }) => status === "stopped" || step === "decide");
@@ -2270,8 +2273,8 @@ it.live("a rebuild without work still saves the folder and carries nothing", () 
         const run = yield* rebuildAgain(harness, services);
         const [branch, ...others] = keepBranches(fixture);
         expect({ step: run.step, others }).toEqual({ step: "decide", others: [] });
-        expect(run.activity.map(({ text }) => text)).toEqual([
-          `The old merge folder is saved on branch ${branch}.`,
+        expect(importanceOf(run)).toEqual([
+          ["always", `The old merge folder is saved on branch ${branch}.`],
         ]);
         expect(git(fixture.checkout, "rev-parse", `${branch}^{tree}`)).toBe(tree);
         expect(NodeFS.existsSync(NodePath.join(fixture.folder, "main.txt"))).toBe(true);
@@ -2422,7 +2425,10 @@ it.live("an old folder that cannot be proven stays where it is and is named", ()
       (_services, run) =>
         Effect.sync(() => {
           expect(run.step).toBe("decide");
-          expect(activityOf(run)).toContain(old);
+          expect(importanceOf(run)).toContainEqual([
+            "always",
+            `An old merge folder is still at '${old}'. The app leaves it alone. Delete it when you no longer need it.`,
+          ]);
         }),
     );
     yield* inServer(world.harness, {}, ({ cleanup }) =>
@@ -2450,7 +2456,10 @@ it.live("open conflicts of a carry-over block, refuse a rebuild, and do not come
         const [branch] = keepBranches(fixture);
         expect(unmergedIn(fixture.folder)).toEqual(["binary.dat", "gone.txt"]);
         expect(git(fixture.folder, "show", ":lines.txt")).toContain("<<<<<<<");
-        expect(activityOf(run)).toContain(`binary.dat, gone.txt, lines.txt before you go on`);
+        expect(importanceOf(run)).toContainEqual([
+          "always",
+          `Settle the conflicts in binary.dat, gone.txt, lines.txt before you go on. Your version is on branch ${branch}.`,
+        ]);
         expect(activityOf(run)).not.toContain("Carried over");
         const shas = { baseSha: run.pins.baseSha, upstreamSha };
         const gate = yield* mergeStateGate(fixture.folder, TAG, { kind: "pending", ...shas }).pipe(
@@ -2513,9 +2522,10 @@ it.live("carries every other file when one is on the list now, and names that on
           expect(read("listed.txt")).toBe("base\n");
           const [branch] = keepBranches(fixture);
           expect(git(fixture.checkout, "show", `${branch}:listed.txt`)).toBe("user");
-          expect(activityOf(run)).toMatch(
-            new RegExp(`Not carried over.*: listed.txt\\. .*${branch}`),
-          );
+          expect(importanceOf(run)).toContainEqual([
+            "always",
+            `Not carried over: listed.txt. They are on the list now, or below a file that is in conflict. Your version is on branch ${branch}; git show --stat ${branch} lists all of it.`,
+          ]);
           expect(activityOf(run)).toContain("in 3 files");
         }),
       { rules: { items: () => listed.map((path) => ({ ...PREPARED_ITEM, path })) } },
@@ -2603,11 +2613,10 @@ it.live.each(LIST_FILES)("a rebuild with $state names the file: $named", (row) =
           (branch) => git(fixture.checkout, "show", `${branch}:a.txt`) === row.text.trim(),
         );
         expect(branches).toHaveLength(1);
-        const unfinished = run.activity.filter(({ text }) => text.startsWith("Unfinished"));
-        expect(unfinished).toHaveLength(row.named ? 1 : 0);
-        if (row.named)
-          expect(unfinished[0]?.text).toContain(`is saved on branch ${branches[0]}, because`);
-        if (row.named) expect(unfinished[0]?.text).toContain("a.txt");
+        const unfinished = `Unfinished work in files on the list is saved on branch ${branches[0]}, because you decide them again: a.txt.`;
+        expect(importanceOf(run).filter(([, text]) => text.startsWith("Unfinished"))).toEqual(
+          row.named ? [["always", unfinished]] : [],
+        );
         yield* harness.asidesGone;
       }),
       {
@@ -2726,7 +2735,10 @@ it.live("a folder without the marker that only misses files is saved too", () =>
           const [branch] = keepBranches(fixture);
           expect(git(fixture.checkout, "ls-tree", "--name-only", branch!)).not.toContain("b.txt");
           expect(activityOf(run)).toContain(`saved on branch ${branch}.`);
-          expect(activityOf(run)).toContain(`${branch} were not carried over`);
+          expect(importanceOf(run)).toContainEqual([
+            "always",
+            `The changes on branch ${branch} were not carried over, because nothing tells them from what the rules did.`,
+          ]);
         }),
     );
   }),
@@ -2760,8 +2772,10 @@ it.live("an older save is never carried in place of the one the app recorded", (
         const run = yield* rebuildAgain(harness, services);
         expect(run.step).toBe("decide");
         expect(NodeFS.existsSync(NodePath.join(fixture.folder, "new.txt"))).toBe(false);
-        expect(activityOf(run)).toContain(`Nothing was carried over: branch ${branch} is gone`);
-        expect(activityOf(run)).toContain(commit);
+        expect(importanceOf(run)).toContainEqual([
+          "always",
+          `Nothing was carried over: branch ${branch} is gone or no longer holds commit ${commit}, which the app saved there.`,
+        ]);
         yield* harness.asidesGone;
       }),
       { rules: { prepareFails: () => fails } },
@@ -3265,9 +3279,9 @@ it.live(
               replay("first main"),
               "new work\n",
             ]);
-            expect(run.activity.map(({ text }) => text)).toEqual([
-              `The old merge folder is saved on branch ${branch}.`,
-              `Carried over your and AI's changes in 1 file from branch ${branch}.`,
+            expect(importanceOf(run)).toEqual([
+              ["always", `The old merge folder is saved on branch ${branch}.`],
+              ["always", `Carried over your and AI's changes in 1 file from branch ${branch}.`],
             ]);
             expect(git(fixture.checkout, "show", "--name-only", "--format=", branch!)).toBe(
               "new.txt",
@@ -3320,8 +3334,10 @@ it.live("an edit in a replayed file while the rules run is named, not carried", 
           const [branch] = keepBranches(fixture);
           expect(read("seam.txt")).toBe(replay("first main"));
           expect(git(fixture.checkout, "show", `${branch}:seam.txt`)).toBe("somebody's text");
-          expect(activityOf(run)).toContain("Not carried over, check it: seam.txt.");
-          expect(activityOf(run)).toContain(`The old text is on branch ${branch}.`);
+          expect(importanceOf(run)).toContainEqual([
+            "always",
+            `Not carried over, check it: seam.txt. The new text differs from the old one, which may hold somebody's edit from while the rules ran. The old text is on branch ${branch}.`,
+          ]);
         }),
       {
         rules: { applies },

@@ -15,6 +15,7 @@ import {
   type Sha,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
+import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -33,6 +34,7 @@ import {
   refreshLockfile,
   restorePrepared,
   stagePaths,
+  trimActivity,
 } from "./applyDecisions.ts";
 import { RunStore, Script, ScriptFailed } from "./modules.ts";
 
@@ -1303,6 +1305,21 @@ const conflictedWorld = Effect.fnUntraced(function* (prefix: string) {
     { "a.txt": "upstream\n" },
     (fork) => [itemAt(fork, "a.txt")],
   );
+});
+
+it("trims history first, then lines for one step, then lines that always matter", () => {
+  const line = (text: string) => ({ at: AT, by: "app", text }) as const;
+  const history = Array.from({ length: 50 }, (_, index) => line(`old ${index}`));
+  const step = activityText.lockfileNotRefreshed("offline");
+  const moved = activityText.tagMoved("v9.9.0", "sha");
+  const trimmed = trimActivity([line(moved), line(step), ...history]);
+  expect(trimmed).toEqual([line(moved), line(step), ...history.slice(2)]);
+
+  const branches = Array.from({ length: 49 }, () => line(activityText.folderSaved("keep-08bd351")));
+  expect(trimActivity([line(moved), ...branches, line(step), line("new")])).toEqual([
+    line(moved),
+    ...branches,
+  ]);
 });
 
 it.live("locks the user's choice over a result AI staged, once AI is not working", () =>

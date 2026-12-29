@@ -1,4 +1,5 @@
 import { MergeFailure, type Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -496,7 +497,7 @@ export const save = Effect.fn("KeptWork.save")(function* (run: Run, place: Place
   const saveOn = Effect.fnUntraced(function* (base: string) {
     const commit = yield* commitTree(run, place, { tree, parent: base, message });
     const branch = yield* keepBranch(run.forkCheckoutPath, commit);
-    yield* note(run, [`The old merge folder is saved on branch ${branch}.`]);
+    yield* note(run, [activityText.folderSaved(branch)]);
     return { branch, commit, base, unclear: marker?.rules.unclear ?? [] };
   });
   // Git may have pruned the tree of the rules.
@@ -508,8 +509,7 @@ export const save = Effect.fn("KeptWork.save")(function* (run: Run, place: Place
     const { branch } = yield* saveOn(head);
     // Without a marker the rebuild before this one never finished, and its record still counts.
     if (marker !== null) yield* removeRecord(run);
-    const left = `The changes on branch ${branch} were not carried over, because nothing tells them from what the rules did.`;
-    return { branch, left: [left] };
+    return { branch, left: [activityText.changesLeft(branch)] };
   }
   const isHandled = yield* handledByMerge(run);
   const outside = changes.filter(({ path }) => !isHandled(path));
@@ -522,7 +522,7 @@ export const save = Effect.fn("KeptWork.save")(function* (run: Run, place: Place
   const saved = yield* saveOn(base);
   yield* writeJson(yield* recordFile(run), saved);
   const files = yield* unfinishedFiles(run, changes);
-  const left = `Unfinished work in files on the list is saved on branch ${saved.branch}, because you decide them again: ${files.join(", ")}.`;
+  const left = activityText.unfinishedWork(saved.branch, files.join(", "));
   return { branch: saved.branch, left: files.length === 0 ? [] : [left] };
 });
 
@@ -548,25 +548,10 @@ const carryLines = (
   { files, conflicts, left, unclear }: Effect.Success<ReturnType<typeof mergeInto>>,
 ) => {
   const lines: string[] = [];
-  if (files > 0) {
-    const count = files === 1 ? "1 file" : `${files} files`;
-    lines.push(`Carried over your and AI's changes in ${count} from branch ${branch}.`);
-  }
-  if (unclear.length > 0) {
-    lines.push(
-      `Not carried over, check it: ${nameFiles(unclear)}. The new text differs from the old one, which may hold somebody's edit from while the rules ran. The old text is on branch ${branch}.`,
-    );
-  }
-  if (conflicts.length > 0) {
-    lines.push(
-      `Settle the conflicts in ${nameFiles(conflicts)} before you go on. Your version is on branch ${branch}.`,
-    );
-  }
-  if (left.length > 0) {
-    lines.push(
-      `Not carried over: ${nameFiles(left)}. They are on the list now, or below a file that is in conflict. Your version is on branch ${branch}; git show --stat ${branch} lists all of it.`,
-    );
-  }
+  if (files > 0) lines.push(activityText.carriedOver(branch, files));
+  if (unclear.length > 0) lines.push(activityText.unclearFiles(branch, nameFiles(unclear)));
+  if (conflicts.length > 0) lines.push(activityText.conflicts(branch, nameFiles(conflicts)));
+  if (left.length > 0) lines.push(activityText.filesLeft(branch, nameFiles(left)));
   return lines;
 };
 
@@ -636,9 +621,7 @@ export const carry = Effect.fn("KeptWork.carry")(function* (run: Run) {
   const args = ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`];
   const found = yield* gitLine(run.forkCheckoutPath, args, { allow: [0, 1] });
   if (found !== commit) {
-    yield* note(run, [
-      `Nothing was carried over: branch ${branch} is gone or no longer holds commit ${commit}, which the app saved there.`,
-    ]);
+    yield* note(run, [activityText.branchGone(branch, commit)]);
     return null;
   }
   const carried = yield* requirePlace(run).pipe(
