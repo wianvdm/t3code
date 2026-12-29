@@ -25,6 +25,7 @@ import * as Semaphore from "effect/Semaphore";
 import { ProjectService } from "../facade.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import * as Leftovers from "./leftovers.ts";
+import * as KeptWork from "./keptWork.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import { findOwnFolder } from "./folder.ts";
 import { foreignNamesStop, readMergeNames } from "./setup.ts";
@@ -218,6 +219,24 @@ const make = Effect.gen(function* () {
   const isExecutable = yield* HostProcess.IsExecutable;
   const environment = yield* HostProcess.Environment;
   const leftovers = yield* Leftovers.make;
+  const provideKept = <A>(
+    work: Effect.Effect<
+      A,
+      MergeFailure,
+      GitVcsDriver.GitVcsDriver | FileSystem.FileSystem | Path.Path | RunStore
+    >,
+  ) =>
+    work.pipe(
+      Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(RunStore, store),
+    );
+  const keptWork = Option.getOrElse(yield* Effect.serviceOption(KeptWork.KeptWorkModule), () => ({
+    saveKept: (run: Run, stage?: NonNullable<Run["removal"]>["stage"]) =>
+      provideKept(KeptWork.saveKept(run, stage)),
+    dropPrivateRefs: (run: Run) => provideKept(KeptWork.dropPrivateRefs(run)),
+  }));
   const scope = yield* Effect.scope;
   const deletionPermit = yield* Semaphore.make(1);
   const deleting = yield* Ref.make<ReadonlySet<string>>(new Set());
@@ -994,6 +1013,17 @@ const make = Effect.gen(function* () {
     );
     if (stoppedWorking !== null) return stoppedWorking;
 
+    if (reason === "rebuild") {
+      const savedWork = yield* keptWork.saveKept(current, input.removal?.stage).pipe(
+        Effect.as<Outcome | null>(null),
+        Effect.catchTags({
+          MergeFailure: ({ message }) =>
+            Effect.succeed(stopAt(current, stageFailure("git", [message]))),
+        }),
+      );
+      if (savedWork !== null) return savedWork;
+    }
+
     const folderResult = yield* runStage(current, "folder", folderStage(current, folder, reason));
     if (folderResult !== null) return folderResult;
     current = yield* store.get(current.runId);
@@ -1002,6 +1032,16 @@ const make = Effect.gen(function* () {
     current = yield* store.get(current.runId);
     const verified = yield* runStage(current, "verify", verify(folder));
     if (verified !== null) return verified;
+    if (reason !== "rebuild") {
+      const dropped = yield* keptWork.dropPrivateRefs(current).pipe(
+        Effect.as<Outcome | null>(null),
+        Effect.catchTags({
+          MergeFailure: ({ message }) =>
+            Effect.succeed(stopAt(current, stageFailure("git", [message]))),
+        }),
+      );
+      if (dropped !== null) return dropped;
+    }
     if (reason === "rebuild") {
       yield* store.change(current.runId, { status: ["removing"] }, (saved) => {
         const { commit: _commit, ...withoutCommit } = saved;

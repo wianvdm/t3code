@@ -13,12 +13,14 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import { GitVcsDriver } from "../facade.server.ts";
 import { requireStoredFork } from "./facts.ts";
 import { findMergeBase } from "./history.ts";
+import * as KeptWork from "./keptWork.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
   type Allowed,
@@ -53,6 +55,7 @@ type RulesServices =
   | RunStore
   | Script
   | GitVcsDriver.GitVcsDriver
+  | Path.Path
   | Effect.Services<ReturnType<typeof createMergeFolder>>;
 
 const failure = (message: string) => new MergeFailure({ code: "operation_failed", message });
@@ -128,6 +131,7 @@ const make = Effect.gen(function* () {
   const folder = yield* FolderModule;
   const cleanup = yield* CleanupModule;
   const decisions = yield* DecisionsModule;
+  const keptWork = { saveRules: KeptWork.saveRules, carry: KeptWork.carry };
   /** For work under `limited`, whose limit the driver's own 30 seconds would undercut. */
   const gitWithoutLimit = GitVcsDriver.GitVcsDriver.of({
     ...git,
@@ -265,6 +269,7 @@ const make = Effect.gen(function* () {
       progress: { label: CHANGES_LABEL },
     }));
     yield* log(current, CHANGES_LABEL);
+    yield* keptWork.saveRules(saved);
     const logFailure = (lines: ReadonlyArray<string>) =>
       log(current, [...lines, CHANGES_FAILED].join("\n"));
     yield* limited(decisions.reapply(saved), {
@@ -422,7 +427,9 @@ const make = Effect.gen(function* () {
       progress: { label: REAPPLY_LABEL },
     }));
     yield* log(current, REAPPLY_LABEL);
+    yield* keptWork.saveRules(saved);
     yield* limited(decisions.reapply(saved), { duration: REAPPLY_LIMIT, name: REAPPLY_LABEL });
+    yield* keptWork.carry(yield* store.get(current.runId));
     // No patch: it would overwrite the items that `reapply` saved.
     return { next: "decide", status: "waiting" } satisfies Outcome;
   });

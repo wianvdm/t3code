@@ -1052,6 +1052,43 @@ it.live("discard keeps another missing worktree registered, and the path can be 
   }),
 );
 
+it.live.each(["discard", "close"] as const)(
+  "%s removes private run refs and keeps the rescue branch",
+  (reason) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture;
+      const harness = yield* makeHarness(fixture);
+      addMergeFolder(fixture);
+      const saved = git(
+        fixture.checkout,
+        "commit-tree",
+        `${fixture.head}^{tree}`,
+        "-p",
+        fixture.head,
+        "-m",
+        "saved work",
+      );
+      const root = `refs/upstream-sync-run/${RUN_ID}`;
+      git(fixture.checkout, "update-ref", `${root}/rules`, saved);
+      git(fixture.checkout, "update-ref", `${root}/kept`, saved);
+      git(fixture.checkout, "branch", `keep-${saved.slice(0, 7)}`, saved);
+      yield* inServer(harness, {}, (services) =>
+        Effect.gen(function* () {
+          const run = yield* services.store.create(removingRun(fixture, RUN_ID, reason));
+          yield* removeAndSave(services, fixture, run);
+          expect(
+            gitSucceeds(fixture.checkout, "show-ref", "--verify", "--quiet", `${root}/rules`),
+          ).toBe(false);
+          expect(
+            gitSucceeds(fixture.checkout, "show-ref", "--verify", "--quiet", `${root}/kept`),
+          ).toBe(false);
+          expect(git(fixture.checkout, "rev-parse", `keep-${saved.slice(0, 7)}`)).toBe(saved);
+          yield* harness.asidesGone;
+        }),
+      );
+    }),
+);
+
 // Restarts
 
 const RESTARTS: ReadonlyArray<{ readonly stage: Stage; readonly reason: RemovalReason }> = [

@@ -27,6 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ProjectService, ServerConfig } from "../facade.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import * as Cleanup from "./cleanup.ts";
+import { KeptWorkModule } from "./keptWork.ts";
 import { LegacyRuns } from "./legacyRuns.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import { CleanupModule, type Leftover, type Loss, RunStore } from "./modules.ts";
@@ -213,6 +214,7 @@ interface HarnessOptions {
   readonly reflogFails?: boolean;
   readonly branchForeign?: boolean;
   readonly identityWriteFails?: boolean;
+  readonly saveKeptFails?: boolean;
 }
 
 const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: HarnessOptions = {}) {
@@ -614,6 +616,13 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
         Layer.succeed(FileSystem.FileSystem, fileSystem),
         Layer.succeed(Path.Path, pathService),
         Layer.succeed(RunStore, store),
+        Layer.succeed(KeptWorkModule, {
+          saveKept: () =>
+            options.saveKeptFails === true
+              ? new MergeFailure({ code: "operation_failed", message: "injected save failure" })
+              : Ref.update(events, (entries) => [...entries, "kept-saved"]).pipe(Effect.as(null)),
+          dropPrivateRefs: () => Effect.void,
+        }),
         Layer.succeed(GitVcsDriver.GitVcsDriver, hookedGit ?? git),
         Layer.succeed(ProcessRunner.ProcessRunner, runner),
         Layer.succeed(LegacyRuns, { read: Effect.succeed({ runs: [], unreadable: [] }) }),
@@ -962,7 +971,40 @@ it.effect("rebuild removes an unmerged owned run", () =>
       });
       expect(NodeFS.existsSync(fixture.folder)).toBe(false);
       expect((yield* Ref.get(harness.current)).commit).toBeUndefined();
+      const events = yield* Ref.get(harness.events);
+      expect(events.indexOf("saved:stop-work")).toBeLessThan(events.indexOf("kept-saved"));
+      expect(events.indexOf("kept-saved")).toBeLessThan(events.indexOf("saved:folder"));
     }),
+  ),
+);
+
+it.effect("removes nothing when saving the rebuild work fails", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        harness.addFolder(["work.txt"]);
+        const before = yield* Ref.get(harness.refs);
+        yield* Ref.update(harness.current, (run): Run => ({
+          ...run,
+          removal: {
+            reason: "rebuild",
+            stage: "stop-work",
+            from: { step: "rules", status: "stopped" },
+          },
+        }));
+        const cleanup = yield* CleanupModule;
+        const outcome = yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild");
+        expect(outcome).toMatchObject({ stopped: { code: "git", action: "retry" } });
+        expect("stopped" in outcome ? outcome.stopped.lines : []).toContain(
+          "injected save failure",
+        );
+        expect(NodeFS.readFileSync(NodePath.join(fixture.folder, "work.txt"), "utf8")).toBe(
+          "work.txt",
+        );
+        expect(yield* Ref.get(harness.workerCalls)).toBe(0);
+        expect(yield* Ref.get(harness.refs)).toEqual(before);
+      }),
+    { saveKeptFails: true },
   ),
 );
 
