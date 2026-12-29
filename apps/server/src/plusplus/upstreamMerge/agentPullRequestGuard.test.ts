@@ -122,7 +122,7 @@ const makeThread = (
   runtimeMode: "full-access",
   interactionMode: "default",
   branch: null,
-  worktreePath: "/workspace/worktree",
+  worktreePath: process.cwd(),
   pullRequests,
   branchPullRequest: {
     projectId: PROJECT_ID,
@@ -284,12 +284,15 @@ const makeHarness = Effect.fn("makeAgentPullRequestGuardHarness")(function* (
             resolvePushTarget: () => Effect.succeed(null),
             execute: (input: GitVcsDriver.ExecuteGitInput) =>
               input.args[0] === "remote" && input.args[1] === "-v"
-                ? Effect.succeed({
-                    ...remoteGitResult(
-                      `fork\thttps://${FORK_HOST}/${FORK_REPOSITORY}.git (fetch)\n`,
-                    ),
-                  })
-                : realDriver.execute(input),
+                ? Effect.succeed(
+                    remoteGitResult(`fork\thttps://${FORK_HOST}/${FORK_REPOSITORY}.git (fetch)\n`),
+                  )
+                : input.args[0] === "config"
+                  ? Effect.succeed({
+                      ...remoteGitResult(""),
+                      exitCode: 1 as GitVcsDriver.ExecuteGitResult["exitCode"],
+                    })
+                  : realDriver.execute(input),
           }),
       ...options.driver,
     }),
@@ -542,7 +545,6 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
                   command: "git symbolic-ref",
                   cwd: "/workspace/worktree",
                   argumentCount: 3,
-                  exitCode: 1,
                   stdoutLength: 0,
                   stderrLength: 0,
                   detail: "Unreadable.",
@@ -690,6 +692,34 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
         ),
     );
 
+    it.effect.each(["url", "pushurl"] as const)(
+      "reads the stored remote %s behind insteadOf",
+      (kind) =>
+        withRealRepository(({ cwd, remote }) =>
+          Effect.gen(function* () {
+            const forkUrl = `https://${FORK_HOST}/${FORK_REPOSITORY}.git`;
+            if (kind === "pushurl") {
+              yield* git(cwd, ["remote", "set-url", "fork", remote]);
+              yield* git(cwd, ["config", "remote.fork.pushurl", forkUrl]);
+            }
+            yield* git(cwd, ["config", `url.${remote}.insteadOf`, forkUrl]);
+            yield* git(cwd, ["checkout", "-b", SYNC_BRANCH]);
+            const harness = yield* makeHarness({
+              realGit: true,
+              pushOnly: true,
+              thread: { ...makeThread(), worktreePath: cwd },
+            });
+            const error = yield* harness
+              .call("pull_request_create", { title: "Sync", body: "Merge." })
+              .pipe(Effect.flip);
+            expect(error.message).toBe(
+              `Branch ${SYNC_BRANCH} is an upstream merge head. ${REFUSAL}`,
+            );
+            expect(yield* remoteHasRef(remote, SYNC_BRANCH)).toBe(false);
+          }),
+        ),
+    );
+
     it.effect("reads the current branch from git instead of GitManager's cache", () =>
       withRealRepository(({ cwd, remote }) =>
         Effect.gen(function* () {
@@ -717,10 +747,15 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
           driver: {
             execute: (input) =>
               input.args[0] === "remote" && input.args[1] === "-v"
-                ? Effect.succeed({
-                    ...remoteGitResult("origin\thttps://github.com/acme/web.git (fetch)\n"),
-                  })
-                : Effect.die("unexpected git call"),
+                ? Effect.succeed(
+                    remoteGitResult("origin\thttps://github.com/acme/web.git (fetch)\n"),
+                  )
+                : input.args[0] === "config"
+                  ? Effect.succeed({
+                      ...remoteGitResult(""),
+                      exitCode: 1 as GitVcsDriver.ExecuteGitResult["exitCode"],
+                    })
+                  : Effect.die("unexpected git call"),
           },
           git: {
             createPullRequest: (input) =>
@@ -870,6 +905,28 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
         expect(error.message).toBe(`Pull request #41 is an upstream merge. ${REFUSAL}`);
         expect(links).toBe(1);
         expect(actions).toEqual([]);
+      }),
+    );
+
+    it.effect("keeps the host's not-found error for a missing pull request", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          pullRequests: {
+            detail: () =>
+              Effect.fail(
+                new PullRequestOperationError({
+                  operation: "detail",
+                  detail: "No such pull request.",
+                  reason: "not-found",
+                }),
+              ),
+          },
+        });
+        const error = yield* harness
+          .call("pull_request_merge", { expectedHeadSha: "abc123" })
+          .pipe(Effect.flip);
+        expect(error.message).toBe("Pull request operation detail failed: No such pull request.");
+        expect(error.message).not.toContain(REFUSAL);
       }),
     );
 

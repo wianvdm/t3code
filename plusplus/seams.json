@@ -4368,7 +4368,7 @@
           "mechanism": "hook",
           "op": {
             "kind": "insertStatement",
-            "text": "yield* AgentPullRequestGuard.create({ cwd, head: input.head });",
+            "text": "yield* AgentPullRequestGuard.create({ cwd, head: input.head, fileSystem });",
             "position": "after"
           },
           "anchor": {

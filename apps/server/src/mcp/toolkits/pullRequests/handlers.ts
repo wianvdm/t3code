@@ -1394,7 +1394,7 @@ const make = Effect.gen(function* () {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
         const cwd = yield* pullRequestCwd(thread, project);
-        yield* AgentPullRequestGuard.create({ cwd, head: input.head });
+        yield* AgentPullRequestGuard.create({ cwd, head: input.head, fileSystem });
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]

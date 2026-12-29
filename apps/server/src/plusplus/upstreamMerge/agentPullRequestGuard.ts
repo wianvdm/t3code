@@ -1,6 +1,7 @@
 import type { PullRequestDetail, PullRequestRef, PullRequestStack } from "@t3tools/contracts";
 import { FORK_HOST, FORK_REPOSITORY } from "@t3tools/plusplus/forkRepository";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
 
 import {
   GitVcsDriver,
@@ -23,23 +24,21 @@ const isForkPullRequest = (ref: PullRequestRef) =>
 export const create = Effect.fn("agentPullRequestGuard.create")(function* (input: {
   readonly cwd: string;
   readonly head?: string | undefined;
+  readonly fileSystem: FileSystem.FileSystem;
 }) {
+  const folderExists = yield* input.fileSystem
+    .exists(input.cwd)
+    .pipe(Effect.mapError(() => refusal("The folder could not be read.")));
+  if (!folderExists) return;
   const driver = yield* GitVcsDriver.GitVcsDriver;
   const named = input.head?.replace(/^refs\/heads\//, "");
   const separator = named?.indexOf(":") ?? -1;
   const shortBranch = named === undefined || separator === -1 ? named : named.slice(separator + 1);
   let branch: string | null | undefined = named;
   if (branch === undefined) {
-    branch = yield* driver.readCurrentBranch(input.cwd).pipe(
-      Effect.catchIf(
-        (error) =>
-          error.reason === "not_a_repository" ||
-          error.exitCode === null ||
-          error.exitCode === undefined,
-        () => Effect.succeed(null),
-      ),
-      Effect.mapError(() => refusal("The checked-out branch could not be read.")),
-    );
+    branch = yield* driver
+      .readCurrentBranch(input.cwd)
+      .pipe(Effect.mapError(() => refusal("The checked-out branch could not be read.")));
   }
   if (branch === null) return;
 
@@ -65,14 +64,24 @@ export const create = Effect.fn("agentPullRequestGuard.create")(function* (input
       allowNonZeroExit: true,
     })
     .pipe(Effect.mapError(() => refusal(`Branch ${sync}'s remotes could not be read.`)));
-  const fork = remotes.stdout.split(/\r?\n/).some((line) => {
-    const url = line.trim().split(/\s+/)[1];
-    return (
+  const stored = yield* driver
+    .execute({
+      operation: "agentPullRequestGuard.create.storedRemotes",
+      cwd: input.cwd,
+      args: ["config", "-z", "--get-regexp", "^remote\\..*\\.(url|pushurl)$"],
+      allowNonZeroExit: true,
+    })
+    .pipe(Effect.mapError(() => refusal(`Branch ${sync}'s remotes could not be read.`)));
+  const rewritten = remotes.stdout.split(/\r?\n/).map((line) => line.trim().split(/\s+/)[1]);
+  const configured = stored.stdout
+    .split("\0")
+    .map((record) => record.slice(record.indexOf("\n") + 1));
+  const fork = [...rewritten, ...configured].some(
+    (url) =>
       url !== undefined &&
-      sourceControlDefinitions.repositoryKeyFromRemote(url).toLowerCase() === FORK_KEY
-    );
-  });
-  if (remotes.exitCode !== 0 || fork) {
+      sourceControlDefinitions.repositoryKeyFromRemote(url).toLowerCase() === FORK_KEY,
+  );
+  if (remotes.exitCode !== 0 || (stored.exitCode !== 0 && stored.exitCode !== 1) || fork) {
     return yield* refusal(`Branch ${sync} is an upstream merge head.`);
   }
 });
@@ -121,7 +130,13 @@ export const merge = Effect.fn("agentPullRequestGuard.merge")(function* (input: 
   yield* pullRequests.invalidate({ reference: ref });
   const detail = yield* pullRequests
     .detail({ ...ref, allowStale: false })
-    .pipe(Effect.mapError(() => refusal(`Pull request #${ref.number}'s head could not be read.`)));
+    .pipe(
+      Effect.mapError((error) =>
+        error.reason === "not-found"
+          ? input.forgeFailure(error)
+          : refusal(`Pull request #${ref.number}'s head could not be read.`),
+      ),
+    );
   if (isSyncDetail(detail)) {
     return yield* refusal(`Pull request #${ref.number} is an upstream merge.`);
   }
