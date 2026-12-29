@@ -141,12 +141,18 @@ const makeForge = (
   options: {
     readonly detail?: ProviderChangeRequestDetail;
     readonly actions?: Array<string>;
+    readonly identity?: RepositoryIdentity;
   } = {},
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const prHarness = yield* makePullRequestServiceHarness({
-        projects: [makeProject(workspaceRoot)],
+        projects: [
+          {
+            ...makeProject(workspaceRoot),
+            repositoryIdentity: options.identity ?? ME_APP,
+          },
+        ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
             getChangeRequest: () => Effect.succeed(options.detail ?? changeRequestDetail),
@@ -214,6 +220,100 @@ it.effect.each(["merge", "enable-auto-merge"] as const)(
       );
       assert.deepStrictEqual(actions, []);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+const forkIdentity: RepositoryIdentity = {
+  ...ME_APP,
+  canonicalKey: `github.com/${FORK_REPOSITORY}`,
+  locator: {
+    source: "git-remote",
+    remoteName: "origin",
+    remoteUrl: `https://github.com/${FORK_REPOSITORY}.git`,
+  },
+  displayName: FORK_REPOSITORY,
+  owner: "WianVDM",
+  name: "t3code",
+};
+
+it.effect.each(
+  [
+    { name: "hostless", host: undefined, repository: FORK_REPOSITORY },
+    { name: "padded", host: " GitHub.COM ", repository: ` ${FORK_REPOSITORY} ` },
+    { name: "differently cased", host: "GitHub.com", repository: FORK_REPOSITORY.toUpperCase() },
+  ].flatMap((reference) =>
+    (["merge", "enable-auto-merge"] as const).map((action) => ({ reference, action })),
+  ),
+)("normalises the $reference.name reference before workflow $action", ({ reference, action }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    const actions: Array<string> = [];
+    const error = yield* Effect.gen(function* () {
+      const { pullRequests } = yield* WorkflowForge.WorkflowForge;
+      return yield* pullRequests.act(
+        {
+          projectId,
+          repository: reference.repository,
+          number: 7,
+          // The service accepts a missing host although PullRequestAddress marks it required.
+          host: reference.host as string,
+        },
+        action,
+      );
+    }).pipe(
+      Effect.flip,
+      Effect.provide(
+        makeForge(workspaceRoot, {
+          detail: syncChangeRequest,
+          actions,
+          identity: forkIdentity,
+        }),
+      ),
+    );
+    assert.strictEqual(error._tag, "WorkflowForgeError");
+    assert.strictEqual(
+      error.message,
+      "Pull request #7 is an upstream merge. Only you can do this, on the merge page.",
+    );
+    assert.deepStrictEqual(actions, []);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("allows an enterprise host and another repository", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    const enterpriseIdentity: RepositoryIdentity = {
+      ...forkIdentity,
+      canonicalKey: "github.enterprise.example/wianvdm/t3code",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.enterprise.example/wianvdm/t3code.git",
+      },
+    };
+    const actions: Array<string> = [];
+    yield* Effect.gen(function* () {
+      const { pullRequests } = yield* WorkflowForge.WorkflowForge;
+      yield* pullRequests.act(
+        {
+          projectId,
+          host: "github.enterprise.example",
+          repository: FORK_REPOSITORY,
+          number: 7,
+        },
+        "merge",
+      );
+    }).pipe(Effect.provide(makeForge(workspaceRoot, { actions, identity: enterpriseIdentity })));
+    yield* Effect.gen(function* () {
+      const { pullRequests } = yield* WorkflowForge.WorkflowForge;
+      yield* pullRequests.act(
+        { projectId, host: "github.com", repository: "me/app", number: 7 },
+        "merge",
+      );
+    }).pipe(Effect.provide(makeForge(workspaceRoot, { actions })));
+    assert.deepStrictEqual(actions, ["merge", "merge"]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("keeps ready, close and an ordinary pull request merge unchanged", () =>

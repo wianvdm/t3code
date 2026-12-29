@@ -1394,34 +1394,34 @@ const make = Effect.gen(function* () {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
         const cwd = yield* pullRequestCwd(thread, project);
-        yield* AgentPullRequestGuard.create({ cwd, head: input.head, fileSystem });
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]
           >[0]["pushHooks"],
         ) =>
-          git
-            .createPullRequest({
-              cwd,
-              headBranch: input.head,
-              projectId: project.id,
-              title: input.title,
-              body: input.body,
-              baseBranch: input.base,
-              draft: input.draft,
-              private: input.private,
-              labels: input.labels,
-              pushHooks,
-            })
-            .pipe(
-              Effect.mapError((error) =>
-                isPushHooksUnapproved(error)
-                  ? error
-                  : isPullRequestNotOpened(error)
-                    ? createFailure(error, `${error.message} ${error.cause.message}`)
-                    : createFailure(error),
-              ),
-            );
+          AgentPullRequestGuard.create({ cwd, head: input.head, fileSystem }).pipe(
+            Effect.andThen(
+              git.createPullRequest({
+                cwd,
+                headBranch: input.head,
+                projectId: project.id,
+                title: input.title,
+                body: input.body,
+                baseBranch: input.base,
+                draft: input.draft,
+                private: input.private,
+                labels: input.labels,
+                pushHooks,
+              }),
+            ),
+            Effect.mapError((error) =>
+              isPushHooksUnapproved(error)
+                ? error
+                : isPullRequestNotOpened(error)
+                  ? createFailure(error, `${error.message} ${error.cause.message}`)
+                  : createFailure(error),
+            ),
+          );
         // The repository's push hooks are its owner's code. Below Full access the agent's own
         // commands wait for a person, so these do too: by the rule a worktree's commands follow.
         const fullAccess =

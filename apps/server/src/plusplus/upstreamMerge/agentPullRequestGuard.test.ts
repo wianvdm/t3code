@@ -26,7 +26,7 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { type Tool } from "effect/ai";
+import { McpSchema, type Tool } from "effect/ai";
 
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import {
@@ -394,6 +394,40 @@ const makeHarness = Effect.fn("makeAgentPullRequestGuardHarness")(function* (
   return { commands, call, gitManager };
 });
 
+const sessionClient = (onAsk: (message: string) => Effect.Effect<void>) => ({
+  provide: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(
+        McpSchema.McpRequestContext,
+        McpSchema.McpRequestContext.of({
+          clientId: 1,
+          protocolVersion: "2025-06-18",
+          clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
+        }),
+      ),
+      Effect.provideService(
+        McpSchema.McpServerClient,
+        McpSchema.McpServerClient.of({
+          clientId: 1,
+          protocolVersion: "2025-06-18",
+          clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
+          clientInfo: { name: "agent-pull-request-guard-test", version: "1" },
+          initializePayload: {
+            protocolVersion: "2025-06-18",
+            capabilities: { elicitation: {} },
+            clientInfo: { name: "agent-pull-request-guard-test", version: "1" },
+          },
+          getClient: Effect.succeed({
+            listRoots: () => Effect.die("unused"),
+            createMessage: () => Effect.die("unused"),
+            elicit: (request) =>
+              onAsk(request.message).pipe(Effect.as({ action: "accept" as const, content: {} })),
+          }),
+        }),
+      ),
+    ),
+});
+
 const created = (title: string, repository = FORK_REPOSITORY) => ({
   status: "created" as const,
   url: `https://${FORK_HOST}/${repository}/pull/43`,
@@ -559,7 +593,8 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
         const error = yield* harness
           .call("pull_request_create", { title: "Sync", body: "Merge." })
           .pipe(Effect.flip);
-        expect(error.message).toBe(`The checked-out branch could not be read. ${REFUSAL}`);
+        expect(error.message).toBe("The checked-out branch could not be read. Try again.");
+        expect(error.message).not.toContain(REFUSAL);
         expect(creates).toEqual([]);
       }),
     );
@@ -692,6 +727,28 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
         ),
     );
 
+    it.effect.each([
+      "git@github-work:WianVDM/t3code.git",
+      "ssh://git@ssh.github.com:443/WianVDM/t3code.git",
+    ])("recognises the fork through SSH remote spelling %s", (remoteUrl) =>
+      withRealRepository(({ cwd, remote }) =>
+        Effect.gen(function* () {
+          yield* git(cwd, ["remote", "set-url", "fork", remoteUrl]);
+          yield* git(cwd, ["checkout", "-b", SYNC_BRANCH]);
+          const harness = yield* makeHarness({
+            realGit: true,
+            pushOnly: true,
+            thread: { ...makeThread(), worktreePath: cwd },
+          });
+          const error = yield* harness
+            .call("pull_request_create", { title: "Sync", body: "Merge." })
+            .pipe(Effect.flip);
+          expect(error.message).toBe(`Branch ${SYNC_BRANCH} is an upstream merge head. ${REFUSAL}`);
+          expect(yield* remoteHasRef(remote, SYNC_BRANCH)).toBe(false);
+        }),
+      ),
+    );
+
     it.effect("strips any existing remote prefix when the upstream is deleted", () =>
       withRealRepository(({ cwd, remote }) =>
         Effect.gen(function* () {
@@ -711,6 +768,42 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
           expect(yield* remoteHasRef(remote, SYNC_BRANCH)).toBe(false);
         }),
       ),
+    );
+
+    it.effect("judges the branch again after the hook question waits", () =>
+      Effect.gen(function* () {
+        let branch = "feature";
+        const attempts: Array<unknown> = [];
+        const harness = yield* makeHarness({
+          thread: { ...makeThread(), runtimeMode: "auto-accept-edits" },
+          driver: { readCurrentBranch: () => Effect.sync(() => branch) },
+          git: {
+            createPullRequest: (input) =>
+              Effect.suspend(() => {
+                attempts.push(input.pushHooks);
+                if (input.pushHooks !== undefined && input.pushHooks !== "off") {
+                  return input.pushHooks.approvedDigest === "digest-1"
+                    ? Effect.succeed(created(input.title))
+                    : Effect.fail(
+                        new GitManager.GitPushHooksUnapprovedError({
+                          branch: "feature",
+                          files: [],
+                          commands: [],
+                          digest: "digest-1",
+                        }),
+                      );
+                }
+                return Effect.succeed(created(input.title));
+              }),
+          },
+        });
+        const client = sessionClient(() => Effect.sync(() => void (branch = SYNC_BRANCH)));
+        const error = yield* harness
+          .call("pull_request_create", { title: "Sync", body: "Merge." })
+          .pipe(client.provide, Effect.flip);
+        expect(error.message).toBe(`Branch ${SYNC_BRANCH} is an upstream merge head. ${REFUSAL}`);
+        expect(attempts).toHaveLength(1);
+      }),
     );
 
     it.effect.each(["url", "pushurl"] as const)(
@@ -966,7 +1059,8 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
         const error = yield* harness
           .call("pull_request_merge", { expectedHeadSha: "abc123" })
           .pipe(Effect.flip);
-        expect(error.message).toBe(`Pull request #42's head could not be read. ${REFUSAL}`);
+        expect(error.message).toBe("Pull request #42's head could not be read. Try again.");
+        expect(error.message).not.toContain(REFUSAL);
         expect(actions).toEqual([]);
       }),
     );
