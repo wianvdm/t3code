@@ -32,7 +32,8 @@ const OUTPUT_BUFFER_BYTES = 4 * 1024 * 1024;
 // More than any pipe holds, so output this long after the exit is not the child's.
 const EXITED_STREAM_MAX_BYTES = 4 * 1024 * 1024;
 const NANOS_PER_MILLI = 1_000_000;
-const START_TIME_COMMAND_TIMEOUT_MS = 15_000;
+// PowerShell alone can take more than 15 seconds to start while the checks fill the machine.
+const START_TIME_COMMAND_TIMEOUT_MS = 60_000;
 const START_TIME_OUTPUT_LIMIT = 64 * 1024;
 const TASKKILL_TIMEOUT_MS = 10_000;
 const LINUX_START_TICK_FIELD = 19;
