@@ -1394,7 +1394,7 @@ const make = Effect.gen(function* () {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
         const cwd = yield* pullRequestCwd(thread, project);
-        yield* AgentPullRequestGuard.create({ git, project, cwd, head: input.head });
+        yield* AgentPullRequestGuard.create({ cwd, head: input.head });
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]
@@ -1663,7 +1663,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { target, ref } = yield* locate(input);
         // A host whose plain merge lands the layers below takes no stack scope.
-        yield* AgentPullRequestGuard.merge({ pullRequests, ref, input });
+        yield* AgentPullRequestGuard.merge({ pullRequests, ref, input, forgeFailure });
         const stack =
           input.stack === true && !(yield* pullRequests.mergeLandsStack(ref))
             ? yield* stackMergeScope(ref, input)

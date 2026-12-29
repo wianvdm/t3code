@@ -4368,7 +4368,7 @@
           "mechanism": "hook",
           "op": {
             "kind": "insertStatement",
-            "text": "yield* AgentPullRequestGuard.create({ git, project, cwd, head: input.head });",
+            "text": "yield* AgentPullRequestGuard.create({ cwd, head: input.head });",
             "position": "after"
           },
           "anchor": {
@@ -4387,7 +4387,7 @@
           "mechanism": "hook",
           "op": {
             "kind": "insertStatement",
-            "text": "yield* AgentPullRequestGuard.merge({ pullRequests, ref, input });",
+            "text": "yield* AgentPullRequestGuard.merge({ pullRequests, ref, input, forgeFailure });",
             "position": "before"
           },
           "anchor": {

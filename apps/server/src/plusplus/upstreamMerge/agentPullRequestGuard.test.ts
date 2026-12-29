@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
-  GitManagerError,
+  GitCommandError,
   GitRefName,
   ProjectId,
   ProviderInstanceId,
@@ -21,6 +21,8 @@ import {
 } from "@t3tools/contracts";
 import { FORK_HOST, FORK_REPOSITORY } from "@t3tools/plusplus/forkRepository";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -142,6 +144,8 @@ interface HarnessOptions {
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly driver?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
+  readonly realGit?: boolean;
+  readonly pushOnly?: boolean;
 }
 
 const makeSummary = (
@@ -270,10 +274,23 @@ const makeHarness = Effect.fn("makeAgentPullRequestGuardHarness")(function* (
       summary: () => Effect.succeed(makeSummary({ state: "merged" })),
       ...options.pullRequests,
     }),
-    gitManagerTestLayer(options.git),
+    options.realGit === true ? Layer.empty : gitManagerTestLayer(options.git),
     Layer.succeed(GitVcsDriver.GitVcsDriver, {
       ...realDriver,
-      readConfigValue: () => Effect.succeed(null),
+      ...(options.realGit === true
+        ? {}
+        : {
+            readConfigValue: () => Effect.succeed(null),
+            resolvePushTarget: () => Effect.succeed(null),
+            execute: (input: GitVcsDriver.ExecuteGitInput) =>
+              input.args[0] === "remote" && input.args[1] === "-v"
+                ? Effect.succeed({
+                    ...remoteGitResult(
+                      `fork\thttps://${FORK_HOST}/${FORK_REPOSITORY}.git (fetch)\n`,
+                    ),
+                  })
+                : realDriver.execute(input),
+          }),
       ...options.driver,
     }),
     Layer.succeed(
@@ -302,12 +319,54 @@ const makeHarness = Effect.fn("makeAgentPullRequestGuardHarness")(function* (
       }),
     ),
   );
+  const realGitLayer =
+    options.realGit === true
+      ? GitManager.layer.pipe(Layer.provide(Layer.mergeAll(domainDependencies, layerBaseSupport)))
+      : Layer.empty;
+  let domainWithGit = Layer.mergeAll(domainDependencies, realGitLayer);
+  if (options.realGit === true && options.pushOnly === true) {
+    const real = yield* GitManager.GitManager.pipe(Effect.provide(domainWithGit));
+    const createPullRequest: GitManager.GitManager["Service"]["createPullRequest"] = (input) =>
+      Effect.gen(function* () {
+        const branch = input.headBranch ?? (yield* realDriver.readCurrentBranch(input.cwd));
+        if (branch === null) {
+          return yield* new GitCommandError({
+            operation: "test.push",
+            command: "git symbolic-ref",
+            cwd: input.cwd,
+            argumentCount: 3,
+            stdoutLength: 0,
+            stderrLength: 0,
+            detail: "No branch.",
+          });
+        }
+        const merge = yield* realDriver.readConfigValue(input.cwd, `branch.${branch}.merge`);
+        const target = yield* realDriver.resolvePushTarget(input.cwd, {
+          branch,
+          hasUpstream: merge !== null,
+        });
+        const remoteName = target?.remoteName ?? "origin";
+        const branchName = target?.branchName ?? branch;
+        yield* realDriver.execute({
+          operation: "test.push",
+          cwd: input.cwd,
+          args: ["push", "--", remoteName, `refs/heads/${branch}:refs/heads/${branchName}`],
+          timeoutMs: null,
+          pushes: true,
+        });
+        return { ...created(input.title), headBranch: branchName };
+      });
+    domainWithGit = Layer.mergeAll(
+      domainDependencies,
+      Layer.succeed(GitManager.GitManager, { ...real, createPullRequest }),
+    );
+  }
   const realSupport = Layer.mergeAll(
     PullRequestSyncReactor.layer,
     PullRequestWatchService.layer,
     PullRequestReviewGuideService.layer.pipe(Layer.provideMerge(PullRequestReviewGuides.layer)),
-  ).pipe(Layer.provide(Layer.mergeAll(domainDependencies, layerBaseSupport)));
-  const layerDependencies = Layer.mergeAll(domainDependencies, realSupport);
+  ).pipe(Layer.provide(Layer.mergeAll(domainWithGit, layerBaseSupport)));
+  const layerDependencies = Layer.mergeAll(domainWithGit, realSupport);
   const toolkit = yield* PullRequestsToolkit.pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(PullRequestsHandlers.layer).pipe(
@@ -328,7 +387,8 @@ const makeHarness = Effect.fn("makeAgentPullRequestGuardHarness")(function* (
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
       Effect.provide(layerDependencies),
     );
-  return { commands, call };
+  const gitManager = yield* GitManager.GitManager.pipe(Effect.provide(layerDependencies));
+  return { commands, call, gitManager };
 });
 
 const created = (title: string, repository = FORK_REPOSITORY) => ({
@@ -372,6 +432,62 @@ const stackWithSync = {
   ],
 };
 
+const remoteGitResult = (stdout: string): GitVcsDriver.ExecuteGitResult => ({
+  exitCode: 0 as GitVcsDriver.ExecuteGitResult["exitCode"],
+  stdout,
+  stderr: "",
+  stdoutTruncated: false,
+  stderrTruncated: false,
+});
+
+const git = (cwd: string, args: ReadonlyArray<string>) =>
+  GitVcsDriver.GitVcsDriver.pipe(
+    Effect.flatMap((driver) =>
+      driver.execute({ operation: "agentPullRequestGuard.test.git", cwd, args, timeoutMs: null }),
+    ),
+  );
+
+const remoteHasRef = (remote: string, branch: string) =>
+  GitVcsDriver.GitVcsDriver.pipe(
+    Effect.flatMap((driver) =>
+      driver.execute({
+        operation: "agentPullRequestGuard.test.showRef",
+        cwd: remote,
+        args: ["--git-dir", remote, "show-ref", "--verify", `refs/heads/${branch}`],
+        allowNonZeroExit: true,
+        timeoutMs: null,
+      }),
+    ),
+    Effect.map((result) => result.exitCode === 0),
+  );
+
+interface RealRepository {
+  readonly cwd: string;
+  readonly remote: string;
+}
+
+const withRealRepository = <A, E, R>(
+  body: (repository: RealRepository) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agent-pr-guard-" });
+    const cwd = path.join(root, "work");
+    const remote = path.join(root, "remote.git");
+    yield* git(root, ["init", "--bare", remote]);
+    yield* git(root, ["init", cwd]);
+    yield* git(cwd, ["config", "user.email", "test@example.invalid"]);
+    yield* git(cwd, ["config", "user.name", "Test"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "README.md"), "test\n");
+    yield* git(cwd, ["add", "README.md"]);
+    yield* git(cwd, ["commit", "-m", "initial"]);
+    yield* git(cwd, ["branch", "-M", "feature"]);
+    yield* git(cwd, ["remote", "add", "origin", remote]);
+    yield* git(cwd, ["remote", "add", "fork", `https://${FORK_HOST}/${FORK_REPOSITORY}.git`]);
+    return yield* body({ cwd, remote });
+  }).pipe(Effect.scoped);
+
 it.layer(layerBaseSupport)("agent pull request guard", (it) => {
   describe("pull_request_create", () => {
     it.effect.each([SYNC_BRANCH, `WianVDM:${SYNC_BRANCH}`, `refs/heads/${SYNC_BRANCH}`])(
@@ -399,6 +515,7 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
       Effect.gen(function* () {
         const creates: Array<unknown> = [];
         const harness = yield* makeHarness({
+          driver: { readCurrentBranch: () => Effect.succeed(SYNC_BRANCH) },
           git: {
             localStatus: () => localStatus(SYNC_BRANCH),
             createPullRequest: (input) =>
@@ -417,16 +534,22 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
       Effect.gen(function* () {
         const creates: Array<unknown> = [];
         const harness = yield* makeHarness({
-          git: {
-            localStatus: () =>
+          driver: {
+            readCurrentBranch: () =>
               Effect.fail(
-                new GitManagerError({
+                new GitCommandError({
                   operation: "test",
+                  command: "git symbolic-ref",
                   cwd: "/workspace/worktree",
-                  reason: "branch-missing",
+                  argumentCount: 3,
+                  exitCode: 1,
+                  stdoutLength: 0,
+                  stderrLength: 0,
                   detail: "Unreadable.",
                 }),
               ),
+          },
+          git: {
             createPullRequest: (input) =>
               Effect.sync(() => creates.push(input)).pipe(Effect.as(created(input.title))),
           },
@@ -446,6 +569,7 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
           const creates: Array<unknown> = [];
           const harness = yield* makeHarness({
             driver: {
+              readCurrentBranch: () => Effect.succeed("x"),
               readConfigValue: (_cwd, key) =>
                 Effect.succeed(
                   key === "branch.x.remote"
@@ -508,11 +632,96 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
       }),
     );
 
+    it.effect("checks the checkout's fork remotes instead of the project identity", () =>
+      withRealRepository(({ cwd, remote }) =>
+        Effect.gen(function* () {
+          yield* git(cwd, ["checkout", "-b", SYNC_BRANCH]);
+          const harness = yield* makeHarness({
+            project: makeProject(false),
+            realGit: true,
+            pushOnly: true,
+            thread: { ...makeThread(), worktreePath: cwd },
+          });
+          const error = yield* harness
+            .call("pull_request_create", { title: "Sync", body: "Merge." })
+            .pipe(Effect.flip);
+          expect(error.message).toBe(`Branch ${SYNC_BRANCH} is an upstream merge head. ${REFUSAL}`);
+          expect(yield* remoteHasRef(remote, SYNC_BRANCH)).toBe(false);
+        }),
+      ),
+    );
+
+    it.effect.each(["remote prefix", "push remote", "owner prefix"] as const)(
+      "refuses every publish spelling of a sync head: %s",
+      (kind) =>
+        withRealRepository(({ cwd, remote }) =>
+          Effect.gen(function* () {
+            let head: string | undefined;
+            if (kind === "owner prefix") {
+              yield* git(cwd, ["config", "branch.other:x.remote", "origin"]);
+              yield* git(cwd, ["config", "branch.other:x.merge", `refs/heads/${SYNC_BRANCH}`]);
+              head = "other:x";
+            } else {
+              const remoteName = kind === "remote prefix" ? "origin" : "publish";
+              const branch = `${remoteName}/${SYNC_BRANCH}`;
+              if (kind === "push remote") yield* git(cwd, ["remote", "add", "publish", remote]);
+              yield* git(cwd, ["checkout", "-b", branch]);
+              if (kind === "push remote") {
+                yield* git(cwd, ["config", `branch.${branch}.pushRemote`, "publish"]);
+              }
+            }
+            const harness = yield* makeHarness({
+              realGit: true,
+              pushOnly: true,
+              thread: { ...makeThread(), worktreePath: cwd },
+            });
+            const error = yield* harness
+              .call("pull_request_create", {
+                ...(head === undefined ? {} : { head }),
+                title: "Sync",
+                body: "Merge.",
+              })
+              .pipe(Effect.flip);
+            expect(error.message).toBe(
+              `Branch ${SYNC_BRANCH} is an upstream merge head. ${REFUSAL}`,
+            );
+            expect(yield* remoteHasRef(remote, SYNC_BRANCH)).toBe(false);
+          }),
+        ),
+    );
+
+    it.effect("reads the current branch from git instead of GitManager's cache", () =>
+      withRealRepository(({ cwd, remote }) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            realGit: true,
+            pushOnly: true,
+            thread: { ...makeThread(), worktreePath: cwd },
+          });
+          yield* harness.gitManager.localStatus({ cwd }, { includeBranchChanges: false });
+          yield* git(cwd, ["checkout", "-b", SYNC_BRANCH]);
+          const error = yield* harness
+            .call("pull_request_create", { title: "Sync", body: "Merge." })
+            .pipe(Effect.flip);
+          expect(error.message).toBe(`Branch ${SYNC_BRANCH} is an upstream merge head. ${REFUSAL}`);
+          expect(yield* remoteHasRef(remote, SYNC_BRANCH)).toBe(false);
+        }),
+      ),
+    );
+
     it.effect("leaves the same branch name in another repository alone", () =>
       Effect.gen(function* () {
         const creates: Array<unknown> = [];
         const harness = yield* makeHarness({
           project: makeProject(false),
+          driver: {
+            execute: (input) =>
+              input.args[0] === "remote" && input.args[1] === "-v"
+                ? Effect.succeed({
+                    ...remoteGitResult("origin\thttps://github.com/acme/web.git (fetch)\n"),
+                  })
+                : Effect.die("unexpected git call"),
+          },
           git: {
             createPullRequest: (input) =>
               Effect.sync(() => creates.push(input)).pipe(
@@ -621,6 +830,45 @@ it.layer(layerBaseSupport)("agent pull request guard", (it) => {
           .call("pull_request_merge", { expectedHeadSha: "abc123", stack: true })
           .pipe(Effect.flip);
         expect(error.message).toBe(`Pull request #41 is an upstream merge. ${REFUSAL}`);
+        expect(actions).toEqual([]);
+      }),
+    );
+
+    it.effect("invalidates the cached detail before judging the sync head", () =>
+      Effect.gen(function* () {
+        let invalidations = 0;
+        const harness = yield* makeHarness({
+          pullRequests: {
+            invalidate: () => Effect.sync(() => invalidations++),
+            detail: () => Effect.succeed(syncDetail),
+          },
+        });
+        const error = yield* harness
+          .call("pull_request_merge", { expectedHeadSha: "abc123" })
+          .pipe(Effect.flip);
+        expect(error.message).toBe(`Pull request #42 is an upstream merge. ${REFUSAL}`);
+        expect(invalidations).toBe(1);
+      }),
+    );
+
+    it.effect("checks a native stack that appears only after linkStack", () =>
+      Effect.gen(function* () {
+        const actions: Array<PullRequestActionInput> = [];
+        const answers = [null, stackWithSync, stackWithSync];
+        let links = 0;
+        const harness = yield* makeHarness({
+          pullRequests: {
+            detail: () => Effect.succeed(makeDetail()),
+            stack: () => Effect.succeed(answers.shift() as PullRequestStack | null),
+            linkStack: () => Effect.sync(() => links++).pipe(Effect.as(stackWithSync)),
+            runAction: recordAction(actions),
+          },
+        });
+        const error = yield* harness
+          .call("pull_request_merge", { expectedHeadSha: "abc123", stack: true })
+          .pipe(Effect.flip);
+        expect(error.message).toBe(`Pull request #41 is an upstream merge. ${REFUSAL}`);
+        expect(links).toBe(1);
         expect(actions).toEqual([]);
       }),
     );

@@ -652,6 +652,11 @@ it.live("the real flow survives restarts, failed checks and a moved origin main"
       app = yield* restart(app);
       expect(yield* releaseSnapshot(app)).toMatchObject({ attention: "quiet", skipped: [TAG] });
       yield* app.service.setOffer({ projectId: PROJECT_ID, tag: TAG, to: "show" });
+      expect(yield* releaseSnapshot(app)).toMatchObject({
+        tag: TAG,
+        attention: "new",
+        skipped: [],
+      });
 
       const entered = yield* Deferred.make<void>();
       app.host.scriptGate = {

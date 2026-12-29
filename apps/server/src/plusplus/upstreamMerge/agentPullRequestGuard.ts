@@ -1,99 +1,79 @@
-import type {
-  OrchestrationProjectShell,
-  PullRequestDetail,
-  PullRequestRef,
-  PullRequestStack,
-} from "@t3tools/contracts";
+import type { PullRequestDetail, PullRequestRef, PullRequestStack } from "@t3tools/contracts";
 import { FORK_HOST, FORK_REPOSITORY } from "@t3tools/plusplus/forkRepository";
 import * as Effect from "effect/Effect";
 
 import {
-  extractBranchNameFromRemoteRef,
-  GitManager,
   GitVcsDriver,
   PullRequestForgeError,
   PullRequestService,
+  sourceControlDefinitions,
 } from "../facade.mcp.ts";
 
 const REFUSAL = "Only you can do this, on the merge page.";
 const SYNC_PREFIX = "sync/upstream-";
-const FORK_OWNER = FORK_REPOSITORY.split("/")[0]!.toLowerCase();
 const FORK_KEY = `${FORK_HOST}/${FORK_REPOSITORY}`.toLowerCase();
 
 const refusal = (detail: string) => new PullRequestForgeError({ detail: `${detail} ${REFUSAL}` });
 const isSyncBranch = (branch: string) => branch.startsWith(SYNC_PREFIX);
 const isForkRepository = (repository: string) =>
   repository.toLowerCase() === FORK_REPOSITORY.toLowerCase();
-
-const isForkProject = (project: OrchestrationProjectShell) => {
-  const identity = project.repositoryIdentity;
-  return [identity?.canonicalKey, identity?.origin?.canonicalKey].some(
-    (key) => key?.toLowerCase() === FORK_KEY,
-  );
-};
-
 const isForkPullRequest = (ref: PullRequestRef) =>
   ref.host?.toLowerCase() === FORK_HOST && isForkRepository(ref.repository);
 
-const createHead = (head: string) => {
-  const withoutRef = head.replace(/^refs\/heads\//, "");
-  const separator = withoutRef.indexOf(":");
-  return {
-    owner: separator === -1 ? undefined : withoutRef.slice(0, separator).toLowerCase(),
-    branch: separator === -1 ? withoutRef : withoutRef.slice(separator + 1),
-  };
-};
-
 export const create = Effect.fn("agentPullRequestGuard.create")(function* (input: {
-  readonly git: GitManager.GitManager["Service"];
-  readonly project: OrchestrationProjectShell;
   readonly cwd: string;
   readonly head?: string | undefined;
 }) {
-  const knownFork = isForkProject(input.project);
-  const knownOther =
-    input.project.repositoryIdentity !== undefined &&
-    input.project.repositoryIdentity !== null &&
-    !knownFork;
-  if (knownOther) return;
-
   const driver = yield* GitVcsDriver.GitVcsDriver;
-  let head = input.head;
-  if (head === undefined && knownFork) {
-    const status = yield* input.git
-      .localStatus({ cwd: input.cwd }, { includeBranchChanges: false })
-      .pipe(Effect.mapError(() => refusal("The checked-out branch could not be read.")));
-    if (status.refName === null) {
-      return yield* refusal("The checked-out branch could not be read.");
-    }
-    head = status.refName;
+  const named = input.head?.replace(/^refs\/heads\//, "");
+  const separator = named?.indexOf(":") ?? -1;
+  const shortBranch = named === undefined || separator === -1 ? named : named.slice(separator + 1);
+  let branch: string | null | undefined = named;
+  if (branch === undefined) {
+    branch = yield* driver.readCurrentBranch(input.cwd).pipe(
+      Effect.catchIf(
+        (error) =>
+          error.reason === "not_a_repository" ||
+          error.exitCode === null ||
+          error.exitCode === undefined,
+        () => Effect.succeed(null),
+      ),
+      Effect.mapError(() => refusal("The checked-out branch could not be read.")),
+    );
   }
-  if (head === undefined) {
-    const current = yield* driver
-      .readCurrentBranch(input.cwd)
-      .pipe(Effect.orElseSucceed(() => null));
-    if (current === null) return;
-    head = current;
-  }
-  const { owner, branch } = createHead(head);
-  if (owner !== undefined && owner !== FORK_OWNER) return;
-  if (isSyncBranch(branch)) {
-    return yield* refusal(`Branch ${branch} is an upstream merge head.`);
-  }
+  if (branch === null) return;
 
-  const unreadable = refusal(`Branch ${branch}'s upstream could not be read.`);
-  const remote = yield* driver
-    .readConfigValue(input.cwd, `branch.${branch}.remote`)
-    .pipe(Effect.mapError(() => unreadable));
+  const unreadable = refusal(`Branch ${branch}'s publish head could not be read.`);
   const merge = yield* driver
     .readConfigValue(input.cwd, `branch.${branch}.merge`)
     .pipe(Effect.mapError(() => unreadable));
-  if (merge === null || remote === ".") return;
-  const upstreamBranch = merge.replace(/^refs\/heads\//, "");
-  const upstreamRef = `refs/remotes/${remote ?? "origin"}/${upstreamBranch}`;
-  const headBranch = extractBranchNameFromRemoteRef(upstreamRef, { remoteName: remote });
-  if (isSyncBranch(headBranch)) {
-    return yield* refusal(`Branch ${headBranch} is an upstream merge head.`);
+  const upstream = merge?.startsWith("refs/heads/") ? merge.slice("refs/heads/".length) : undefined;
+  const target = yield* driver
+    .resolvePushTarget(input.cwd, { branch, hasUpstream: merge !== null })
+    .pipe(Effect.mapError(() => unreadable));
+  const names = new Set(
+    [branch, shortBranch, upstream, target?.branchName].filter((name) => name !== undefined),
+  );
+  const sync = [...names].find(isSyncBranch);
+  if (sync === undefined) return;
+
+  const remotes = yield* driver
+    .execute({
+      operation: "agentPullRequestGuard.create.remotes",
+      cwd: input.cwd,
+      args: ["remote", "-v"],
+      allowNonZeroExit: true,
+    })
+    .pipe(Effect.mapError(() => refusal(`Branch ${sync}'s remotes could not be read.`)));
+  const fork = remotes.stdout.split(/\r?\n/).some((line) => {
+    const url = line.trim().split(/\s+/)[1];
+    return (
+      url !== undefined &&
+      sourceControlDefinitions.repositoryKeyFromRemote(url).toLowerCase() === FORK_KEY
+    );
+  });
+  if (remotes.exitCode !== 0 || fork) {
+    return yield* refusal(`Branch ${sync} is an upstream merge head.`);
   }
 });
 
@@ -133,10 +113,12 @@ export const merge = Effect.fn("agentPullRequestGuard.merge")(function* (input: 
   readonly pullRequests: PullRequestService.PullRequestService["Service"];
   readonly ref: PullRequestRef;
   readonly input: { readonly stack?: boolean | undefined };
+  readonly forgeFailure: (error: { readonly message: string }) => PullRequestForgeError;
 }) {
   const { pullRequests, ref } = input;
   if (!isForkPullRequest(ref)) return;
 
+  yield* pullRequests.invalidate({ reference: ref });
   const detail = yield* pullRequests
     .detail({ ...ref, allowStale: false })
     .pipe(Effect.mapError(() => refusal(`Pull request #${ref.number}'s head could not be read.`)));
@@ -146,7 +128,10 @@ export const merge = Effect.fn("agentPullRequestGuard.merge")(function* (input: 
 
   const mergeLandsStack = yield* pullRequests.mergeLandsStack(ref);
   if (input.input.stack !== true && !mergeLandsStack) return;
-
-  const stack = yield* readStack(pullRequests, ref);
+  let stack = yield* readStack(pullRequests, ref);
+  if (stack === null && input.input.stack === true && !mergeLandsStack) {
+    const linked = yield* pullRequests.linkStack(ref).pipe(Effect.mapError(input.forgeFailure));
+    if (linked !== null) stack = yield* readStack(pullRequests, ref);
+  }
   yield* checkStack(ref, stack);
 });
