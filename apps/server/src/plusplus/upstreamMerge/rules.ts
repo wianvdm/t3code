@@ -13,7 +13,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
+import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
@@ -131,7 +131,6 @@ const make = Effect.gen(function* () {
   const folder = yield* FolderModule;
   const cleanup = yield* CleanupModule;
   const decisions = yield* DecisionsModule;
-  const keptWork = { saveRules: KeptWork.saveRules, carry: KeptWork.carry };
   /** For work under `limited`, whose limit the driver's own 30 seconds would undercut. */
   const gitWithoutLimit = GitVcsDriver.GitVcsDriver.of({
     ...git,
@@ -271,9 +270,11 @@ const make = Effect.gen(function* () {
     yield* log(current, CHANGES_LABEL);
     const logFailure = (lines: ReadonlyArray<string>) =>
       log(current, [...lines, CHANGES_FAILED].join("\n"));
-    yield* keptWork
-      .saveRules(saved)
-      .pipe(Effect.catchTags({ MergeFailure: ({ message }) => logFailure([message]) }));
+    // Without the marker a later rebuild still saves the folder, but carries nothing over.
+    yield* KeptWork.readRules(saved).pipe(
+      Effect.flatMap((rules) => KeptWork.finishRules(saved, { rules, carried: null })),
+      Effect.catchTags({ MergeFailure: ({ message }) => log(current, message) }),
+    );
     yield* limited(decisions.reapply(saved), {
       duration: REAPPLY_LIMIT,
       name: CHANGES_LABEL,
@@ -407,6 +408,7 @@ const make = Effect.gen(function* () {
 
   const repeatRules = Effect.fn("RulesModule.repeatRules")(function* (current: Run) {
     // Everything that can refuse comes before the removal, so a refusal leaves the old folder whole.
+    yield* KeptWork.requireSettled(current);
     yield* requireStoredFork(current.forkCheckoutPath);
     const pins = yield* currentPins(current);
     // Then the base contains the release: it was merged elsewhere. Closing removes the folder.
@@ -429,9 +431,10 @@ const make = Effect.gen(function* () {
       progress: { label: REAPPLY_LABEL },
     }));
     yield* log(current, REAPPLY_LABEL);
-    yield* keptWork.saveRules(saved);
+    const rules = yield* KeptWork.readRules(saved);
     yield* limited(decisions.reapply(saved), { duration: REAPPLY_LIMIT, name: REAPPLY_LABEL });
-    yield* keptWork.carry(yield* store.get(current.runId));
+    const carried = yield* KeptWork.carry(yield* store.get(current.runId));
+    yield* KeptWork.finishRules(saved, { rules, carried });
     // No patch: it would overwrite the items that `reapply` saved.
     return { next: "decide", status: "waiting" } satisfies Outcome;
   });
