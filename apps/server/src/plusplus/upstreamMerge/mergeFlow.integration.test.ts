@@ -794,67 +794,72 @@ it.live("a rebuild after origin main moved keeps choices and reopens moved input
   ),
 );
 
-it.live.each([{ github: true }, { github: false }])(
-  "recognition of an outside merge, github=$github",
-  ({ github }) =>
-    inWorld((app) =>
-      Effect.gen(function* () {
-        const release = yield* app.service.checkRelease({ projectId: PROJECT_ID });
-        expect(release.error).toBeUndefined();
-        expect(release).toMatchObject({ state: "ready", tag: TAG });
-        yield* start(app);
-        if (github) {
-          yield* decideAll(app);
-          yield* app.service.continueToChecks(input(app));
-          app.host.failChecks = false;
-          yield* app.service.runChecks(input(app));
-          yield* settled(app);
-          const checked = yield* current(app);
-          expect(checked.checks.results.filter((check) => check.state === "failed")).toEqual([]);
-          expect(checked.checks.state).toBe("passed");
-        } else {
-          const run = yield* current(app);
-          git(run.worktreePath, "checkout", "--theirs", "--", CONFLICT, CLEAN);
-          git(run.worktreePath, "add", "--", CONFLICT, CLEAN);
-        }
+it.live.each([
+  { github: true, seen: "landed" },
+  { github: false, seen: "landed" },
+  { github: false, seen: "committed" },
+])("recognition of an outside merge, github=$github, first seen $seen", ({ github, seen }) =>
+  inWorld((app) =>
+    Effect.gen(function* () {
+      const release = yield* app.service.checkRelease({ projectId: PROJECT_ID });
+      expect(release.error).toBeUndefined();
+      expect(release).toMatchObject({ state: "ready", tag: TAG });
+      yield* start(app);
+      if (github) {
+        yield* decideAll(app);
+        yield* app.service.continueToChecks(input(app));
+        app.host.failChecks = false;
+        yield* app.service.runChecks(input(app));
+        yield* settled(app);
+        const checked = yield* current(app);
+        expect(checked.checks.results.filter((check) => check.state === "failed")).toEqual([]);
+        expect(checked.checks.state).toBe("passed");
+      } else {
         const run = yield* current(app);
-        git(run.worktreePath, "commit", "--quiet", "--no-gpg-sign", "-m", "merge outside the app");
-        const sha = git(run.worktreePath, "rev-parse", "HEAD");
-        expect(git(run.worktreePath, "show", "-s", "--format=%P", sha).split(" ")).toEqual([
-          run.pins.baseSha,
-          run.pins.upstreamSha,
-        ]);
-        if (github) {
-          git(run.worktreePath, "push", "--quiet", "origin", `${sha}:${BRANCH_REF}`);
-          openFakePull(app.host, sha);
-        }
-        git(run.worktreePath, "push", "--quiet", "origin", `${sha}:${BASE_REF}`);
+        git(run.worktreePath, "checkout", "--theirs", "--", CONFLICT, CLEAN);
+        git(run.worktreePath, "add", "--", CONFLICT, CLEAN);
+      }
+      const run = yield* current(app);
+      git(run.worktreePath, "commit", "--quiet", "--no-gpg-sign", "-m", "merge outside the app");
+      const sha = git(run.worktreePath, "rev-parse", "HEAD");
+      expect(git(run.worktreePath, "show", "-s", "--format=%P", sha).split(" ")).toEqual([
+        run.pins.baseSha,
+        run.pins.upstreamSha,
+      ]);
+      if (seen === "committed") {
         yield* refresh(app);
-        const landed = yield* current(app);
-        expect(landed).toMatchObject({ step: "land", status: "done", outside: true });
-        expect(landed.facts["merge-commit"].state).toBe("yes");
-        expect(landed.facts["tag-in-main"].state).toBe("yes");
-        if (github) {
-          expect(Object.values(landed.facts).map((fact) => fact.state)).toEqual(
-            Array(7).fill("yes"),
-          );
-        } else {
-          expect(
-            Object.fromEntries(
-              Object.entries(landed.facts).map(([name, fact]) => [name, fact.state]),
-            ),
-          ).toEqual({
-            "no-conflicts": "no",
-            "checks-pass": "no",
-            "merge-commit": "yes",
-            "branch-pushed": "no",
-            "pr-open": "no",
-            "ci-green": "no",
-            "tag-in-main": "yes",
-          });
-        }
-      }),
-    ),
+        const adopted = yield* current(app);
+        expect(adopted).toMatchObject({ commit: { sha }, step: "checks", status: "waiting" });
+      }
+      if (github) {
+        git(run.worktreePath, "push", "--quiet", "origin", `${sha}:${BRANCH_REF}`);
+        openFakePull(app.host, sha);
+      }
+      git(run.worktreePath, "push", "--quiet", "origin", `${sha}:${BASE_REF}`);
+      yield* refresh(app);
+      const landed = yield* current(app);
+      expect(landed).toMatchObject({ step: "land", status: "done", outside: true });
+      expect(landed.facts["merge-commit"].state).toBe("yes");
+      expect(landed.facts["tag-in-main"].state).toBe("yes");
+      if (github) {
+        expect(Object.values(landed.facts).map((fact) => fact.state)).toEqual(Array(7).fill("yes"));
+      } else {
+        expect(
+          Object.fromEntries(
+            Object.entries(landed.facts).map(([name, fact]) => [name, fact.state]),
+          ),
+        ).toEqual({
+          "no-conflicts": seen === "committed" ? "yes" : "no",
+          "checks-pass": "no",
+          "merge-commit": "yes",
+          "branch-pushed": "no",
+          "pr-open": "no",
+          "ci-green": "no",
+          "tag-in-main": "yes",
+        });
+      }
+    }),
+  ),
 );
 
 it.live("a restart during discard finishes it and the same tag can start again", () =>

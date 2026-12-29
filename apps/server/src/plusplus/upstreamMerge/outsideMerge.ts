@@ -80,7 +80,9 @@ export const landedPatch: (
   if (!canLand(run)) return null;
   if (!observation.upstreamInBase.known || !observation.upstreamInBase.value) return null;
   if (!observation.commitInBase.known) return null;
-  const outside = run.commit === undefined || !observation.commitInBase.value;
+  // The app ships only from step `ship`, so a release found in the base earlier came from elsewhere.
+  const outside =
+    run.commit === undefined || run.step !== "ship" || !observation.commitInBase.value;
   return (current, now) => {
     const { stop: _stop, progress: _progress, outside: _outside, ...rest } = current;
     return {
