@@ -349,10 +349,9 @@ const mergeTrees = (place: Place, args: ReadonlyArray<string>) =>
   git(place, args, { allow: [0, 1] }).pipe(Effect.map(({ stdout }) => parseMerged(stdout)));
 
 /**
- * What the rules left, for `finishRules`: git's own merge of the two pinned commits, as the script
- * starts it, with the folder's text where the script decides otherwise. Never the index: somebody
- * can edit and stage there while the rules run. The script takes a whole side, which shows in the
- * text, or replays the seams of the registry, which does not. Such a file is `unclear`.
+ * Git's own merge of the pinned commits, with the folder's text where the script writes. Not from the
+ * index: somebody can edit and stage while the rules run. A text never proves who wrote it, so where
+ * the script can write one (a side, a conflict, seams, a rename) the file is `unclear`.
  */
 export const readRules = Effect.fn("KeptWork.readRules")(function* (run: Run) {
   const place = yield* requirePlace(run);
@@ -374,19 +373,17 @@ export const readRules = Effect.fn("KeptWork.readRules")(function* (run: Run) {
   const isMoved = changes.some(
     ({ path }) => conflicts.has(path.replace(".plusplus.", ".")) && !conflicts.has(path),
   );
-  const writerOf = ({ path, before }: Change) => {
-    if (isHandled(path) || conflicts.has(path)) return "script";
-    if (before.startsWith("0 ")) return "somebody";
-    if (!ours.has(path) || !theirs.has(path)) return "script";
+  const isUnclear = ({ path }: Change) => {
+    if (isHandled(path)) return false;
+    const isSide = !ours.has(path) || !theirs.has(path);
     const isRenamed = ours.get(path) === NO_MODE && theirs.get(path) !== NO_MODE;
     const seams = registry?.files[path]?.seams ?? [];
-    return isMoved || isRenamed || seams.length > 0 ? "unclear" : "somebody";
+    return conflicts.has(path) || isMoved || isSide || isRenamed || seams.length > 0;
   };
-  const byScript = changes.filter((change) => writerOf(change) !== "somebody");
-  const unclear = byScript.filter((change) => writerOf(change) === "unclear");
+  const byScript = changes.filter((change) => isHandled(change.path) || isUnclear(change));
   return {
     tree: yield* withoutChanges(place, tree, byScript),
-    unclear: unclear.map(({ path }) => path),
+    unclear: changes.filter(isUnclear).map(({ path }) => path),
   };
 });
 
@@ -522,7 +519,7 @@ export const save = Effect.fn("KeptWork.save")(function* (run: Run, place: Place
   const saved = yield* saveOn(base);
   yield* writeJson(yield* recordFile(run), saved);
   const files = yield* unfinishedFiles(run, changes);
-  const left = `Unfinished work in files on the list is only on branch ${saved.branch}, because you decide them again: ${files.join(", ")}.`;
+  const left = `Unfinished work in files on the list is saved on branch ${saved.branch}, because you decide them again: ${files.join(", ")}.`;
   return { branch: saved.branch, left: files.length === 0 ? [] : [left] };
 });
 
@@ -554,7 +551,7 @@ const carryLines = (
   }
   if (unclear.length > 0) {
     lines.push(
-      `Not carried over, check it: ${unclear.join(", ")}. The new text differs from the old one, which the rules or somebody wrote while they ran. The old text is on branch ${branch}.`,
+      `Not carried over, check it: ${nameFiles(unclear)}. The new text differs from the old one, which may hold somebody's edit from while the rules ran. The old text is on branch ${branch}.`,
     );
   }
   if (conflicts.length > 0) {
@@ -623,7 +620,7 @@ const mergeInto = Effect.fn("KeptWork.mergeInto")(function* (
   return {
     files: written.filter((path) => !marked.has(path)).length,
     conflicts: [...written.filter((path) => marked.has(path)), ...unmerged].toSorted(),
-    unclear: save.unclear.filter((path) => differs.has(path)),
+    unclear: save.unclear.filter((path) => differs.has(path) && !settled.has(path)),
     left: [...touched].filter((path) => !settled.has(path)).toSorted(),
   };
 });

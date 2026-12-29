@@ -1268,7 +1268,8 @@ const layerOtherModules = (
           return yield* new ScriptFailed({ code: "git", lines: ["injected prepare failure"] });
         }
         if (!gitSucceeds(folder, "rev-parse", "--quiet", "--verify", "MERGE_HEAD")) {
-          git(folder, "merge", "--no-commit", "--no-ff", upstream);
+          // Fails when it leaves conflicts, which is no failure of the script.
+          gitSucceeds(folder, "merge", "--no-commit", "--no-ff", upstream);
         }
         if (stopsAfterMerge()) {
           return yield* new ScriptFailed({ code: "tool", lines: ["injected stop"] });
@@ -2604,7 +2605,8 @@ it.live.each(LIST_FILES)("a rebuild with $state names the file: $named", (row) =
         expect(branches).toHaveLength(1);
         const unfinished = run.activity.filter(({ text }) => text.startsWith("Unfinished"));
         expect(unfinished).toHaveLength(row.named ? 1 : 0);
-        if (row.named) expect(unfinished[0]?.text).toContain(`${branches[0]}, because`);
+        if (row.named)
+          expect(unfinished[0]?.text).toContain(`is saved on branch ${branches[0]}, because`);
         if (row.named) expect(unfinished[0]?.text).toContain("a.txt");
         yield* harness.asidesGone;
       }),
@@ -3186,8 +3188,18 @@ const DECIDED = {
 const replay = (main: string) => `seam of ${main}\n${KEEPER_LINES}`;
 
 /** The base of the merge has a fork change, upstream another, and the script writes a third text. */
-const makeDecidedWorld = Effect.fnUntraced(function* () {
-  const world = yield* makeRebuildWorld(DECIDED);
+const makeDecidedWorld = Effect.fnUntraced(function* (
+  more: {
+    readonly base: Readonly<Record<string, string>>;
+    readonly fork: Readonly<Record<string, string | null>>;
+    readonly upstream: Readonly<Record<string, string | null>>;
+  } = {
+    base: {},
+    fork: {},
+    upstream: {},
+  },
+) {
+  const world = yield* makeRebuildWorld({ ...DECIDED, ...more.base });
   const { fixture, harness } = world;
   const forkText = KEEPER_LINES.replace("one", "one-fork");
   const upstreamText = KEEPER_LINES.replace("five", "five-upstream");
@@ -3195,6 +3207,7 @@ const makeDecidedWorld = Effect.fnUntraced(function* () {
   git(fixture.checkout, "checkout", "--quiet", "--detach");
   writeFiles(fixture.checkout, {
     "upstream.txt": "release\n",
+    ...more.upstream,
     "side.txt": upstreamText,
     "ours.txt": upstreamText,
     "seam.txt": upstreamText,
@@ -3205,6 +3218,7 @@ const makeDecidedWorld = Effect.fnUntraced(function* () {
   const upstreamSha = git(fixture.checkout, "rev-parse", "HEAD");
   git(fixture.checkout, "checkout", "--quiet", "main");
   const texts = {
+    ...more.fork,
     "side.txt": forkText,
     "ours.txt": forkText,
     "seam.txt": forkText,
@@ -3231,7 +3245,7 @@ const makeDecidedWorld = Effect.fnUntraced(function* () {
       "main.txt": `${name}\n`,
     });
   };
-  return { ...world, applies, read, moveMain, upstreamText, forkText };
+  return { ...world, applies, read, moveMain, upstreamText, forkText, upstreamSha };
 });
 
 it.live(
@@ -3285,7 +3299,7 @@ it.live("after main moved the script's new text stands, and only work on top is 
           expect(read("seam.txt")).toBe(replay("second main"));
           expect(read("ported.txt")).toBe(replay("second main").replace("four", "four-port"));
           expect(unmergedIn(fixture.folder)).toEqual([]);
-          expect(activityOf(run)).toContain("Not carried over, check it: ported.txt, seam.txt.");
+          expect(activityOf(run)).toContain("Not carried over, check it: ours.txt, seam.txt.");
           expect(activityOf(run)).toContain(`in 1 file from branch ${branch}.`);
         }),
       { rules: { applies } },
@@ -3321,6 +3335,123 @@ it.live("an edit in a replayed file while the rules run is named, not carried", 
               : Effect.void,
         },
       },
+    );
+  }),
+);
+
+it.live("an edit while the rules run is named when it reads like the script's choice", () =>
+  Effect.gen(function* () {
+    const world = yield* makeDecidedWorld({
+      base: { "clash.txt": "base\n" },
+      fork: { "clash.txt": "fork\n" },
+      upstream: { "clash.txt": "upstream\n" },
+    });
+    const { fixture, read, upstreamText, forkText } = world;
+    let isFirst = true;
+    const settle = (folder: string) => {
+      writeFiles(folder, { "clash.txt": "settled by the script\n" });
+      git(folder, "add", "clash.txt");
+    };
+    yield* rebuildTwice(
+      world,
+      () => void (isFirst = false),
+      (_services, run) =>
+        Effect.sync(() => {
+          const [branch] = keepBranches(fixture);
+          const merged = forkText.replace("five", "five-upstream");
+          expect([read("side.txt"), read("ours.txt")]).toEqual([merged, merged]);
+          expect(read("clash.txt")).toBe("settled by the script\n");
+          expect(git(fixture.checkout, "show", `${branch}:clash.txt`)).toBe("settled by somebody");
+          expect(activityOf(run)).toContain(
+            "Not carried over, check it: clash.txt, ours.txt, side.txt. The new text differs from the old one, which may hold somebody's edit",
+          );
+        }),
+      {
+        rules: { applies: settle },
+        hooks: {
+          at: (point) =>
+            isFirst && point === "during prepare"
+              ? Effect.sync(() => {
+                  writeFiles(fixture.folder, {
+                    "side.txt": upstreamText,
+                    "ours.txt": forkText,
+                    "clash.txt": "settled by somebody\n",
+                  });
+                  git(fixture.folder, "add", "side.txt", "ours.txt", "clash.txt");
+                })
+              : Effect.void,
+        },
+      },
+    );
+  }),
+);
+
+it.live("a fork file moved aside does not return once main no longer has it", () =>
+  Effect.gen(function* () {
+    const world = yield* makeDecidedWorld({
+      base: { "importer.txt": "uses tool\n" },
+      fork: { "tool.txt": "fork tool\n", "importer.txt": "uses tool, fork\n" },
+      upstream: { "tool.txt": "upstream tool\n" },
+    });
+    const { fixture, read, upstreamSha } = world;
+    let isMoved = true;
+    const applies = (folder: string) => {
+      if (!isMoved) return;
+      git(folder, "checkout", upstreamSha, "--", "tool.txt");
+      writeFiles(folder, {
+        "tool.plusplus.txt": "fork tool\n",
+        "importer.txt": "uses tool.plusplus, fork\n",
+      });
+      git(folder, "add", "tool.plusplus.txt", "importer.txt");
+    };
+    yield* rebuildTwice(
+      world,
+      () => {
+        isMoved = false;
+        writeFiles(fixture.folder, { "new.txt": "new work\n" });
+        commitMain(fixture, { "tool.txt": null });
+      },
+      (_services, run) =>
+        Effect.sync(() => {
+          expect(run.stop?.lines).toBeUndefined();
+          expect(NodeFS.existsSync(NodePath.join(fixture.folder, "tool.plusplus.txt"))).toBe(false);
+          expect(read("importer.txt")).toBe("uses tool, fork\n");
+          expect(read("new.txt")).toBe("new work\n");
+          expect(activityOf(run)).toContain("check it: importer.txt, tool.plusplus.txt.");
+        }),
+      { rules: { applies } },
+    );
+  }),
+);
+
+it.live("a replayed file that upstream renamed keeps the script's new text", () =>
+  Effect.gen(function* () {
+    const world = yield* makeDecidedWorld({
+      base: { "old-name.txt": KEEPER_LINES.repeat(4) },
+      fork: { "old-name.txt": `fork\n${KEEPER_LINES.repeat(4)}` },
+      upstream: { "old-name.txt": null, "new-name.txt": KEEPER_LINES.repeat(4) },
+    });
+    const { fixture, read } = world;
+    let text = "first replay\n";
+    const applies = (folder: string) => {
+      git(folder, "rm", "--quiet", "--force", "--ignore-unmatch", "old-name.txt");
+      writeFiles(folder, { "new-name.txt": `${text}${KEEPER_LINES.repeat(4)}` });
+      git(folder, "add", "new-name.txt");
+    };
+    yield* rebuildTwice(
+      world,
+      () => {
+        text = "second replay\n";
+        commitMain(fixture, { "main.txt": "moved\n" });
+      },
+      (_services, run) =>
+        Effect.sync(() => {
+          expect(read("new-name.txt")).toBe(`second replay\n${KEEPER_LINES.repeat(4)}`);
+          expect(NodeFS.existsSync(NodePath.join(fixture.folder, "old-name.txt"))).toBe(false);
+          expect(unmergedIn(fixture.folder)).toEqual([]);
+          expect(activityOf(run)).toContain("check it: new-name.txt.");
+        }),
+      { rules: { applies } },
     );
   }),
 );
