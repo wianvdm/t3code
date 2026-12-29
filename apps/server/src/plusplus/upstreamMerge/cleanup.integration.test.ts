@@ -3343,7 +3343,7 @@ it.live("an edit while the rules run is named when it reads like the script's ch
   Effect.gen(function* () {
     const world = yield* makeDecidedWorld({
       base: { "clash.txt": "base\n" },
-      fork: { "clash.txt": "fork\n" },
+      fork: { "clash.txt": "fork\n", "fork-only.txt": "fork\n" },
       upstream: { "clash.txt": "upstream\n" },
     });
     const { fixture, read, upstreamText, forkText } = world;
@@ -3361,6 +3361,9 @@ it.live("an edit while the rules run is named when it reads like the script's ch
           const merged = forkText.replace("five", "five-upstream");
           expect([read("side.txt"), read("ours.txt")]).toEqual([merged, merged]);
           expect(read("clash.txt")).toBe("settled by the script\n");
+          // A deletion is somebody's work, so it is carried and not in the list below.
+          expect(NodeFS.existsSync(NodePath.join(fixture.folder, "fork-only.txt"))).toBe(false);
+          expect(activityOf(run)).toContain(`in 1 file from branch ${branch}.`);
           expect(git(fixture.checkout, "show", `${branch}:clash.txt`)).toBe("settled by somebody");
           expect(activityOf(run)).toContain(
             "Not carried over, check it: clash.txt, ours.txt, side.txt. The new text differs from the old one, which may hold somebody's edit",
@@ -3378,6 +3381,7 @@ it.live("an edit while the rules run is named when it reads like the script's ch
                     "clash.txt": "settled by somebody\n",
                   });
                   git(fixture.folder, "add", "side.txt", "ours.txt", "clash.txt");
+                  git(fixture.folder, "rm", "--quiet", "fork-only.txt");
                 })
               : Effect.void,
         },

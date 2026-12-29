@@ -373,12 +373,15 @@ export const readRules = Effect.fn("KeptWork.readRules")(function* (run: Run) {
   const isMoved = changes.some(
     ({ path }) => conflicts.has(path.replace(".plusplus.", ".")) && !conflicts.has(path),
   );
-  const isUnclear = ({ path }: Change) => {
+  const isUnclear = ({ path, before }: Change) => {
     if (isHandled(path)) return false;
+    if (conflicts.has(path)) return true;
+    // Gone from the folder: the script removes only what git's own merge removes too.
+    if (before.startsWith("0 ")) return false;
     const isSide = !ours.has(path) || !theirs.has(path);
     const isRenamed = ours.get(path) === NO_MODE && theirs.get(path) !== NO_MODE;
     const seams = registry?.files[path]?.seams ?? [];
-    return conflicts.has(path) || isMoved || isSide || isRenamed || seams.length > 0;
+    return isMoved || isSide || isRenamed || seams.length > 0;
   };
   const byScript = changes.filter((change) => isHandled(change.path) || isUnclear(change));
   return {
