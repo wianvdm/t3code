@@ -23,26 +23,126 @@ The UI needs a `plusplus` or `fork` build or a dev server. It is absent from the
 You need git, the fork's development tools, and a subscription model for AI. Checks need about 6 GB
 of free memory.
 
-Use a **normal PowerShell window**, not T3 Code's terminal, which can inherit `T3CODE_*` settings.
-To clear them in the current window:
+Use a **normal PowerShell window**, not T3 Code's terminal. Choose a new folder outside your daily
+checkout and `.t3`. Paste this block into **every** PowerShell window used for the guide. It clears
+inherited settings and makes native command failures terminating errors. `$Work` is the only path to
+edit:
 
 ```powershell
+$ErrorActionPreference = "Stop"
 Get-ChildItem Env:T3CODE_* | ForEach-Object { Remove-Item "Env:$($_.Name)" }
-```
-
-Choose a new folder outside your daily checkout and `.t3`. This is the only path to edit:
-
-```powershell
 $Work = (Join-Path $env:USERPROFILE "t3-upstream-merge-rehearsal").Replace("\", "/")
+$ForkUrl = "https://github.com/WianVDM/t3code.git"
+
+function Invoke-Checked {
+  $Command, $Rest = $args
+  & $Command @Rest
+  if ($LASTEXITCODE -ne 0) { throw "$Command exited with $LASTEXITCODE" }
+}
+
+function Assert-Work {
+  if ([string]::IsNullOrWhiteSpace($Work)) { throw 'Set $Work first' }
+  if (-not (Test-Path -LiteralPath $Work -PathType Container)) { throw "Missing $Work" }
+}
+
+function Start-LocalServer {
+  Assert-Work
+  $Epic = Join-Path $Work "epic"
+  if (-not (Test-Path -LiteralPath $Epic -PathType Container)) { throw "Missing $Epic" }
+  Set-Location -LiteralPath $Epic
+  $env:T3CODE_DESKTOP_VARIANT = "plusplus"
+  $env:T3CODE_UPSTREAM_MERGE_TAG = "v0.1.17"
+  Remove-Item Env:T3CODE_UPSTREAM_MERGE_BASE -ErrorAction SilentlyContinue
+  Invoke-Checked vp run dev --home-dir "$Work/home" --no-seed --no-auto-bootstrap-project-from-cwd
+}
+
+function Start-ShippingServer {
+  Assert-Work
+  $Epic = Join-Path $Work "epic"
+  if (-not (Test-Path -LiteralPath $Epic -PathType Container)) { throw "Missing $Epic" }
+  Set-Location -LiteralPath $Epic
+  $env:T3CODE_DESKTOP_VARIANT = "plusplus"
+  $env:T3CODE_UPSTREAM_MERGE_TAG = "v0.1.16"
+  $env:T3CODE_UPSTREAM_MERGE_BASE = "rehearsal/upstream-merge-v0.1.16"
+  Write-Output "T3CODE_UPSTREAM_MERGE_BASE=$env:T3CODE_UPSTREAM_MERGE_BASE"
+  if ($env:T3CODE_UPSTREAM_MERGE_BASE -cne "rehearsal/upstream-merge-v0.1.16") { throw "Wrong base" }
+  Invoke-Checked vp run dev --home-dir "$Work/shipping-home" --no-seed --no-auto-bootstrap-project-from-cwd
+}
+
+function Show-RehearsalPr {
+  param([string]$Number)
+  if ([string]::IsNullOrWhiteSpace($Number) -or $Number -notmatch "^[0-9]+$") {
+    throw "PR number must be digits"
+  }
+  $Json = Invoke-Checked gh pr view $Number -R WianVDM/t3code --json "number,headRefName,baseRefName,state"
+  $Pr = ($Json -join "`n") | ConvertFrom-Json
+  if ($Pr.number.ToString() -cne $Number) { throw "Wrong PR number" }
+  if ($Pr.headRefName -cne "sync/upstream-v0.1.16") { throw "Wrong PR head" }
+  if ($Pr.baseRefName -cne "rehearsal/upstream-merge-v0.1.16") { throw "Wrong PR base" }
+  return $Pr
+}
+
+function Close-RehearsalPr {
+  param([string]$Number)
+  $Pr = Show-RehearsalPr $Number
+  if ($Pr.state -cne "OPEN") { throw "PR is not OPEN" }
+  Invoke-Checked gh pr close $Number -R WianVDM/t3code
+}
+
+function Assert-NoGitRedirect {
+  param([string]$Repository)
+  $Lines = & git -C $Repository config --show-origin --get-regexp "^url\."
+  $Code = $LASTEXITCODE
+  if ($Code -gt 1) { throw "git config exited with $Code" }
+  if ($Lines | Where-Object { $_ -match "\.(insteadof|pushinsteadof)(\s|$)" }) {
+    throw "A git insteadOf or pushInsteadOf redirect is set"
+  }
+}
+
+function New-ShippingClone {
+  Assert-Work
+  Assert-RehearsalBranchesAbsent
+  $Clone = Join-Path $Work "shipping"
+  Invoke-Checked git clone --no-tags $ForkUrl $Clone
+  Assert-NoGitRedirect $Clone
+  Invoke-Checked git -C $Clone push origin 91a3b221454a17c83d6134e7d4ea35dfd66369a9:refs/heads/rehearsal/upstream-merge-v0.1.16
+}
+
+function Assert-RehearsalBranchesAbsent {
+  $Found = Invoke-Checked git ls-remote $ForkUrl refs/heads/sync/upstream-v0.1.16 refs/heads/rehearsal/upstream-merge-v0.1.16
+  if ($Found) { throw "A rehearsal branch already exists" }
+}
+
+function Save-GitHubSnapshot {
+  param([ValidateSet("before", "after")][string]$Name)
+  Assert-Work
+  $Lines = Invoke-Checked git ls-remote $ForkUrl refs/heads/main "refs/heads/sync/*"
+  Set-Content -LiteralPath (Join-Path $Work "github-$Name.txt") -Value $Lines
+}
+
+function Remove-RehearsalBranch {
+  param([ValidateSet("sync/upstream-v0.1.16", "rehearsal/upstream-merge-v0.1.16")][string]$Name)
+  Assert-Work
+  $Ref = "refs/heads/$Name"
+  $Found = Invoke-Checked git ls-remote $ForkUrl $Ref
+  if (-not $Found) { Write-Output "$Ref is already absent"; return }
+  Invoke-Checked git -C "$Work/shipping" push origin --delete $Ref
+}
 ```
+
+`Invoke-Checked` throws on a native command's non-zero exit. The start functions verify `$Work` and
+`$Work/epic`, enter that exact folder and set every release variable. PR helpers accept digits only,
+then verify the number, head and base; Close also requires `OPEN`. The clone helper catches `insteadOf`
+and `pushInsteadOf` and never pushes after a failed clone or check. Snapshot writes happen only after
+a successful read. Removal accepts only the two rehearsal refs and tolerates an already absent one.
 
 Clone the epic branch instead of adding a worktree to your real repository. A separate clone leaves
 that repository's worktree list untouched. Install its dependencies, usually 6 to 13 minutes:
 
 ```powershell
-git clone --no-tags --branch epic/upstream-merge-flow https://github.com/WianVDM/t3code.git "$Work/epic"
-Set-Location "$Work/epic"
-vp i
+Invoke-Checked git clone --no-tags --branch epic/upstream-merge-flow $ForkUrl "$Work/epic"
+Set-Location -LiteralPath "$Work/epic"
+Invoke-Checked vp i
 ```
 
 Make the local source, a bare remote at the fork commit before v0.1.17, and the test clone. These
@@ -78,14 +178,12 @@ It must print `To <your-test-folder>/origin.git`, not GitHub, and create no bran
 
 ## Start
 
-From `$Work/epic`, start with all three flags. Never omit
-`--no-auto-bootstrap-project-from-cwd`: otherwise the server adds its own folder as a project and
-could operate on the wrong repository.
+Start with `Start-LocalServer`. It enters `$Work/epic`, clears any shipping base and keeps all three
+flags. Never omit `--no-auto-bootstrap-project-from-cwd`: otherwise the server adds its own folder as
+a project and could operate on the wrong repository.
 
 ```powershell
-$env:T3CODE_DESKTOP_VARIANT = "plusplus"
-$env:T3CODE_UPSTREAM_MERGE_TAG = "v0.1.17"
-vp run dev --home-dir "$Work/home" --no-seed --no-auto-bootstrap-project-from-cwd
+Start-LocalServer
 ```
 
 On macOS or Linux:
@@ -236,61 +334,37 @@ v0.1.17 cannot be used: its `sync/upstream-v0.1.17` branch still exists from the
 app refuses to push over it. v0.1.16 has no such branch. Old PR #266 targeted `main`, which does not
 match this rehearsal's base.
 
-Before creating anything, confirm both new branch names are unused. This must print nothing:
+Before creating anything, require both new branches to be absent and snapshot `main` plus every
+existing `sync/` branch:
 
 ```powershell
-git ls-remote https://github.com/WianVDM/t3code.git refs/heads/sync/upstream-v0.1.16 refs/heads/rehearsal/upstream-merge-v0.1.16
+Assert-RehearsalBranchesAbsent
+Save-GitHubSnapshot before
 ```
 
-Record `main` and every existing `sync/` branch for the final comparison:
+Then make the second full clone and create only the rehearsal base. Any failed step stops before the
+push:
 
 ```powershell
-git ls-remote https://github.com/WianVDM/t3code.git refs/heads/main "refs/heads/sync/*" | Set-Content "$Work/github-before.txt"
+New-ShippingClone
 ```
 
-Make a second full clone without redirects, verify that, then create only the rehearsal base at
-`91a3b221454a17c83d6134e7d4ea35dfd66369a9`:
+Stop the local server. Paste the setup block into the intended window again, then call
+`Start-ShippingServer`. It sets and checks all three variables itself in the same window. An empty or
+missing base means `main`.
 
 ```powershell
-git clone --no-tags https://github.com/WianVDM/t3code.git "$Work/shipping"
-git -C "$Work/shipping" config --show-origin --get-regexp "^url\..*\.insteadOf$"
-git -C "$Work/shipping" push origin 91a3b221454a17c83d6134e7d4ea35dfd66369a9:refs/heads/rehearsal/upstream-merge-v0.1.16
+Start-ShippingServer
 ```
 
-The redirect check should print nothing and exit 1. Stop if it finds any setting.
-
-Stop the local server. Set the base in the **same window** that starts the shipping server. An empty
-or missing `T3CODE_UPSTREAM_MERGE_BASE` means `main`; starting from another window would use `main`.
-The printed value and guard must pass before the server starts:
-
-```powershell
-Set-Location "$Work/epic"
-$env:T3CODE_DESKTOP_VARIANT = "plusplus"
-$env:T3CODE_UPSTREAM_MERGE_TAG = "v0.1.16"
-$env:T3CODE_UPSTREAM_MERGE_BASE = "rehearsal/upstream-merge-v0.1.16"
-Write-Output "T3CODE_UPSTREAM_MERGE_BASE=$env:T3CODE_UPSTREAM_MERGE_BASE"
-if ($env:T3CODE_UPSTREAM_MERGE_BASE -ne "rehearsal/upstream-merge-v0.1.16") { throw "Wrong merge base; do not start the server." }
-vp run dev --home-dir "$Work/shipping-home" --no-seed --no-auto-bootstrap-project-from-cwd
-```
-
-On macOS or Linux, use the same window and guard:
-
-```sh
-cd "$Work/epic"
-export T3CODE_DESKTOP_VARIANT=plusplus
-export T3CODE_UPSTREAM_MERGE_TAG=v0.1.16
-export T3CODE_UPSTREAM_MERGE_BASE=rehearsal/upstream-merge-v0.1.16
-printf 'T3CODE_UPSTREAM_MERGE_BASE=%s\n' "$T3CODE_UPSTREAM_MERGE_BASE"
-if [ "$T3CODE_UPSTREAM_MERGE_BASE" != "rehearsal/upstream-merge-v0.1.16" ]; then
-  echo "Wrong merge base; do not start the server." >&2
-else
-  vp run dev --home-dir "$Work/shipping-home" --no-seed --no-auto-bootstrap-project-from-cwd
-fi
-```
+If that guard is ignored and the base is `main`, v0.1.16 is already reachable there, so the app shows
+it as merged and refuses push, PR and merge. Treat this as a second safety net, not a replacement for
+the guard. Shipping instructions are PowerShell-only; macOS and Linux use the plain local command
+above.
 
 Open its pairing link and add `$Work/shipping` as the only project. While the server occupies its
-window, run inspection commands in a second normal PowerShell window with the same `$Work`
-assignment. Never start a server from that second window.
+window, paste the setup block into a second normal PowerShell window and use that for inspection
+commands. Never start a server from the second window.
 
 Walk to **Merged locally**. The parents must be `91a3b221454a17c83d6134e7d4ea35dfd66369a9` and
 `64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff`.
@@ -310,8 +384,9 @@ Walk to **Merged locally**. The parents must be `91a3b221454a17c83d6134e7d4ea35d
 3. Read the new PR number from the app. In the second window, set that number and inspect it:
 
    ```powershell
-   $PrNumber = <number-shown-by-the-app>
-   gh pr view $PrNumber -R WianVDM/t3code --json number,headRefName,baseRefName,state
+   $PrNumber = "0" # Replace 0 with the number shown by the app
+   $Pr = Show-RehearsalPr $PrNumber
+   if ($Pr.state -cne "OPEN") { throw "PR is not OPEN" }
    ```
 
    The output must show that number, head `sync/upstream-v0.1.16`, base
@@ -319,15 +394,16 @@ Walk to **Merged locally**. The parents must be `91a3b221454a17c83d6134e7d4ea35d
    the base. Its **Merge into main** and `origin/main` labels still say `main`; they are not proof of
    the selected base.
 
-   If the base says `main`, do not merge. Close the PR number the app just opened with
-   `gh pr close $PrNumber -R WianVDM/t3code`, then stop. Do the same for any other mismatch.
+   If the base says `main`, do not merge and do not call Close: the helper deliberately refuses a
+   wrong base. Leave the PR open, stop and report the mismatch. Do the same for any other mismatch.
+   `Close-RehearsalPr` is only for a checked, open PR with the exact rehearsal head and base.
 
 4. Wait for `Check`, `Agent context budget` and `Fork Boundaries` on that exact merge commit. CI
    writes check results on GitHub. An old-tree failure may be genuine; red checks correctly leave
    **Merge into main** disabled.
-5. Immediately before merging, run the same `gh pr view $PrNumber -R WianVDM/t3code --json
-   number,headRefName,baseRefName,state` command again. It must show the same head, rehearsal base
-   and `OPEN`; the app must show **CI is green.** The base must also still be at its original commit:
+5. Immediately before merging, run `$Pr = Show-RehearsalPr $PrNumber` again. It must return the same
+   head and rehearsal base with state `OPEN`; the app must show **CI is green.** The base must also
+   still be at its original commit:
 
    ```powershell
    git ls-remote https://github.com/WianVDM/t3code.git refs/heads/rehearsal/upstream-merge-v0.1.16
@@ -341,38 +417,36 @@ label, CI runs, and optionally one merge commit on the rehearsal base. No tag or
 
 ## Clean up
 
-For the shipping run, first inspect the PR again. It must still have the number read from the app,
-head `sync/upstream-v0.1.16` and base `rehearsal/upstream-merge-v0.1.16`:
+For the shipping run, inspect the checked number again and close it only when open. The Close helper
+repeats all number, head, base and state checks immediately before closing:
 
 ```powershell
-gh pr view $PrNumber -R WianVDM/t3code --json number,headRefName,baseRefName,state
+$Pr = Show-RehearsalPr $PrNumber
+if ($Pr.state -ceq "OPEN") { Close-RehearsalPr $PrNumber }
 ```
 
-If and only if its state is `OPEN`, close that checked number:
+Delete exactly the two branches created by this test, each in its own call. An absent branch is
+reported and skipped, so a half-done or repeated cleanup still removes the other:
 
 ```powershell
-gh pr close $PrNumber -R WianVDM/t3code
-```
-
-Delete exactly the two branches created by this test, each in its own command. Neither command names
-`main` or any pre-existing branch:
-
-```powershell
-git -C "$Work/shipping" push origin --delete refs/heads/sync/upstream-v0.1.16
-git -C "$Work/shipping" push origin --delete refs/heads/rehearsal/upstream-merge-v0.1.16
+Remove-RehearsalBranch "sync/upstream-v0.1.16"
+Remove-RehearsalBranch "rehearsal/upstream-merge-v0.1.16"
 ```
 
 The checks below must produce no output: the two branches are gone, and `main` and every existing
 `sync/` branch are unchanged from `github-before.txt`:
 
 ```powershell
-git ls-remote https://github.com/WianVDM/t3code.git refs/heads/sync/upstream-v0.1.16 refs/heads/rehearsal/upstream-merge-v0.1.16
-git ls-remote https://github.com/WianVDM/t3code.git refs/heads/main "refs/heads/sync/*" | Set-Content "$Work/github-after.txt"
-Compare-Object (Get-Content "$Work/github-before.txt") (Get-Content "$Work/github-after.txt")
+$Remaining = Invoke-Checked git ls-remote $ForkUrl refs/heads/sync/upstream-v0.1.16 refs/heads/rehearsal/upstream-merge-v0.1.16
+if ($Remaining) { throw "A rehearsal branch still exists" }
+Save-GitHubSnapshot after
+if (Compare-Object (Get-Content "$Work/github-before.txt") (Get-Content "$Work/github-after.txt")) {
+  throw "main or an existing sync branch changed"
+}
 ```
 
-The first command must print nothing and `Compare-Object` must print nothing. If the comparison
-shows a change, stop and investigate; do not delete or reset any other branch.
+Every command must succeed, `$Remaining` must be empty and the comparison must throw nothing. If the
+comparison shows a change, stop and investigate; do not delete or reset any other branch.
 
 Close or discard the local run in the app, then stop each dev server with Ctrl+C. Move out of the
 test folder and list its top level. Every entry must belong to this test; no user project may be in
@@ -387,8 +461,9 @@ On Windows, remove the folder with its backslash path. `cmd`'s `rmdir` removes j
 do not use `Remove-Item -Recurse`, which can follow junctions in Windows PowerShell 5.1:
 
 ```powershell
+Assert-Work
 $WorkWindows = $Work.Replace("/", "\")
-cmd /c rmdir /s /q "$WorkWindows"
+Invoke-Checked cmd /c rmdir /s /q "$WorkWindows"
 ```
 
 On macOS or Linux, inspect the same list and use `rm -rf "$Work"`.
