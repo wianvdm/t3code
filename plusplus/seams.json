@@ -5645,6 +5645,51 @@
         }
       ]
     },
+    "apps/server/src/provider/Drivers/antigravityUsageReader.test.ts": {
+      "delta": [3, 1],
+      "seams": [
+        {
+          "id": "windows-host-fixes.antigravity-cache-alias-junction-import",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "node:fs/promises",
+            "names": ["fixture"],
+            "statement": "// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node creates directory junctions without elevated Windows rights.\nimport * as NodeFSP from \"node:fs/promises\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@effect/platform-node/NodeServices"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:6a7c4b9594d9f6f3"
+        },
+        {
+          "id": "windows-host-fixes.antigravity-cache-alias-junction",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "Effect.promise(() => NodeFSP.symlink(dir, aliasDir, \"junction\"))"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "fs.symlink(dir, aliasDir)"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:64a070780bad5864"
+        }
+      ]
+    },
     "apps/server/src/provider/Drivers/antigravityUsageReader.ts": {
       "delta": [5, 0],
       "seams": [
@@ -10348,6 +10393,98 @@
         }
       ]
     },
+    "packages/provider-cursor/src/server/CursorAgentSdk.ts": {
+      "delta": [8, 6],
+      "seams": [
+        {
+          "id": "windows-host-fixes.cursor-prewarm-session-store",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const localStore = options.local?.store;\n          // The SDK never closes a store it opens itself, so it gets the session's store.\n          const platform = await sdk.load().createAgentPlatform({\n            ...(cwd === undefined ? {} : { workspaceRef: cwd }),\n            ...(localStore === undefined ? {} : { localStore }),\n          });"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAgentSdkRunner",
+              "kind": "VariableStatement",
+              "text": "const platform = await sdk"
+            }
+          },
+          "reason": "Windows host correctness (#145): the SDK never closes a store it opens itself, so the sandbox prewarm borrows the session's store and closing the session releases index.db.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:52a4949b77e943be"
+        },
+        {
+          "id": "windows-host-fixes.cursor-prewarm-condition",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const needsSandboxPriming = input.options.local?.sandboxOptions?.enabled === false;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAgentSdkRunner",
+              "kind": "IfStatement",
+              "text": "yield* primeCursorSandboxSupport(input.options);"
+            }
+          },
+          "reason": "Windows host correctness (#145): the SDK never closes a store it opens itself, so the sandbox prewarm borrows the session's store and closing the session releases index.db.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:d70cf93a11aa4fef"
+        },
+        {
+          "id": "windows-host-fixes.cursor-prewarm-after-store",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "if (needsSandboxPriming) yield* primeCursorSandboxSupport(effectiveOptions);",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAgentSdkRunner",
+              "kind": "VariableStatement",
+              "text": "const resolvedStorePlatform ="
+            }
+          },
+          "reason": "Windows host correctness (#145): the SDK never closes a store it opens itself, so the sandbox prewarm borrows the session's store and closing the session releases index.db.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:295d8bbe5b098219"
+        }
+      ]
+    },
+    "packages/provider-cursor/src/server/adapter.test.ts": {
+      "delta": [1, 0],
+      "seams": [
+        {
+          "id": "windows-host-fixes.cursor-live-store-disposal",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* Effect.addFinalizer(() => Effect.promise(() => Agent.disposeLocalStores()));",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "liveCursorEnv",
+              "kind": "VariableStatement",
+              "text": "const home = yield* fileSystem.makeTempDirectoryScoped({ prefix });"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:869b3aee90faffbc"
+        }
+      ]
+    },
     "packages/provider-cursor/src/server/adapter.ts": {
       "delta": [17, 6],
       "seams": [
@@ -11230,6 +11367,431 @@
         }
       ]
     },
+    "packages/provider-pi/src/server/adapter.test.ts": {
+      "delta": [30, 22],
+      "seams": [
+        {
+          "id": "windows-host-fixes.pi-adapter-host-path-import",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "node:path",
+            "names": ["fixture"],
+            "statement": "// oxlint-disable effecttsgo/node-builtin-import -- Fake session paths must resolve with host path semantics.\nimport * as NodePath from \"node:path\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@effect/vitest"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:3006435ae5db8c4c"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-session-fixture-import",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  FAKE_SESSION_FILE as POSIX_FAKE_SESSION_FILE,\n  type FakePi,\n  PI_COMPACTING_PROMPT_ERROR,\n  PI_INSTANCE_ID,\n  at,\n  makeFakeChildHandle,\n  makeFakePi,\n  makeFakePiAdapter,\n  makeSessionTreeFake,\n  pi,\n  piRef,\n  recordedIdleState,\n  sessionMessage,\n  textResult,\n} from \"./fakePi.testkit.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "./fakePi.testkit.ts",
+              "specifier": "FAKE_SESSION_FILE"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:83060ba45ff95854"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-host-path-helpers",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const FAKE_SESSION_FILE = NodePath.resolve(POSIX_FAKE_SESSION_FILE);\nconst fakePath = (path: string) => NodePath.resolve(path);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const layerTest = AdapterHarness.testLayer();"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:3abef4326a830d3a"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-rollback-fork-state",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "fake.queueState({ sessionFile: fakePath(\"/fake/rolled-back-session.jsonl\") })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "fake.queueState({ sessionFile: \"/fake/rolled-back-session.jsonl\" })"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:c23a7e8ac7d2c4a9"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-rollback-fork-ref",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "assert.equal(\n        result.success.providerThread.nativeThreadRef?.nativeId,\n        fakePath(\"/fake/rolled-back-session.jsonl\"),\n      )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "result.success.providerThread.nativeThreadRef?.nativeId"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:632f151402422175"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-respawn-state",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "replacement.queueState({ sessionFile: fakePath(\"/fake/default-session.jsonl\") })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "replacement.queueState({ sessionFile: \"/fake/default-session.jsonl\" })"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:79575f8e9dd54354"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-fork-worktree-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "forkFile = fakePath(\"/fake/forked-into-worktree.jsonl\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "forkFile = \"/fake/forked-into-worktree.jsonl\""
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:212f425d16371708"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-rejected-resume-state",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "fake.queueState({ sessionFile: fakePath(\"/fake/other-session.jsonl\") })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "fake.queueState({ sessionFile: \"/fake/other-session.jsonl\" })"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:ae335f207eb73215"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-rejected-respawn-state",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "failing.queueState({ sessionFile: fakePath(\"/fake/other-session.jsonl\") })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "failing.queueState({ sessionFile: \"/fake/other-session.jsonl\" })"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:d9730f8b108fe976"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-replacement-state",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "sessionFile: fakePath(\"/fake/replacement.jsonl\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "PropertyAssignment",
+              "text": "sessionFile: \"/fake/replacement.jsonl\""
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:0f298c1114bd2f8d"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-extension-child-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "childFile = fakePath(\"/fake/extension-child.jsonl\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "childFile = \"/fake/extension-child.jsonl\""
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:4db417882cecc701"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-native-fork-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "forkFile = fakePath(\"/fake/forked.jsonl\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "forkFile = \"/fake/forked.jsonl\""
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:ff0799967523ad16"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-legacy-checkpoint-paths",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "[original, switched, priorFork] = [\n          NodePath.join(dir, \"z-original.jsonl\"),\n          NodePath.join(dir, \"current.jsonl\"),\n          NodePath.join(dir, \"fork.jsonl\"),\n        ]"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "[original, switched, priorFork]"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:1a7b6b08e4b5308a"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-roundtrip-fork-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "forkFile = fakePath(\"/fake/rewound.jsonl\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "forkFile = \"/fake/rewound.jsonl\""
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:67058761fdaac1f0"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-roundtrip-turn-paths",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "restored = yield* thread.rollback(turnCheckpoint(target), [\n          ...(ordinal === 2 ? [mk(1, piRef(\"u1\"))] : []),\n          target,\n          mk(\n            ordinal + 1,\n            handoff === \"prompt\" ? piRef(\"away\") : null,\n            fakePath(\"/fake/other.jsonl\"),\n          ),\n          mk(ordinal + 2, null, fakePath(\"/fake/clone.jsonl\")),\n          mk(ordinal + 3, null),\n          ...(returnedPrompt ? [mk(ordinal + 4, piRef(\"u5\"))] : []),\n        ])"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "restored = yield* thread.rollback(turnCheckpoint(target), ["
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:0e76630ce89b1667"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-released-session-state",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "f.queueState({ sessionFile: fakePath(\"/fake/rolled-back-session.jsonl\") })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "f.queueState({ sessionFile: \"/fake/rolled-back-session.jsonl\" })"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:5d57b92cce2ab19b"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-released-session-ref",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "assert.equal(\n        restored.providerThread.nativeThreadRef?.nativeId,\n        fakePath(\"/fake/rolled-back-session.jsonl\"),\n      )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "restored.providerThread.nativeThreadRef?.nativeId, \"/fake/rolled-back-session.jsonl\""
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:024b8089b3cc2919"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-compaction-native-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "nativeThreadId: NodePath.resolve(sessionFile)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "PropertyAssignment",
+              "text": "nativeThreadId: sessionFile"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:5def21aeab8354ba"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-compaction-source-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "sourceNativeThreadId: NodePath.resolve(sessionFile)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "PropertyAssignment",
+              "text": "sourceNativeThreadId: sessionFile"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:3080677fdcd2ce81"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-compaction-other-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "thresh(NodePath.join(dir, \"other.jsonl\"))"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "thresh(`${dir}/other.jsonl`)"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:0c94cf7aeb5135e7"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-compaction-threshold-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "thresh = (f = NodePath.resolve(sessionFile)) => rt.compactionThreshold!(f)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "thresh = (f = sessionFile)"
+            }
+          },
+          "reason": "Windows host correctness (#145): resolve the compaction threshold key with host path semantics.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:51ff7a59942ee8c9"
+        }
+      ]
+    },
     "packages/provider-pi/src/server/adapter.ts": {
       "delta": [10, 1],
       "seams": [
@@ -11430,6 +11992,51 @@
           },
           "reason": "A replaced native session needs project instructions again.",
           "fingerprint": "sha256:32ff49c75c264f73"
+        }
+      ]
+    },
+    "packages/provider-pi/src/server/driver.test.ts": {
+      "delta": [2, 2],
+      "seams": [
+        {
+          "id": "windows-host-fixes.pi-driver-status-probe-fixture",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "cwd?.endsWith(\"pi-status-probe\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePiSpawner",
+              "kind": "CallExpression",
+              "text": "cwd?.endsWith(\"/pi-status-probe\")"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:26b8c1ccd350496a"
+        },
+        {
+          "id": "windows-host-fixes.pi-driver-status-probe-launch",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "cwd?.endsWith(\"pi-status-probe\") === true"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "BinaryExpression",
+              "text": "cwd?.endsWith(\"/pi-status-probe\") === true"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:07f10ce1c6cf0987"
         }
       ]
     },
@@ -11744,6 +12351,51 @@
             }
           },
           "fingerprint": "sha256:53b3eb4da131a8b0"
+        }
+      ]
+    },
+    "packages/provider-testing/src/adapterContract.ts": {
+      "delta": [3, 1],
+      "seams": [
+        {
+          "id": "windows-host-fixes.adapter-contract-junction-import",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "node:fs/promises",
+            "names": ["NodeFSP"],
+            "statement": "// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node creates directory junctions without elevated Windows rights.\nimport * as NodeFSP from \"node:fs/promises\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@effect/vitest"
+            }
+          },
+          "reason": "Windows host correctness (#145): directory junctions exercise aliased-workspace behavior without elevated symlink rights; POSIX still creates symlinks.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:3006435ae5db8c4c"
+        },
+        {
+          "id": "windows-host-fixes.adapter-contract-junction",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "Effect.promise(() => NodeFSP.symlink(real, link, \"junction\"))"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "fs.symlink(real, link)"
+            }
+          },
+          "reason": "Windows host correctness (#145): directory junctions exercise aliased-workspace behavior without elevated symlink rights; POSIX still creates symlinks.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:2a1c5d98a7e704bc"
         }
       ]
     },
@@ -12730,6 +13382,94 @@
               "text": "const fs = yield* FileSystem.FileSystem;"
             }
           },
+          "fingerprint": "sha256:80df55a423910f9e"
+        }
+      ]
+    },
+    "scripts/build-desktop-artifact.test.ts": {
+      "delta": [23, 0],
+      "seams": [
+        {
+          "id": "windows-host-fixes.desktop-probe-env-import",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "vite-plus/test",
+            "names": ["fixture"],
+            "statement": "import { vi } from \"vite-plus/test\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/schemaYaml"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:d52597c1cccb49a8"
+        },
+        {
+          "id": "windows-host-fixes.desktop-probe-temp-fixture",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const isolateBundleProbeTemp = Effect.gen(function* () {\n  const fs = yield* FileSystem.FileSystem;\n  const path = yield* Path.Path;\n  const root = yield* fs.makeTempDirectoryScoped({\n    prefix: \"t3-bundle-probe-root-\",\n    // Avoid unrelated node_modules directories above the Windows user's ordinary temp folder.\n    ...(HostProcess.Platform.defaultValue() === \"win32\"\n      ? { directory: path.parse(import.meta.dirname).root }\n      : {}),\n  });\n  yield* Effect.acquireRelease(\n    Effect.sync(() => {\n      vi.stubEnv(\"TMPDIR\", root);\n      vi.stubEnv(\"TEMP\", root);\n      vi.stubEnv(\"TMP\", root);\n    }),\n    () => Effect.sync(() => vi.unstubAllEnvs()),\n  );\n});\n",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const makeWindowsPayloadFixture ="
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:6cdcaa51b781cbea"
+        },
+        {
+          "id": "windows-host-fixes.desktop-windows-probe-temp",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* isolateBundleProbeTemp;",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeWindowsPayloadFixture",
+              "kind": "VariableStatement",
+              "text": "const fs = yield* FileSystem.FileSystem;"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:80df55a423910f9e"
+        },
+        {
+          "id": "windows-host-fixes.desktop-mac-probe-temp",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* isolateBundleProbeTemp;",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePackagedAppFixture",
+              "kind": "VariableStatement",
+              "text": "const fs = yield* FileSystem.FileSystem;"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
           "fingerprint": "sha256:80df55a423910f9e"
         }
       ]

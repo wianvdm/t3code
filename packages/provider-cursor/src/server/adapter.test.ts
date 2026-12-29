@@ -1992,6 +1992,7 @@ const liveCursorEnv = Effect.fn("CursorTest.liveEnv")(function* (prefix: string)
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+  yield* Effect.addFinalizer(() => Effect.promise(() => Agent.disposeLocalStores()));
   const backend = yield* fakeCursorBackend;
   yield* Effect.acquireRelease(
     Effect.sync(() => {

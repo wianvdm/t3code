@@ -14,6 +14,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
+import { vi } from "vite-plus/test";
 
 import {
   buildDesktopBundles,
@@ -93,6 +94,26 @@ const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(
 
 const WINDOWS_PAYLOAD_FIXTURE_VERSION = "1.2.3";
 
+const isolateBundleProbeTemp = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.makeTempDirectoryScoped({
+    prefix: "t3-bundle-probe-root-",
+    // Avoid unrelated node_modules directories above the Windows user's ordinary temp folder.
+    ...(HostProcess.Platform.defaultValue() === "win32"
+      ? { directory: path.parse(import.meta.dirname).root }
+      : {}),
+  });
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      vi.stubEnv("TMPDIR", root);
+      vi.stubEnv("TEMP", root);
+      vi.stubEnv("TMP", root);
+    }),
+    () => Effect.sync(() => vi.unstubAllEnvs()),
+  );
+});
+
 const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(function* (input: {
   readonly copyUnpackedNatives: boolean;
   readonly serverEntrySource?: string;
@@ -100,6 +121,7 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   readonly targetArch?: "x64" | "arm64";
   readonly ptyPrebuildArch?: "x64" | "arm64";
 }) {
+  yield* isolateBundleProbeTemp;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const tempDir = yield* fs.makeTempDirectoryScoped({
@@ -180,6 +202,7 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   readonly serverEntrySource?: string;
   readonly resourcesPath?: string;
 }) {
+  yield* isolateBundleProbeTemp;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-payload-test-" });
