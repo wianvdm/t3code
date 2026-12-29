@@ -1,5 +1,4 @@
 import {
-  ACTIVITY_LIMIT,
   type Activity,
   type Item,
   MergeFailure,
@@ -29,6 +28,7 @@ import {
   withDueLockfile,
   withoutRebuild,
   writeBackSaved,
+  trimActivity,
 } from "./applyDecisions.ts";
 import {
   type LoadedItem,
@@ -193,7 +193,7 @@ const saveRun = Effect.fn("SettleFolder.saveRun")(function* (run: Run, changes: 
   const saved = yield* store.change(run.runId, {}, (current) => ({
     ...current,
     items: finish(current.items.map(apply)),
-    activity: [...current.activity, ...changes.activity].slice(-ACTIVITY_LIMIT),
+    activity: trimActivity([...current.activity, ...changes.activity]),
   }));
   return { run: saved, moved };
 });
