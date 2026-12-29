@@ -737,6 +737,65 @@ const writeFile = (path: string, text: string) => {
   NodeFS.writeFileSync(path, text);
 };
 
+const writeVp = (bin: string, source: string) => {
+  if (IS_WINDOWS) {
+    writeFile(NodePath.join(bin, "vp.cmd"), pnpmScriptWrapper("vp.js"));
+    writeFile(NodePath.join(bin, "vp.js"), source);
+    return;
+  }
+  const executable = NodePath.join(bin, "vp");
+  writeFile(executable, `#!${NODE}\n${source}`);
+  NodeFS.chmodSync(executable, 0o755);
+};
+
+it.live("keeps another workspace's vp away from a child and its grandchild", () =>
+  provideRunner(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const folder = yield* makeFolder;
+        const foreignBin = NodePath.join(folder, "other", "node_modules", ".bin");
+        const userBin = NodePath.join(folder, "user", "bin");
+        const ownBin = NodePath.join(folder, "merge", "node_modules", ".bin");
+        const cwd = NodePath.join(folder, "merge", "apps", "server");
+        NodeFS.mkdirSync(cwd, { recursive: true });
+        writeVp(foreignBin, 'console.log("foreign"); process.exitCode = 2;');
+        writeVp(
+          userBin,
+          `const action = process.argv[2]; console.log(action === "grandchild" ? "second grandchild" : "second"); if (action !== "grandchild") { const child = require("node:child_process").spawnSync("vp", ["grandchild"], { stdio: "inherit", shell: ${IS_WINDOWS} }); if (child.error) throw child.error; process.exitCode = child.status ?? 1; }`,
+        );
+        writeVp(ownBin, 'console.log("own");');
+        const runner = yield* Process.ProcessRunner;
+        const delimiter = IS_WINDOWS ? ";" : ":";
+        const nodeBin = NodePath.dirname(NODE);
+        const foreignEntry = IS_WINDOWS ? `"${foreignBin.toUpperCase()}"` : foreignBin;
+        const environment = IS_WINDOWS
+          ? { Path: [foreignEntry, userBin, nodeBin].join(delimiter), PATH: undefined }
+          : { PATH: [foreignBin, userBin, nodeBin].join(delimiter) };
+
+        const result = yield* runner.run<never, never>({
+          command: "vp",
+          args: ["parent"],
+          cwd,
+          env: environment,
+        });
+
+        expect(result.exitCode).toBe(0);
+        expect(result.stdoutTail).toEqual(["second", "second grandchild"]);
+
+        const own = yield* runner.run<never, never>({
+          command: "vp",
+          args: [],
+          cwd,
+          env: IS_WINDOWS
+            ? { Path: [ownBin, nodeBin].join(delimiter), PATH: undefined }
+            : { PATH: [ownBin, nodeBin].join(delimiter) },
+        });
+        expect(own.stdoutTail).toEqual(["own"]);
+      }),
+    ),
+  ),
+);
+
 // Runs the bare name "tool" with the wrapper folder first on PATH.
 const runTool = (folder: string, args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
