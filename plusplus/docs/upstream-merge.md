@@ -506,8 +506,9 @@ removal. Stopping old-folder repair can take up to 15 minutes; never kill a git 
 reads origin and GitHub again before acting.
 
 Before **Rebuild the merge**, close editors and terminals in the merge folder. Every Rebuild leaves
-one local `keep-<sha>` branch with the whole old folder and names it in the activity. Changes in
-files outside the decision list are carried over or named.
+one local `keep-<sha>` branch with the whole old folder. The merge page names the branch below the
+step, with **Copy**, and lists changes in files outside the decision list that it did not carry over.
+These lines stay visible; the closed **Activity** list below them holds everything the app did.
 
 ### Discard
 

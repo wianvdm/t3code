@@ -925,7 +925,7 @@ describe("outsideMerge recognition", () => {
     expect(landed.progress).toBeUndefined();
     expect(landed.activity.at(-1)?.text).toMatch(/finished|landed/i);
 
-    const insideRun = runOf({ commit: commitOf() });
+    const insideRun = runOf({ step: "ship", commit: commitOf() });
     const inside = landedPatch(
       insideRun,
       observationOf({ upstreamInBase: known(true), commitInBase: known(true) }),
