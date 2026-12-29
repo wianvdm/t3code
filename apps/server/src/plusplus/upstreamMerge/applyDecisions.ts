@@ -24,6 +24,7 @@ import { readBlobs, readOldNames } from "./itemContent.ts";
 import { hasConflictMarkers } from "./mergeResult.ts";
 import { RunStore, runTrackedScript, ScriptFailed } from "./modules.ts";
 
+const KEEP_BRANCH = /\bkeep-[0-9a-f]{7}/u;
 const INDEX_UNMERGED = "unmerged";
 // Journal value of a path whose written state no longer counts.
 const JOURNAL_DROPPED = "";
@@ -40,6 +41,15 @@ const encodeAppliedJournal = Schema.encodeEffect(AppliedJournalJson);
 const failure = (code: MergeFailure["code"], message: string) =>
   new MergeFailure({ code, message });
 const operationFailed = (message: string) => failure("operation_failed", message);
+
+/** Cuts the activity to its limit. Lines that name a branch with somebody's work go last. */
+export const trimActivity = (entries: ReadonlyArray<Activity>): ReadonlyArray<Activity> => {
+  let surplus = entries.length - ACTIVITY_LIMIT;
+  const kept = entries.filter(
+    ({ text }) => surplus <= 0 || KEEP_BRANCH.test(text) || surplus-- < 0,
+  );
+  return kept.slice(-ACTIVITY_LIMIT);
+};
 
 export interface FolderResult {
   readonly path: string;
@@ -220,7 +230,7 @@ const isPrepared = (path: string, view: FolderView, item: Item | undefined) => {
   return indexState(entries) === view.prepared.paths[path]?.index;
 };
 
-const blobSha = (bytes: Uint8Array): Sha =>
+export const blobSha = (bytes: Uint8Array): Sha =>
   NodeCrypto.createHash("sha1").update(`blob ${bytes.byteLength}\0`).update(bytes).digest("hex");
 
 const isResult = (entries: ReadonlyArray<IndexEntry> | undefined, result: Sha | null) =>
@@ -903,7 +913,7 @@ export const dropRebuild = Effect.fn("ApplyDecisions.dropRebuild")(function* (
   return yield* store.change(run.runId, {}, (current) => ({
     ...current,
     items: current.items.map((item) => (item.path === path ? withoutRebuild(item) : item)),
-    activity: [...current.activity, ...activity].slice(-ACTIVITY_LIMIT),
+    activity: trimActivity([...current.activity, ...activity]),
   }));
 });
 
@@ -1009,7 +1019,7 @@ const putBackForeign = Effect.fn("ApplyDecisions.putBackForeign")(function* (
   const store = yield* RunStore;
   yield* store.change(run.runId, {}, (current) => ({
     ...current,
-    activity: [...current.activity, ...notes].slice(-ACTIVITY_LIMIT),
+    activity: trimActivity([...current.activity, ...notes]),
   }));
 });
 

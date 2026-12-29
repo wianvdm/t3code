@@ -497,12 +497,28 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => causedFailure(cause, stageFailure("git", [cause.message]))),
     );
 
-  const siblings = (name: (sibling: string) => boolean, folder: Leftovers.MergeFolder) =>
-    fileSystem.readDirectory(path.dirname(folder.path)).pipe(
+  const siblings = (name: (sibling: string) => boolean, folderPath: string) =>
+    fileSystem.readDirectory(path.dirname(folderPath)).pipe(
       Effect.map((names) =>
-        names.filter(name).map((sibling) => path.join(path.dirname(folder.path), sibling)),
+        names.filter(name).map((sibling) => path.join(path.dirname(folderPath), sibling)),
       ),
       Effect.mapError((cause) => causedFailure(cause, stageFailure("folder", errorLines(cause)))),
+    );
+
+  const renamedFolders = (folderPath: string) => {
+    const prefix = `${path.basename(folderPath)}${REBUILDING}`;
+    return siblings((name) => name.startsWith(prefix), folderPath);
+  };
+
+  const nameRenamed = (run: Run, folders: ReadonlyArray<string>) =>
+    kept(
+      KeptWork.note(
+        run,
+        folders.map(
+          (folder) =>
+            `An old merge folder is still at '${folder}'. The app leaves it alone. Delete it when you no longer need it.`,
+        ),
+      ),
     );
 
   /** Null unless the git dir names this very folder. A new merge folder can reuse that git dir. */
@@ -528,11 +544,12 @@ const make = Effect.gen(function* () {
   /** Only after this may anything delete the folder: all it holds is on a branch. */
   const releaseRenamed = Effect.fnUntraced(
     function* (run: Run, folder: Leftovers.MergeFolder, place: KeptWork.Place) {
-      yield* kept(KeptWork.save(run, place));
+      const { left } = yield* kept(KeptWork.save(run, place));
       const aside = yield* firstFreeName(`${folder.path}.removing-${run.runId}`);
       yield* Effect.uninterruptible(
         renameFolder(place.workTree, aside).pipe(Effect.andThen(startDelete(aside))),
       );
+      yield* kept(KeptWork.note(run, left));
     },
     (effect, _run, _folder, place) =>
       effect.pipe(
@@ -546,18 +563,10 @@ const make = Effect.gen(function* () {
 
   /** Folders of a rebuild that was cut off after it renamed them. */
   const settleRenamed = Effect.fnUntraced(function* (run: Run, folder: Leftovers.MergeFolder) {
-    const prefix = `${path.basename(folder.path)}${REBUILDING}`;
-    for (const aside of yield* siblings((name) => name.startsWith(prefix), folder)) {
+    for (const aside of yield* renamedFolders(folder.path)) {
       const place = yield* renamedPlace(aside);
-      if (place !== null) {
-        yield* releaseRenamed(run, folder, place);
-        continue;
-      }
-      yield* kept(
-        KeptWork.note(run, [
-          `An old merge folder is still at '${aside}'. The app leaves it alone. Delete it when you no longer need it.`,
-        ]),
-      );
+      if (place === null) yield* nameRenamed(run, [aside]);
+      else yield* releaseRenamed(run, folder, place);
     }
   });
 
@@ -566,7 +575,7 @@ const make = Effect.gen(function* () {
     const base = path.basename(folder.path);
     const [aside] = yield* siblings(
       (name) => name.startsWith(base) && BARE_WORKER_ASIDE.test(name.slice(base.length)),
-      folder,
+      folder.path,
     );
     if (aside === undefined) return;
     return yield* stageFailure(
@@ -586,7 +595,7 @@ const make = Effect.gen(function* () {
       return yield* stageFailure("folder", [`Git could not read '${folder.path}'.`], folder.path);
     }
     const { gitDir } = own;
-    const branch = yield* kept(KeptWork.save(run, { gitDir, workTree: folder.path }));
+    const { branch } = yield* kept(KeptWork.save(run, { gitDir, workTree: folder.path }));
     const aside = yield* firstFreeName(`${folder.path}${REBUILDING}${run.runId}`);
     const identity = readFolderIdentity(folder.path);
     // Without file ids a cut-off rebuild leaves the renamed folder for the user.
@@ -603,8 +612,8 @@ const make = Effect.gen(function* () {
     yield* Effect.uninterruptible(renameFolder(folder.path, aside)).pipe(
       Effect.mapError((failure) =>
         explained(failure, [
-          `Something still uses '${failure.lockedPath ?? folder.path}'. Close it, then try again. Nothing was removed.`,
-          ...(branch === null ? [] : [`Your and AI's changes are saved on branch ${branch}.`]),
+          `A program still has the merge folder '${folder.path}' open, for example an editor or a terminal. Close it, then try again. Nothing was removed.`,
+          `The folder is saved on branch ${branch}.`,
         ]),
       ),
     );
@@ -1144,6 +1153,14 @@ const make = Effect.gen(function* () {
       const { failure } = guarded;
       if (failure.lockedPath !== undefined) yield* saveLockedPath(fresh, failure.lockedPath);
       return stopAt(fresh, failure);
+    }
+    if (reason !== "rebuild") {
+      yield* renamedFolders(fresh.worktreePath).pipe(
+        Effect.flatMap((folders) => nameRenamed(fresh, folders)),
+        Effect.catch((failure) =>
+          Effect.logWarning("Could not name the old merge folders of a rebuild", failure),
+        ),
+      );
     }
     if ("outcome" in guarded.success) return guarded.success.outcome;
     const folder = guarded.success;

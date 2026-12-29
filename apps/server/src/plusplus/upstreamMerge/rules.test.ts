@@ -500,6 +500,34 @@ describe("run", () => {
     ),
   );
 
+  it.live("goes on when the rules result cannot be recorded, and says why", () =>
+    withRules(
+      Effect.fnUntraced(function* (test) {
+        const started = yield* test.create();
+        test.behave({
+          events: found(FOUND),
+          git: (input) =>
+            input.args.includes("write-tree")
+              ? Effect.fail(
+                  new GitCommandError({
+                    operation: "rules.test",
+                    command: "git write-tree",
+                    cwd: input.cwd,
+                    detail: "injected snapshot failure",
+                  }),
+                )
+              : undefined,
+        });
+
+        expect(yield* test.rules.run(started)).toEqual(DECIDE_NEXT);
+        expect(test.calls).toEqual(["prepare", "reapply"]);
+        expect((yield* test.state.readOutput(RUN_ID, "rules")).text).toContain(
+          "injected snapshot failure",
+        );
+      }),
+    ),
+  );
+
   it.live.each(FOREIGN_NAMES)(
     "never adopts a foreign %s, also after a restart before the names were looked at",
     (kind) =>

@@ -533,6 +533,13 @@ it.live("rebuild restores the tag and calls reapply; an integrated tag makes no 
         }
         expect(outcome).toMatchObject({ next: "decide", status: "waiting" });
         expect(world.reapplyCalls()).toBe(1);
+        // The app takes what the script did not stage for the work of somebody else.
+        const listed = (...args: ReadonlyArray<string>) => world.git(world.folder, args);
+        const unmerged = yield* listed("diff", "--name-only", "--diff-filter=U");
+        expect(unmerged.split("\n")).toContain(CONFLICT_PATH);
+        const unstaged = new Set((yield* listed("diff", "--name-only")).split("\n"));
+        expect([...unstaged].join("\n")).toBe(unmerged);
+        expect(yield* listed("ls-files", "--others", "--exclude-standard")).toBe("");
         const saved = yield* world.store.change(RUN_ID, {}, (current) =>
           applyOutcome(current, outcome, AT),
         );

@@ -1,5 +1,4 @@
 import {
-  ACTIVITY_LIMIT,
   type Item,
   type ItemDecision,
   LEAVE_TO_ME,
@@ -21,6 +20,7 @@ import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import { isMergeOfPins, readRawCommit, runGit } from "./checkList.ts";
 import type { Observation } from "./facts.ts";
 import { loadItems, type LoadedItem, skippedIn } from "./itemContent.ts";
+import { trimActivity } from "./applyDecisions.ts";
 import { upstreamLabels } from "./mergeResult.ts";
 import { RunStore } from "./modules.ts";
 import { applyOutcome } from "./runMachine.ts";
@@ -90,9 +90,10 @@ export const landedPatch: (
       status: "done",
       stepStartedAt: now,
       ...(outside ? { outside: true as const } : {}),
-      activity: [...current.activity, { at: now, by: "app" as const, text: LANDED_ACTIVITY }].slice(
-        -ACTIVITY_LIMIT,
-      ),
+      activity: trimActivity([
+        ...current.activity,
+        { at: now, by: "app" as const, text: LANDED_ACTIVITY },
+      ]),
     };
   };
 };
@@ -584,7 +585,7 @@ const applyAdoption: (
       step: "checks",
       status: "waiting",
       stepStartedAt: at,
-      activity: [
+      activity: trimActivity([
         ...current.activity,
         {
           at,
@@ -592,7 +593,7 @@ const applyAdoption: (
           text: `Merge commit ${commit.sha.slice(0, SHORT_COMMIT_LENGTH)} was made outside the app and now goes through the checks.`,
         },
         ...(reading.failed ? [{ at, by: "app" as const, text: SKIPPED_READ_WARNING }] : []),
-      ].slice(-ACTIVITY_LIMIT),
+      ]),
     };
   });
 });
