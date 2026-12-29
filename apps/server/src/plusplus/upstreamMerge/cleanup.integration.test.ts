@@ -2497,7 +2497,7 @@ it.live("edits between the save and the renames end up on a branch and in the ne
         Effect.sync(() => {
           expectCarried(fixture);
           const newest = keepBranches(fixture).find((branch) =>
-            activityOf(run).includes(`from branch ${branch}.`),
+            activityOf(run).includes(`from branch ${branch}: `),
           );
           expect(keepBranches(fixture)).toHaveLength(2);
           for (const name of ["before.txt", "after.txt"]) {
@@ -3120,7 +3120,7 @@ it.live("branch names outlive the other lines of the activity", () =>
         expect(run.activity).toHaveLength(50);
         expect(keepBranches(fixture)).toHaveLength(2);
         for (const branch of keepBranches(fixture)) expect(activityOf(run)).toContain(branch);
-        expect(activityOf(run)).toContain(`from branch ${older}.`);
+        expect(activityOf(run)).toContain(`from branch ${older}: `);
         yield* harness.asidesGone;
       }),
     );
@@ -3252,11 +3252,15 @@ it.live("a failing activity write leaves the old folder where its text says", ()
         expect(NodeFS.readFileSync(NodePath.join(aside, "a.txt"), "utf8")).toBe("half done\n");
         isFull = false;
         const run = yield* rebuildAgain(harness, services);
-        expect(activityOf(run)).toContain("Unfinished work in files on the list");
+        expect(activityOf(run)).toContain("Not carried over, because you decide them again");
         expectCarried(fixture);
         yield* harness.asidesGone;
       }),
-      { hooks: { refusesSave: (run) => isFull && activityOf(run).includes("Unfinished work") } },
+      {
+        hooks: {
+          refusesSave: (run) => isFull && activityOf(run).includes("because you decide them again"),
+        },
+      },
     );
   }),
 );
