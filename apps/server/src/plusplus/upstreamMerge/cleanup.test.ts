@@ -938,31 +938,33 @@ it.effect("close of an outside merge checks the upstream pin", () =>
   ),
 );
 
-it.effect("rebuild removes an unmerged owned run", () =>
-  withHarness(({ fixture, harness }) =>
-    Effect.gen(function* () {
-      harness.addFolder([]);
-      yield* Ref.update(harness.current, (run): Run => ({
-        ...run,
-        commit: {
-          sha: "5555555555555555555555555555555555555555",
-          parents: [HEAD, HEAD],
-          tree: HEAD,
-        },
-        removal: {
-          reason: "rebuild",
-          stage: "stop-work",
-          from: { step: "rules", status: "stopped" },
-        },
-      }));
-      const cleanup = yield* CleanupModule;
-      expect(yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild")).toEqual({
-        next: "rules",
-        status: "removing",
-      });
-      expect(NodeFS.existsSync(fixture.folder)).toBe(false);
-      expect((yield* Ref.get(harness.current)).commit).toBeUndefined();
-    }),
+it.live("rebuild removes an unmerged owned run", () =>
+  withHarness(
+    ({ fixture, harness }) =>
+      Effect.gen(function* () {
+        const history = addRealMergedWorktree(fixture);
+        yield* Ref.update(harness.current, (run): Run => ({
+          ...run,
+          commit: {
+            sha: history.merged,
+            parents: [history.base, history.merged],
+            tree: history.merged,
+          },
+          removal: {
+            reason: "rebuild",
+            stage: "stop-work",
+            from: { step: "rules", status: "stopped" },
+          },
+        }));
+        const cleanup = yield* CleanupModule;
+        expect(yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild")).toEqual({
+          next: "rules",
+          status: "removing",
+        });
+        expect(NodeFS.existsSync(fixture.folder)).toBe(false);
+        expect((yield* Ref.get(harness.current)).commit).toBeUndefined();
+      }),
+    { realDriver: true },
   ),
 );
 
@@ -2511,7 +2513,7 @@ it.live("close rechecks HEAD after the rename and before deregistration", () =>
   }),
 );
 
-it.live("rebuild rechecks HEAD after the rename and before deregistration", () =>
+it.live("rebuild keeps a commit made during the rename on its branch", () =>
   Effect.gen(function* () {
     let later = "";
     let moveCommit = () => {};
@@ -2527,19 +2529,11 @@ it.live("rebuild rechecks HEAD after the rename and before deregistration", () =
             later = commitInMerge(fixture, "during-rebuild-rename.txt");
           };
           const cleanup = yield* CleanupModule;
-          const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild");
-          expect("stopped" in refused ? refused.stopped.lines.join("\n") : "").toContain(later);
-          expect(realGit(fixture.checkout, "worktree", "list", "--porcelain")).toContain(
-            fixture.folder.replaceAll("\\", "/"),
-          );
-          expect(realGit(fixture.checkout, "rev-parse", BRANCH)).toBe(history.merged);
-
-          realGit(fixture.checkout, "branch", "keep-rebuild-rename", later);
           expect(yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild")).toMatchObject({
             next: "rules",
             status: "removing",
           });
-          expect(realGit(fixture.checkout, "rev-parse", "keep-rebuild-rename")).toBe(later);
+          expect(realGit(fixture.checkout, "branch", "--contains", later)).toMatch(/^keep-/u);
         }),
       { realDriver: true, onRename: () => moveCommit() },
     );

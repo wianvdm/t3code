@@ -1,5 +1,4 @@
 import {
-  ACTIVITY_LIMIT,
   type Activity,
   type Check,
   type Finding,
@@ -33,6 +32,7 @@ import {
   REQUIRED_CHECKS,
 } from "./facts.ts";
 import { MergeConfig } from "./mergeConfig.ts";
+import { trimActivity } from "./applyDecisions.ts";
 import { RunStore, ShipModule } from "./modules.ts";
 import { adopt, adoptable, landedPatch, outsideNotes } from "./outsideMerge.ts";
 import { pullRequestBody, pullRequestTitle, replaceMergeRecord } from "./pullRequestBody.ts";
@@ -109,7 +109,7 @@ const currentTime = Effect.map(DateTime.now, DateTime.formatIso);
 
 const withActivity = (run: Run, entries: ReadonlyArray<Activity>): Run => ({
   ...run,
-  activity: [...run.activity, ...entries].slice(-ACTIVITY_LIMIT),
+  activity: trimActivity([...run.activity, ...entries]),
 });
 
 const isNewText = (run: Run) => (text: string) => !run.activity.some((each) => each.text === text);

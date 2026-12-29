@@ -1,0 +1,654 @@
+import { MergeFailure, type Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import {
+  REGENERATED_PATHS,
+  SEAM_REGISTRY_PATH,
+  SYNC_HISTORY_PATH,
+  SYNC_STATS_PATH,
+} from "../../../../../scripts/upstreamSync/paths.ts";
+import { GitVcsDriver } from "../facade.server.ts";
+import { blobSha, trimActivity } from "./applyDecisions.ts";
+import { findOwnFolder } from "./folder.ts";
+import { hasConflictMarkers } from "./mergeResult.ts";
+import { RunStore } from "./modules.ts";
+
+const RULES_MARKER_FILE = "upstream-merge-rules";
+const NO_OBJECT = "0".repeat(40);
+const NO_MODE = "000000";
+const GITLINK_MODE = "160000";
+const TRANSLATED_APPS = ["apps/web", "apps/mobile"];
+const MAX_NAMES = 10;
+const FILE_CHECKS = 64;
+const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
+const IDENTITY = {
+  GIT_AUTHOR_NAME: "T3 Code",
+  GIT_AUTHOR_EMAIL: "upstream-merge@localhost",
+  GIT_COMMITTER_NAME: "T3 Code",
+  GIT_COMMITTER_EMAIL: "upstream-merge@localhost",
+  LC_ALL: "C",
+};
+
+/** A merge folder by its git dir, because a renamed folder's own `.git` file can lead elsewhere. */
+export interface Place {
+  readonly gitDir: string;
+  readonly workTree: string;
+}
+
+/** Written last, so a folder without it holds an unfinished rebuild or comes from an older build. */
+const RulesMarker = Schema.Struct({
+  /** `unclear` files hold a text that the script or somebody wrote, and nothing tells which. */
+  rules: Schema.Struct({ tree: Schema.String, unclear: Schema.Array(Schema.String) }),
+  carried: Schema.NullOr(
+    Schema.Struct({ branch: Schema.String, conflicts: Schema.Array(Schema.String) }),
+  ),
+});
+type RulesMarker = typeof RulesMarker.Type;
+
+/** What the next new folder gets: `base` is the parent of `commit`, so their diff is the work. */
+const CarryRecord = Schema.Struct({
+  branch: Schema.String,
+  commit: Schema.String,
+  base: Schema.String,
+  unclear: Schema.Array(Schema.String),
+});
+type CarryRecord = typeof CarryRecord.Type;
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const failed = (message: string) => new MergeFailure({ code: "operation_failed", message });
+const orFail = (message: string) =>
+  Effect.mapError((cause: { readonly message: string }) => failed(`${message}: ${cause.message}`));
+
+/** Null when the file is missing, or holds something else: that proves no more. */
+const readJson = Effect.fn("KeptWork.readJson")(function* <A>(
+  file: string,
+  schema: Schema.Codec<A>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(file))) return null;
+  const decode = Schema.decodeUnknownOption(Schema.fromJsonString(schema));
+  return Option.getOrNull(decode(yield* fs.readFileString(file)));
+}, orFail("Could not read what the app saved about the merge folder"));
+
+/** Whole or not at all, also when the app is killed. */
+const writeJson = Effect.fn("KeptWork.writeJson")(function* (file: string, value: object) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.writeFileString(`${file}.tmp`, encodeJson(value));
+  yield* fs.rename(`${file}.tmp`, file);
+}, orFail("Could not save what the app needs to know about the merge folder"));
+
+type IndexEnv = Readonly<Record<string, string>>;
+interface GitOptions {
+  readonly env?: IndexEnv;
+  readonly stdin?: string;
+  readonly allow?: ReadonlyArray<number>;
+}
+
+const git = Effect.fn("KeptWork.git")(function* (
+  target: Place | string,
+  args: ReadonlyArray<string>,
+  { env, stdin, allow = [0] }: GitOptions = {},
+) {
+  const driver = yield* GitVcsDriver.GitVcsDriver;
+  const place =
+    typeof target === "string" ? {} : { GIT_DIR: target.gitDir, GIT_WORK_TREE: target.workTree };
+  const result = yield* driver
+    .execute({
+      operation: "KeptWork.git",
+      cwd: typeof target === "string" ? target : target.workTree,
+      args: ["--literal-pathspecs", "-c", "core.longpaths=true", ...args],
+      env: { ...IDENTITY, ...place, ...env },
+      ...(stdin === undefined ? {} : { stdin }),
+      allowNonZeroExit: true,
+      timeoutMs: null,
+      maxOutputBytes: MAX_OUTPUT_BYTES,
+    })
+    .pipe(orFail("Git could not run"));
+  if (allow.includes(result.exitCode)) return result;
+  const lines = result.stderr.split(/\r?\n/u).map((line) => line.trim());
+  const reason = lines.find((line) => /^(?:error|fatal):/u.test(line)) ?? lines.find(Boolean);
+  return yield* failed(reason ?? `git ${args[0]} ended with code ${result.exitCode}.`);
+});
+
+const gitLine = (...input: Parameters<typeof git>) =>
+  git(...input).pipe(Effect.map(({ stdout }) => stdout.trim()));
+
+const listFiles = (place: Place, args: ReadonlyArray<string>, options: GitOptions = {}) =>
+  git(place, [...args, "-z"], options).pipe(
+    Effect.map(({ stdout }) => stdout.split("\0").filter((part) => part !== "")),
+  );
+
+const nameFiles = (paths: ReadonlyArray<string>) => {
+  const names = paths.slice(0, MAX_NAMES).join(", ");
+  return paths.length <= MAX_NAMES ? names : `${names} and ${paths.length - MAX_NAMES} more`;
+};
+
+/** Adds lines to the activity that it does not hold yet, so a repeated step says nothing twice. */
+export const note = Effect.fn("KeptWork.note")(function* (run: Run, lines: ReadonlyArray<string>) {
+  if (lines.length === 0) return;
+  const store = yield* RunStore;
+  const at = DateTime.formatIso(yield* DateTime.now);
+  yield* store.change(run.runId, {}, (current) => {
+    const known = new Set(current.activity.map(({ text }) => text));
+    const added = lines
+      .filter((text) => !known.has(text))
+      .map((text) => ({ at, by: "app" as const, text }));
+    return { ...current, activity: trimActivity([...current.activity, ...added]) };
+  });
+});
+
+/**
+ * The real index is only read. The copy keeps its time: with a newer one git would take a file for
+ * unchanged that was edited in the second the index was written, at the same size.
+ */
+const copiedIndex = Effect.fn("KeptWork.copiedIndex")(function* ({ gitDir }: Place) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const index = path.join(gitDir, "index");
+  const copy = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "t3-index-" }), "index");
+  if (yield* fs.exists(index)) {
+    const written = Option.getOrElse((yield* fs.stat(index)).mtime, () => 1);
+    yield* fs.copyFile(index, copy);
+    yield* fs.utimes(copy, written, written);
+  }
+  return { GIT_INDEX_FILE: copy };
+}, orFail("Could not copy the index of the merge folder"));
+
+/** The tree of a copy of the index after `stage` worked on it. */
+const treeAfter = Effect.fn("KeptWork.treeAfter")(function* <E, R>(
+  place: Place,
+  stage: (env: IndexEnv) => Effect.Effect<unknown, E, R>,
+) {
+  const env = yield* copiedIndex(place);
+  yield* stage(env);
+  return yield* gitLine(place, ["write-tree"], { env });
+}, Effect.scoped);
+
+/** Stages everything in the folder that git does not ignore. */
+const stageAll = (place: Place) => (env: IndexEnv) =>
+  git(place, ["-c", "core.fsmonitor=false", "add", "--all"], { env });
+
+const parentsOf = (path: string) => {
+  const names = path.split("/");
+  return names.map((_, index) => names.slice(0, index).join("/"));
+};
+
+/** Stops at what `stageAll` cannot hold: other repositories, and files git skips. */
+const requireSavable = Effect.fn("KeptWork.requireSavable")(function* (
+  place: Place,
+  env: IndexEnv,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const args = ["ls-files", "-v", "--stage", "--others", "--exclude-standard"];
+  const entries = (yield* listFiles(place, args, { env })).map((entry) => ({
+    // A small letter is assume-unchanged, S is skip-worktree.
+    isSkipped: /^[a-zS]/u.test(entry),
+    // Git lists an untracked repository as a folder: `? name/`.
+    isLink: entry.startsWith(GITLINK_MODE, 2) || entry.endsWith("/"),
+    path: entry.startsWith("? ") ? entry.slice(2) : recordPath(entry),
+  }));
+  const skipped = entries.filter(({ isSkipped }) => isSkipped).map((entry) => entry.path);
+  if (skipped.length > 0) {
+    return yield* failed(
+      `Git is told to skip changes in ${nameFiles(skipped)}, so they cannot be saved. Run git update-index --no-skip-worktree --no-assume-unchanged on them in '${place.workTree}', then try again.`,
+    );
+  }
+  const folders = [...new Set(entries.flatMap((entry) => parentsOf(entry.path)))].filter(Boolean);
+  const links = entries.filter(({ isLink }) => isLink).map((entry) => entry.path);
+  // Below a link git reads nothing, also without a .git. The folder of an unused one is empty.
+  const found = yield* Effect.filter(
+    [...folders.map((folder) => `${folder}/.git`), ...links],
+    Effect.fnUntraced(function* (name) {
+      const target = path.join(place.workTree, name);
+      if (!(yield* fs.exists(target))) return false;
+      const inside = yield* fs.readDirectory(target).pipe(Effect.orElseSucceed(() => null));
+      return inside === null || inside.length > 0;
+    }),
+    { concurrency: FILE_CHECKS },
+  ).pipe(orFail("Could not look for other repositories in the merge folder"));
+  if (found.length === 0) return;
+  const names = new Set(found.map((name) => name.replace(/\/(?:\.git)?$/u, "")));
+  return yield* failed(
+    `The merge folder '${place.workTree}' holds another repository in ${nameFiles([...names])}, which cannot be saved with it. Move it out of the folder, then try again.`,
+  );
+});
+
+/** The dates are fixed, so the same content gives the same commit and a retry the same branch. */
+const commitTree = (
+  run: Run,
+  place: Place,
+  input: { readonly tree: string; readonly parent: string; readonly message: string },
+) => {
+  const date = `${Math.floor(DateTime.toEpochMillis(DateTime.makeUnsafe(run.startedAt)) / 1000)} +0000`;
+  const subject = `Upstream merge ${run.tag}: ${input.message}`;
+  return gitLine(place, ["commit-tree", input.tree, "-p", input.parent, "-m", subject], {
+    env: { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+  });
+};
+
+interface Change {
+  readonly path: string;
+  readonly mode: string;
+  readonly sha: string;
+  /** How the path is put back, in the format of `update-index --index-info`. */
+  readonly before: string;
+}
+
+const readChanges = Effect.fn("KeptWork.readChanges")(function* (
+  place: Place,
+  from: string,
+  to: string,
+) {
+  const args = ["diff-tree", "-r", "-z", "--no-renames", "--no-commit-id", from, to];
+  const fields = (yield* git(place, args)).stdout.split("\0");
+  const changes: Change[] = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const [oldMode = "", mode = "", oldSha = "", sha = ""] = fields[index]!.slice(1).split(" ");
+    const path = fields[index + 1]!;
+    const before =
+      oldMode === NO_MODE ? `0 ${NO_OBJECT}\t${path}\0` : `${oldMode} ${oldSha}\t${path}\0`;
+    changes.push({ path, mode, sha, before });
+  }
+  return changes;
+});
+
+const Seams = Schema.Array(Schema.Struct({ mechanism: Schema.String }));
+const GeneratedRegistry = Schema.Struct({
+  files: Schema.Record(Schema.String, Schema.Struct({ seams: Schema.optionalKey(Seams) })),
+});
+const TranslationConfig = Schema.Struct({
+  files: Schema.Struct({ gt: Schema.Struct({ output: Schema.String }) }),
+});
+
+/** A file as it is at the base of the merge. Null when it has none. */
+const readBase = Effect.fn("KeptWork.readBase")(function* <A>(
+  run: Run,
+  file: string,
+  schema: Schema.Codec<A>,
+) {
+  const args = ["show", `${run.pins.baseSha}:${file}`];
+  const { exitCode, stdout } = yield* git(run.forkCheckoutPath, args, { allow: [0, 128] });
+  if (exitCode !== 0) return null;
+  const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(schema));
+  return yield* decode(stdout).pipe(orFail(`Could not read ${file}`));
+});
+
+/** Whether the merge handles a path itself: it is on the list, or a script writes it. */
+const handledByMerge = Effect.fn("KeptWork.handledByMerge")(function* (run: Run) {
+  const exact = new Set([
+    ...run.items.map((item) => item.path),
+    ...REGENERATED_PATHS,
+    SEAM_REGISTRY_PATH,
+    SYNC_HISTORY_PATH,
+    SYNC_STATS_PATH,
+  ]);
+  const registry = yield* readBase(run, SEAM_REGISTRY_PATH, GeneratedRegistry);
+  for (const [file, { seams = [] }] of Object.entries(registry?.files ?? {})) {
+    const isGenerated = seams.every((seam) => seam.mechanism === "generated");
+    if (seams.length > 0 && isGenerated) exact.add(file);
+  }
+  const catalogs: Array<readonly [string, string]> = [];
+  for (const app of TRANSLATED_APPS) {
+    const config = yield* readBase(run, `${app}/gt.plusplus.config.json`, TranslationConfig);
+    if (config === null) continue;
+    const [prefix = "", suffix = ""] = config.files.gt.output.split("[locale]");
+    catalogs.push([`${app}/${prefix}`, suffix]);
+  }
+  return (file: string) =>
+    exact.has(file) ||
+    catalogs.some(([prefix, suffix]) => file.startsWith(prefix) && file.endsWith(suffix));
+});
+
+const placeOf = Effect.fn("KeptWork.placeOf")(function* (run: Run) {
+  const own = yield* findOwnFolder(run);
+  return own === null ? null : ({ gitDir: own.gitDir, workTree: run.worktreePath } satisfies Place);
+});
+
+const requirePlace = Effect.fn("KeptWork.requirePlace")(function* (run: Run) {
+  const place = yield* placeOf(run);
+  return place ?? (yield* failed(`Git could not read the merge folder '${run.worktreePath}'.`));
+});
+
+const markerFile = ({ gitDir }: Place) => `${gitDir}/${RULES_MARKER_FILE}`;
+const readMarker = (place: Place) => readJson(markerFile(place), RulesMarker);
+
+interface Merged {
+  readonly tree: string;
+  /** Index entries of the open conflicts: `<mode> <sha> <stage>\t<path>`. */
+  readonly records: ReadonlyArray<string>;
+  readonly kinds: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+const recordPath = (record: string) => record.slice(record.indexOf("\t") + 1);
+
+/** The `-z` output of `merge-tree`: the tree, index entries, an empty field, then messages. */
+const parseMerged = (output: string): Merged => {
+  const fields = output.split("\0");
+  const end = fields.indexOf("", 1);
+  const messages = fields.slice(end + 1);
+  const kinds = new Map<string, Set<string>>();
+  for (let index = 0; index + 1 < messages.length;) {
+    const count = Number(messages[index]);
+    const kind = messages[index + 1 + count]!;
+    for (const path of messages.slice(index + 1, index + 1 + count)) {
+      kinds.set(path, new Set([...(kinds.get(path) ?? []), kind]));
+    }
+    index += count + 3;
+  }
+  return { tree: fields[0]!, records: fields.slice(1, end), kinds };
+};
+
+const mergeTrees = (place: Place, args: ReadonlyArray<string>) =>
+  git(place, args, { allow: [0, 1] }).pipe(Effect.map(({ stdout }) => parseMerged(stdout)));
+
+/**
+ * Git's own merge of the pinned commits, with the folder's text where the script writes. Not from the
+ * index: somebody can edit and stage while the rules run. A text never proves who wrote it, so where
+ * the script can write one (a side, a conflict, seams, a rename) the file is `unclear`.
+ */
+export const readRules = Effect.fn("KeptWork.readRules")(function* (run: Run) {
+  const place = yield* requirePlace(run);
+  const isHandled = yield* handledByMerge(run);
+  const registry = yield* readBase(run, SEAM_REGISTRY_PATH, GeneratedRegistry);
+  const { baseSha, upstreamSha } = run.pins;
+  const args = ["merge-tree", "-z", "--write-tree", baseSha, upstreamSha];
+  const { tree, records } = yield* mergeTrees(place, args);
+  const conflicts = new Set(records.map(recordPath));
+  const folder = yield* treeAfter(place, stageAll(place));
+  const changes = yield* readChanges(place, folder, tree);
+  const modesAgainst = (side: string) =>
+    readChanges(place, folder, side).pipe(
+      Effect.map((found) => new Map(found.map(({ path, mode }) => [path, mode]))),
+    );
+  const ours = yield* modesAgainst(baseSha);
+  const theirs = yield* modesAgainst(upstreamSha);
+  // A fork file that made room for upstream's. The script rewrites its importers too.
+  const isMoved = changes.some(
+    ({ path }) => conflicts.has(path.replace(".plusplus.", ".")) && !conflicts.has(path),
+  );
+  const isUnclear = ({ path, before }: Change) => {
+    if (isHandled(path)) return false;
+    if (conflicts.has(path)) return true;
+    // Gone from the folder: the script removes only what git's own merge removes too.
+    if (before.startsWith("0 ")) return false;
+    const isSide = !ours.has(path) || !theirs.has(path);
+    const isRenamed = ours.get(path) === NO_MODE && theirs.get(path) !== NO_MODE;
+    const seams = registry?.files[path]?.seams ?? [];
+    return isMoved || isSide || isRenamed || seams.length > 0;
+  };
+  const byScript = changes.filter((change) => isHandled(change.path) || isUnclear(change));
+  return {
+    tree: yield* withoutChanges(place, tree, byScript),
+    unclear: changes.filter(isUnclear).map(({ path }) => path),
+  };
+});
+
+/** In the git dir all worktrees share, because the merge folder goes between the save and the carry. */
+const recordFile = (run: Run) =>
+  gitLine(run.forkCheckoutPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).pipe(
+    Effect.map((folder) => `${folder}/upstream-merge-carry-${run.runId}.json`),
+  );
+
+const removeRecord = Effect.fn("KeptWork.removeRecord")(function* (run: Run) {
+  const fs = yield* FileSystem.FileSystem;
+  const file = yield* recordFile(run);
+  yield* fs.remove(file, { force: true }).pipe(orFail("Could not remove the record of saved work"));
+});
+
+/** From here on, whatever differs from `rules` is somebody's work, and the old work is in place. */
+export const finishRules = Effect.fn("KeptWork.finishRules")(function* (
+  run: Run,
+  marker: RulesMarker,
+) {
+  yield* writeJson(markerFile(yield* requirePlace(run)), marker);
+  yield* removeRecord(run);
+});
+
+/** Another save would take the open conflicts of a carry-over for the user's answer. */
+export const requireSettled = Effect.fn("KeptWork.requireSettled")(function* (run: Run) {
+  const place = yield* placeOf(run);
+  const carried = place === null ? null : ((yield* readMarker(place))?.carried ?? null);
+  if (place === null || carried === null || carried.conflicts.length === 0) return;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const unmerged = new Set(yield* listFiles(place, ["diff", "--name-only", "--diff-filter=U"]));
+  const open = yield* Effect.filter(carried.conflicts, (file) =>
+    unmerged.has(file)
+      ? Effect.succeed(true)
+      : fs.readFile(path.join(place.workTree, file)).pipe(
+          Effect.map(hasConflictMarkers),
+          // A deleted file is settled.
+          Effect.orElseSucceed(() => false),
+        ),
+  );
+  if (open.length === 0) return;
+  return yield* new MergeFailure({
+    code: "invalid_state",
+    message: `Settle these files in '${run.worktreePath}' first, then run git add or git rm on them: ${open.join(", ")}. They still hold a conflict from the last rebuild. Your version of them is on branch ${carried.branch}.`,
+  });
+});
+
+/** Puts a commit on a branch of its own. The app never deletes or pushes that branch. */
+export const keepBranch = Effect.fn("KeptWork.keepBranch")(function* (cwd: string, sha: string) {
+  const base = `keep-${sha.slice(0, 7)}`;
+  for (let index = 1; ; index++) {
+    const branch = index === 1 ? base : `${base}-${index}`;
+    const ref = `refs/heads/${branch}`;
+    const found = yield* gitLine(cwd, ["rev-parse", "--verify", "--quiet", ref], { allow: [0, 1] });
+    if (found === sha) return branch;
+    if (found !== "") continue;
+    yield* git(cwd, ["branch", "--no-track", branch, sha]);
+    if ((yield* gitLine(cwd, ["rev-parse", "--verify", ref])) === sha) return branch;
+    return yield* failed(`The branch ${branch} could not be read back.`);
+  }
+});
+
+/** The tree with these changes taken back. */
+const withoutChanges = (place: Place, tree: string, changes: ReadonlyArray<Change>) =>
+  treeAfter(place, (env) => {
+    // Removals first: a file can only return once the folder that took its name is gone.
+    const lines = changes.map(({ before }) => before).toSorted();
+    const putBack = git(place, ["update-index", "-z", "--index-info"], {
+      env,
+      stdin: lines.join(""),
+    });
+    return git(place, ["read-tree", tree], { env }).pipe(Effect.andThen(putBack));
+  });
+
+/** The files on the list whose text in the folder the run does not hold. */
+const unfinishedFiles = Effect.fn("KeptWork.unfinishedFiles")(function* (
+  run: Run,
+  changes: ReadonlyArray<Change>,
+) {
+  const store = yield* RunStore;
+  const byPath = new Map(changes.map((change) => [change.path, change]));
+  const unfinished: string[] = [];
+  for (const { path, decision, draft } of run.items) {
+    const change = byPath.get(path);
+    if (change === undefined || REGENERATED_PATHS.has(path)) continue;
+    const texts = [decision?.result, draft].filter((sha) => typeof sha === "string");
+    const held = yield* Effect.forEach(texts, (sha) => store.getBlob(run.runId, sha));
+    const isGone = change.mode === NO_MODE && decision?.result === null;
+    if (!isGone && !held.some((bytes) => blobSha(bytes) === change.sha)) unfinished.push(path);
+  }
+  return unfinished;
+});
+
+/**
+ * Commits the whole folder to a branch, names it in the activity, and records what the next folder
+ * gets of it. Repeating it without a change in the folder gives the same branch. `left` tells what
+ * only the branch holds, which is true once the folder is out of the way.
+ */
+export const save = Effect.fn("KeptWork.save")(function* (run: Run, place: Place) {
+  const tree = yield* treeAfter(place, (env) =>
+    requireSavable(place, env).pipe(Effect.andThen(stageAll(place)(env))),
+  );
+  const head = yield* gitLine(place, ["rev-parse", "--verify", "HEAD"]);
+  const message = `the merge folder of run ${run.runId}`;
+  const marker = yield* readMarker(place);
+  const saveOn = Effect.fnUntraced(function* (base: string) {
+    const commit = yield* commitTree(run, place, { tree, parent: base, message });
+    const branch = yield* keepBranch(run.forkCheckoutPath, commit);
+    yield* note(run, [`The old merge folder is saved on branch ${branch}.`]);
+    return { branch, commit, base, unclear: marker?.rules.unclear ?? [] };
+  });
+  // Git may have pruned the tree of the rules.
+  const changes =
+    marker === null
+      ? null
+      : yield* readChanges(place, marker.rules.tree, tree).pipe(Effect.orElseSucceed(() => null));
+  if (changes === null) {
+    const { branch } = yield* saveOn(head);
+    // Without a marker the rebuild before this one never finished, and its record still counts.
+    if (marker !== null) yield* removeRecord(run);
+    const left = `The changes on branch ${branch} were not carried over, because nothing tells them from what the rules did.`;
+    return { branch, left: [left] };
+  }
+  const isHandled = yield* handledByMerge(run);
+  const outside = changes.filter(({ path }) => !isHandled(path));
+  // Without the outside work, so that a diff with it shows that work alone.
+  const base = yield* commitTree(run, place, {
+    tree: yield* withoutChanges(place, tree, outside),
+    parent: head,
+    message: "the rules result and the files on the list",
+  });
+  const saved = yield* saveOn(base);
+  yield* writeJson(yield* recordFile(run), saved);
+  const files = yield* unfinishedFiles(run, changes);
+  const left = `Unfinished work in files on the list is saved on branch ${saved.branch}, because you decide them again: ${files.join(", ")}.`;
+  return { branch: saved.branch, left: files.length === 0 ? [] : [left] };
+});
+
+const isContentConflict = (kinds: ReadonlySet<string> = new Set()) => {
+  const conflicts = [...kinds].filter((kind) => kind.startsWith("CONFLICT"));
+  return conflicts.length > 0 && conflicts.every((kind) => kind === "CONFLICT (contents)");
+};
+
+/** Conflicts that git could write into the file as markers. The others can only stay unmerged. */
+const readMarked = Effect.fn("KeptWork.readMarked")(function* (place: Place, merged: Merged) {
+  const paths = [...new Set(merged.records.map(recordPath))];
+  const candidates = paths.filter((path) => isContentConflict(merged.kinds.get(path)));
+  const marked = yield* Effect.filter(candidates, (path) =>
+    git(place, ["cat-file", "blob", `${merged.tree}:${path}`], { allow: [0, 128] }).pipe(
+      Effect.map(({ stdout }) => hasConflictMarkers(new TextEncoder().encode(stdout))),
+    ),
+  );
+  return new Set(marked);
+});
+
+const carryLines = (
+  branch: string,
+  { files, conflicts, left, unclear }: Effect.Success<ReturnType<typeof mergeInto>>,
+) => {
+  const lines: string[] = [];
+  if (files > 0) {
+    const count = files === 1 ? "1 file" : `${files} files`;
+    lines.push(`Carried over your and AI's changes in ${count} from branch ${branch}.`);
+  }
+  if (unclear.length > 0) {
+    lines.push(
+      `Not carried over, check it: ${nameFiles(unclear)}. The new text differs from the old one, which may hold somebody's edit from while the rules ran. The old text is on branch ${branch}.`,
+    );
+  }
+  if (conflicts.length > 0) {
+    lines.push(
+      `Settle the conflicts in ${nameFiles(conflicts)} before you go on. Your version is on branch ${branch}.`,
+    );
+  }
+  if (left.length > 0) {
+    lines.push(
+      `Not carried over: ${nameFiles(left)}. They are on the list now, or below a file that is in conflict. Your version is on branch ${branch}; git show --stat ${branch} lists all of it.`,
+    );
+  }
+  return lines;
+};
+
+/** Git's three-way merge of the saved work onto the new folder. Only outside work can differ. */
+const mergeInto = Effect.fn("KeptWork.mergeInto")(function* (
+  run: Run,
+  place: Place,
+  save: CarryRecord,
+) {
+  const isHandled = yield* handledByMerge(run);
+  const oursTree = yield* treeAfter(place, stageAll(place));
+  const message = "the new merge folder";
+  const ours = yield* commitTree(run, place, { tree: oursTree, parent: save.base, message });
+  // The name ends up in the conflict markers. `heads/` keeps a tag of that name out.
+  const theirs = `heads/${save.branch}`;
+  const options = ["-c", "merge.directoryRenames=false", "merge-tree", "-z", "--write-tree"];
+  const sides = [`--merge-base=${save.base}`, ours, theirs];
+  const merged = yield* mergeTrees(place, [...options, ...sides]);
+  // Where a file met a folder, git adds the side to the name: `name~heads_keep-1234567`.
+  const suffix = new RegExp(`~(?:${ours}|heads_${save.branch})(?:_\\d+)?$`, "u");
+  const realPath = (path: string) => path.replace(suffix, "");
+
+  const marked = yield* readMarked(place, merged);
+  const conflicts = new Set(merged.records.map((record) => realPath(recordPath(record))));
+  const unmerged = [...conflicts].filter((path) => !marked.has(path) && !isHandled(path));
+  const changed = (yield* readChanges(place, oursTree, merged.tree)).map(({ path }) => path);
+  const isBlocked = (path: string) =>
+    unmerged.some((open) => path === open || path.startsWith(`${open}/`));
+  const written = changed.filter(
+    (path) => !isHandled(path) && realPath(path) === path && !isBlocked(path),
+  );
+  const differs = new Set(
+    (yield* readChanges(place, oursTree, `${save.base}^{tree}`)).map(({ path }) => path),
+  );
+  const touched = new Set([...changed.map(realPath), ...conflicts]);
+  const settled = new Set([...written, ...unmerged]);
+
+  if (written.length > 0) {
+    const args = ["restore", `--source=${merged.tree}`, "--staged", "--worktree"];
+    yield* git(place, [...args, "--pathspec-from-file=-", "--pathspec-file-nul"], {
+      stdin: `${written.join("\0")}\0`,
+    });
+  }
+  if (unmerged.length > 0) {
+    const stages = merged.records.flatMap((record) => {
+      const path = realPath(recordPath(record));
+      return unmerged.includes(path) ? [`${record.slice(0, record.indexOf("\t"))}\t${path}\0`] : [];
+    });
+    const removals = unmerged.map((path) => `0 ${NO_OBJECT}\t${path}\0`);
+    yield* git(place, ["update-index", "-z", "--index-info"], {
+      stdin: [...removals, ...stages].join(""),
+    });
+  }
+  return {
+    files: written.filter((path) => !marked.has(path)).length,
+    conflicts: [...written.filter((path) => marked.has(path)), ...unmerged].toSorted(),
+    unclear: save.unclear.filter((path) => differs.has(path) && !settled.has(path)),
+    left: [...touched].filter((path) => !settled.has(path)).toSorted(),
+  };
+});
+
+/** Brings the recorded work of the old folder into the new one. Null when there is none. */
+export const carry = Effect.fn("KeptWork.carry")(function* (run: Run) {
+  const record = yield* readJson(yield* recordFile(run), CarryRecord);
+  if (record === null) return null;
+  const { branch, commit } = record;
+  const args = ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`];
+  const found = yield* gitLine(run.forkCheckoutPath, args, { allow: [0, 1] });
+  if (found !== commit) {
+    yield* note(run, [
+      `Nothing was carried over: branch ${branch} is gone or no longer holds commit ${commit}, which the app saved there.`,
+    ]);
+    return null;
+  }
+  const carried = yield* requirePlace(run).pipe(
+    Effect.flatMap((place) => mergeInto(run, place, record)),
+    Effect.mapError((error) =>
+      failed(
+        `The changes on branch ${branch} could not be carried over: ${error.message} Rebuild to try again. To go on without them, first run: git branch -m ${branch} my-${branch}`,
+      ),
+    ),
+  );
+  yield* note(run, carryLines(branch, carried));
+  return { branch, conflicts: carried.conflicts };
+});

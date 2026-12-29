@@ -545,6 +545,30 @@ const requireWritable = Effect.fn("ChecksModule.requireWritable")(function* (
   if (yield* isIgnored(run, file)) return yield* refused(file, "is ignored by git.");
 });
 
+/** Staging a path settles its conflict, so saving it as it was may not. */
+const requireSettled = Effect.fn("ChecksModule.requireSettled")(function* (
+  run: Run,
+  files: ReadonlyArray<FixedFile>,
+) {
+  const listed = yield* runGit({
+    cwd: run.worktreePath,
+    args: ["diff", "--name-only", "--diff-filter=U", "-z"],
+  });
+  const unmerged = new Set(listed.stdout.split("\0"));
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const file of files.filter((fix) => unmerged.has(fix.path))) {
+    const target = path.join(run.worktreePath, file.path);
+    if (Option.isNone(yield* exists(target))) continue;
+    const text = yield* fs.readFileString(target).pipe(Effect.mapError(operationFailed));
+    if (text !== file.text) continue;
+    return yield* refused(
+      file.path,
+      "is still in conflict and was not changed. Change it, or run git add on it in the merge folder to keep it as it is.",
+    );
+  }
+});
+
 const requireUtf8 = Effect.fn("ChecksModule.requireUtf8")(function* (run: Run, fix: FixedFile) {
   const encoded = new TextEncoder().encode(fix.text);
   const decoded = new TextDecoder("utf-8", { ignoreBOM: true }).decode(encoded);
@@ -624,6 +648,7 @@ const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
     yield* requireWritable(run, file.path);
     yield* requireUtf8(run, file);
   }
+  yield* requireSettled(run, files);
   const results = yield* storeResults(run, files);
   const at = yield* currentTime;
   const store = yield* RunStore;

@@ -533,6 +533,19 @@ it.live("rebuild restores the tag and calls reapply; an integrated tag makes no 
         }
         expect(outcome).toMatchObject({ next: "decide", status: "waiting" });
         expect(world.reapplyCalls()).toBe(1);
+        // Right after the script the app may take nothing for the work of somebody else.
+        const listed = (...args: ReadonlyArray<string>) => world.git(world.folder, args);
+        const unmerged = yield* listed("diff", "--name-only", "--diff-filter=U");
+        expect(unmerged.split("\n")).toContain(CONFLICT_PATH);
+        const gitDir = yield* listed("rev-parse", "--absolute-git-dir");
+        const marker = yield* world.fs.readFileString(
+          world.path.join(gitDir, "upstream-merge-rules"),
+        );
+        const rules = /"tree":"([0-9a-f]+)"/u.exec(marker)?.[1] ?? "no rules result";
+        const changed = (yield* listed("diff", "--name-only", rules, "--")).split("\n");
+        const known = ["", ...unmerged.split("\n")];
+        expect(changed.filter((path) => !known.includes(path))).toEqual([]);
+        expect(yield* listed("ls-files", "--others", "--exclude-standard")).toBe("");
         const saved = yield* world.store.change(RUN_ID, {}, (current) =>
           applyOutcome(current, outcome, AT),
         );

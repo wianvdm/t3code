@@ -847,6 +847,29 @@ describe("saveFix", () => {
     ),
   );
 
+  it.live("settles an unmerged file only with a fix that changes it", () =>
+    withChecks(({ checks, create, git, read, write }) =>
+      Effect.gen(function* () {
+        const trees = [yield* git("write-tree")];
+        for (const text of ["theirs\n", "ours\n"]) {
+          yield* write("fork.txt", text);
+          yield* git("add", "fork.txt");
+          trees.push(yield* git("write-tree"));
+        }
+        yield* git("read-tree", "-m", trees[0]!, trees[2]!, trees[1]!);
+        const run = yield* create(failedOn(["fork.txt"]));
+        const same = [{ path: "fork.txt", text: yield* read("fork.txt") }];
+
+        const refused = yield* checks.saveFix(run, same).pipe(Effect.flip);
+        expect(refused.message).toContain("fork.txt is still in conflict");
+        expect(yield* git("diff", "--name-only", "--diff-filter=U")).toBe("fork.txt");
+
+        yield* checks.saveFix(run, [{ path: "fork.txt", text: "settled\n" }]);
+        expect(yield* git("diff", "--name-only", "--diff-filter=U")).toBe("");
+      }),
+    ),
+  );
+
   it.live("saves a cut fix as decided and not checked, so it can be repeated", () =>
     withChecks(({ checks, create, store, folder, git, read }) =>
       Effect.gen(function* () {
