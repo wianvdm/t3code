@@ -24,6 +24,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import { ProjectService } from "../facade.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
+import * as KeptWork from "./keptWork.ts";
 import * as Leftovers from "./leftovers.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import { findOwnFolder } from "./folder.ts";
@@ -38,6 +39,10 @@ const BARE_WORKER_ASIDE = /^\.removing-[a-zA-Z0-9]{6}$/u;
 const RUN_ASIDE = /^\.removing-[a-zA-Z0-9_-]+$/u;
 const CONDEMNED_ASIDE = /^\.removing-[a-zA-Z0-9_-]+(?:\.removing-[a-zA-Z0-9]{6})+$/u;
 const FOLDER_IDENTITY_FILE = "upstream-merge-folder-identity";
+/** Names the folder a rebuild is about to rename. In the git dir of that folder. */
+const REBUILD_FILE = "upstream-merge-rebuild";
+/** A folder with this name still has to be compared, so no clean-up may match it. */
+const REBUILDING = ".rebuilding-";
 
 const FolderIdentity = Schema.Struct({
   device: Schema.String,
@@ -46,6 +51,11 @@ const FolderIdentity = Schema.Struct({
 });
 type FolderIdentity = typeof FolderIdentity.Type;
 const FolderIdentityJson = Schema.fromJsonString(FolderIdentity);
+const RebuildRecord = Schema.fromJsonString(
+  Schema.Struct({ name: Schema.String, folder: FolderIdentity }),
+);
+const encodeRebuildRecord = Schema.encodeSync(RebuildRecord);
+const decodeRebuildRecord = Schema.decodeUnknownOption(RebuildRecord);
 const encodeFolderIdentity = Schema.encodeSync(FolderIdentityJson);
 const decodeFolderIdentity = Schema.decodeUnknownOption(FolderIdentityJson);
 
@@ -140,6 +150,12 @@ const causedFailure = (cause: unknown, failure: StageFailure) =>
     cause,
   });
 
+const explained = (failure: StageFailure, lines: ReadonlyArray<string>) =>
+  causedFailure(
+    failure,
+    stageFailure(failure.code, [...failure.lines, ...lines], failure.lockedPath),
+  );
+
 const operationFailed = (message: string) =>
   new MergeFailure({ code: "operation_failed", message });
 
@@ -218,6 +234,9 @@ const make = Effect.gen(function* () {
   const isExecutable = yield* HostProcess.IsExecutable;
   const environment = yield* HostProcess.Environment;
   const leftovers = yield* Leftovers.make;
+  const context = yield* Effect.context<
+    GitVcsDriver.GitVcsDriver | FileSystem.FileSystem | Path.Path | RunStore
+  >();
   const scope = yield* Effect.scope;
   const deletionPermit = yield* Semaphore.make(1);
   const deleting = yield* Ref.make<ReadonlySet<string>>(new Set());
@@ -396,11 +415,9 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const firstFreeAside = Effect.fnUntraced(function* (
-    folder: Leftovers.MergeFolder,
-    runId: string,
+  const firstFreeName = Effect.fnUntraced(function* (
+    base: string,
   ): Effect.fn.Return<string, StageFailure> {
-    const base = `${folder.path}.removing-${runId}`;
     for (let index = 0; ; index++) {
       const candidate = index === 0 ? base : `${base}-${index}`;
       const active = yield* Ref.get(deleting);
@@ -408,25 +425,27 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const renameAside = Effect.fnUntraced(function* (
-    folder: Leftovers.MergeFolder,
-    runId: string,
-  ): Effect.fn.Return<Result.Result<void, StageFailure>, StageFailure> {
-    const aside = yield* firstFreeAside(folder, runId);
-    const renamed = yield* fileSystem.rename(folder.path, aside).pipe(
+  const renameFolder = (from: string, to: string) =>
+    fileSystem.rename(from, to).pipe(
       Effect.retry(RENAME_RETRY),
       Effect.mapError((cause) =>
         causedFailure(
           cause,
           stageFailure(
             "folder",
-            [`Could not rename '${folder.path}': ${errorText(cause)}`],
-            quotedPath(errorText(cause)) ?? folder.path,
+            [`Could not rename '${from}': ${errorText(cause)}`],
+            quotedPath(errorText(cause)) ?? from,
           ),
         ),
       ),
-      Effect.result,
     );
+
+  const renameAside = Effect.fnUntraced(function* (
+    folder: Leftovers.MergeFolder,
+    runId: string,
+  ): Effect.fn.Return<Result.Result<void, StageFailure>, StageFailure> {
+    const aside = yield* firstFreeName(`${folder.path}.removing-${runId}`);
+    const renamed = yield* renameFolder(folder.path, aside).pipe(Effect.result);
     if (Result.isFailure(renamed)) return renamed;
     yield* startDelete(aside);
     return renamed;
@@ -470,14 +489,167 @@ const make = Effect.gen(function* () {
       );
   });
 
+  const kept = <A>(
+    work: Effect.Effect<A, MergeFailure, Effect.Services<ReturnType<typeof KeptWork.save>>>,
+  ) =>
+    work.pipe(
+      Effect.provideContext(context),
+      Effect.mapError((cause) => causedFailure(cause, stageFailure("git", [cause.message]))),
+    );
+
+  const siblings = (name: (sibling: string) => boolean, folderPath: string) =>
+    fileSystem.readDirectory(path.dirname(folderPath)).pipe(
+      Effect.map((names) =>
+        names.filter(name).map((sibling) => path.join(path.dirname(folderPath), sibling)),
+      ),
+      Effect.mapError((cause) => causedFailure(cause, stageFailure("folder", errorLines(cause)))),
+    );
+
+  const renamedFolders = (folderPath: string) => {
+    const prefix = `${path.basename(folderPath)}${REBUILDING}`;
+    return siblings((name) => name.startsWith(prefix), folderPath);
+  };
+
+  const nameRenamed = (run: Run, folders: ReadonlyArray<string>) =>
+    kept(
+      KeptWork.note(
+        run,
+        folders.map(
+          (folder) =>
+            `An old merge folder is still at '${folder}'. The app leaves it alone. Delete it when you no longer need it.`,
+        ),
+      ),
+    );
+
+  /** Null unless the git dir names this very folder. A new merge folder can reuse that git dir. */
+  const renamedPlace = (aside: string) =>
+    Effect.try({
+      try: (): KeptWork.Place | null => {
+        const target = readGitDirTarget(path.join(aside, ".git"));
+        if (target === null) return null;
+        const gitDir = path.resolve(aside, target);
+        const text = missingAsNull(() => NodeFS.readFileSync(path.join(gitDir, REBUILD_FILE)));
+        const record = decodeRebuildRecord(text?.toString("utf8"));
+        const identity = folderIdentity(aside, (value) => NodeFS.statSync(value, { bigint: true }));
+        const isNamed =
+          Option.isSome(record) &&
+          identity !== null &&
+          record.value.name === path.basename(aside) &&
+          sameIdentity(record.value.folder, identity);
+        return isNamed ? { gitDir, workTree: aside } : null;
+      },
+      catch: (cause) => causedFailure(cause, stageFailure("folder", errorLines(cause), aside)),
+    });
+
+  /** Only after this may anything delete the folder: all it holds is on a branch. */
+  const releaseRenamed = Effect.fnUntraced(
+    function* (run: Run, folder: Leftovers.MergeFolder, place: KeptWork.Place) {
+      const { left } = yield* kept(KeptWork.save(run, place));
+      const aside = yield* firstFreeName(`${folder.path}.removing-${run.runId}`);
+      // Before the rename, so that a failure still finds the folder where the text says it is.
+      yield* kept(KeptWork.note(run, left));
+      yield* Effect.uninterruptible(
+        renameFolder(place.workTree, aside).pipe(Effect.andThen(startDelete(aside))),
+      );
+    },
+    (effect, _run, _folder, place) =>
+      effect.pipe(
+        Effect.mapError((failure) =>
+          explained(failure, [
+            `The old merge folder is now at '${place.workTree}'. Nothing in it was removed. Try again.`,
+          ]),
+        ),
+      ),
+  );
+
+  /** Folders of a rebuild that was cut off after it renamed them. */
+  const settleRenamed = Effect.fnUntraced(function* (run: Run, folder: Leftovers.MergeFolder) {
+    for (const aside of yield* renamedFolders(folder.path)) {
+      const place = yield* renamedPlace(aside);
+      if (place === null) yield* nameRenamed(run, [aside]);
+      else yield* releaseRenamed(run, folder, place);
+    }
+  });
+
+  /** Discard and Close move files out while they delete in place, so they are missing here. */
+  const requireWholeFolder = Effect.fnUntraced(function* (folder: Leftovers.MergeFolder) {
+    const base = path.basename(folder.path);
+    const [aside] = yield* siblings(
+      (name) => name.startsWith(base) && BARE_WORKER_ASIDE.test(name.slice(base.length)),
+      folder.path,
+    );
+    if (aside === undefined) return;
+    return yield* stageFailure(
+      "folder",
+      [
+        `An earlier removal of '${folder.path}' was cut off, and some of its files are in '${aside}'.`,
+        "Move both folders away, then rebuild the merge.",
+      ],
+      aside,
+    );
+  });
+
+  const renameForRebuild = Effect.fnUntraced(function* (run: Run, folder: Leftovers.MergeFolder) {
+    yield* requireWholeFolder(folder);
+    const own = yield* kept(findOwnFolder(run));
+    if (own === null) {
+      return yield* stageFailure("folder", [`Git could not read '${folder.path}'.`], folder.path);
+    }
+    const { gitDir } = own;
+    const { branch } = yield* kept(KeptWork.save(run, { gitDir, workTree: folder.path }));
+    const aside = yield* firstFreeName(`${folder.path}${REBUILDING}${run.runId}`);
+    const identity = readFolderIdentity(folder.path);
+    // Without file ids a cut-off rebuild leaves the renamed folder for the user.
+    if (identity !== null) {
+      const record = encodeRebuildRecord({ name: path.basename(aside), folder: identity });
+      yield* fileSystem
+        .writeFileString(path.join(gitDir, REBUILD_FILE), `${record}\n`)
+        .pipe(
+          Effect.mapError((cause) =>
+            causedFailure(cause, stageFailure("folder", errorLines(cause), folder.path)),
+          ),
+        );
+    }
+    yield* Effect.uninterruptible(renameFolder(folder.path, aside)).pipe(
+      Effect.mapError((failure) =>
+        explained(failure, [
+          `A program still has the merge folder '${folder.path}' open, for example an editor or a terminal. Close it, then try again. Nothing was removed.`,
+          `The folder is saved on branch ${branch}.`,
+        ]),
+      ),
+    );
+    yield* releaseRenamed(run, folder, { gitDir, workTree: aside });
+  });
+
+  /** Renames only. Whatever fails here leaves every file where it is or on a branch. */
+  const rebuildFolderStage = Effect.fnUntraced(function* (
+    run: Run,
+    folder: Leftovers.MergeFolder,
+  ): Effect.fn.Return<void, StageFailure> {
+    const registration = yield* currentRegistration(folder);
+    yield* requireRebuildCommits(run, folder);
+    yield* settleRenamed(run, folder);
+    if (yield* pathExists(folder.path)) yield* renameForRebuild(run, folder);
+    // An editor can write its file back to the old path. Removing the registration would delete it.
+    if (yield* pathExists(folder.path)) {
+      return yield* stageFailure(
+        "folder",
+        [`Something wrote to '${folder.path}' again. Move that folder away, then try again.`],
+        folder.path,
+      );
+    }
+    yield* requireRebuildCommits(run, folder);
+    yield* dropRegistration(folder, registration);
+  });
+
   const folderStage = Effect.fnUntraced(function* (
     run: Run,
     folder: Leftovers.MergeFolder,
     reason: RemovalReason,
   ): Effect.fn.Return<void, StageFailure> {
+    if (reason === "rebuild") return yield* rebuildFolderStage(run, folder);
     const registration = yield* currentRegistration(folder);
     if (reason === "close") yield* requireClose(folder);
-    if (reason === "rebuild") yield* requireRebuildCommits(run, folder);
     let renameFailed = false;
     if (yield* pathExists(folder.path)) {
       const renamed = yield* Effect.uninterruptible(renameAside(folder, run.runId));
@@ -498,7 +670,6 @@ const make = Effect.gen(function* () {
       );
     }
     if (reason === "close") yield* requireCloseCommits(folder);
-    if (reason === "rebuild") yield* requireRebuildCommits(run, folder);
     yield* dropRegistration(folder, registration);
   });
 
@@ -911,7 +1082,7 @@ const make = Effect.gen(function* () {
         "The branch is already pushed. Close its pull request before discarding the merge.",
       ]);
     }
-    const restored = yield* restoreInterruptedGit(run);
+    const restored = reason === "rebuild" ? null : yield* restoreInterruptedGit(run);
     const names = yield* readMergeNames(run).pipe(
       Effect.provideService(GitVcsDriver.GitVcsDriver, git),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -983,6 +1154,14 @@ const make = Effect.gen(function* () {
       const { failure } = guarded;
       if (failure.lockedPath !== undefined) yield* saveLockedPath(fresh, failure.lockedPath);
       return stopAt(fresh, failure);
+    }
+    if (reason !== "rebuild") {
+      yield* renamedFolders(fresh.worktreePath).pipe(
+        Effect.flatMap((folders) => nameRenamed(fresh, folders)),
+        Effect.catch((failure) =>
+          Effect.logWarning("Could not name the old merge folders of a rebuild", failure),
+        ),
+      );
     }
     if ("outcome" in guarded.success) return guarded.success.outcome;
     const folder = guarded.success;
@@ -1208,21 +1387,9 @@ const make = Effect.gen(function* () {
   });
 
   const keepCommit = Effect.fnUntraced(function* (folder: Leftovers.MergeFolder, sha: string) {
-    const base = `keep-${sha.slice(0, 7)}`;
-    for (let index = 1; ; index++) {
-      const name = index === 1 ? base : `${base}-${index}`;
-      const ref = `refs/heads/${name}`;
-      if (yield* refExists(folder, ref)) {
-        const existing = yield* execute(folder, ["show-ref", "--verify", "--hash", ref]);
-        if (existing.exitCode !== 0) return yield* stageFailure("git", outputLines(existing));
-        if (existing.stdout.trim() === sha) return name;
-        continue;
-      }
-      const created = yield* execute(folder, ["branch", name, sha], true);
-      if (created.exitCode !== 0) return yield* stageFailure("git", outputLines(created));
-      yield* Effect.logInfo(`Kept commit '${sha}' on branch '${name}'.`);
-      return name;
-    }
+    const name = yield* kept(KeptWork.keepBranch(folder.checkout, sha));
+    yield* Effect.logInfo(`Kept commit '${sha}' on branch '${name}'.`);
+    return name;
   });
 
   const clearWork = Effect.fnUntraced(function* (

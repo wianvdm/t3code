@@ -50,6 +50,7 @@ import * as Stream from "effect/Stream";
 import { ProjectService } from "../facade.ts";
 import { GitVcsDriver } from "../facade.server.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
+import * as KeptWork from "./keptWork.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
   type AgentItem,
@@ -882,6 +883,13 @@ const make = Effect.gen(function* () {
     return closes ? yield* finishClose(launched, threads.archive) : launched.run;
   }, detached);
 
+  const requireSettled = (run: Run) =>
+    KeptWork.requireSettled(run).pipe(
+      Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+
   const readPins = Effect.fn("UpstreamMergeService.readPins")(function* (
     project: MergeProject,
     offered: Release,
@@ -1277,7 +1285,9 @@ const make = Effect.gen(function* () {
     rebuild: Effect.fn("UpstreamMergeService.rebuild")((input, stop) => {
       const command = { name: "rebuild", input } as const;
       return runCommand(command, (run) =>
-        callThread(stop(run)).pipe(
+        // First, so that a refusal leaves the run and its AI thread as they are.
+        requireSettled(run).pipe(
+          Effect.andThen(callThread(stop(run))),
           Effect.flatMap(quiesce),
           Effect.flatMap((current) => launchRun(save(command, current), remove)),
         ),

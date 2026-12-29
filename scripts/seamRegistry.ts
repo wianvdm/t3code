@@ -19,9 +19,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-export const SEAM_REGISTRY_PATH = "plusplus/seams.json";
-export const SYNC_HISTORY_PATH = "plusplus/sync-history.json";
-export const SYNC_STATS_PATH = "plusplus/sync-stats.json";
+import { SEAM_REGISTRY_PATH } from "./upstreamSync/paths.ts";
+
+export { SEAM_REGISTRY_PATH, SYNC_HISTORY_PATH, SYNC_STATS_PATH } from "./upstreamSync/paths.ts";
 
 const FEATURE_ID_PATTERN = /^[a-z0-9-]+$/;
 const SEAM_ID_SUFFIX_PATTERN = /^[a-z0-9-]+$/;

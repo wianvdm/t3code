@@ -13,12 +13,14 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import { GitVcsDriver } from "../facade.server.ts";
 import { requireStoredFork } from "./facts.ts";
 import { findMergeBase } from "./history.ts";
+import * as KeptWork from "./keptWork.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
   type Allowed,
@@ -53,6 +55,7 @@ type RulesServices =
   | RunStore
   | Script
   | GitVcsDriver.GitVcsDriver
+  | Path.Path
   | Effect.Services<ReturnType<typeof createMergeFolder>>;
 
 const failure = (message: string) => new MergeFailure({ code: "operation_failed", message });
@@ -267,6 +270,11 @@ const make = Effect.gen(function* () {
     yield* log(current, CHANGES_LABEL);
     const logFailure = (lines: ReadonlyArray<string>) =>
       log(current, [...lines, CHANGES_FAILED].join("\n"));
+    // Without the marker a later rebuild still saves the folder, but carries nothing over.
+    yield* KeptWork.readRules(saved).pipe(
+      Effect.flatMap((rules) => KeptWork.finishRules(saved, { rules, carried: null })),
+      Effect.catchTags({ MergeFailure: ({ message }) => log(current, message) }),
+    );
     yield* limited(decisions.reapply(saved), {
       duration: REAPPLY_LIMIT,
       name: CHANGES_LABEL,
@@ -400,6 +408,7 @@ const make = Effect.gen(function* () {
 
   const repeatRules = Effect.fn("RulesModule.repeatRules")(function* (current: Run) {
     // Everything that can refuse comes before the removal, so a refusal leaves the old folder whole.
+    yield* KeptWork.requireSettled(current);
     yield* requireStoredFork(current.forkCheckoutPath);
     const pins = yield* currentPins(current);
     // Then the base contains the release: it was merged elsewhere. Closing removes the folder.
@@ -422,7 +431,10 @@ const make = Effect.gen(function* () {
       progress: { label: REAPPLY_LABEL },
     }));
     yield* log(current, REAPPLY_LABEL);
+    const rules = yield* KeptWork.readRules(saved);
     yield* limited(decisions.reapply(saved), { duration: REAPPLY_LIMIT, name: REAPPLY_LABEL });
+    const carried = yield* KeptWork.carry(yield* store.get(current.runId));
+    yield* KeptWork.finishRules(saved, { rules, carried });
     // No patch: it would overwrite the items that `reapply` saved.
     return { next: "decide", status: "waiting" } satisfies Outcome;
   });
