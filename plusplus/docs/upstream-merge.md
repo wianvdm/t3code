@@ -128,6 +128,166 @@ function Remove-RehearsalBranch {
   if (-not $Found) { Write-Output "$Ref is already absent"; return }
   Invoke-Checked git -C "$Work/shipping" push origin --delete $Ref
 }
+
+function Assert-SafeWork {
+  if ([string]::IsNullOrWhiteSpace($Work)) { throw 'Set $Work first' }
+  $Full = [IO.Path]::GetFullPath($Work)
+  $Root = [IO.Path]::GetPathRoot($Full)
+  if ($Full.TrimEnd("\") -ieq $Root.TrimEnd("\")) { throw "Refusing drive root $Full" }
+  if ($Full.TrimEnd("\") -ieq ([IO.Path]::GetFullPath($env:USERPROFILE)).TrimEnd("\")) {
+    throw "Refusing user profile $Full"
+  }
+  if (Test-Path -LiteralPath (Join-Path $Full ".git")) { throw "Refusing repository root $Full" }
+  return $Full
+}
+
+function New-Work {
+  $Full = Assert-SafeWork
+  $Marker = Join-Path $Full ".t3-upstream-merge-rehearsal"
+  if (Test-Path -LiteralPath $Full -PathType Container) {
+    if (-not (Test-Path -LiteralPath $Marker) -and (Get-ChildItem -LiteralPath $Full -Force)) {
+      throw "Existing non-test folder $Full"
+    }
+  } else {
+    New-Item -ItemType Directory -Path $Full | Out-Null
+  }
+  Set-Content -LiteralPath $Marker -Value "Disposable upstream-merge rehearsal"
+  Write-Output "Test folder: $Full"
+}
+
+function New-EpicClone {
+  New-Work
+  Invoke-Checked git clone --no-tags --branch epic/upstream-merge-flow $ForkUrl "$Work/epic"
+  Set-Location -LiteralPath "$Work/epic"
+  Invoke-Checked vp i
+}
+
+function New-LocalClones {
+  param([string]$BaseSha = "fe020b7d9c04b7dc1ceffb1fdad4b8e34c6a2ee1")
+  New-Work
+  Invoke-Checked git clone --no-tags $ForkUrl "$Work/source"
+  Invoke-Checked git init --bare -b main "$Work/origin.git"
+  Invoke-Checked git -C "$Work/source" push "$Work/origin.git" "${BaseSha}:refs/heads/main"
+  Invoke-Checked git clone "$Work/origin.git" "$Work/clone"
+  Invoke-Checked git -C "$Work/clone" remote set-url origin https://github.com/WianVDM/t3code.git
+  $Urls = @(
+    "https://github.com/WianVDM/t3code.git", "https://github.com/WianVDM/t3code",
+    "ssh://git@github.com/WianVDM/t3code.git", "ssh://git@github.com/WianVDM/t3code",
+    "git@github.com:WianVDM/t3code.git", "git@github.com:WianVDM/t3code"
+  )
+  foreach ($Url in $Urls) {
+    Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" $Url
+  }
+  $OldPreference = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = "Continue"
+    $Output = & git -C "$Work/clone" push --dry-run origin HEAD:refs/heads/probe 2>&1
+    $Code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $OldPreference
+  }
+  if ($Code -ne 0) { throw "git dry run exited with $Code" }
+  $Text = ($Output | ForEach-Object { $_.ToString() }) -join "`n"
+  if ($Text -notmatch [regex]::Escape("To $Work/origin.git")) { throw "Dry run escaped $Work" }
+  Write-Output $Text
+}
+
+function New-Rehearsal {
+  New-EpicClone
+  New-LocalClones
+}
+
+function Show-PairingLink {
+  param([ValidateSet("home", "shipping-home")][string]$HomeName)
+  Assert-Work
+  Set-Location -LiteralPath "$Work/epic"
+  Invoke-Checked node apps/server/src/bin.ts pair --base-dir "$Work/$HomeName"
+}
+
+function Compare-KnownMerge {
+  Assert-Work
+  Invoke-Checked git -C "$Work/source" fetch "$Work/clone" sync/upstream-v0.1.17
+  Invoke-Checked git -C "$Work/source" diff 55fc5abc7e FETCH_HEAD
+}
+
+function Test-CutHistory {
+  Assert-Work
+  Invoke-Checked git -C "$Work/clone" fetch --depth 1 origin main
+  $Base = & git -C "$Work/clone" merge-base main refs/upstream-sync/v0.1.17
+  $Code = $LASTEXITCODE
+  if ($Code -gt 1) { throw "git merge-base exited with $Code" }
+  if ($Base) { throw "Shared history is still present" }
+}
+
+function New-Leftover {
+  param([ValidateSet("junction", "file")][string]$Kind)
+  Assert-Work
+  $Old = "$Work/clone-upstream-sync-v0.1.17"
+  if ($Kind -eq "junction") {
+    New-Item -ItemType Directory -Path "$Work/leftover-target" | Out-Null
+    Set-Content -Path "$Work/leftover-target/keep.txt" -Value "keep"
+    New-Item -ItemType Directory -Path $Old | Out-Null
+    New-Item -ItemType Junction -Path "$Old/node_modules" -Target "$Work/leftover-target" | Out-Null
+    return
+  }
+  New-Item -ItemType Directory -Path $Old | Out-Null
+  Set-Content -Path "$Old/real.txt" -Value "review me"
+}
+
+function New-ShippingRehearsal {
+  Assert-RehearsalBranchesAbsent
+  Save-GitHubSnapshot before
+  New-ShippingClone
+}
+
+function Select-RehearsalPr {
+  param([string]$Number)
+  $script:PrNumber = $null
+  $Pr = Show-RehearsalPr $Number
+  if ($Pr.state -cne "OPEN") { throw "PR is not OPEN" }
+  $script:PrNumber = $Number
+  return $Pr
+}
+
+function Close-RehearsalPrIfOpen {
+  $Pr = Show-RehearsalPr $PrNumber
+  if ($Pr.state -ceq "OPEN") { Close-RehearsalPr $PrNumber }
+}
+
+function Remove-RehearsalBranches {
+  Remove-RehearsalBranch "sync/upstream-v0.1.16"
+  Remove-RehearsalBranch "rehearsal/upstream-merge-v0.1.16"
+}
+
+function Assert-MergeBranchPushed {
+  Assert-Work
+  $Local = Invoke-Checked git -C "$Work/shipping" rev-parse refs/heads/sync/upstream-v0.1.16
+  $Remote = Invoke-Checked git ls-remote $ForkUrl refs/heads/sync/upstream-v0.1.16
+  if (-not $Local -or -not $Remote -or $Remote.Split()[0] -cne $Local.Trim()) {
+    throw "Local and remote merge commits differ"
+  }
+}
+
+function Assert-ShippingClean {
+  Assert-Work
+  $Remaining = Invoke-Checked git ls-remote $ForkUrl refs/heads/sync/upstream-v0.1.16 refs/heads/rehearsal/upstream-merge-v0.1.16
+  if ($Remaining) { throw "A rehearsal branch still exists" }
+  Save-GitHubSnapshot after
+  if (Compare-Object (Get-Content "$Work/github-before.txt") (Get-Content "$Work/github-after.txt")) {
+    throw "main or an existing sync branch changed"
+  }
+}
+
+function Remove-Work {
+  $Full = Assert-SafeWork
+  if (-not (Test-Path -LiteralPath (Join-Path $Full ".t3-upstream-merge-rehearsal"))) {
+    throw "Missing rehearsal marker in $Full"
+  }
+  Set-Location $env:USERPROFILE
+  Write-Output "Removing test folder: $Full"
+  Get-ChildItem -LiteralPath $Full -Force | Select-Object Name,FullName
+  Invoke-Checked cmd /c rmdir /s /q "$Full"
+}
 ```
 
 `Invoke-Checked` throws on a native command's non-zero exit. The start functions verify `$Work` and
@@ -136,55 +296,21 @@ then verify the number, head and base; Close also requires `OPEN`. The clone hel
 and `pushInsteadOf` and never pushes after a failed clone or check. Snapshot writes happen only after
 a successful read. Removal accepts only the two rehearsal refs and tolerates an already absent one.
 
-Clone the epic branch instead of adding a worktree to your real repository. A separate clone leaves
-that repository's worktree list untouched. Install its dependencies, usually 6 to 13 minutes:
+Create the epic and local clones with one call. A separate epic clone leaves the real repository's
+worktree list untouched. The call creates `$Work` and its marker, refuses an existing non-test
+folder, installs dependencies (usually 6 to 13 minutes), sets every redirect and proves the dry run
+lands in `$Work/origin.git`. Any failure stops the call:
 
 ```powershell
-Invoke-Checked git clone --no-tags --branch epic/upstream-merge-flow $ForkUrl "$Work/epic"
-Set-Location -LiteralPath "$Work/epic"
-Invoke-Checked vp i
+New-Rehearsal
 ```
 
-On macOS or Linux, export `Work` and use plain sh. The local git commands below then run unchanged;
-stop on any failure:
+On macOS or Linux, use this single sh chain and stop if it fails. Check that its dry run prints `To
+$Work/origin.git`:
 
 ```sh
-export Work="$HOME/t3-upstream-merge-rehearsal"
-git clone --no-tags --branch epic/upstream-merge-flow https://github.com/WianVDM/t3code.git "$Work/epic"
-cd "$Work/epic"
-vp i
+export Work="$HOME/t3-upstream-merge-rehearsal" && git clone --no-tags --branch epic/upstream-merge-flow https://github.com/WianVDM/t3code.git "$Work/epic" && cd "$Work/epic" && vp i && git clone --no-tags https://github.com/WianVDM/t3code.git "$Work/source" && git init --bare -b main "$Work/origin.git" && git -C "$Work/source" push "$Work/origin.git" fe020b7d9c04b7dc1ceffb1fdad4b8e34c6a2ee1:refs/heads/main && git clone "$Work/origin.git" "$Work/clone" && git -C "$Work/clone" remote set-url origin https://github.com/WianVDM/t3code.git && git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" https://github.com/WianVDM/t3code.git && git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" https://github.com/WianVDM/t3code && git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" ssh://git@github.com/WianVDM/t3code.git && git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" ssh://git@github.com/WianVDM/t3code && git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" git@github.com:WianVDM/t3code.git && git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" git@github.com:WianVDM/t3code && git -C "$Work/clone" push --dry-run origin HEAD:refs/heads/probe
 ```
-
-Make the local source, a bare remote at the fork commit before v0.1.17, and the test clone. These
-clones must be full:
-
-```powershell
-Invoke-Checked git clone --no-tags $ForkUrl "$Work/source"
-Invoke-Checked git init --bare -b main "$Work/origin.git"
-Invoke-Checked git -C "$Work/source" push "$Work/origin.git" fe020b7d9c04b7dc1ceffb1fdad4b8e34c6a2ee1:refs/heads/main
-Invoke-Checked git clone "$Work/origin.git" "$Work/clone"
-Invoke-Checked git -C "$Work/clone" remote set-url origin $ForkUrl
-```
-
-Keep the real URL so the app recognises the fork, but redirect every spelling to the bare repository
-before any push:
-
-```powershell
-Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" https://github.com/WianVDM/t3code.git
-Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" https://github.com/WianVDM/t3code
-Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" ssh://git@github.com/WianVDM/t3code.git
-Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" ssh://git@github.com/WianVDM/t3code
-Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" git@github.com:WianVDM/t3code.git
-Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" git@github.com:WianVDM/t3code
-```
-
-Prove the redirect:
-
-```powershell
-Invoke-Checked git -C "$Work/clone" push --dry-run origin HEAD:refs/heads/probe
-```
-
-It must print `To <your-test-folder>/origin.git`, not GitHub, and create no branch. Otherwise stop.
 
 ## Start
 
@@ -206,7 +332,7 @@ Open the full `pairingUrl:` link printed by the dev server. If it expires, mint 
 `$Work/epic` while that server runs:
 
 ```powershell
-node apps/server/src/bin.ts pair --base-dir "$Work/home"
+Show-PairingLink home
 ```
 
 Before using merge controls, open **Settings → Projects**, add `$Work/clone`, and confirm it is the
@@ -260,8 +386,7 @@ Skipped if AI receives nothing.
 Compare with the known hand-made merge `55fc5abc7e`:
 
 ```powershell
-git -C "$Work/source" fetch "$Work/clone" sync/upstream-v0.1.17
-git -C "$Work/source" diff 55fc5abc7e FETCH_HEAD
+Compare-KnownMerge
 ```
 
 Your decisions should explain every difference. Record old-tree check failures and compare them with
@@ -276,8 +401,7 @@ Use a fresh run after destructive scenarios unless you are testing resume.
 After the release check fetches the tag, cut history only in the disposable clone:
 
 ```powershell
-git -C "$Work/clone" fetch --depth 1 origin main
-git -C "$Work/clone" merge-base main refs/upstream-sync/v0.1.17
+Test-CutHistory
 ```
 
 The second command should print nothing. Restart the dev server. **Cannot start yet** appears; **Get
@@ -289,10 +413,7 @@ checkout or worktree.
 Before Start, make an old folder containing a junction like pnpm leaves, with its target outside:
 
 ```powershell
-New-Item -ItemType Directory -Path "$Work/leftover-target"
-Set-Content -Path "$Work/leftover-target/keep.txt" -Value "keep"
-New-Item -ItemType Directory -Path "$Work/clone-upstream-sync-v0.1.17"
-New-Item -ItemType Junction -Path "$Work/clone-upstream-sync-v0.1.17/node_modules" -Target "$Work/leftover-target"
+New-Leftover junction
 ```
 
 Restart the server. **Remove the old folder** removes the old folder and junction; the sentinel must
@@ -301,8 +422,7 @@ survive.
 Repeat with a real file instead:
 
 ```powershell
-New-Item -ItemType Directory -Path "$Work/clone-upstream-sync-v0.1.17"
-Set-Content -Path "$Work/clone-upstream-sync-v0.1.17/real.txt" -Value "review me"
+New-Leftover file
 ```
 
 The first removal attempt lists the file and asks again. Read the fresh list before confirming.
@@ -353,15 +473,7 @@ Before creating anything, require both new branches to be absent and snapshot `m
 existing `sync/` branch:
 
 ```powershell
-Assert-RehearsalBranchesAbsent
-Save-GitHubSnapshot before
-```
-
-Then make the second full clone and create only the rehearsal base. Any failed step stops before the
-push:
-
-```powershell
-New-ShippingClone
+New-ShippingRehearsal
 ```
 
 Stop the local server. Paste the setup block into the intended window again, then call
@@ -376,7 +488,8 @@ If that guard is ignored and the base is `main`, v0.1.16 is already reachable th
 it as merged and refuses push, PR and merge. Treat this as a second safety net, not a replacement for
 the guard. Shipping is PowerShell only; macOS and Linux stop after the local v0.1.17 rehearsal.
 
-Open its pairing link and add `$Work/shipping` as the only project. While the server occupies its
+Open its pairing link, or mint another with `Show-PairingLink shipping-home`. Add `$Work/shipping`
+as the only project. While the server occupies its
 window, paste the setup block into a second normal PowerShell window and use that for inspection
 commands. Never start a server from the second window.
 
@@ -389,8 +502,7 @@ Walk to **Merged locally**. The parents must be `91a3b221454a17c83d6134e7d4ea35d
    merge commit with the remote branch. These two SHAs must be equal:
 
    ```powershell
-   git -C "$Work/shipping" rev-parse refs/heads/sync/upstream-v0.1.16
-   git ls-remote https://github.com/WianVDM/t3code.git refs/heads/sync/upstream-v0.1.16
+   Assert-MergeBranchPushed
    ```
 
    Only then click **Open the pull request**.
@@ -398,9 +510,7 @@ Walk to **Merged locally**. The parents must be `91a3b221454a17c83d6134e7d4ea35d
 3. Read the new PR number from the app. In the second window, set that number and inspect it:
 
    ```powershell
-   $PrNumber = "0" # Replace 0 with the number shown by the app
-   $Pr = Show-RehearsalPr $PrNumber
-   if ($Pr.state -cne "OPEN") { throw "PR is not OPEN" }
+   Select-RehearsalPr "0" # Replace 0 with the number shown by the app
    ```
 
    The output must show that number, head `sync/upstream-v0.1.16`, base
@@ -415,12 +525,12 @@ Walk to **Merged locally**. The parents must be `91a3b221454a17c83d6134e7d4ea35d
 4. Wait for `Check`, `Agent context budget` and `Fork Boundaries` on that exact merge commit. CI
    writes check results on GitHub. An old-tree failure may be genuine; red checks correctly leave
    **Merge into main** disabled.
-5. Immediately before merging, run `$Pr = Show-RehearsalPr $PrNumber` again. It must return the same
+5. Immediately before merging, run `Select-RehearsalPr $PrNumber` again. It must return the same
    head and rehearsal base with state `OPEN`; the app must show **CI is green.** The base must also
    still be at its original commit:
 
    ```powershell
-   git ls-remote https://github.com/WianVDM/t3code.git refs/heads/rehearsal/upstream-merge-v0.1.16
+   Invoke-Checked git ls-remote $ForkUrl refs/heads/rehearsal/upstream-merge-v0.1.16
    ```
 
    That command must print `91a3b221454a17c83d6134e7d4ea35dfd66369a9`. Only now click **Merge into
@@ -437,28 +547,21 @@ Inspect the checked number again and close it only when open. The Close helper
 repeats all number, head, base and state checks immediately before closing:
 
 ```powershell
-$Pr = Show-RehearsalPr $PrNumber
-if ($Pr.state -ceq "OPEN") { Close-RehearsalPr $PrNumber }
+Close-RehearsalPrIfOpen
 ```
 
 Delete exactly the two branches created by this test, each in its own call. An absent branch is
 reported and skipped, so a half-done or repeated cleanup still removes the other:
 
 ```powershell
-Remove-RehearsalBranch "sync/upstream-v0.1.16"
-Remove-RehearsalBranch "rehearsal/upstream-merge-v0.1.16"
+Remove-RehearsalBranches
 ```
 
 The checks below must produce no output: the two branches are gone, and `main` and every existing
 `sync/` branch are unchanged from `github-before.txt`:
 
 ```powershell
-$Remaining = Invoke-Checked git ls-remote $ForkUrl refs/heads/sync/upstream-v0.1.16 refs/heads/rehearsal/upstream-merge-v0.1.16
-if ($Remaining) { throw "A rehearsal branch still exists" }
-Save-GitHubSnapshot after
-if (Compare-Object (Get-Content "$Work/github-before.txt") (Get-Content "$Work/github-after.txt")) {
-  throw "main or an existing sync branch changed"
-}
+Assert-ShippingClean
 ```
 
 Every command must succeed, `$Remaining` must be empty and the comparison must throw nothing. If the
@@ -466,22 +569,13 @@ comparison shows a change, stop and investigate; do not delete or reset any othe
 
 ### For every run
 
-Close or discard the local run in the app, then stop each dev server with Ctrl+C. Move out of the
-test folder and list its top level. Every entry must belong to this test; no user project may be in
-it:
+Close or discard the local run in the app, then stop each dev server with Ctrl+C. `Remove-Work`
+requires the marker, prints the full path and top-level contents, refuses a drive root, user profile
+or repository root, then uses `cmd /c rmdir /s /q` so junctions are removed as links. Check that the
+list contains only this test:
 
 ```powershell
-Set-Location $env:USERPROFILE
-Get-ChildItem -LiteralPath $Work -Force | Select-Object Name,FullName
-```
-
-On Windows, remove the folder with its backslash path. `cmd`'s `rmdir` removes junctions as links;
-do not use `Remove-Item -Recurse`, which can follow junctions in Windows PowerShell 5.1:
-
-```powershell
-Assert-Work
-$WorkWindows = $Work.Replace("/", "\")
-Invoke-Checked cmd /c rmdir /s /q "$WorkWindows"
+Remove-Work
 ```
 
 On macOS or Linux, inspect the same list and use `rm -rf "$Work"`.
