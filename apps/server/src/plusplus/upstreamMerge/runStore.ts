@@ -27,6 +27,7 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -128,6 +129,10 @@ type Publication =
       readonly snapshot: Snapshot;
       readonly includeSnapshot: boolean;
       readonly queue: Queue.Queue<SubscriptionEvent>;
+    }
+  | {
+      readonly _tag: "unreadable";
+      readonly unreadable: ReadonlyArray<UnreadableFile>;
     }
   | {
       readonly _tag: "unsubscribe";
@@ -335,6 +340,8 @@ const make = Effect.gen(function* () {
     ...loaded.unreadable,
     ...initialRelease.unreadable,
   ]);
+  // Apart from `unreadableRef`, whose entries keep a new run from starting.
+  const undeletedRef = yield* Ref.make<ReadonlyArray<UnreadableFile>>([]);
   const releaseRef = yield* Ref.make(initialRelease.release);
   const lastReports = yield* Ref.make(new Map<RunId, number>());
   const lock = yield* Semaphore.make(1);
@@ -387,6 +394,16 @@ const make = Effect.gen(function* () {
         });
         if (publication.includeSnapshot) {
           yield* Queue.offer(publication.queue, publication.snapshot);
+        }
+        return;
+      }
+      case "unreadable": {
+        for (const subscriber of subscribers) {
+          subscriber.snapshot = snapshotOf({
+            ...subscriber.snapshot,
+            unreadable: publication.unreadable,
+          });
+          yield* Queue.offer(subscriber.queue, subscriber.snapshot);
         }
         return;
       }
@@ -742,7 +759,11 @@ const make = Effect.gen(function* () {
               access,
               release: yield* Ref.get(releaseRef),
               run: currentFrom(yield* Ref.get(runsRef), projectId),
-              unreadable: [...(yield* Ref.get(unreadableRef)), ...old.unreadable],
+              unreadable: [
+                ...(yield* Ref.get(unreadableRef)),
+                ...old.unreadable,
+                ...(yield* Ref.get(undeletedRef)),
+              ],
             });
             yield* Queue.offer(publications, {
               _tag: "subscribe",
@@ -756,6 +777,22 @@ const make = Effect.gen(function* () {
         return Stream.fromQueue(queue);
       }),
     );
+
+  const showUndeleted = Effect.fn("RunStore.showUndeleted")(function* (
+    folders: ReadonlyArray<UnreadableFile>,
+  ) {
+    if (Equal.equals(yield* Ref.get(undeletedRef), folders)) return;
+    const old = yield* legacy.read;
+    yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        yield* Ref.set(undeletedRef, folders);
+        yield* Queue.offer(publications, {
+          _tag: "unreadable",
+          unreadable: [...(yield* Ref.get(unreadableRef)), ...old.unreadable, ...folders],
+        });
+      }),
+    );
+  });
 
   const state = MergeState.of({
     runs: Ref.get(runsRef).pipe(
@@ -880,6 +917,7 @@ const make = Effect.gen(function* () {
     trackChild,
     changes,
     byWorktree,
+    showUndeleted,
   });
   return Context.make(RunStore, store).pipe(Context.add(MergeState, state));
 });

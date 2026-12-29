@@ -23,6 +23,7 @@ import {
   Stop,
   StopCode,
   Tag,
+  type UnreadableFile,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
 import * as Context from "effect/Context";
@@ -125,6 +126,11 @@ export class RunStore extends Context.Service<
       child: TrackedChild,
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly changes: (projectId: ProjectId) => Stream.Stream<Changed>;
+    /**
+     * Replaces the list of set aside folders that could not be deleted. Pages show it with the
+     * unreadable files, but it blocks nothing.
+     */
+    readonly showUndeleted: (folders: ReadonlyArray<UnreadableFile>) => Effect.Effect<void>;
   }
 >()("t3/plusplus/upstreamMerge/modules/RunStore") {}
 

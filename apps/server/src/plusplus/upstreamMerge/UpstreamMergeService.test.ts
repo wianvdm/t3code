@@ -245,6 +245,7 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
     appendOutput: () => Effect.void,
     trackChild: () => Effect.void,
     changes: () => Stream.empty,
+    showUndeleted: () => Effect.void,
   });
   const state = MergeState.of({
     runs: open,

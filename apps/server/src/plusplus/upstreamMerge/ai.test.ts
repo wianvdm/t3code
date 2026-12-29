@@ -235,6 +235,7 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
     appendOutput: () => Effect.void,
     trackChild: () => Effect.void,
     changes: () => Stream.empty,
+    showUndeleted: () => Effect.void,
   });
 
   const putShell = (shell: OrchestrationV2ThreadShell) =>

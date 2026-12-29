@@ -14,6 +14,7 @@ import {
   type Release,
   type RemovalReason,
   type Run,
+  type Snapshot,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -39,6 +40,7 @@ import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
 import * as Cleanup from "./cleanup.ts";
 import * as Folder from "./folder.ts";
+import { DELETE_SET_ASIDE_FOLDER } from "./folderDelete.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
@@ -74,7 +76,9 @@ const BRANCH = `sync/upstream-${TAG}`;
 const TAG_REF = `refs/upstream-sync/${TAG}`;
 const NOW = "2026-01-01T00:00:00.000Z";
 const SENTINEL_TEXT = "outside the merge folder";
-const WORKER_COMMAND = "__remove-worktree-contents";
+const WORKER_COMMANDS = ["__remove-worktree-contents", DELETE_SET_ASIDE_FOLDER];
+const runsWorker = (args: ReadonlyArray<unknown>) =>
+  WORKER_COMMANDS.some((command) => args.includes(command));
 const SLOW_FILE_COUNT = 5_000;
 const READY: Release = { state: "ready", tag: TAG, attention: "new", skipped: [] };
 const FORK_URL = `https://${FORK_HOST}/${FORK_REPOSITORY}.git`;
@@ -294,7 +298,7 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture) {
         real.spawn(command).pipe(
           Effect.tap((handle) => {
             if (command._tag !== "StandardCommand") return Effect.void;
-            if (!command.args.includes(WORKER_COMMAND)) return Effect.void;
+            if (!runsWorker(command.args)) return Effect.void;
             const target = String(command.args.at(-1) ?? "");
             return Effect.addFinalizer(() =>
               handle.exitCode.pipe(
@@ -361,7 +365,7 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture) {
       ProcessRunner.ProcessRunner,
       Effect.map(ProcessRunner.ProcessRunner, (real) => ({
         run: (input: Parameters<typeof real.run>[0]) => {
-          if (!input.args.includes(WORKER_COMMAND)) return real.run(input);
+          if (!runsWorker(input.args)) return real.run(input);
           return Effect.suspend(() => {
             assertInside(fixture, input.args.at(-1) ?? "");
             return SubscriptionRef.update(workers, (count) => ({
@@ -487,6 +491,7 @@ const inServer = <A, E>(
   body: (services: {
     readonly cleanup: CleanupModule["Service"];
     readonly store: RunStore["Service"];
+    readonly state: Store.MergeState["Service"];
   }) => Effect.Effect<A, E>,
 ) =>
   Effect.scoped(
@@ -498,6 +503,7 @@ const inServer = <A, E>(
       return yield* body({
         cleanup: Context.get(context, CleanupModule),
         store: Context.get(context, RunStore),
+        state: Context.get(context, Store.MergeState),
       });
     }),
   );
@@ -1201,9 +1207,18 @@ const asideOfCutOffWorker = (aside: string) => {
   NodeFS.renameSync(NodePath.join(aside, "untracked.txt"), NodePath.join(moved, "untracked.txt"));
 };
 
+/** Earlier builds moved the files to one more folder at each restart. */
+const threeAsidesOfOneRun = (aside: string) => {
+  asideOfCutOffWorker(aside);
+  const second = `${aside}.removing-Cd4eF0`;
+  NodeFS.mkdirSync(second);
+  NodeFS.renameSync(NodePath.join(aside, "a.txt"), NodePath.join(second, "a.txt"));
+};
+
 it.live.each([
   { left: "a held back deletion", leave: asideAsLeft },
   { left: "a cut off contents worker", leave: asideOfCutOffWorker },
+  { left: "two restarts of an earlier build", leave: threeAsidesOfOneRun },
 ])("resumeDeletes after a restart removes what $left left behind", ({ leave }) =>
   Effect.gen(function* () {
     const fixture = yield* makeFixture;
@@ -1225,6 +1240,46 @@ it.live.each([
         yield* cleanup.resumeDeletes();
         yield* harness.asidesGone;
       }),
+    );
+    assertSentinel(fixture);
+  }),
+);
+
+/** Resolves at the first change in a folder. Deleting that folder ends the watch with an error. */
+const firstChangeIn = (directory: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => NodeFS.watch(directory)),
+    (watcher) => Effect.sync(() => watcher.close()),
+  ).pipe(
+    Effect.map((watcher) =>
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            watcher.once("change", () => resolve());
+            watcher.on("error", () => resolve());
+          }),
+      ),
+    ),
+  );
+
+it.live("a deletion cut off halfway goes on under the same name", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeFixture;
+    const harness = yield* makeHarness(fixture);
+    addMergeFolder(fixture);
+    writeManyFiles(fixture.folder);
+    const aside = `${fixture.folder}.removing-${RUN_ID}`;
+    NodeFS.renameSync(fixture.folder, aside);
+    const firstChange = yield* firstChangeIn(NodePath.join(aside, "many-0"));
+
+    // Leaving the server while its worker is busy ends that worker.
+    yield* inServer(harness, {}, ({ cleanup }) =>
+      cleanup.resumeDeletes().pipe(Effect.andThen(firstChange)),
+    );
+    expect(asidesOf(fixture).filter((name) => name !== NodePath.basename(aside))).toEqual([]);
+
+    yield* inServer(harness, {}, ({ cleanup }) =>
+      cleanup.resumeDeletes().pipe(Effect.andThen(harness.asidesGone)),
     );
     assertSentinel(fixture);
   }),
@@ -2028,6 +2083,56 @@ it.live.runIf(IS_WINDOWS)(
             yield* harness.asidesGone;
           }),
       });
+    }),
+);
+
+/** What an open page holds, once it is as expected. */
+const pageShows = (state: Store.MergeState["Service"], holds: (page: Snapshot) => boolean) =>
+  state.subscribe(PROJECT_ID, "allowed").pipe(
+    Stream.filter((event) => event._tag === "snapshot"),
+    Stream.filter(holds),
+    Stream.runHead,
+    Effect.flatMap(Effect.fromOption),
+  );
+
+it.live.runIf(IS_WINDOWS)(
+  "a file held in a set aside folder keeps only itself, is named once, and leaves Start free",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture;
+      const harness = yield* makeHarness(fixture);
+      addMergeFolder(fixture);
+      const aside = `${fixture.folder}.removing-${RUN_ID}`;
+      NodeFS.renameSync(fixture.folder, aside);
+      const held = NodePath.join(aside, "a.txt");
+      const holder = yield* spawnChild(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", HOLD_FILE_SCRIPT],
+        { T3_HELD_FILE: held },
+      );
+      yield* firstOutput(holder);
+
+      yield* inServer(harness, {}, ({ cleanup, store, state }) =>
+        Effect.gen(function* () {
+          yield* cleanup.resumeDeletes();
+          const page = yield* pageShows(state, ({ unreadable = [] }) => unreadable.length > 0);
+          expect(page.unreadable).toEqual([{ path: aside, error: expect.stringContaining(held) }]);
+          expect(page.unreadable?.[0]?.error).toContain("tries again at the next start");
+          expect(NodeFS.readdirSync(aside)).toEqual(["a.txt"]);
+          expect(asidesOf(fixture)).toEqual([NodePath.basename(aside)]);
+          yield* store.create(removingRun(fixture, SECOND_RUN_ID, "discard"));
+
+          const cleared = yield* Effect.forkChild(
+            pageShows(state, ({ unreadable = [] }) => unreadable.length === 0),
+          );
+          holder.stdin?.end("\n");
+          yield* endOf(holder);
+          yield* cleanup.resumeDeletes();
+          yield* Fiber.join(cleared);
+          expect(asidesOf(fixture)).toEqual([]);
+        }),
+      );
+      assertSentinel(fixture);
     }),
 );
 

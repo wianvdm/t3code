@@ -21,6 +21,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
+import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import { ProjectService } from "../facade.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
@@ -28,6 +29,7 @@ import * as KeptWork from "./keptWork.ts";
 import * as Leftovers from "./leftovers.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import { findOwnFolder } from "./folder.ts";
+import { DELETE_SET_ASIDE_FOLDER } from "./folderDelete.ts";
 import { foreignNamesStop, readMergeNames } from "./setup.ts";
 import { CleanupModule, type Leftover, type Loss, type Outcome, RunStore } from "./modules.ts";
 
@@ -38,6 +40,9 @@ const RENAME_RETRY = Schedule.spaced("100 millis").pipe(Schedule.upTo({ duration
 const BARE_WORKER_ASIDE = /^\.removing-[a-zA-Z0-9]{6}$/u;
 const RUN_ASIDE = /^\.removing-[a-zA-Z0-9_-]+$/u;
 const CONDEMNED_ASIDE = /^\.removing-[a-zA-Z0-9_-]+(?:\.removing-[a-zA-Z0-9]{6})+$/u;
+/** The same run under every name that earlier builds gave its folder. */
+const NESTED_ASIDE = /(\.removing-[a-zA-Z0-9_-]+)(?:\.removing-[a-zA-Z0-9]{6})+$/u;
+const UNDELETED_CHECK_INTERVAL = "5 seconds";
 const FOLDER_IDENTITY_FILE = "upstream-merge-folder-identity";
 /** Names the folder a rebuild is about to rename. In the git dir of that folder. */
 const REBUILD_FILE = "upstream-merge-rebuild";
@@ -240,6 +245,7 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const deletionPermit = yield* Semaphore.make(1);
   const deleting = yield* Ref.make<ReadonlySet<string>>(new Set());
+  const undeleted = yield* SynchronizedRef.make<ReadonlyMap<string, string>>(new Map());
   const entry = yield* path
     .fromFileUrl(
       new URL(import.meta.url.endsWith(".ts") ? "../../bin.ts" : "./bin.mjs", import.meta.url),
@@ -296,14 +302,15 @@ const make = Effect.gen(function* () {
     return yield* stageFailure("git", outputLines(result));
   });
 
-  const removeWithWorker = Effect.fn("CleanupModule.removeWithWorker")(function* (
+  const runWorker = Effect.fn("CleanupModule.runWorker")(function* (
+    command: string,
     target: string,
-    timeout: Duration.Duration = Duration.infinity,
+    timeout: Duration.Duration,
   ): Effect.fn.Return<void, StageFailure> {
     const result = yield* runner
       .run({
         command: executablePath,
-        args: [...(isExecutable ? [] : [entry]), "__remove-worktree-contents", target],
+        args: [...(isExecutable ? [] : [entry]), command, target],
         cwd: path.dirname(target),
         env: { ...environment, ELECTRON_RUN_AS_NODE: "1" },
         timeout,
@@ -327,9 +334,16 @@ const make = Effect.gen(function* () {
         ),
       );
     if (result.code === 0) return;
-    const lines = outputLines(result);
+    const lines =
+      `${result.stderr}${result.stdout}`.trim() === ""
+        ? [`The process that deletes '${target}' ended with code ${result.code}.`]
+        : outputLines(result);
     return yield* stageFailure("folder", lines, quotedPath(lines.join("\n")) ?? target);
   });
+
+  /** Puts everything back when it cannot finish, which a live worktree needs. */
+  const removeWithWorker = (target: string, timeout: Duration.Duration) =>
+    runWorker("__remove-worktree-contents", target, timeout);
 
   const removeWithWorkerAndWait = (target: string, timeout: Duration.Duration) =>
     Effect.uninterruptible(
@@ -344,34 +358,69 @@ const make = Effect.gen(function* () {
     return path.sep === "\\" ? resolved.toLowerCase() : resolved;
   };
 
+  /** Tells the user which folders are still there, once for each run. */
+  const setUndeleted = (aside: string, reason: string | null) =>
+    SynchronizedRef.updateEffect(undeleted, (known) => {
+      const next = new Map(known);
+      if (reason === null) next.delete(aside);
+      else next.set(aside, reason);
+      const byRun = new Map(
+        [...next].map(([folder, error]) => [
+          folder.replace(NESTED_ASIDE, "$1"),
+          { path: folder, error: `${error} T3 Code tries again at the next start.` },
+        ]),
+      );
+      return store.showUndeleted([...byRun.values()]).pipe(Effect.as(next));
+    });
+
+  /** The user may delete the folder by hand. */
+  const forgetOnceGone = (aside: string) =>
+    pathExists(aside).pipe(
+      Effect.orElseSucceed(() => true),
+      Effect.repeat({
+        schedule: Schedule.spaced(UNDELETED_CHECK_INTERVAL),
+        while: (exists) => exists,
+      }),
+      Effect.andThen(setUndeleted(aside, null)),
+      Effect.forkIn(scope),
+    );
+
+  const reportUndeleted = Effect.fnUntraced(function* (aside: string, failure: StageFailure) {
+    const reason = failure.lines.map((line) => line.replace(/^error: /u, "")).join(" ");
+    yield* Effect.logError(`Could not delete the old merge folder '${aside}': ${reason}`);
+    const isWatched = (yield* SynchronizedRef.get(undeleted)).has(aside);
+    yield* setUndeleted(aside, /[.!?]$/u.test(reason) ? reason : `${reason}.`);
+    if (!isWatched) yield* forgetOnceGone(aside);
+  });
+
+  const deleteAside = Effect.fnUntraced(function* (aside: string) {
+    if (!(yield* pathExists(aside))) return;
+    if (Option.isSome(yield* fileSystem.readLink(aside).pipe(Effect.option))) return;
+    yield* runWorker(DELETE_SET_ASIDE_FOLDER, aside, Duration.infinity);
+  });
+
   const startDelete = Effect.fnUntraced(function* (aside: string): Effect.fn.Return<void> {
     const key = deletionKey(aside);
     const claimed = yield* Ref.modify(deleting, (active) =>
       active.has(key) ? [false, active] : [true, new Set(active).add(key) as ReadonlySet<string>],
     );
     if (!claimed) return;
-    yield* deletionPermit
-      .withPermit(
-        Effect.gen(function* () {
-          if (!(yield* pathExists(aside))) return;
-          if (Option.isSome(yield* fileSystem.readLink(aside).pipe(Effect.option))) return;
-          yield* removeWithWorker(aside);
+    yield* deletionPermit.withPermit(deleteAside(aside)).pipe(
+      Effect.andThen(setUndeleted(aside, null)),
+      Effect.catchTags({ StageFailure: (failure) => reportUndeleted(aside, failure) }),
+      Effect.catchCause((cause) =>
+        Effect.logError(`Background upstream-merge deletion failed for '${aside}'`, cause),
+      ),
+      Effect.ensuring(
+        Ref.update(deleting, (active) => {
+          const next = new Set(active);
+          next.delete(key);
+          return next;
         }),
-      )
-      .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logError(`Background upstream-merge deletion failed for '${aside}'`, cause),
-        ),
-        Effect.ensuring(
-          Ref.update(deleting, (active) => {
-            const next = new Set(active);
-            next.delete(key);
-            return next;
-          }),
-        ),
-        Effect.forkIn(scope, { startImmediately: true }),
-        Effect.asVoid,
-      );
+      ),
+      Effect.forkIn(scope, { startImmediately: true }),
+      Effect.asVoid,
+    );
   });
 
   const unlock = Effect.fnUntraced(function* (

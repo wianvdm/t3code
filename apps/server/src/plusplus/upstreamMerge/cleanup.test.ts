@@ -8,7 +8,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { GitCommandError, ProjectId, ThreadId } from "@t3tools/contracts";
-import { MergeFailure, type Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import {
+  MergeFailure,
+  type Run,
+  type UnreadableFile,
+} from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -21,12 +25,14 @@ import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ProjectService, ServerConfig } from "../facade.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import * as Cleanup from "./cleanup.ts";
+import { DELETE_SET_ASIDE_FOLDER } from "./folderDelete.ts";
 import { LegacyRuns } from "./legacyRuns.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import { CleanupModule, type Leftover, type Loss, RunStore } from "./modules.ts";
@@ -235,6 +241,7 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
   const workerFinished = workerFinishes[0]!;
   const workerFinishedAgain = workerFinishes[1]!;
   const workerCalls = yield* Ref.make(0);
+  const undeleted = yield* SubscriptionRef.make<ReadonlyArray<UnreadableFile>>([]);
   const events = yield* Ref.make<ReadonlyArray<string>>([]);
   const workerFails = options.workerFails ?? (yield* Ref.make(false));
   const removeFails = options.removeFails ?? (yield* Ref.make(false));
@@ -314,6 +321,7 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
     appendOutput: () => Effect.void,
     trackChild: () => Effect.void,
     changes: () => Stream.empty,
+    showUndeleted: (folders) => SubscriptionRef.set(undeleted, folders),
   };
 
   const unexpectedGit = (args: ReadonlyArray<string>) =>
@@ -668,6 +676,13 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
     workerFinishedAgain,
     workerFinishes,
     workerCalls,
+    undeleted,
+    /** Resolves once this many folders are shown as not deleted. */
+    undeletedCount: (count: number) =>
+      SubscriptionRef.changes(undeleted).pipe(
+        Stream.filter((folders) => folders.length === count),
+        Stream.runHead,
+      ),
     processInputs,
     events,
     workerFails,
@@ -1131,13 +1146,41 @@ it.effect("logs a failed background delete and resumeDeletes retries it", () =>
       expect(outcome).toMatchObject({ status: "discarded" });
       yield* Deferred.await(harness.workerFinished);
       const aside = `${fixture.folder}.removing-run-1`;
-      expect(messages.some((message) => message.includes(aside))).toBe(true);
+      yield* harness.undeletedCount(1);
+      expect(yield* SubscriptionRef.get(harness.undeleted)).toEqual([
+        { path: aside, error: `'${aside}' is locked. T3 Code tries again at the next start.` },
+      ]);
+      expect(messages.filter((message) => message.includes(`'${aside}' is locked`))).toHaveLength(
+        1,
+      );
       expect(NodeFS.existsSync(aside)).toBe(true);
 
       yield* Ref.set(harness.workerFails, false);
       yield* cleanup.resumeDeletes().pipe(Effect.withLogger(logger));
       yield* Deferred.await(harness.workerFinishedAgain);
       expect(NodeFS.existsSync(aside)).toBe(false);
+      yield* harness.undeletedCount(0);
+    }),
+  ),
+);
+
+it.effect("names a run once for all its folders, until they are gone by hand too", () =>
+  withHarness(({ fixture, harness }) =>
+    Effect.gen(function* () {
+      const aside = `${fixture.folder}.removing-run-1`;
+      const folders = [aside, `${aside}.removing-Ab3dE9`, `${aside}.removing-Cd4eF0`];
+      for (const folder of folders) NodeFS.mkdirSync(folder);
+      yield* Ref.set(harness.workerFails, true);
+      const cleanup = yield* CleanupModule;
+      yield* cleanup.resumeDeletes();
+      yield* Effect.forEach(harness.workerFinishes.slice(0, folders.length), Deferred.await);
+      yield* harness.undeletedCount(1);
+      expect(yield* SubscriptionRef.get(harness.undeleted)).toHaveLength(1);
+
+      for (const folder of folders) removeTree(fixture.root, folder, fixture.sentinel);
+      const forgotten = yield* Effect.forkChild(harness.undeletedCount(0));
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(forgotten);
     }),
   ),
 );
@@ -1220,8 +1263,8 @@ it.effect.each([false, true])("spawns the worker with isExecutable=%s", (isExecu
         expect(input.command).toBe("fixture-executable");
         expect(input.args).toEqual(
           isExecutable
-            ? ["__remove-worktree-contents", aside]
-            : [expect.stringMatching(/bin\.ts$/u), "__remove-worktree-contents", aside],
+            ? [DELETE_SET_ASIDE_FOLDER, aside]
+            : [expect.stringMatching(/bin\.ts$/u), DELETE_SET_ASIDE_FOLDER, aside],
         );
         expect(input.env).toMatchObject({
           T3_FIXTURE_ENV: "present",

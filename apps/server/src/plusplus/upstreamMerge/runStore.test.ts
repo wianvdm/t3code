@@ -19,6 +19,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
@@ -985,6 +986,27 @@ describe("restart and recovery", () => {
         });
       }),
       { seeds: [{ runId: "bad-run", text: "not json" }] },
+    ),
+  );
+
+  it.effect("shows an undeleted folder on open pages until it is gone, and blocks nothing", () =>
+    withStore(
+      Effect.fnUntraced(function* ({ store, state }) {
+        const folder = { path: "/work/repo-upstream-sync-v1.2.3.removing-old", error: "Held." };
+        const pull = yield* Stream.toPull(state.subscribe(PROJECT, "allowed"));
+        const [opened] = yield* pull;
+        yield* store.showUndeleted([folder]);
+        expect(yield* pull).toEqual([{ ...opened, unreadable: [folder] }]);
+
+        const started = yield* store.create(run("run-1"));
+        expect(yield* store.byWorktree(folder.path)).toBeNull();
+        expect(yield* pull).toMatchObject([{ _tag: "changed", run: { runId: "run-1" } }]);
+        const reloaded = yield* Stream.runHead(state.subscribe(PROJECT, "allowed"));
+        expect(Option.getOrThrow(reloaded)).toMatchObject({ unreadable: [folder] });
+
+        yield* store.showUndeleted([]);
+        expect(yield* pull).toEqual([{ ...opened, run: started }]);
+      }),
     ),
   );
 

@@ -743,15 +743,19 @@ describe("source and visibility precedence", () => {
   it("fails only for unreadable current-run files and retains other unreadable entries", () => {
     expect(view("unreadable")).toMatchObject({ screen: "load-failed", offer: null });
     const oldFile = { path: "/work/state/upstream-sync/old.json", error: "Old file error." };
+    const undeletedFolder = {
+      path: "C:\\work\\t3code-upstream-sync-v9.8.0.removing-3f2b8c1e-9a47-4d0b-8e65-1c7a2f94d3b6",
+      error: "A file is in use.",
+    };
     const fixture = mergeFixtures.found;
     const withOldFile = {
       ...fixture,
-      snapshot: { ...fixture.snapshot, unreadable: [oldFile] },
+      snapshot: { ...fixture.snapshot, unreadable: [oldFile, undeletedFolder] },
     };
     expect(mergeView(source(withOldFile), null, gt)).toMatchObject({
       screen: "found",
       offer: { tag: "v9.9.0", startable: true },
-      unreadable: [oldFile],
+      unreadable: [oldFile, undeletedFolder],
     });
   });
 

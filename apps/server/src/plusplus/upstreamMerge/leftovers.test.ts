@@ -68,6 +68,7 @@ const runStore = (
   appendOutput: () => Effect.void,
   trackChild: () => Effect.void,
   changes: () => Stream.empty,
+  showUndeleted: () => Effect.void,
 });
 
 const provide = <A, E, R>(
