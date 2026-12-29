@@ -75,6 +75,7 @@ const CLEAN = "packages/area/clean.txt";
 const REQUIRED = ["Check", "Agent context budget", "Fork Boundaries"] as const;
 const COMMITTER = "committer Test <test@example.invalid> 1700000000 +0000";
 const INHERITED_REACH = /^(GIT_|GH_|GITHUB_|SSH_)|_PROXY$/i;
+const PLATFORM = HostProcess.Platform.defaultValue();
 const inherited = Object.fromEntries(
   Object.entries(HostProcess.Environment.defaultValue()).filter(
     ([name]) => !INHERITED_REACH.test(name),
@@ -192,10 +193,24 @@ const makeHost = Effect.fn("mergeFlow.test.makeHost")(function* (
       const checkout = NodePath.join(root, "checkout");
       const upstream = NodePath.join(root, "upstream");
       const origin = NodePath.join(root, "origin.git");
-      for (const directory of [checkout, upstream, origin]) NodeFS.mkdirSync(directory);
+      const ghConfig = NodePath.join(root, "gh-config");
+      const bin = NodePath.join(root, "bin");
+      for (const directory of [checkout, upstream, origin, ghConfig, bin]) {
+        NodeFS.mkdirSync(directory);
+      }
+      const ghLog = NodePath.join(root, "gh.log");
+      const ghPreload = NodePath.join(root, "fake-gh.cjs");
+      NodeFS.writeFileSync(
+        ghPreload,
+        `const fs = require("node:fs");\nif (process.argv.includes("repos/WianVDM/t3code/actions/workflows")) { fs.appendFileSync(${JSON.stringify(ghLog)}, process.argv.slice(1).join(" ") + "\\n"); process.exit(0); }\n`,
+      );
+      // libuv finds an .exe directly on Windows; a gh.cmd would require a shell.
+      const gh = NodePath.join(bin, PLATFORM === "win32" ? "gh.exe" : "gh");
+      if (PLATFORM === "win32") NodeFS.copyFileSync(process.execPath, gh);
+      else NodeFS.symlinkSync(process.execPath, gh);
       git(origin, "init", "--quiet", "--template=", "--bare", "--initial-branch=main");
       git(upstream, "init", "--quiet", "--template=", "--initial-branch=main");
-      return { root, checkout, upstream, origin };
+      return { root, checkout, upstream, origin, ghConfig, bin, ghPreload, ghLog };
     }),
     ({ root }) => Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
   );
@@ -260,7 +275,20 @@ const makeHost = Effect.fn("mergeFlow.test.makeHost")(function* (
     pushes: [] as Array<string>,
     creates: 0,
   };
-  const world = { ...host, ...mutable, driver: realDriver, realDriver };
+  const environment = {
+    ...GIT_ENVIRONMENT,
+    PATH: `${host.bin}${NodePath.delimiter}${inherited.PATH ?? ""}`,
+    NODE_OPTIONS: [inherited.NODE_OPTIONS, `--require ${JSON.stringify(host.ghPreload)}`]
+      .filter((value) => value !== undefined)
+      .join(" "),
+    GH_CONFIG_DIR: host.ghConfig,
+    HOME: host.ghConfig,
+    USERPROFILE: host.ghConfig,
+    APPDATA: host.ghConfig,
+    https_proxy: "http://127.0.0.1:1",
+    HTTPS_PROXY: "http://127.0.0.1:1",
+  };
+  const world = { ...host, ...mutable, environment, driver: realDriver, realDriver };
   world.driver = GitVcsDriver.GitVcsDriver.of({
     ...realDriver,
     execute: (input) =>
@@ -311,7 +339,10 @@ const layerProcesses = (host: Host) =>
     Process.ProcessRunner,
     Effect.map(Process.ProcessRunner, (real) =>
       Process.ProcessRunner.of({
-        run: (command) => (command.command === "vp" ? fakeVp(host, command) : real.run(command)),
+        run: (command) =>
+          command.command === "vp"
+            ? fakeVp(host, command)
+            : real.run({ ...command, env: { ...host.environment, ...command.env } }),
       }),
     ),
   ).pipe(Layer.provide(Process.layer));
@@ -470,6 +501,7 @@ const layerWorld = (host: Host) => {
         Layer.succeed(GitVcsDriver.GitVcsDriver, host.driver),
         Layer.succeed(MergeConfig, { tag: TAG, baseBranch: "main", error: null }),
         Layer.succeed(UpstreamMergeAccessState, { access: Effect.succeed("allowed" as const) }),
+        Layer.succeed(HostProcess.Environment, host.environment),
         Layer.succeed(ProjectService.ProjectService, {
           getById: () => Effect.succeedSome({ workspaceRoot: host.checkout } as Project),
           listShells: () => Effect.succeed([{ workspaceRoot: host.checkout } as Project]),
@@ -677,7 +709,14 @@ it.live("the real flow survives restarts, failed checks and a moved origin main"
         files: [{ path: CONFLICT, text: conflict("one-fixed", "six-fixed") }],
       });
       yield* settled(app);
-      expect((yield* current(app)).checks.state).toBe("passed");
+      const passed = yield* current(app);
+      expect(passed.checks.state).toBe("passed");
+      expect(passed.checks.results.find((check) => check.id === "workflow-forge")?.state).toBe(
+        "passed",
+      );
+      expect(NodeFS.readFileSync(app.host.ghLog, "utf8")).toContain(
+        "repos/WianVDM/t3code/actions/workflows",
+      );
 
       app = yield* interruptAtScript(
         app,
