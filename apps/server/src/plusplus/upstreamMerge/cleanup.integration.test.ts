@@ -16,7 +16,7 @@ import {
   type Run,
   type Snapshot,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
-import { isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
+import { activityText, isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -2118,7 +2118,9 @@ it.live.runIf(IS_WINDOWS)(
           yield* cleanup.resumeDeletes();
           const page = yield* pageShows(state, ({ unreadable = [] }) => unreadable.length > 0);
           expect(page.unreadable).toEqual([{ path: aside, error: expect.stringContaining(held) }]);
-          expect(page.unreadable?.[0]?.error).toContain("tries again at the next start");
+          expect(page.unreadable?.[0]?.error).toMatch(
+            /^An old merge folder could not be deleted\. .* T3 Code tries again at the next start\.$/su,
+          );
           expect(NodeFS.readdirSync(aside)).toEqual(["a.txt"]);
           expect(asidesOf(fixture)).toEqual([NodePath.basename(aside)]);
           yield* store.create(removingRun(fixture, SECOND_RUN_ID, "discard"));
@@ -2331,7 +2333,7 @@ it.live.each(KILL_POINTS)("a rebuild killed %s ends with the same work after a r
         expect(run.stop?.lines).toBeUndefined();
         expectCarried(fixture);
         const { branch, commit } = first;
-        expect(activityOf(run)).toContain(`in 2 files from branch ${branch}.`);
+        expect(activityOf(run)).toContain(`in 2 files from branch ${branch}: lines.txt, new.txt.`);
         expect(git(fixture.checkout, "rev-parse", branch)).toBe(commit);
         expect(git(fixture.checkout, "show", `${branch}:new.txt`)).toBe("new work");
         expect(carryRecord(fixture)).toBeNull();
@@ -2379,7 +2381,7 @@ it.live("a rebuild without work still saves the folder and carries nothing", () 
         const [branch, ...others] = keepBranches(fixture);
         expect({ step: run.step, others }).toEqual({ step: "decide", others: [] });
         expect(importanceOf(run)).toEqual([
-          ["always", `The old merge folder is saved on branch ${branch}.`],
+          ["always", activityText.folderSaved(branch!, fixture.checkout)],
         ]);
         expect(git(fixture.checkout, "rev-parse", `${branch}^{tree}`)).toBe(tree);
         expect(NodeFS.existsSync(NodePath.join(fixture.folder, "main.txt"))).toBe(true);
@@ -2718,8 +2720,8 @@ it.live.each(LIST_FILES)("a rebuild with $state names the file: $named", (row) =
           (branch) => git(fixture.checkout, "show", `${branch}:a.txt`) === row.text.trim(),
         );
         expect(branches).toHaveLength(1);
-        const unfinished = `Unfinished work in files on the list is saved on branch ${branches[0]}, because you decide them again: a.txt.`;
-        expect(importanceOf(run).filter(([, text]) => text.startsWith("Unfinished"))).toEqual(
+        const unfinished = `Not carried over, because you decide them again: a.txt. Your version is on branch ${branches[0]}.`;
+        expect(importanceOf(run).filter(([, text]) => text.includes("decide them again"))).toEqual(
           row.named ? [["always", unfinished]] : [],
         );
         yield* harness.asidesGone;
@@ -2805,7 +2807,7 @@ it.live("a file written while the rules run is somebody's work", () =>
           expect(git(fixture.checkout, "show", `${branch}:stray.txt`)).toBe("stray");
           expect(git(fixture.folder, "show", ":stray.txt")).toBe("stray");
           expect(git(fixture.folder, "show", ":lines.txt")).toContain("five-stray");
-          expect(activityOf(run)).toContain(`in 2 files from branch ${branch}.`);
+          expect(activityOf(run)).toContain(`in 2 files from branch ${branch}: `);
         }),
       {
         hooks: {
@@ -3185,7 +3187,7 @@ it.live("an edit staged while prepare runs is somebody's work", () =>
         Effect.sync(() => {
           expectCarried(fixture);
           const [branch] = keepBranches(fixture);
-          expect(activityOf(run)).toContain(`in 2 files from branch ${branch}.`);
+          expect(activityOf(run)).toContain(`in 2 files from branch ${branch}: `);
         }),
       {
         hooks: {
@@ -3224,7 +3226,7 @@ it.live("an edit staged after a stopped first rules step is somebody's work", ()
         const run = yield* rebuildAgain(harness, services);
         expectCarried(fixture);
         const [branch] = keepBranches(fixture);
-        expect(activityOf(run)).toContain(`in 2 files from branch ${branch}.`);
+        expect(activityOf(run)).toContain(`in 2 files from branch ${branch}: `);
         yield* harness.asidesGone;
       }),
       { rules: { stopsAfterMerge: () => stops } },
@@ -3282,7 +3284,7 @@ it.live("generated files and translation catalogs are no outside work", () =>
           expect(git(fixture.folder, "show", `:${generated}`)).toBe("base");
           expect(git(fixture.folder, "show", `:${catalog}`)).toBe("{}");
           expect(run.activity.map(({ text }) => text)).toEqual([
-            `The old merge folder is saved on branch ${branch}.`,
+            activityText.folderSaved(branch!, fixture.checkout),
           ]);
         }),
     );
@@ -3385,8 +3387,11 @@ it.live(
               "new work\n",
             ]);
             expect(importanceOf(run)).toEqual([
-              ["always", `The old merge folder is saved on branch ${branch}.`],
-              ["always", `Carried over your and AI's changes in 1 file from branch ${branch}.`],
+              ["always", activityText.folderSaved(branch!, fixture.checkout)],
+              [
+                "always",
+                `Carried over your and AI's changes in 1 file from branch ${branch}: new.txt.`,
+              ],
             ]);
             expect(git(fixture.checkout, "show", "--name-only", "--format=", branch!)).toBe(
               "new.txt",
@@ -3419,7 +3424,7 @@ it.live("after main moved the script's new text stands, and only work on top is 
           expect(read("ported.txt")).toBe(replay("second main").replace("four", "four-port"));
           expect(unmergedIn(fixture.folder)).toEqual([]);
           expect(activityOf(run)).toContain("Not carried over, check it: ours.txt, seam.txt.");
-          expect(activityOf(run)).toContain(`in 1 file from branch ${branch}.`);
+          expect(activityOf(run)).toContain(`in 1 file from branch ${branch}: `);
         }),
       { rules: { applies } },
     );
@@ -3484,7 +3489,7 @@ it.live("an edit while the rules run is named when it reads like the script's ch
           expect(read("clash.txt")).toBe("settled by the script\n");
           // A deletion is somebody's work, so it is carried and not in the list below.
           expect(NodeFS.existsSync(NodePath.join(fixture.folder, "fork-only.txt"))).toBe(false);
-          expect(activityOf(run)).toContain(`in 1 file from branch ${branch}.`);
+          expect(activityOf(run)).toContain(`in 1 file from branch ${branch}: `);
           expect(git(fixture.checkout, "show", `${branch}:clash.txt`)).toBe("settled by somebody");
           expect(activityOf(run)).toContain(
             "Not carried over, check it: clash.txt, ours.txt, side.txt. The new text differs from the old one, which may hold somebody's edit",

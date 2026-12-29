@@ -279,6 +279,16 @@ const decided = (
 const settle = (world: World, run: Run) =>
   Ref.set(world.current, run).pipe(Effect.andThen(provide(world, settleFromFolder(run))));
 
+/** Going on to the checks, and every pass of them, locks all first: it says the reason and stops. */
+const expectLockRefused = Effect.fnUntraced(function* (world: World, run: Run, reason: string) {
+  expect(git(world.folder, "ls-files", "--unmerged", "pnpm-lock.yaml")).not.toBe("");
+  const refusal = yield* provide(world, lockItems(run, "all")).pipe(
+    Effect.provideService(Script, failingScript(reason)),
+    Effect.flip,
+  );
+  expect(refusal.message).toContain(reason);
+});
+
 /** Git fails after it ran the first command that names `command`. */
 const failingOnce = (world: World, command: string): GitVcsDriver.GitVcsDriver["Service"] => {
   let failed = false;
@@ -700,6 +710,8 @@ it.live("rebuilds an AI-changed lockfile only after manifests, or records failur
             expect(stepLines(settled)).toEqual([
               "Could not rebuild pnpm-lock.yaml: registry unavailable",
             ]);
+            // Open again, and in conflict for the merge state check and the merge commit.
+            expect(git(world.folder, "ls-files", "--unmerged", "pnpm-lock.yaml")).not.toBe("");
           }
         }
       }),
@@ -935,6 +947,7 @@ it.live(
               expect(stepLines(reapplied)).toEqual([
                 "Could not rebuild pnpm-lock.yaml: cannot rebuild",
               ]);
+              yield* expectLockRefused(world, reapplied, "cannot rebuild");
             }
           }
         }),
@@ -1124,6 +1137,8 @@ it.live(
               expect(stepLines(settled)).toEqual([
                 "Could not refresh the lockfile: refresh offline",
               ]);
+              expect(settled.items[1]?.decision?.result).toBeNull();
+              yield* expectLockRefused(world, settled, "refresh offline");
             }
           }
         }),

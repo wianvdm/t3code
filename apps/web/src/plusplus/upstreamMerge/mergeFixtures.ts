@@ -898,8 +898,8 @@ export const keptBranch = "keep-08bd351";
 /** What a Rebuild and the work after it write, oldest first. */
 export const rebuiltActivity: Run["activity"] = [
   "The merge folder is ready.",
-  activityText.folderSaved(keptBranch),
-  activityText.carriedOver(keptBranch, 1),
+  activityText.folderSaved(keptBranch, "/work/app"),
+  activityText.carriedOver(keptBranch, 1, "src/file-7.ts"),
   activityText.unfinishedWork(keptBranch, `src/file-1.ts, ${LONG_PATH}`),
   activityText.unclearFiles(keptBranch, LONG_PATH),
   "Your decision for src/file-4.ts was restored, because AI changed it.",

@@ -368,7 +368,10 @@ const make = Effect.gen(function* () {
       const byRun = new Map(
         [...next].map(([folder, error]) => [
           folder.replace(NESTED_ASIDE, "$1"),
-          { path: folder, error: `${error} T3 Code tries again at the next start.` },
+          {
+            path: folder,
+            error: `An old merge folder could not be deleted. ${error} T3 Code tries again at the next start.`,
+          },
         ]),
       );
       return store.showUndeleted([...byRun.values()]).pipe(Effect.as(next));

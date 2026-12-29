@@ -230,6 +230,12 @@ function mergeServer(first: Run) {
       current = { ...first, items: first.items.map(edit) };
       for (const queue of queues) Queue.offerUnsafe(queue, decideSnapshot(current));
     },
+    /** What a rebuild leaves: the same step, started again. */
+    startAgain: () => {
+      const revision = current.revision + 1;
+      current = { ...current, revision, stepStartedAt: "2026-12-27T10:00:00.000Z" };
+      for (const queue of queues) Queue.offerUnsafe(queue, decideSnapshot(current));
+    },
     decide: (input: DecideInput): Effect.Effect<unknown, MergeFailure> =>
       Effect.sync(() => save(input)),
   };
@@ -444,6 +450,26 @@ it("continues to the checks once everything is decided", async () => {
     .toBeVisible();
   await button("Continue to checks").click();
   await vi.waitFor(() => expect(app.continued).toEqual([{ runId: app.server.runId }]));
+});
+
+it("says that it continues, and drops a refusal once a rebuild started the step again", async () => {
+  await using app = await setup([
+    { ...twoSided, decision: { ...handDecision, choice: "upstream" } },
+  ]);
+  const refusal = Deferred.makeUnsafe<never, MergeFailure>();
+  app.answer(UPSTREAM_MERGE_WS_METHODS.continueToChecks, () => Deferred.await(refusal));
+
+  await button("Continue to checks").click();
+  await expect.element(button("Continuing…")).toBeDisabled();
+
+  const message = "The lockfile could not be rebuilt.";
+  const failure = new MergeFailure({ code: "operation_failed", message });
+  Deferred.doneUnsafe(refusal, Effect.fail(failure));
+  await expect.element(page.getByText(message)).toBeVisible();
+  await expect.element(button("Continue to checks")).toBeEnabled();
+
+  app.server.startAgain();
+  await expect.element(page.getByText(message)).not.toBeInTheDocument();
 });
 
 it("does not continue to the checks before a reconnected session sends the run", async () => {

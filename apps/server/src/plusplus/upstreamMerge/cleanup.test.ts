@@ -1148,7 +1148,10 @@ it.effect("logs a failed background delete and resumeDeletes retries it", () =>
       const aside = `${fixture.folder}.removing-run-1`;
       yield* harness.undeletedCount(1);
       expect(yield* SubscriptionRef.get(harness.undeleted)).toEqual([
-        { path: aside, error: `'${aside}' is locked. T3 Code tries again at the next start.` },
+        {
+          path: aside,
+          error: `An old merge folder could not be deleted. '${aside}' is locked. T3 Code tries again at the next start.`,
+        },
       ]);
       expect(messages.filter((message) => message.includes(`'${aside}' is locked`))).toHaveLength(
         1,

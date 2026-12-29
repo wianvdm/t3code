@@ -2,8 +2,8 @@ import type { Item, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { part, plural, T, useGT, useLocale, Var } from "gt-react";
 
 import { Button } from "../../facade";
-import { useGuardedCommand } from "../MergeActions";
-import { closeReview, openReview, useMergeCommand } from "../mergeState";
+import { ActionErrors, useGuardedCommand } from "../MergeActions";
+import { closeReview, openReview } from "../mergeState";
 import {
   mergeCounts,
   type ConflictSelection,
@@ -223,13 +223,11 @@ function ContinueToChecks({
   readonly blocked: boolean;
 }) {
   const gt = useGT();
-  const command = useMergeCommand("continueToChecks");
   const guard = useGuardedCommand("continueToChecks", run);
   // A save refused on a locked item cannot be retried into place, so it does not hold the run.
   const unsaved = run.items.find(
     (item) => resolver.failureOf(item.path) !== null && isEditable(run, item),
   );
-  const error = command.error?.input.runId === run.runId ? command.error.message : null;
   return (
     <div className="flex flex-col items-end gap-2 text-right">
       <p className="text-xs text-muted-foreground">
@@ -240,11 +238,7 @@ function ContinueToChecks({
           {gt`${{ path: unsaved.path }} is not saved. Open it and try again.`}
         </p>
       )}
-      {error === null ? null : (
-        <p role="alert" className="text-xs text-destructive-foreground">
-          {error}
-        </p>
-      )}
+      <ActionErrors names={["continueToChecks"]} run={run} />
       <Button
         disabled={
           blocked ||
@@ -256,7 +250,7 @@ function ContinueToChecks({
         }
         onClick={() => void guard.send({ runId: run.runId })}
       >
-        <T>Continue to checks</T>
+        {guard.busy ? gt`Continuing…` : <T>Continue to checks</T>}
       </Button>
     </div>
   );

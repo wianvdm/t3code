@@ -3,12 +3,13 @@ import {
   isImportantActivity,
   KEEP_BRANCH,
 } from "@t3tools/plusplus-extensions/upstreamMergeActivity";
-import { useGT } from "gt-react";
+import { useGT, useLocale } from "gt-react";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon } from "lucide-react";
 import { useState } from "react";
 
-import { Button, useRelativeTimeState } from "../facade";
+import { Button, cn, Tooltip, TooltipPopup, TooltipTrigger, useRelativeTimeState } from "../facade";
 import { useCopyToClipboard } from "../facade.upstreamMerge";
+import { mergeSastDateTime } from "./mergeCopy";
 
 /** The lines a user must see, oldest first. A repeated text counts from its newest entry. */
 function importantEntries({ activity, stepStartedAt }: Run): ReadonlyArray<Activity> {
@@ -18,6 +19,16 @@ function importantEntries({ activity, stepStartedAt }: Run): ReadonlyArray<Activ
   });
   const newest = new Map(important.map((entry) => [entry.text, entry]));
   return important.filter((entry) => newest.get(entry.text) === entry);
+}
+
+/** The first line about each branch, which says where the branch is. */
+function branchTexts(run: Run): ReadonlyArray<string> {
+  const byBranch = new Map<string, string>();
+  for (const { text } of run.activity) {
+    const branch = KEEP_BRANCH.exec(text)?.[0];
+    if (branch !== undefined && !byBranch.has(branch)) byBranch.set(branch, text);
+  }
+  return [...byBranch.values()];
 }
 
 function CopyBranchButton({ branch }: { readonly branch: string }) {
@@ -57,16 +68,27 @@ function EntryText({ text }: { readonly text: string }) {
 }
 
 function Entry({ entry }: { readonly entry: Activity }) {
+  const locale = useLocale();
   const time = useRelativeTimeState(entry.at);
   return (
-    <li className="flex items-start gap-3 text-sm">
+    <li className="flex items-start gap-3">
       <p className="min-w-0 flex-1 wrap-anywhere">
         <EntryText text={entry.text} />
       </p>
       {time.status === "relative" ? (
-        <time dateTime={entry.at} className="shrink-0 text-xs leading-5 text-muted-foreground">
-          {time.label}
-        </time>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <time
+                dateTime={entry.at}
+                className="shrink-0 text-xs leading-5 text-muted-foreground"
+              />
+            }
+          >
+            {time.label}
+          </TooltipTrigger>
+          <TooltipPopup>{mergeSastDateTime(entry.at, locale)}</TooltipPopup>
+        </Tooltip>
       ) : null}
     </li>
   );
@@ -74,20 +96,42 @@ function Entry({ entry }: { readonly entry: Activity }) {
 
 const entryKey = ({ at, text }: Activity) => `${at}:${text}`;
 
-export function RunActivity({ run }: { readonly run: Run }) {
+interface ActivityProps {
+  readonly run: Run;
+  readonly className: string;
+}
+
+/** What the user must have seen before going on with the run or closing it. */
+export function ImportantActivity({ run, className }: ActivityProps) {
+  const important = importantEntries(run);
+  if (important.length === 0) return null;
+  return (
+    <div role="note" className={cn("overflow-y-auto rounded-lg border p-3", className)}>
+      <ul className="space-y-2">
+        {important.map((entry) => (
+          <Entry key={entryKey(entry)} entry={entry} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Names the branches again beside "Close this merge", after which no screen does. */
+export function KeptBranches({ run, className }: ActivityProps) {
+  return branchTexts(run).map((text) => (
+    <p key={text} className={cn("wrap-anywhere", className)}>
+      <EntryText text={text} />
+    </p>
+  ));
+}
+
+export function ActivityHistory({ run }: { readonly run: Run }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const important = importantEntries(run);
-  if (run.activity.length === 0) return null;
+  const shown = new Set(importantEntries(run).map(({ text }) => text));
+  if (run.activity.every(({ text }) => shown.has(text))) return null;
   return (
-    <section aria-label={gt`Activity`} className="mx-auto mt-6 w-full max-w-3xl space-y-2">
-      {important.length === 0 ? null : (
-        <ul className="space-y-2 rounded-lg border p-3">
-          {important.map((entry) => (
-            <Entry key={entryKey(entry)} entry={entry} />
-          ))}
-        </ul>
-      )}
+    <section aria-label={gt`Activity`} className="space-y-2">
       <Button
         variant="ghost"
         size="xs"
@@ -98,7 +142,7 @@ export function RunActivity({ run }: { readonly run: Run }) {
         {gt`Activity`}
       </Button>
       {open ? (
-        <ul className="space-y-2 px-3">
+        <ul className="space-y-2 px-3 text-sm">
           {run.activity.toReversed().map((entry) => (
             <Entry key={entryKey(entry)} entry={entry} />
           ))}

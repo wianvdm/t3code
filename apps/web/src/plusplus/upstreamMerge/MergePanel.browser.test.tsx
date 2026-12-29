@@ -23,7 +23,9 @@ import { MergePanel, ReleaseOffer, type OfferCommands } from "./MergePanel";
 import {
   folderCommit,
   folderConfirmationSnapshot,
+  keptBranch,
   mergeFixtures,
+  rebuiltActivity,
   STOP_STATES,
 } from "./mergeFixtures";
 import {
@@ -1085,6 +1087,37 @@ it.each(Object.entries(PANEL_ACTIONS) as Array<[RunScreen, PanelExpectation]>)(
     await panel.shows(name);
     await expect.poll(panel.actions).toStrictEqual(expected.buttons);
     await pressPrimary(panel, expected, runId);
+  },
+);
+
+it.each(["checks", "merged", "outside", "discard-gone"] as const)(
+  "names the branch with saved work above the buttons on %s",
+  async (name) => {
+    const newest = "keep-1234567";
+    const text = `The old merge folder is saved on branch ${newest}.`;
+    const activity = [
+      ...rebuiltActivity,
+      { at: "2026-12-27T09:00:00.000Z", by: "app", text },
+    ] as const;
+    const snapshot = snapshotOf(name, `kept-${name}`, () => ({ activity }));
+    await using app = await livePanel(snapshot);
+    await page.viewport(420, 800);
+
+    const line = page
+      .getByRole("note")
+      .getByText(/old merge folder is saved/)
+      .first();
+    await expect.element(line).toBeInViewport({ ratio: 1 });
+    await expect
+      .element(line.getByRole("button", { name: `Copy ${keptBranch}` }))
+      .toBeInViewport({ ratio: 1 });
+    const actions = app.screen.container.querySelector('[data-slot="merge-panel-actions"]')!;
+    expect(line.element().compareDocumentPosition(actions)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    if (name === "checks") return;
+    await expect.element(button("Close this merge")).toBeInViewport({ ratio: 1 });
+    for (const branch of [keptBranch, newest]) {
+      await expect.element(button(`Copy ${branch}`).last()).toBeInViewport({ ratio: 1 });
+    }
   },
 );
 

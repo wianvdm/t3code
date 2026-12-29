@@ -127,6 +127,16 @@ export function mergeSastTime(value: string, locale: string): string {
   }).format(new Date(value));
 }
 
+/** Names its time zone, so it can stand alone. */
+export function mergeSastDateTime(value: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "long",
+    timeStyle: "long",
+    hourCycle: "h23",
+    timeZone: "Africa/Johannesburg",
+  }).format(new Date(value));
+}
+
 // Whole sentences per count: a count word placed into a sentence breaks case endings.
 export function mergeFixHereLabel(count: number, gt: Translate): string {
   if (count <= 1) return gt`Fix it here`;

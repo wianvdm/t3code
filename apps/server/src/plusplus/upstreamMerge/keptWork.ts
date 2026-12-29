@@ -497,7 +497,7 @@ export const save = Effect.fn("KeptWork.save")(function* (run: Run, place: Place
   const saveOn = Effect.fnUntraced(function* (base: string) {
     const commit = yield* commitTree(run, place, { tree, parent: base, message });
     const branch = yield* keepBranch(run.forkCheckoutPath, commit);
-    yield* note(run, [activityText.folderSaved(branch)]);
+    yield* note(run, [activityText.folderSaved(branch, run.forkCheckoutPath)]);
     return { branch, commit, base, unclear: marker?.rules.unclear ?? [] };
   });
   // Git may have pruned the tree of the rules.
@@ -548,7 +548,9 @@ const carryLines = (
   { files, conflicts, left, unclear }: Effect.Success<ReturnType<typeof mergeInto>>,
 ) => {
   const lines: string[] = [];
-  if (files > 0) lines.push(activityText.carriedOver(branch, files));
+  if (files.length > 0) {
+    lines.push(activityText.carriedOver(branch, files.length, nameFiles(files)));
+  }
   if (unclear.length > 0) lines.push(activityText.unclearFiles(branch, nameFiles(unclear)));
   if (conflicts.length > 0) lines.push(activityText.conflicts(branch, nameFiles(conflicts)));
   if (left.length > 0) lines.push(activityText.filesLeft(branch, nameFiles(left)));
@@ -606,7 +608,7 @@ const mergeInto = Effect.fn("KeptWork.mergeInto")(function* (
     });
   }
   return {
-    files: written.filter((path) => !marked.has(path)).length,
+    files: written.filter((path) => !marked.has(path)).toSorted(),
     conflicts: [...written.filter((path) => marked.has(path)), ...unmerged].toSorted(),
     unclear: save.unclear.filter((path) => differs.has(path) && !settled.has(path)),
     left: [...touched].filter((path) => !settled.has(path)).toSorted(),

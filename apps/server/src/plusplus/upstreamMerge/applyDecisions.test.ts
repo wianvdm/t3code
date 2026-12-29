@@ -1315,7 +1315,9 @@ it("trims history first, then lines for one step, then lines that always matter"
   const trimmed = trimActivity([line(moved), line(step), ...history]);
   expect(trimmed).toEqual([line(moved), line(step), ...history.slice(2)]);
 
-  const branches = Array.from({ length: 49 }, () => line(activityText.folderSaved("keep-08bd351")));
+  const branches = Array.from({ length: 49 }, () =>
+    line(activityText.folderSaved("keep-08bd351", "/work/app")),
+  );
   expect(trimActivity([line(moved), ...branches, line(step), line("new")])).toEqual([
     line(moved),
     ...branches,

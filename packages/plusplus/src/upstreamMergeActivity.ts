@@ -21,7 +21,7 @@ const WORDS = {
   },
   unfinishedWork: {
     scope: "always",
-    opening: "Unfinished work in files on the list is saved on branch ",
+    opening: "Not carried over, because you decide them again: ",
   },
   carriedOver: { scope: "always", opening: "Carried over your and AI's changes in " },
   unclearFiles: { scope: "always", opening: "Not carried over, check it: " },
@@ -76,13 +76,14 @@ const ALL_WORDS: ReadonlyArray<FixedWords> = Object.values(WORDS);
 
 /** The run's activity lines a user must see. `files` is a list already joined for reading. */
 export const activityText = {
-  folderSaved: (branch: string) => `${WORDS.folderSaved.opening}${branch}.`,
+  folderSaved: (branch: string, checkout: string) =>
+    `${WORDS.folderSaved.opening}${branch} in ${checkout}. To see one file of it, run there: git show ${branch}:<path>`,
   changesLeft: (branch: string) =>
     `${WORDS.changesLeft.opening}${branch}${WORDS.changesLeft.middle}nothing tells them from what the rules did.`,
   unfinishedWork: (branch: string, files: string) =>
-    `${WORDS.unfinishedWork.opening}${branch}, because you decide them again: ${files}.`,
-  carriedOver: (branch: string, fileCount: number) =>
-    `${WORDS.carriedOver.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`} from branch ${branch}.`,
+    `${WORDS.unfinishedWork.opening}${files}. Your version is on branch ${branch}.`,
+  carriedOver: (branch: string, fileCount: number, files: string) =>
+    `${WORDS.carriedOver.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`} from branch ${branch}: ${files}.`,
   unclearFiles: (branch: string, files: string) =>
     `${WORDS.unclearFiles.opening}${files}. The new text differs from the old one, which may hold somebody's edit from while the rules ran. The old text is on branch ${branch}.`,
   conflicts: (branch: string, files: string) =>

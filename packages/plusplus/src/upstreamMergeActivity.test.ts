@@ -8,8 +8,8 @@ const SHA = "0123456789abcdef0123456789abcdef01234567";
 const LINES: Record<keyof typeof activityText, readonly ["always" | "step", string, string]> = {
   folderSaved: [
     "always",
-    activityText.folderSaved(BRANCH),
-    "The old merge folder is saved on branch keep-08bd351.",
+    activityText.folderSaved(BRANCH, "/work/app"),
+    "The old merge folder is saved on branch keep-08bd351 in /work/app. To see one file of it, run there: git show keep-08bd351:<path>",
   ],
   changesLeft: [
     "always",
@@ -19,12 +19,12 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
   unfinishedWork: [
     "always",
     activityText.unfinishedWork(BRANCH, "a.ts, b.ts"),
-    "Unfinished work in files on the list is saved on branch keep-08bd351, because you decide them again: a.ts, b.ts.",
+    "Not carried over, because you decide them again: a.ts, b.ts. Your version is on branch keep-08bd351.",
   ],
   carriedOver: [
     "always",
-    activityText.carriedOver(BRANCH, 1),
-    "Carried over your and AI's changes in 1 file from branch keep-08bd351.",
+    activityText.carriedOver(BRANCH, 1, "a.ts"),
+    "Carried over your and AI's changes in 1 file from branch keep-08bd351: a.ts.",
   ],
   unclearFiles: [
     "always",
@@ -121,8 +121,14 @@ describe("isImportantActivity", () => {
 
   it("keeps any line that names a branch with saved work", () => {
     expect(isImportantActivity("Look at keep-08bd351-2.")).toBe("always");
-    expect(activityText.carriedOver("keep-08bd351-2", 3)).toBe(
-      "Carried over your and AI's changes in 3 files from branch keep-08bd351-2.",
+    // Written by an earlier version of the app.
+    expect(
+      isImportantActivity(
+        "Unfinished work in files on the list is saved on branch keep-08bd351, because you decide them again: a.ts.",
+      ),
+    ).toBe("always");
+    expect(activityText.carriedOver("keep-08bd351-2", 3, "a.ts, b.ts, c.ts")).toBe(
+      "Carried over your and AI's changes in 3 files from branch keep-08bd351-2: a.ts, b.ts, c.ts.",
     );
   });
 

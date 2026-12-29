@@ -56,6 +56,7 @@ import {
 } from "./mergeView.logic";
 import { useOpenUpstreamMerge } from "./openUpstreamMerge";
 import { AnsweredRequests, RequestCard } from "./RequestCard";
+import { ImportantActivity, KeptBranches } from "./RunActivity";
 
 function UnreadableList({ entries }: { readonly entries: ReadonlyArray<UnreadableFile> }) {
   if (entries.length === 0) return null;
@@ -64,7 +65,7 @@ function UnreadableList({ entries }: { readonly entries: ReadonlyArray<Unreadabl
       {entries.map((entry) => (
         <li key={`${entry.path}:${entry.error}`} className="space-y-1">
           <p className="font-mono break-all">{entry.path}</p>
-          <p className="text-destructive-foreground">{entry.error}</p>
+          <p className="wrap-anywhere text-destructive-foreground">{entry.error}</p>
         </li>
       ))}
     </ul>
@@ -1106,6 +1107,7 @@ function MainMovedActions({ run, view }: ActionsProps) {
 function CloseActions({ run, view }: ActionsProps) {
   return (
     <>
+      <KeptBranches run={run} className="text-xs leading-5" />
       <ButtonRow>
         <CloseMergeButton run={run} view={view} size="sm" />
       </ButtonRow>
@@ -1394,6 +1396,7 @@ function RunPanel({
             </section>
           ) : null}
           <UserOnlySteps run={run} view={view} />
+          <ImportantActivity run={run} className="max-h-[33dvh] text-xs leading-5" />
           {Actions === undefined ? null : (
             <div data-slot="merge-panel-actions" className="space-y-2">
               <Actions run={run} view={view} openPage={openPage} />

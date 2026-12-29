@@ -13,7 +13,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -1100,9 +1100,10 @@ const withActivity = (name: keyof typeof mergeFixtures, overrides: Partial<Run> 
   const { snapshot } = mergeFixtures[name];
   return { ...snapshot, run: { ...snapshot.run!, activity: rebuiltActivity, ...overrides } };
 };
+const important = () => page.getByRole("note");
 const activity = () => page.getByRole("region", { name: "Activity" });
-const visibleLines = () =>
-  activity()
+const linesIn = (locator: Locator) =>
+  locator
     .getByRole("listitem")
     .elements()
     .map((line) => line.querySelector("p")!.textContent);
@@ -1114,12 +1115,18 @@ it("shows what a rebuild saved without a click, and the whole history by keyboar
     copied.push(text);
   });
   const texts = rebuiltActivity.map(({ text }) => text);
-  const important = [...texts.slice(1, 5), texts[12]];
 
-  await expect.element(activity().getByText(/Not carried over, check it/)).toBeVisible();
-  expect(visibleLines()).toEqual(important);
+  await expect.element(important().getByText(/Not carried over, check it/)).toBeInTheDocument();
+  expect(linesIn(important())).toEqual([...texts.slice(1, 5), texts[12]]);
+  const box = important().element();
+  const stage = page.getByRole("heading", { name: "Your decisions" });
+  expect(box.compareDocumentPosition(stage.element())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(box.getBoundingClientRect().height).toBeLessThanOrEqual(300);
+  await expect.element(stage).toBeInViewport({ ratio: 1 });
+  await userEvent.hover(box.querySelector("time")!);
+  await expect.element(page.getByText(/^December 27, 2026/)).toBeVisible();
 
-  const copy = activity()
+  const copy = important()
     .getByRole("button", { name: `Copy ${keptBranch}` })
     .first();
   (copy.element() as HTMLElement).focus();
@@ -1131,11 +1138,19 @@ it("shows what a rebuild saved without a click, and the whole history by keyboar
   (history.element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(history).toHaveAttribute("aria-expanded", "true");
-  expect(visibleLines()).toEqual([...important, ...texts.toReversed()]);
+  expect(linesIn(activity())).toEqual(texts.toReversed());
   await app[Symbol.asyncDispose]();
+
+  await using nothingMore = await setup(
+    withActivity("decide", { activity: rebuiltActivity.slice(1, 5) }),
+  );
+  await expect.element(important()).toBeVisible();
+  await expect.element(activity()).not.toBeInTheDocument();
+  await nothingMore[Symbol.asyncDispose]();
 
   await using _quiet = await setup(mergeFixtures.decide.snapshot);
   await expect.element(page.getByRole("navigation", { name: "Merge steps" })).toBeVisible();
+  await expect.element(important()).not.toBeInTheDocument();
   await expect.element(activity()).not.toBeInTheDocument();
 });
 
@@ -1145,19 +1160,38 @@ it("drops a line about a step once the step is over, and shows a repeated one on
   const first = withActivity("ship-ci", { activity: repeated });
   const server = movingSubscription(first);
   await using _app = await setup(first, server.subscription);
-  await expect.element(activity().getByText(label.text)).toBeVisible();
-  expect(visibleLines().filter((text) => text === rebuiltActivity[1]!.text)).toHaveLength(1);
+  await expect.element(important().getByText(label.text)).toBeInTheDocument();
+  expect(linesIn(important()).filter((text) => text === rebuiltActivity[1]!.text)).toHaveLength(1);
 
   server.push(withActivity("merged", { stepStartedAt: "2026-12-27T09:00:00.000Z" }));
 
-  await expect.element(activity().getByText(label.text)).not.toBeInTheDocument();
-  await expect.element(activity().getByText(/old merge folder is saved/)).toBeVisible();
+  await expect.element(important().getByText(label.text)).not.toBeInTheDocument();
+  await expect.element(important().getByText(/old merge folder is saved/)).toBeVisible();
 });
 
-it.each(["stopped", "merged", "outside", "discard-gone", "removal-failed"] as const)(
+it.each(["stopped", "discard", "discard-removing", "removal-failed"] as const)(
   "still names the branch with saved work on %s",
   async (name) => {
     await using _app = await setup(withActivity(name));
-    await expect.element(activity().getByText(/old merge folder is saved/)).toBeVisible();
+    if (name === "discard") openReview("discard", "run-1");
+    await expect.element(important().getByText(/old merge folder is saved/)).toBeVisible();
+  },
+);
+
+it.each(["merged", "outside", "discard-gone"] as const)(
+  "never shows Close on %s without the branch beside it",
+  async (name) => {
+    await using _app = await setup(withActivity(name));
+    await page.viewport(420, 800);
+    await expect.element(important().getByText(/old merge folder is saved/)).toBeVisible();
+    const close = button("Close this merge");
+    close.element().scrollIntoView({ block: "nearest" });
+
+    await expect.element(close).toBeInViewport({ ratio: 1 });
+    const line = page.getByText(/old merge folder is saved/).last();
+    await expect.element(line).toBeInViewport({ ratio: 1 });
+    await expect
+      .element(line.getByRole("button", { name: `Copy ${keptBranch}` }))
+      .toBeInViewport({ ratio: 1 });
   },
 );
