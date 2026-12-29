@@ -6213,6 +6213,47 @@
         }
       ]
     },
+    "apps/server/src/vcs/GitVcsDriverCore.ts": {
+      "delta": [2, 0],
+      "seams": [
+        {
+          "id": "upstream-sync.git-folder-move-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/upstreamMerge/folderReads.ts",
+            "names": ["yieldToFolderMove"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../config.ts"
+            }
+          },
+          "reason": "The hook's import.",
+          "fingerprint": "sha256:ca7e4369d1ceedf2"
+        },
+        {
+          "id": "upstream-sync.git-folder-move",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "(execution) => yieldToFolderMove(input, execution)",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeGitVcsDriverCore",
+              "kind": "CallExpression",
+              "text": "executeRaw(input).pipe("
+            }
+          },
+          "reason": "Windows cannot rename a folder a git process runs in, so the server's own reads step aside while a merge folder moves.",
+          "fingerprint": "sha256:2e0b5b1014403532"
+        }
+      ]
+    },
     "apps/server/src/workflows/WorkflowForge.test.ts": {
       "delta": [304, 4],
       "seams": [

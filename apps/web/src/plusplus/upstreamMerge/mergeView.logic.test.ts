@@ -759,6 +759,20 @@ describe("source and visibility precedence", () => {
     });
   });
 
+  it("says why a removal waits, but only while the folder is moved", () => {
+    const label = "Something still uses the merge folder.";
+    const needAt = (reason: "discard" | "rebuild", stage: "folder" | "branch") => {
+      const fixture = updatedRunFixture(mergeFixtures["removing-folder"], (run) => ({
+        ...run,
+        progress: { label },
+        removal: { from: { step: "decide", status: "waiting" }, reason, stage },
+      }));
+      return mergeRunView(source(fixture), null, gt)?.need;
+    };
+    expect([needAt("discard", "folder"), needAt("rebuild", "folder")]).toEqual([label, label]);
+    expect([needAt("discard", "branch"), needAt("rebuild", "branch")]).toEqual([null, null]);
+  });
+
   it("does not retarget an active run to a newer release", () => {
     expect(view("newer")).toMatchObject({
       screen: "ship-pr",

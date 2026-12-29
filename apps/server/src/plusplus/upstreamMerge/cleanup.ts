@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -17,6 +18,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -31,13 +33,21 @@ import * as Leftovers from "./leftovers.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import { findOwnFolder } from "./folder.ts";
 import { DELETE_SET_ASIDE_FOLDER } from "./folderDelete.ts";
+import { holdReadsDuring } from "./folderReads.ts";
 import { foreignNamesStop, readMergeNames } from "./setup.ts";
 import { CleanupModule, type Leftover, type Loss, type Outcome, RunStore } from "./modules.ts";
 
 const TURN_LIMIT_MS = 60_000;
 const STATUS_OUTPUT_MAX_BYTES = 64 * 1024 * 1024;
 const FOREGROUND_WORKER_TIMEOUT = Duration.minutes(15);
-const RENAME_RETRY = Schedule.spaced("100 millis").pipe(Schedule.upTo({ duration: "5 seconds" }));
+const RENAME_RETRY = Schedule.spaced("50 millis").pipe(Schedule.upTo({ duration: "5 seconds" }));
+/** What Windows answers while a program runs in the folder or has a file of it open. */
+const HELD_CODES: ReadonlySet<string> = new Set(["EBUSY", "EPERM", "EACCES"]);
+/** How long a rename waits for whoever holds the folder. Two of the app's own long reads fit in. */
+export const HeldFolderLimit = Context.Reference<Duration.Input>(
+  "t3/plusplus/upstreamMerge/cleanup/HeldFolderLimit",
+  { defaultValue: () => "60 seconds" },
+);
 const BARE_WORKER_ASIDE = /^\.removing-[a-zA-Z0-9]{6}$/u;
 const RUN_ASIDE = /^\.removing-[a-zA-Z0-9_-]+$/u;
 const CONDEMNED_ASIDE = /^\.removing-[a-zA-Z0-9_-]+(?:\.removing-[a-zA-Z0-9]{6})+$/u;
@@ -78,6 +88,11 @@ const missingAsNull = <A>(read: () => A): A | null => {
     if (isMissing(cause)) return null;
     throw cause;
   }
+};
+
+const isHeld = (error: PlatformError.PlatformError) => {
+  const code = (error.reason.cause as NodeJS.ErrnoException | undefined)?.code;
+  return code !== undefined && HELD_CODES.has(code);
 };
 
 const lstat = (target: string) => missingAsNull(() => NodeFS.lstatSync(target));
@@ -244,6 +259,7 @@ const make = Effect.gen(function* () {
     GitVcsDriver.GitVcsDriver | FileSystem.FileSystem | Path.Path | RunStore
   >();
   const scope = yield* Effect.scope;
+  const heldFolderLimit = yield* HeldFolderLimit;
   const deletionPermit = yield* Semaphore.make(1);
   const deleting = yield* Ref.make<ReadonlySet<string>>(new Set());
   const undeleted = yield* SynchronizedRef.make<ReadonlyMap<string, string>>(new Map());
@@ -478,9 +494,35 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const renameFolder = (from: string, to: string) =>
-    fileSystem.rename(from, to).pipe(
+  const waitForHolder = <E extends PlatformError.PlatformError>(
+    run: Run,
+    attempt: Effect.Effect<void, E>,
+  ) =>
+    store
+      .report(run.runId, {
+        label: "Something still uses the merge folder. T3 Code keeps trying to move it.",
+      })
+      .pipe(
+        Effect.andThen(attempt.pipe(Effect.retry(RENAME_RETRY))),
+        Effect.retry({
+          schedule: Schedule.forever.pipe(Schedule.upTo({ duration: heldFolderLimit })),
+          while: isHeld,
+        }),
+      );
+
+  /** `afterwards` runs even when the caller is interrupted, but the wait for the rename ends then. */
+  const renameFolder = (
+    run: Run,
+    { from, to }: { readonly from: string; readonly to: string },
+    afterwards: Effect.Effect<void> = Effect.void,
+  ) => {
+    const attempt = fileSystem
+      .rename(from, to)
+      .pipe(Effect.andThen(afterwards), Effect.uninterruptible);
+    return attempt.pipe(
       Effect.retry(RENAME_RETRY),
+      Effect.catchIf(isHeld, () => waitForHolder(run, attempt)),
+      (move) => holdReadsDuring(from, move),
       Effect.mapError((cause) =>
         causedFailure(
           cause,
@@ -492,16 +534,16 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+  };
 
   const renameAside = Effect.fnUntraced(function* (
+    run: Run,
     folder: Leftovers.MergeFolder,
-    runId: string,
   ): Effect.fn.Return<Result.Result<void, StageFailure>, StageFailure> {
-    const aside = yield* firstFreeName(`${folder.path}.removing-${runId}`);
-    const renamed = yield* renameFolder(folder.path, aside).pipe(Effect.result);
-    if (Result.isFailure(renamed)) return renamed;
-    yield* startDelete(aside);
-    return renamed;
+    const aside = yield* firstFreeName(`${folder.path}.removing-${run.runId}`);
+    return yield* renameFolder(run, { from: folder.path, to: aside }, startDelete(aside)).pipe(
+      Effect.result,
+    );
   });
 
   const recordFolderIdentity = Effect.fnUntraced(function* (run: Run) {
@@ -598,9 +640,7 @@ const make = Effect.gen(function* () {
       const aside = yield* firstFreeName(`${folder.path}.removing-${run.runId}`);
       // Before the rename, so that a failure still finds the folder where the text says it is.
       yield* kept(KeptWork.note(run, left));
-      yield* Effect.uninterruptible(
-        renameFolder(place.workTree, aside).pipe(Effect.andThen(startDelete(aside))),
-      );
+      yield* renameFolder(run, { from: place.workTree, to: aside }, startDelete(aside));
     },
     (effect, _run, _folder, place) =>
       effect.pipe(
@@ -660,10 +700,10 @@ const make = Effect.gen(function* () {
           ),
         );
     }
-    yield* Effect.uninterruptible(renameFolder(folder.path, aside)).pipe(
+    yield* renameFolder(run, { from: folder.path, to: aside }).pipe(
       Effect.mapError((failure) =>
         explained(failure, [
-          `A program still has the merge folder '${folder.path}' open, for example an editor or a terminal. Close it, then try again. Nothing was removed.`,
+          `Something still has the merge folder '${folder.path}' open: a program such as an editor or a terminal, or T3 Code itself while it reads the changes. Close such a program, then try again. Nothing was removed.`,
           `The folder is saved on branch ${branch}.`,
         ]),
       ),
@@ -702,7 +742,7 @@ const make = Effect.gen(function* () {
     if (reason === "close") yield* requireClose(folder);
     let renameFailed = false;
     if (yield* pathExists(folder.path)) {
-      const renamed = yield* Effect.uninterruptible(renameAside(folder, run.runId));
+      const renamed = yield* renameAside(run, folder);
       renameFailed = Result.isFailure(renamed);
     }
     if (renameFailed) {

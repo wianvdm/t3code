@@ -279,6 +279,8 @@ interface Hooks {
   readonly at: (point: string) => Effect.Effect<void>;
   /** Whether the disk refuses to save this run. */
   readonly refusesSave?: (run: Run) => boolean;
+  readonly onProgress?: (label: string) => Effect.Effect<void>;
+  readonly heldFolderLimit?: "1 second" | "60 seconds";
 }
 
 const noChildren: Store.ChildProcesses["Service"] = {
@@ -352,6 +354,10 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture) {
       Effect.map(RunStore, (real) => ({
         ...real,
         create: (run: Run) => real.create(run).pipe(Effect.flatMap(publish)),
+        report: (...args: Parameters<typeof real.report>) =>
+          real
+            .report(...args)
+            .pipe(Effect.andThen(hooks.onProgress?.(args[1].label) ?? Effect.void)),
         change: (...args: Parameters<typeof real.change>) =>
           Effect.gen(function* () {
             const [runId, , change] = args;
@@ -451,6 +457,7 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture) {
       layerRunner,
       layerGit,
       Layer.succeed(MergeConfig, { tag: null, baseBranch: "main", error: null }),
+      Layer.succeed(Cleanup.HeldFolderLimit, hooks.heldFolderLimit ?? "1 second"),
       Layer.succeed(ProjectService.ProjectService, projectsAt(fixture.checkout)),
     ).pipe(Layer.provideMerge(layerBase));
   };
@@ -2439,6 +2446,50 @@ it.live(
     }),
 );
 
+/** Runs in the folder, as git does while it counts changes, until its input ends. */
+const RUN_IN_FOLDER_SCRIPT =
+  "process.chdir(process.argv[1]); process.stdin.on('end', () => process.exit()).resume(); console.log('ready')";
+
+it.live.runIf(IS_WINDOWS)(
+  "a rebuild and a discard say that they wait for a process in the folder, and then go on",
+  () =>
+    Effect.gen(function* () {
+      const { fixture, harness, during } = yield* makeRebuildWorld();
+      const holder = yield* Ref.make<NodeChildProcess.ChildProcess | null>(null);
+      const holdFolder = Effect.gen(function* () {
+        const child = yield* spawnChild(process.execPath, [
+          "-e",
+          RUN_IN_FOLDER_SCRIPT,
+          fixture.folder,
+        ]);
+        yield* firstOutput(child);
+        yield* Ref.set(holder, child);
+      });
+      // It ends only once the page was told, which is after the wait that used to be the limit.
+      const onProgress = (label: string) =>
+        label.includes("still uses the merge folder")
+          ? Ref.getAndSet(holder, null).pipe(Effect.map((child) => void child?.stdin?.end()))
+          : Effect.void;
+      yield* during(
+        Effect.fnUntraced(function* (services) {
+          yield* rebuildAgain(harness, services);
+          yield* holdFolder;
+          const rebuilt = yield* rebuildAgain(harness, services);
+          expect(rebuilt.stop).toBeUndefined();
+          expect(yield* Ref.get(holder)).toBeNull();
+
+          yield* holdFolder;
+          yield* services.service.discard({ runId: RUN_ID }, unchanged);
+          yield* harness.reached((run) => isDiscarded(run) || run.removal?.error !== undefined);
+          expect((yield* services.store.get(RUN_ID)).status).toBe("discarded");
+          expectGone(fixture);
+          yield* harness.asidesGone;
+        }),
+        { hooks: { onProgress, heldFolderLimit: "60 seconds" } },
+      );
+    }),
+);
+
 it.live.runIf(IS_WINDOWS)(
   "a held folder stops the rebuild with path and branch, and newer edits survive",
   () =>
@@ -2456,7 +2507,7 @@ it.live.runIf(IS_WINDOWS)(
           const [branch] = keepBranches(fixture);
           const text = stopped.stop?.lines.join("\n") ?? "";
           expect(stopped.stop?.action).toBe("rebuild");
-          expect(text).toMatch(/A program still has the merge folder .* open/u);
+          expect(text).toMatch(/Something still has the merge folder .* open/u);
           expect(activityOf(stopped)).not.toContain("carried");
           expect(text).toContain(fixture.folder);
           expect(text).toContain(`branch ${branch}`);
