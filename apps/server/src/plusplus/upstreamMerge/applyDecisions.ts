@@ -9,6 +9,7 @@ import {
   type Run,
   type Sha,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -24,7 +25,8 @@ import { readBlobs, readOldNames } from "./itemContent.ts";
 import { hasConflictMarkers } from "./mergeResult.ts";
 import { RunStore, runTrackedScript, ScriptFailed } from "./modules.ts";
 
-const KEEP_BRANCH = /\bkeep-[0-9a-f]{7}/u;
+// Lowest first; `null` is history. A `step` line may be of an earlier step: the run is not at hand.
+const DROP_ORDER = [null, "step", "always"] as const;
 const INDEX_UNMERGED = "unmerged";
 // Journal value of a path whose written state no longer counts.
 const JOURNAL_DROPPED = "";
@@ -42,13 +44,15 @@ const failure = (code: MergeFailure["code"], message: string) =>
   new MergeFailure({ code, message });
 const operationFailed = (message: string) => failure("operation_failed", message);
 
-/** Cuts the activity to its limit. Lines that name a branch with somebody's work go last. */
+/** Cuts the activity to its limit: the least important lines first, and of those the oldest. */
 export const trimActivity = (entries: ReadonlyArray<Activity>): ReadonlyArray<Activity> => {
-  let surplus = entries.length - ACTIVITY_LIMIT;
-  const kept = entries.filter(
-    ({ text }) => surplus <= 0 || KEEP_BRANCH.test(text) || surplus-- < 0,
+  const surplus = entries.length - ACTIVITY_LIMIT;
+  if (surplus <= 0) return entries;
+  const ranked = DROP_ORDER.flatMap((scope) =>
+    entries.filter(({ text }) => isImportantActivity(text) === scope),
   );
-  return kept.slice(-ACTIVITY_LIMIT);
+  const dropped = new Set(ranked.slice(0, surplus));
+  return entries.filter((entry) => !dropped.has(entry));
 };
 
 export interface FolderResult {

@@ -15,6 +15,7 @@ import {
   type Sha,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
+import { isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -37,6 +38,11 @@ import {
 } from "./settleFolder.ts";
 
 const AT = "2026-01-01T00:00:00.000Z";
+/** The lines that count only for the step the run is in, as the merge page picks them. */
+const stepLines = ({ activity, stepStartedAt }: Run) =>
+  activity
+    .filter(({ at, text }) => isImportantActivity(text) === "step" && at >= stepStartedAt)
+    .map(({ text }) => text);
 const RUN_ID = "run-1";
 const BRANCH = "sync/upstream-v1.2.3";
 const fact = { state: "unknown" } as const;
@@ -691,7 +697,9 @@ it.live("rebuilds an AI-changed lockfile only after manifests, or records failur
             );
           } else {
             expect(lockfile?.decision).toBeUndefined();
-            expect(settled.activity.at(-1)?.text).toContain("registry unavailable");
+            expect(stepLines(settled)).toEqual([
+              "Could not rebuild pnpm-lock.yaml: registry unavailable",
+            ]);
           }
         }
       }),
@@ -728,7 +736,7 @@ it.live("turns a lock failure into activity, retains partial locks, and still se
         );
         expect(settled.items.find((item) => item.path === "user.txt")?.locked).toBe(true);
         expect(settled.items.find((item) => item.path === "ai.txt")?.decision?.by).toBe("ai");
-        expect(settled.activity.some((entry) => entry.text.includes("offline"))).toBe(true);
+        expect(stepLines(settled)).toEqual(["Some decisions could not be locked: offline"]);
       }),
     ),
   ),
@@ -924,7 +932,9 @@ it.live(
               // Due: the choice stays and holds no result until a rebuild works.
               expect(lockfile?.decision?.result).toBeNull();
               expect(lockfile?.revision).toBe(2);
-              expect(reapplied.activity.at(-1)?.text).toContain("cannot rebuild");
+              expect(stepLines(reapplied)).toEqual([
+                "Could not rebuild pnpm-lock.yaml: cannot rebuild",
+              ]);
             }
           }
         }),
@@ -1111,7 +1121,9 @@ it.live(
               expect(settled.items[1]?.decision?.result).not.toBe(oldLock);
             } else {
               expect(settled.items[1]?.locked).toBeUndefined();
-              expect(settled.activity.at(-1)?.text).toContain("refresh offline");
+              expect(stepLines(settled)).toEqual([
+                "Could not refresh the lockfile: refresh offline",
+              ]);
             }
           }
         }),
@@ -1561,6 +1573,18 @@ it.live("does not repeat a failed regeneration on the next settle", () =>
           expect(yield* Ref.get(world.saves)).toBe(saves);
           // The user's rebuild choice is a standing request, so it is tried again, silently.
           expect(yield* Ref.get(calls)).toBe(by === "you" ? 2 : 1);
+
+          if (by !== "you") continue;
+          const old = second.activity.map((entry) => ({
+            ...entry,
+            at: "2025-12-31T00:00:00.000Z",
+          }));
+          const later: Run = { ...second, step: "checks", activity: old };
+          expect(stepLines(later)).toEqual([]);
+          yield* Ref.set(world.current, later);
+          const third = yield* runWith(world, script, settleFromFolder(later));
+          expect(stepLines(third)).toEqual(["Some decisions could not be locked: offline"]);
+          expect(third.activity).toHaveLength(old.length + 1);
         }
       }),
     ),

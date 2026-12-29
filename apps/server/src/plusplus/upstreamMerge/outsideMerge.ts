@@ -10,6 +10,7 @@ import {
   type Ship,
   type Stop,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -27,15 +28,11 @@ import { applyOutcome } from "./runMachine.ts";
 import { dropsLockedPick } from "./settleFolder.ts";
 
 const LANDED_ACTIVITY = "The release is reachable from the base; the merge is finished.";
-const SQUASH_NOTE =
-  "Release content landed in the base by squash or rebase; git does not know the release as merged, so this run is not done.";
 const TEMP_PREFIX = "t3-outside-merge-blob-";
 const PATHS_PER_BATCH = 200;
 const PATH_ARGUMENT_BUDGET = 20_000;
 const BLOB_CONCURRENCY = 4;
 const SHORT_COMMIT_LENGTH = 7;
-const SKIPPED_READ_WARNING =
-  "The upstream changes skipped by the outside merge could not be read; the pull request body may not list them.";
 
 const operationFailed = (cause: { readonly message: string }) =>
   new MergeFailure({ code: "operation_failed", message: cause.message });
@@ -136,13 +133,9 @@ export const outsideNotes: (run: Run, observation: Observation) => ReadonlyArray
   const remoteSha = foreignRemoteSha(run, observation);
   return [
     ...(observation.landedWithoutMerge.known && observation.landedWithoutMerge.value
-      ? [SQUASH_NOTE]
+      ? [activityText.landedWithoutMerge()]
       : []),
-    ...(remoteSha === null
-      ? []
-      : [
-          `Origin has merge commit ${remoteSha} that this folder does not have. This run will not move the local branch to take it over.`,
-        ]),
+    ...(remoteSha === null ? [] : [activityText.foreignMerge(remoteSha)]),
   ];
 };
 
@@ -595,7 +588,7 @@ const applyAdoption: (
           by: "app" as const,
           text: `Merge commit ${commit.sha.slice(0, SHORT_COMMIT_LENGTH)} was made outside the app and now goes through the checks.`,
         },
-        ...(reading.failed ? [{ at, by: "app" as const, text: SKIPPED_READ_WARNING }] : []),
+        ...(reading.failed ? [{ at, by: "app" as const, text: activityText.skippedUnread() }] : []),
       ]),
     };
   });

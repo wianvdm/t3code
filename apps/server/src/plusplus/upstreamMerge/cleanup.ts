@@ -8,6 +8,7 @@ import {
   type Run,
   type Stop,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -563,10 +564,7 @@ const make = Effect.gen(function* () {
     kept(
       KeptWork.note(
         run,
-        folders.map(
-          (folder) =>
-            `An old merge folder is still at '${folder}'. The app leaves it alone. Delete it when you no longer need it.`,
-        ),
+        folders.map((folder) => activityText.folderLeft(folder)),
       ),
     );
 
