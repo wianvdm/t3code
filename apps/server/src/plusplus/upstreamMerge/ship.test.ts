@@ -672,6 +672,75 @@ describe("refresh", () => {
     }),
   );
 
+  it.effect("says that a squash is not done in every step until the run is done", () =>
+    Effect.gen(function* () {
+      const line =
+        "Release content landed in the base by squash or rebase; git does not know the release as merged, so this run is not done.";
+      const world = readyWorld({ landedWithoutMerge: true });
+      yield* refresh(world);
+      expect(stepLines(world.run)).toEqual([line]);
+
+      yield* TestClock.adjust("1 second");
+      const next = { next: "checks", status: "waiting" } as const;
+      world.run = applyOutcome(world.run, next, "1970-01-01T00:00:01.000Z");
+      yield* refresh(world);
+      expect(stepLines(world.run)).toEqual([line]);
+
+      yield* TestClock.adjust("1 second");
+      world.landedWithoutMerge = false;
+      world.upstreamInBase = true;
+      yield* refresh(world);
+      expect(world.run.status).toBe("done");
+      expect(stepLines(world.run)).toEqual([]);
+      expect(
+        world.run.activity.filter(({ text }) => isImportantActivity(text) === "always"),
+      ).toEqual([]);
+    }),
+  );
+
+  it.effect.each<{ name: string; ship: Ship; step: Step; outside?: true }>([
+    {
+      name: "a commit the app never pushed",
+      ship: { stage: "push", requiredChecks: [] },
+      step: "ship",
+      outside: true,
+    },
+    {
+      name: "a commit made after the last push of the app",
+      ship: { stage: "push-fix", pushedSha: OLD, prNumber: 7, requiredChecks: [] },
+      step: "ship",
+      outside: true,
+    },
+    {
+      name: "the pushed commit, merged on GitHub",
+      ship: { ...readyShip, requiredChecks: [] },
+      step: "ship",
+    },
+    {
+      name: "the pushed commit, merged on GitHub during a fix",
+      ship: { ...readyShip, stage: "ci-failed", requiredChecks: [] },
+      step: "checks",
+    },
+  ])("knows whose merge $name is", ({ ship, step, outside }) =>
+    Effect.gen(function* () {
+      const world = readyWorld({ upstreamInBase: true });
+      world.run = { ...runAt(ship), step };
+      yield* refresh(world);
+      expect(world.run).toMatchObject({ step: "land", status: "done" });
+      expect(world.run.outside).toBe(outside);
+    }),
+  );
+
+  it.effect("does not call the merge of the app itself outside", () =>
+    Effect.gen(function* () {
+      const world = readyWorld();
+      yield* settle(withShip(world, (ship) => ship.merge(world.run, COMMIT)));
+      expect(world.writes).toEqual(["merge"]);
+      expect(world.run).toMatchObject({ step: "land", status: "done" });
+      expect(world.run.outside).toBeUndefined();
+    }),
+  );
+
   it.effect("writes one line for each moved pin over many refreshes", () =>
     Effect.gen(function* () {
       const world = readyWorld({ baseSha: OTHER, tagSha: OTHER });

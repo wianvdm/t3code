@@ -341,6 +341,8 @@ const withoutDependency = (finding: Finding): Finding => {
 };
 
 const VITEST_FAILURE = /^\s*FAIL\s+/;
+// Vitest's banner over each error that no test caught. The message is on the next line.
+const VITEST_UNHANDLED = /^⎯+ (?:Unhandled (?:Rejection|Error)|Uncaught Exception) ⎯+$/;
 const STACK_LOCATION = /^\s*(?:at\s|❯\s)/;
 
 const parseFindings = (lines: ReadonlyArray<string>, where: Where): ReadonlyArray<Finding> => {
@@ -348,6 +350,12 @@ const parseFindings = (lines: ReadonlyArray<string>, where: Where): ReadonlyArra
   let previousKey: string | undefined;
   lines.forEach((_, index) => {
     const line = lines[index]!;
+    const unhandled = VITEST_UNHANDLED.test(line) ? lines[index + 1]?.trim() : undefined;
+    if (unhandled) {
+      previousKey = `unhandled:${index}`;
+      found.set(previousKey, { message: unhandled });
+      return;
+    }
     const parsed = lineFinding(lines, index, where);
     if (parsed === undefined) return;
     const finding = withoutDependency(parsed);

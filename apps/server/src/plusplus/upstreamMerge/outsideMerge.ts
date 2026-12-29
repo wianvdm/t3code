@@ -77,9 +77,9 @@ export const landedPatch: (
   if (!canLand(run)) return null;
   if (!observation.upstreamInBase.known || !observation.upstreamInBase.value) return null;
   if (!observation.commitInBase.known) return null;
-  // The app ships only from step `ship`, so a release found in the base earlier came from elsewhere.
-  const outside =
-    run.commit === undefined || run.step !== "ship" || !observation.commitInBase.value;
+  // The app merges only a pull request whose head is the commit it recorded as pushed.
+  const isPushed = run.commit !== undefined && run.commit.sha === run.ship?.pushedSha;
+  const outside = !isPushed || !observation.commitInBase.value;
   return (current, now) => {
     const { stop: _stop, progress: _progress, outside: _outside, ...rest } = current;
     return {

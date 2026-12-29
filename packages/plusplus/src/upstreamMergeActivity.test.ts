@@ -57,7 +57,7 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
     `The upstream tag v9.9.0 no longer points at ${SHA}.`,
   ],
   landedWithoutMerge: [
-    "always",
+    "step",
     activityText.landedWithoutMerge(),
     "Release content landed in the base by squash or rebase; git does not know the release as merged, so this run is not done.",
   ],

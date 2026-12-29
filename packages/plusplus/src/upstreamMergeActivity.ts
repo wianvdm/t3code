@@ -35,7 +35,7 @@ const WORDS = {
     middle: " no longer points at ",
   },
   landedWithoutMerge: {
-    scope: "always",
+    scope: "step",
     opening: "Release content landed in the base by squash or rebase; ",
   },
   skippedUnread: {

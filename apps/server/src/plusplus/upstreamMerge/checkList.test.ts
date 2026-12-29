@@ -447,6 +447,69 @@ describe("commandChecks", () => {
     ),
   );
 
+  it.live("reports an unhandled error beside a failing vitest test", () =>
+    withFixture(
+      Effect.fnUntraced(function* (test) {
+        const vitest = "node_modules/.pnpm/vitest@5.1.2/node_modules/vitest/dist/chunks/run.js";
+        const origin =
+          'This error originated in "scripts/a.test.ts" test file. It doesn\'t mean the error was thrown inside the file itself, but while it was running.';
+        test.behave(
+          failing([
+            "⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯",
+            "",
+            " FAIL  |root| scripts/a.test.ts > fails",
+            "AssertionError: expected 1 to be 2 // Object.is equality",
+            "",
+            " ❯ scripts/a.test.ts:5:13",
+            "      5|   expect(1).toBe(2);",
+            "       |             ^",
+            "",
+            "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯",
+            "",
+            "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯",
+            "",
+            "Vitest caught 2 unhandled errors during the test run.",
+            "This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.",
+            "",
+            "⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯",
+            "TypeError: two",
+            "lines",
+            ` ❯ runWithTimeout ${vitest}:3339:10`,
+            " ❯ scripts/a.test.ts:9:23",
+            '      9|   void Promise.reject(new TypeError("two\\nlines"));',
+            "       |                       ^",
+            ` ❯ ${vitest}:1695:35`,
+            "",
+            origin,
+            "",
+            "⎯⎯⎯⎯⎯ Uncaught Exception ⎯⎯⎯⎯⎯",
+            "Error: boom",
+            " ❯ Timeout._onTimeout scripts/boom.ts:3:11",
+            "      3|     throw new Error(message);",
+            "       |           ^",
+            " ❯ listOnTimeout node:internal/timers:685:17",
+            "",
+            origin,
+            "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯",
+          ]),
+        );
+
+        const { findings } = yield* test.check("tests");
+
+        expect(findings).toEqual([
+          {
+            path: "scripts/a.test.ts",
+            line: 5,
+            message:
+              "FAIL  |root| scripts/a.test.ts > fails\nAssertionError: expected 1 to be 2 // Object.is equality",
+          },
+          { path: "scripts/a.test.ts", line: 9, message: "TypeError: two" },
+          { path: "scripts/boom.ts", line: 3, message: "Error: boom" },
+        ]);
+      }),
+    ),
+  );
+
   it.live("reads paths and lines from what each tool prints", () =>
     withFixture(
       Effect.fnUntraced(function* (test) {

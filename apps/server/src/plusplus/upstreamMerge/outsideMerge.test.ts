@@ -926,7 +926,11 @@ describe("outsideMerge recognition", () => {
     expect(landed.progress).toBeUndefined();
     expect(landed.activity.at(-1)?.text).toMatch(/finished|landed/i);
 
-    const insideRun = runOf({ step: "ship", commit: commitOf() });
+    const insideRun = runOf({
+      step: "ship",
+      commit: commitOf(),
+      ship: { stage: "ready", pushedSha: commitOf().sha, requiredChecks: [] },
+    });
     const inside = landedPatch(
       insideRun,
       observationOf({ upstreamInBase: known(true), commitInBase: known(true) }),
@@ -1006,7 +1010,7 @@ describe("outsideMerge recognition", () => {
     const squashed =
       "Release content landed in the base by squash or rebase; git does not know the release as merged, so this run is not done.";
     expect(outsideNotes(run, squash)).toEqual([squashed]);
-    expect(isImportantActivity(squashed)).toBe("always");
+    expect(isImportantActivity(squashed)).toBe("step");
 
     const remote = observationOf({ remoteSha: known("remote-merge") });
     expect(landedPatch(run, remote)).toBeNull();
