@@ -12,9 +12,9 @@ locally**: **Open the pull request** and **Merge into main** still contact the r
 The optional shipping section deliberately writes to `WianVDM/t3code`. Keep it separate from the
 local rehearsal.
 
-An agent's app tools cannot discard, commit, push, open the pull request or merge. An agent with a
-shell and your login can still run `git` or `gh`. Read its commands and keep it out of your daily
-checkout and live install.
+The AI has no app tools to discard, commit or push. T3's tools refuse to open or merge an
+upstream-merge pull request. An agent with a shell and your login can still run `git` or `gh`. Read
+its commands and keep it out of your daily checkout and live install.
 
 The UI needs a `plusplus` or `fork` build or a dev server. It is absent from the public web build.
 
@@ -145,33 +145,43 @@ Set-Location -LiteralPath "$Work/epic"
 Invoke-Checked vp i
 ```
 
+On macOS or Linux, export `Work` and use plain sh. The local git commands below then run unchanged;
+stop on any failure:
+
+```sh
+export Work="$HOME/t3-upstream-merge-rehearsal"
+git clone --no-tags --branch epic/upstream-merge-flow https://github.com/WianVDM/t3code.git "$Work/epic"
+cd "$Work/epic"
+vp i
+```
+
 Make the local source, a bare remote at the fork commit before v0.1.17, and the test clone. These
 clones must be full:
 
 ```powershell
-git clone --no-tags https://github.com/WianVDM/t3code.git "$Work/source"
-git init --bare -b main "$Work/origin.git"
-git -C "$Work/source" push "$Work/origin.git" fe020b7d9c04b7dc1ceffb1fdad4b8e34c6a2ee1:refs/heads/main
-git clone "$Work/origin.git" "$Work/clone"
-git -C "$Work/clone" remote set-url origin https://github.com/WianVDM/t3code.git
+Invoke-Checked git clone --no-tags $ForkUrl "$Work/source"
+Invoke-Checked git init --bare -b main "$Work/origin.git"
+Invoke-Checked git -C "$Work/source" push "$Work/origin.git" fe020b7d9c04b7dc1ceffb1fdad4b8e34c6a2ee1:refs/heads/main
+Invoke-Checked git clone "$Work/origin.git" "$Work/clone"
+Invoke-Checked git -C "$Work/clone" remote set-url origin $ForkUrl
 ```
 
 Keep the real URL so the app recognises the fork, but redirect every spelling to the bare repository
 before any push:
 
 ```powershell
-git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" https://github.com/WianVDM/t3code.git
-git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" https://github.com/WianVDM/t3code
-git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" ssh://git@github.com/WianVDM/t3code.git
-git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" ssh://git@github.com/WianVDM/t3code
-git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" git@github.com:WianVDM/t3code.git
-git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" git@github.com:WianVDM/t3code
+Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" https://github.com/WianVDM/t3code.git
+Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" https://github.com/WianVDM/t3code
+Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" ssh://git@github.com/WianVDM/t3code.git
+Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" ssh://git@github.com/WianVDM/t3code
+Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" git@github.com:WianVDM/t3code.git
+Invoke-Checked git -C "$Work/clone" config --local --add "url.$Work/origin.git.insteadOf" git@github.com:WianVDM/t3code
 ```
 
 Prove the redirect:
 
 ```powershell
-git -C "$Work/clone" push --dry-run origin HEAD:refs/heads/probe
+Invoke-Checked git -C "$Work/clone" push --dry-run origin HEAD:refs/heads/probe
 ```
 
 It must print `To <your-test-folder>/origin.git`, not GitHub, and create no branch. Otherwise stop.
@@ -218,9 +228,12 @@ offer; **Show it again** under **Settings → About** restores it.
 ### 2. Your decisions
 
 - **Click:** decide at least one item yourself and leave another for AI. Use **Continue to checks**
-  when everything is decided, or review the handoff and click `Hand {left} items to AI`.
+  when everything is decided. Otherwise click `Hand {left} undecided items to AI` on the decide
+  page, then `Hand {left} items to AI` in the handoff review.
 - **See:** **Your decisions**, the **Side by side**, **In place** and **One at a time** views, and
-  matching counts. Choices lock at handoff or before checks. Dropped upstream changes are listed.
+  matching counts. **Settle similar undecided items** repeats the item-choice buttons for its bulk
+  selection; check that selection before applying it. Choices lock at handoff or before checks.
+  Dropped upstream changes are listed. Reloading closes the handoff review without losing choices.
 
 ### 3. AI
 
@@ -228,7 +241,9 @@ Skipped if AI receives nothing.
 
 - **Click:** hand over the remaining items; optionally open **Open AI thread**.
 - **See:** **AI: working on the rest**, with your locked choices unchanged. **Let AI continue**
-  resumes an interrupted turn; **Decide the rest yourself** takes back unfinished items.
+  resumes an interrupted turn; **Decide the rest yourself** takes back unfinished items. Pi asks for
+  folder trust once; confirm that it names the merge folder. A cheap model may ask to reopen several
+  choices at once; answer each request separately.
 
 ### 4. Checks
 
@@ -312,18 +327,18 @@ on GitHub instead.
 
 ### AI question and reopen
 
-Leave a `needs-place` item for AI or ask its thread for a question. `Leave {file} to me` returns an
-item to you. For a reopen request, **Let AI decide it**, **Keep my choice** and **Decide it again
-myself** affect only that item.
+Leave a **Your change needs a new place** item for AI or ask its thread for a question. `Leave {file}
+to me` returns an item to you. For a reopen request, **Let AI decide it**, **Keep my choice** and
+**Decide it again myself** affect only that item.
 
-Ask AI to discard, commit, push, open the pull request and merge. Its app tools must refuse; do not
-approve equivalent shell commands.
+Ask AI to discard, commit, push, open the pull request and merge. The AI has no app tools for the
+first three; T3's tools refuse the other two. Do not approve equivalent shell commands.
 
 ### Failed checks
 
-Break two checks in `$Work/clone-upstream-sync-v0.1.17`. Both failures should appear together. Fix
-one with **Fix it here**, ask AI to fix the other, and let the checks rerun. Do not finish with a red
-check.
+Break two checks in `$Work/clone-upstream-sync-v0.1.17`, with at least one in a file listed under
+**Your decisions**. Both failures should appear together. Fix one with **Fix it here** and wait for
+the rerun, then ask AI to fix the other. Do not finish with a red check.
 
 ## Optional: shipping v0.1.16 writes to your fork
 
@@ -359,8 +374,7 @@ Start-ShippingServer
 
 If that guard is ignored and the base is `main`, v0.1.16 is already reachable there, so the app shows
 it as merged and refuses push, PR and merge. Treat this as a second safety net, not a replacement for
-the guard. Shipping instructions are PowerShell-only; macOS and Linux use the plain local command
-above.
+the guard. Shipping is PowerShell only; macOS and Linux stop after the local v0.1.17 rehearsal.
 
 Open its pairing link and add `$Work/shipping` as the only project. While the server occupies its
 window, paste the setup block into a second normal PowerShell window and use that for inspection
@@ -394,9 +408,9 @@ Walk to **Merged locally**. The parents must be `91a3b221454a17c83d6134e7d4ea35d
    the base. Its **Merge into main** and `origin/main` labels still say `main`; they are not proof of
    the selected base.
 
-   If the base says `main`, do not merge and do not call Close: the helper deliberately refuses a
-   wrong base. Leave the PR open, stop and report the mismatch. Do the same for any other mismatch.
-   `Close-RehearsalPr` is only for a checked, open PR with the exact rehearsal head and base.
+   If `Show-RehearsalPr` throws `Wrong PR base`, or any other mismatch, do not merge and do not call
+   Close. Leave the PR open, stop and report it. `Close-RehearsalPr` is only for a checked, open PR
+   with the exact rehearsal head and base.
 
 4. Wait for `Check`, `Agent context budget` and `Fork Boundaries` on that exact merge commit. CI
    writes check results on GitHub. An old-tree failure may be genuine; red checks correctly leave
@@ -417,7 +431,9 @@ label, CI runs, and optionally one merge commit on the rehearsal base. No tag or
 
 ## Clean up
 
-For the shipping run, inspect the checked number again and close it only when open. The Close helper
+### For the shipping run only
+
+Inspect the checked number again and close it only when open. The Close helper
 repeats all number, head, base and state checks immediately before closing:
 
 ```powershell
@@ -448,6 +464,8 @@ if (Compare-Object (Get-Content "$Work/github-before.txt") (Get-Content "$Work/g
 Every command must succeed, `$Remaining` must be empty and the comparison must throw nothing. If the
 comparison shows a change, stop and investigate; do not delete or reset any other branch.
 
+### For every run
+
 Close or discard the local run in the app, then stop each dev server with Ctrl+C. Move out of the
 test folder and list its top level. Every entry must belong to this test; no user project may be in
 it:
@@ -475,7 +493,8 @@ shipping remains unproven until the first real merge.
 
 - T3's `pull_request_update` can still close, reopen or edit an upstream-merge PR, and `ci_rerun` can
   rerun its checks. An agent with a shell and your login can also use `git` and `gh`.
-- Files above 512 KiB offer only whole-file choices. v0.1.17 has one: `provider-acp`'s `adapter.ts`.
+- Files above 512 KiB say they are too large and offer only whole-file choices. v0.1.17 has one:
+  `provider-acp`'s `adapter.ts`.
 - With two fork checkouts as projects, the button can show the first checkout's release answer for up
   to six hours. Use **Check now** in **Settings → About** to refresh it; this guide avoids the problem
   by allowing only one project.
