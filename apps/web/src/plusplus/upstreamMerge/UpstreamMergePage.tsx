@@ -23,6 +23,7 @@ import { ConflictList } from "./ConflictList";
 import { toneDotClass } from "./mergeCopy";
 import { openReview, useMerge, useMergeCommand, useMergeRetry } from "./mergeState";
 import type { ConflictSelection, MergeView, ScreenName, StageProps, Tone } from "./mergeView.logic";
+import { RunActivity } from "./RunActivity";
 import { SkippedList } from "./SkippedList";
 import { StepList } from "./StepList";
 import { AiStage, Banner as AiBanner } from "./stages/AiStage";
@@ -346,7 +347,7 @@ function RunPage({
         ) : null}
 
         <stage.banner {...stageProps} />
-        <div className="flex min-h-0 flex-1 flex-col @min-[801px]/merge:flex-row">
+        <div className="flex flex-1 flex-col @min-[801px]/merge:flex-row">
           <StepList view={view} />
           <div
             className={`min-w-0 flex-1 p-4 @min-[801px]/merge:p-5 ${hasConflicts && narrowConflicts ? "@max-[801px]/merge:hidden" : ""}`}
@@ -354,6 +355,7 @@ function RunPage({
             <div ref={stageContainer} data-merge-stage className="mx-auto w-full max-w-3xl">
               <stage.stage {...stageProps} />
             </div>
+            <RunActivity run={run} />
           </div>
           {hasConflicts ? (
             <aside

@@ -1,0 +1,124 @@
+/** `always`: matters as long as the run is shown. `step`: only while the step that wrote it runs. */
+export type ActivityScope = "always" | "step";
+
+interface FixedWords {
+  readonly scope: ActivityScope;
+  readonly opening: string;
+  /** Follows the first value, where the opening alone is too common to recognise a line by. */
+  readonly middle?: string;
+}
+
+/** A branch that holds somebody's work. Has one group, so that `split` keeps the names. */
+export const KEEP_BRANCH = /\b(keep-[0-9a-f]{7}(?:-\d+)?)\b/u;
+
+// A sentence is built from the same words it is recognised by, so rewording it cannot hide it.
+const WORDS = {
+  folderSaved: { scope: "always", opening: "The old merge folder is saved on branch " },
+  changesLeft: {
+    scope: "always",
+    opening: "The changes on branch ",
+    middle: " were not carried over, because ",
+  },
+  unfinishedWork: {
+    scope: "always",
+    opening: "Unfinished work in files on the list is saved on branch ",
+  },
+  carriedOver: { scope: "always", opening: "Carried over your and AI's changes in " },
+  unclearFiles: { scope: "always", opening: "Not carried over, check it: " },
+  conflicts: { scope: "always", opening: "Settle the conflicts in " },
+  filesLeft: { scope: "always", opening: "Not carried over: " },
+  branchGone: { scope: "always", opening: "Nothing was carried over: branch " },
+  folderLeft: { scope: "always", opening: "An old merge folder is still at '" },
+  tagMoved: {
+    scope: "always",
+    opening: "The upstream tag ",
+    middle: " no longer points at ",
+  },
+  landedWithoutMerge: {
+    scope: "always",
+    opening: "Release content landed in the base by squash or rebase; ",
+  },
+  skippedUnread: {
+    scope: "always",
+    opening: "The upstream changes skipped by the outside merge could not be read; ",
+  },
+  labelMissing: { scope: "step", opening: "The pull request has no ", middle: " label. Run: " },
+  descriptionNotUpdated: {
+    scope: "step",
+    opening: "The pull request description was not updated: ",
+  },
+  descriptionOutdated: {
+    scope: "step",
+    opening: "origin holds the merge commit ",
+    middle: ", but the description of pull request #",
+  },
+  pullRequestClosed: {
+    scope: "step",
+    opening: "Pull request #",
+    middle: " is closed. Push the new merge commit; ",
+  },
+  foreignPush: {
+    scope: "step",
+    opening: "origin/",
+    middle: ", which this merge did not push.",
+  },
+  foreignMerge: {
+    scope: "step",
+    opening: "Origin has merge commit ",
+    middle: " that this folder does not have. ",
+  },
+  notLocked: { scope: "step", opening: "Some decisions could not be locked: " },
+  notRebuilt: { scope: "step", opening: "Could not rebuild " },
+  lockfileNotRefreshed: { scope: "step", opening: "Could not refresh the lockfile: " },
+} as const satisfies Record<string, FixedWords>;
+
+const ALL_WORDS: ReadonlyArray<FixedWords> = Object.values(WORDS);
+
+/** The run's activity lines a user must see. `files` is a list already joined for reading. */
+export const activityText = {
+  folderSaved: (branch: string) => `${WORDS.folderSaved.opening}${branch}.`,
+  changesLeft: (branch: string) =>
+    `${WORDS.changesLeft.opening}${branch}${WORDS.changesLeft.middle}nothing tells them from what the rules did.`,
+  unfinishedWork: (branch: string, files: string) =>
+    `${WORDS.unfinishedWork.opening}${branch}, because you decide them again: ${files}.`,
+  carriedOver: (branch: string, fileCount: number) =>
+    `${WORDS.carriedOver.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`} from branch ${branch}.`,
+  unclearFiles: (branch: string, files: string) =>
+    `${WORDS.unclearFiles.opening}${files}. The new text differs from the old one, which may hold somebody's edit from while the rules ran. The old text is on branch ${branch}.`,
+  conflicts: (branch: string, files: string) =>
+    `${WORDS.conflicts.opening}${files} before you go on. Your version is on branch ${branch}.`,
+  filesLeft: (branch: string, files: string) =>
+    `${WORDS.filesLeft.opening}${files}. They are on the list now, or below a file that is in conflict. Your version is on branch ${branch}; git show --stat ${branch} lists all of it.`,
+  branchGone: (branch: string, commit: string) =>
+    `${WORDS.branchGone.opening}${branch} is gone or no longer holds commit ${commit}, which the app saved there.`,
+  folderLeft: (folder: string) =>
+    `${WORDS.folderLeft.opening}${folder}'. The app leaves it alone. Delete it when you no longer need it.`,
+  tagMoved: (tag: string, sha: string) =>
+    `${WORDS.tagMoved.opening}${tag}${WORDS.tagMoved.middle}${sha}.`,
+  landedWithoutMerge: () =>
+    `${WORDS.landedWithoutMerge.opening}git does not know the release as merged, so this run is not done.`,
+  skippedUnread: () => `${WORDS.skippedUnread.opening}the pull request body may not list them.`,
+  labelMissing: (label: string, command: string) =>
+    `${WORDS.labelMissing.opening}${label}${WORDS.labelMissing.middle}${command}`,
+  descriptionNotUpdated: (reason: string) => `${WORDS.descriptionNotUpdated.opening}${reason}`,
+  descriptionOutdated: (sha: string, pullRequest: number) =>
+    `${WORDS.descriptionOutdated.opening}${sha}${WORDS.descriptionOutdated.middle}${pullRequest} may still name an older one.`,
+  pullRequestClosed: (pullRequest: number) =>
+    `${WORDS.pullRequestClosed.opening}${pullRequest}${WORDS.pullRequestClosed.middle}after that you can open a new pull request or discard the merge.`,
+  foreignPush: (branch: string, sha: string) =>
+    `${WORDS.foreignPush.opening}${branch} is at ${sha}${WORDS.foreignPush.middle}`,
+  foreignMerge: (sha: string) =>
+    `${WORDS.foreignMerge.opening}${sha}${WORDS.foreignMerge.middle}This run will not move the local branch to take it over.`,
+  notLocked: (reason: string) => `${WORDS.notLocked.opening}${reason}`,
+  notRebuilt: (path: string, reason: string) => `${WORDS.notRebuilt.opening}${path}: ${reason}`,
+  lockfileNotRefreshed: (reason: string) => `${WORDS.lockfileNotRefreshed.opening}${reason}`,
+};
+
+const holds = (text: string, { opening, middle = "" }: FixedWords) =>
+  text.startsWith(opening) && text.includes(middle, opening.length);
+
+/** How long the user must keep seeing an activity line, or null for one that is only history. */
+export const isImportantActivity = (text: string): ActivityScope | null => {
+  if (KEEP_BRANCH.test(text)) return "always";
+  return ALL_WORDS.find((words) => holds(text, words))?.scope ?? null;
+};

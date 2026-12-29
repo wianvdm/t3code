@@ -3,6 +3,7 @@ import {
   MergeFailure,
   UPSTREAM_MERGE_WS_METHODS,
   type Item,
+  type Run,
   type Snapshot,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type * as Context from "effect/Context";
@@ -20,7 +21,7 @@ import { newProjectId } from "~/lib/utils";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
-import { mergeFixtures, STOP_STATES } from "./mergeFixtures";
+import { keptBranch, mergeFixtures, rebuiltActivity, STOP_STATES } from "./mergeFixtures";
 import { closeReview, openReview } from "./mergeState";
 import {
   contentFor,
@@ -1094,3 +1095,69 @@ it("sends each command button of every screen once and keeps it shut until the r
   expect(new Set(sent)).toContain("continueToChecks");
   expect(new Set(sent)).toContain("continueRun");
 });
+
+const withActivity = (name: keyof typeof mergeFixtures, overrides: Partial<Run> = {}): Snapshot => {
+  const { snapshot } = mergeFixtures[name];
+  return { ...snapshot, run: { ...snapshot.run!, activity: rebuiltActivity, ...overrides } };
+};
+const activity = () => page.getByRole("region", { name: "Activity" });
+const visibleLines = () =>
+  activity()
+    .getByRole("listitem")
+    .elements()
+    .map((line) => line.querySelector("p")!.textContent);
+
+it("shows what a rebuild saved without a click, and the whole history by keyboard", async () => {
+  await using app = await setup(withActivity("decide"));
+  const copied: string[] = [];
+  using _clipboard = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (text) => {
+    copied.push(text);
+  });
+  const texts = rebuiltActivity.map(({ text }) => text);
+  const important = [...texts.slice(1, 5), texts[12]];
+
+  await expect.element(activity().getByText(/Not carried over, check it/)).toBeVisible();
+  expect(visibleLines()).toEqual(important);
+
+  const copy = activity()
+    .getByRole("button", { name: `Copy ${keptBranch}` })
+    .first();
+  (copy.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(copied).toEqual([keptBranch]));
+
+  const history = activity().getByRole("button", { name: "Activity", exact: true });
+  await expect.element(history).toHaveAttribute("aria-expanded", "false");
+  (history.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(history).toHaveAttribute("aria-expanded", "true");
+  expect(visibleLines()).toEqual([...important, ...texts.toReversed()]);
+  await app[Symbol.asyncDispose]();
+
+  await using _quiet = await setup(mergeFixtures.decide.snapshot);
+  await expect.element(page.getByRole("navigation", { name: "Merge steps" })).toBeVisible();
+  await expect.element(activity()).not.toBeInTheDocument();
+});
+
+it("drops a line about a step once the step is over, and shows a repeated one once", async () => {
+  const label = rebuiltActivity[12]!;
+  const repeated = [...rebuiltActivity, { ...rebuiltActivity[1]!, at: "2026-12-27T09:00:00.000Z" }];
+  const first = withActivity("ship-ci", { activity: repeated });
+  const server = movingSubscription(first);
+  await using _app = await setup(first, server.subscription);
+  await expect.element(activity().getByText(label.text)).toBeVisible();
+  expect(visibleLines().filter((text) => text === rebuiltActivity[1]!.text)).toHaveLength(1);
+
+  server.push(withActivity("merged", { stepStartedAt: "2026-12-27T09:00:00.000Z" }));
+
+  await expect.element(activity().getByText(label.text)).not.toBeInTheDocument();
+  await expect.element(activity().getByText(/old merge folder is saved/)).toBeVisible();
+});
+
+it.each(["stopped", "merged", "outside", "discard-gone", "removal-failed"] as const)(
+  "still names the branch with saved work on %s",
+  async (name) => {
+    await using _app = await setup(withActivity(name));
+    await expect.element(activity().getByText(/old merge folder is saved/)).toBeVisible();
+  },
+);
