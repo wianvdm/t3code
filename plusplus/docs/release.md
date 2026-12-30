@@ -401,7 +401,7 @@ The page follows seven steps:
    a locked choice; this step is skipped when nothing needs AI.
 4. **Checks** runs the local gates and tests. Fix failures on the page, in the merge folder, or by
    asking AI; **Run the checks again** is offered after every failed pass. **Merge state** names files
-   that only upstream changed and that lack upstream's version. Your own edits never stop the step;
+   that upstream changed and that lack its change. Your own edits never stop the step;
    more than 50 files still as they were before the merge do. Once every check passes, create the
    local merge commit.
 5. **Merged locally** shows the commit and its fork and upstream parents. **Continue to push and PR**

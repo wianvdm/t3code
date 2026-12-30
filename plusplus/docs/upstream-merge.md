@@ -460,7 +460,7 @@ Repair-WindowsChecks
   leave the computer alone. If a finding says it ran out of time, or a check says
   `Failed to start vp`, close other programs and run the checks again. **Run the checks again** is
   offered after every failed pass, also after a fix you made in the merge folder.
-- **Merge state** names files that only upstream changed and that lack upstream's version, with a
+- **Merge state** names files that upstream changed and that lack its change, with a
   command for each. Named files do not fail the check, so read them before you finish; your own edits
   never stop the step. More than 50 files still as they were before the merge stop it and offer
   **Rebuild the merge**.
