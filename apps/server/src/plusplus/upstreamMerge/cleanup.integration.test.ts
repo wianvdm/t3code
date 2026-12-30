@@ -3726,6 +3726,86 @@ it.live.each([
   }),
 );
 
+const lines = (...text: ReadonlyArray<string>) => `${text.join("\n")}\n`;
+const BEFORE_LINES = ["one", "two", "three", "two", "four", "five"];
+const forked = (...text: ReadonlyArray<string>) => lines("one-fork", ...text);
+
+it.live.each([
+  {
+    name: "names a reset file with one of upstream's two lines copied back",
+    release: ["one", "two", "three", "two", "up-a", "four", "five", "up-b"],
+    saved: forked("two", "three", "two", "four", "five", "up-b"),
+    expected: forked("two", "three", "two", "four", "five", "up-b"),
+    says: "checkRelease",
+  },
+  {
+    name: "names it when the missing line repeats another one",
+    release: ["one", "two", "three", "two", "four", "two", "five", "up-b"],
+    saved: forked("two", "three", "two", "four", "five", "up-b"),
+    expected: forked("two", "three", "two", "four", "five", "up-b"),
+    says: "checkRelease",
+  },
+  {
+    name: "names it when it still holds a repeated line that upstream removed",
+    release: ["one", "two", "three", "four", "five", "up-b"],
+    saved: forked("two", "three", "two", "four", "five", "up-b"),
+    expected: forked("two", "three", "two", "four", "five", "up-b"),
+    says: "checkRelease",
+  },
+  {
+    name: "brings the release back when the file holds a line it removed",
+    release: ["one", "two", "three-up", "two", "four", "five", "up-b"],
+    saved: forked("two", "three", "two", "four", "five", "up-b"),
+    expected: forked("two", "three-up", "two", "four", "five", "up-b"),
+    says: "editsMoved",
+  },
+  {
+    name: "shows a conflict for an edit of the only line that upstream removed",
+    release: ["one", "two", "two", "four", "five"],
+    saved: forked("two", "three-hand", "two", "four", "five"),
+    expected: null,
+    says: "conflicts",
+  },
+  {
+    name: "does not name a file edited elsewhere",
+    release: ["one", "two", "three", "two", "up-a", "four", "five", "up-b"],
+    saved: lines("one-hand", "two", "three", "two", "up-a", "four", "five", "up-b"),
+    expected: lines("one-hand", "two", "three", "two", "up-a", "four", "five", "up-b"),
+    says: null,
+  },
+] as const)("a rebuild $name", ({ release, saved, expected, says }) =>
+  Effect.gen(function* () {
+    const world = yield* makeRebuildWorld(
+      { "more.txt": lines(...BEFORE_LINES) },
+      { "more.txt": lines(...release) },
+    );
+    const { fixture, harness, during } = world;
+    commitMain(fixture, { "more.txt": forked(...BEFORE_LINES.slice(1)) });
+    yield* during(
+      Effect.fnUntraced(function* (services) {
+        yield* rebuildAgain(harness, services);
+        expect(git(fixture.folder, "show", ":more.txt")).toBe(forked(...release.slice(1)).trim());
+        writeFiles(fixture.folder, { "more.txt": saved });
+        const run = yield* rebuildAgain(harness, services);
+        const [branch = ""] = keepBranches(fixture);
+        const text = NodeFS.readFileSync(NodePath.join(fixture.folder, "more.txt"), "utf8");
+        if (expected === null) expect(text).toMatch(/^<<<<<<< [^]*three-hand\n[^]*>>>>>>> /mu);
+        else expect(text).toBe(expected);
+        const namings = {
+          checkRelease: activityText.checkRelease(branch, "more.txt"),
+          editsMoved: activityText.editsMoved(branch, 1, "more.txt"),
+          conflicts: activityText.conflicts(branch, "more.txt"),
+        };
+        const said = importanceOf(run).map(([, line]) => line);
+        expect(said.includes(namings.checkRelease)).toBe(says === "checkRelease");
+        if (says === null) expect(said).not.toContain(namings.editsMoved);
+        else expect(said).toContain(namings[says]);
+        yield* harness.asidesGone;
+      }),
+    );
+  }),
+);
+
 it.live("60 hand edits in files that only upstream changed survive a rebuild", () =>
   Effect.gen(function* () {
     const names = Array.from({ length: 60 }, (_, index) => `many/file-${index}.txt`);

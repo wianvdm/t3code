@@ -468,6 +468,9 @@ interface TreeChange {
 
 interface MissingFile {
   readonly path: string;
+  /** Whether the fork changed it too. */
+  readonly isForked: boolean;
+  /** What the fork held before the merge. */
   readonly old: string;
   readonly upstream: string;
   readonly held: string;
@@ -544,6 +547,10 @@ function isExplained(row: RegistryFile | undefined, { old, upstream, held }: Mis
   );
 }
 
+// The replay of the ops covers a file that both sides changed, except one with a legacy row.
+const isMissing = (row: RegistryFile | undefined, file: MissingFile): boolean =>
+  file.isForked ? row !== undefined && "legacy" in row : !isExplained(row, file);
+
 // Compares the index, which is what gets committed or amended.
 const missingFromMerge = Effect.fn("upstream-sync.missingFromMerge")(function* (
   cwd: string,
@@ -559,18 +566,22 @@ const missingFromMerge = Effect.fn("upstream-sync.missingFromMerge")(function* (
     ],
     { concurrency: 3 },
   );
-  const onlyByUpstream = [...byUpstream].filter(([path]) => !byFork.has(path));
-  const files = onlyByUpstream.flatMap(([path, { from, to }]): Array<MissingFile> => {
-    const difference = differing.get(path);
-    return difference === undefined ? [] : [{ path, old: from, upstream: to, held: difference.to }];
+  const files = [...byUpstream].flatMap(([path, { from, to }]): Array<MissingFile> => {
+    const held = differing.get(path)?.to;
+    if (held === undefined) return [];
+    const forked = byFork.get(path)?.to;
+    // A merged file holds more than the fork's version.
+    if (forked !== undefined && forked !== held) return [];
+    return [{ path, isForked: forked !== undefined, old: forked ?? from, upstream: to, held }];
   });
-  const total = onlyByUpstream.length;
-  if (files.length === 0) return { total, files };
+  const total = byUpstream.size;
+  if (files.length === 0) return { mergeBase, total, files };
   const registry = yield* rekeyRenamedRows(cwd, {
     registry: yield* readStagedRegistry(cwd),
     mergeHead: upstreamSha,
   });
-  return { total, files: files.filter((file) => !isExplained(registry.files[file.path], file)) };
+  const missing = files.filter((file) => isMissing(registry.files[file.path], file));
+  return { mergeBase, total, files: missing };
 });
 
 const stateOfMissing = ({ old, upstream, held }: MissingFile): string => {
@@ -579,17 +590,38 @@ const stateOfMissing = ({ old, upstream, held }: MissingFile): string => {
   return held === old ? "still holds the old version" : "holds another version";
 };
 
-const missingFileFinding = (
-  { cwd, tag, upstreamSha }: { cwd: string; tag: string; upstreamSha: string },
-  file: MissingFile,
-): Finding => {
-  const isDeleted = isAbsent(file.upstream);
-  const repair = isDeleted ? "rm" : `checkout ${upstreamSha}`;
+interface MergePlace {
+  readonly cwd: string;
+  readonly tag: string;
+  readonly mergeBase: string;
+  readonly upstreamSha: string;
+}
+
+const repairOf = ({ mergeBase, upstreamSha }: MergePlace, file: MissingFile) => {
+  // Upstream's file would drop the fork's own change, so the command only shows what is missing.
+  if (file.isForked) {
+    return {
+      command: `diff ${mergeBase} ${upstreamSha}`,
+      advice: "The command shows upstream's change: put it in by hand, or leave it out on purpose.",
+    };
+  }
+  return {
+    command: isAbsent(file.upstream) ? "rm" : `checkout ${upstreamSha}`,
+    advice: "Take upstream's side with the command, or keep it on purpose.",
+  };
+};
+
+const missingFileFinding = (place: MergePlace, file: MissingFile): Finding => {
+  const change = isAbsent(file.upstream) ? "deleted" : "changed";
+  const forkSide = file.isForked
+    ? "the fork has its own changes in it"
+    : "the fork never changed it";
+  const { command, advice } = repairOf(place, file);
   return {
     path: file.path,
-    message: `Upstream ${isDeleted ? "deleted" : "changed"} this file in ${tag}, the fork never changed it, and the merge ${stateOfMissing(file)}. Take upstream's side with the command, or keep it on purpose.`,
+    message: `Upstream ${change} this file in ${place.tag}, ${forkSide}, and the merge ${stateOfMissing(file)}. ${advice}`,
     userOnly: true,
-    commands: [`git -C ${shellQuote(cwd)} ${repair} -- ${shellQuote(file.path)}`],
+    commands: [`git -C ${shellQuote(place.cwd)} ${command} -- ${shellQuote(file.path)}`],
   };
 };
 
@@ -618,7 +650,7 @@ const failedOutcome = (message: string): GateOutcome => ({
  */
 const missingUpstreamGate = Effect.fn("upstream-sync.missingUpstreamGate")(
   function* (cwd: string, tag: string, shas: MergeShas) {
-    const { total, files } = yield* missingFromMerge(cwd, shas);
+    const { mergeBase, total, files } = yield* missingFromMerge(cwd, shas);
     if (files.length === 0) return CLEAR;
     // A rebuild repairs these and carries every edit, so edits alone must never ask for one.
     const outdated = files.filter((file) => file.held === file.old);
@@ -626,10 +658,10 @@ const missingUpstreamGate = Effect.fn("upstream-sync.missingUpstreamGate")(
     if (outdated.length > MAX_NAMED_FILES) {
       const examples = outdated.slice(0, EXAMPLE_FILES).map((file) => file.path);
       return failedOutcome(
-        `${outdated.length} of ${total} files that only upstream changed in ${tag} are still as they were before the merge, for example: ${examples.join(", ")}. A commit of this folder would mark ${tag} as merged without them. ${REBUILD_ADVICE}`,
+        `${outdated.length} of ${total} files that upstream changed in ${tag} are still as they were before the merge, for example: ${examples.join(", ")}. A commit of this folder would mark ${tag} as merged without them. ${REBUILD_ADVICE}`,
       );
     }
-    const place = { cwd, tag, upstreamSha: shas.upstreamSha };
+    const place = { cwd, tag, mergeBase, upstreamSha: shas.upstreamSha };
     const findings = [...outdated, ...edited].map((file) => missingFileFinding(place, file));
     const lines = findings.map(({ path, message }) => `${path}: ${message}`);
     return { findings: shownFindings(findings), note: lines.join("\n") } satisfies GateOutcome;

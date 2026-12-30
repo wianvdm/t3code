@@ -722,6 +722,8 @@ shipping remains unproven until the first real merge.
   in **Settings**; the checks page has no picker.
 - The newer-release line is proven by tests only.
 - An old merge folder is found by its name.
+- For 24 test files with a `legacy` row in `plusplus/seams.json`, no check notices a part of the
+  release's change that you or AI took out by hand. Read your own edits in them.
 
 Measured with v0.1.17 on a 16 GB Windows machine: 1.5 to 4 minutes from Start to the first decision,
 15 to 25 minutes for a check pass, "discarded" about 2 seconds after the click, and about 9 minutes

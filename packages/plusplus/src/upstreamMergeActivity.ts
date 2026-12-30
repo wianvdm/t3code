@@ -23,6 +23,7 @@ const WORDS = {
     opening: "Your edits in ",
     middle: " may have stood on the version from before the merge, ",
   },
+  checkRelease: { scope: "always", opening: "Check that the release's change is in: " },
   commitKept: {
     scope: "always",
     opening: "A commit that only the missing merge folder held is saved on branch ",
@@ -107,6 +108,8 @@ export const activityText = {
     `${WORDS.filesLeft.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`} whose version in the old merge folder was the one from before the merge: ${files}. The new folder holds the merged version. The old state is on branch ${branch}.`,
   editsMoved: (branch: string, fileCount: number, files: string) =>
     `${WORDS.editsMoved.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`}${WORDS.editsMoved.middle}so they were merged with the release again. Check them: ${files}. Your version is on branch ${branch}.`,
+  checkRelease: (branch: string, files: string) =>
+    `${WORDS.checkRelease.opening}${files}. Your version is on branch ${branch}.`,
   commitKept: (branch: string, checkout: string) =>
     `${WORDS.commitKept.opening}${branch} in ${checkout}.`,
   changesUnread: () =>

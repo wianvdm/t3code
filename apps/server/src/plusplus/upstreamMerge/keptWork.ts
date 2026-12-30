@@ -674,7 +674,7 @@ const readMarked = Effect.fn("KeptWork.readMarked")(function* (place: Place, mer
 });
 
 const carryLines = (branch: string, carried: Effect.Success<ReturnType<typeof mergeInto>>) => {
-  const { files, conflicts, left, unclear, old, onOld } = carried;
+  const { files, conflicts, left, unclear, old, onOld, unsure } = carried;
   const lines: string[] = [];
   if (files.length > 0) {
     lines.push(activityText.carriedOver(branch, files.length, nameFiles(files)));
@@ -682,6 +682,7 @@ const carryLines = (branch: string, carried: Effect.Success<ReturnType<typeof me
   if (onOld.length > 0) {
     lines.push(activityText.editsMoved(branch, onOld.length, nameFiles(onOld)));
   }
+  if (unsure.length > 0) lines.push(activityText.checkRelease(branch, nameFiles(unsure)));
   if (unclear.length > 0) lines.push(activityText.unclearFiles(branch, nameFiles(unclear)));
   if (conflicts.length > 0) lines.push(activityText.conflicts(branch, nameFiles(conflicts)));
   if (left.length > 0) lines.push(activityText.filesLeft(branch, nameFiles(left)));
@@ -696,6 +697,57 @@ const changedPaths = (place: Place, from: string, to: string) =>
     Effect.map((changes) => new Set(changes.map(({ path }) => path))),
   );
 
+/** The lines of a file, or null when they cannot be compared because it is no UTF-8 text. */
+const readLines = (place: Place, tree: string, path: string) =>
+  git(place, ["cat-file", "blob", `${tree}:${path}`], { allow: [0, 128] }).pipe(
+    Effect.map(({ exitCode, stdout }) =>
+      exitCode !== 0 || /[\0\uFFFD]/u.test(stdout) ? null : stdout.split(/\r?\n/u),
+    ),
+  );
+
+const countIn = (lines: ReadonlyArray<string>) => {
+  const counts = Map.groupBy(lines, (line) => line);
+  return (line: string) => counts.get(line)?.length ?? 0;
+};
+
+/**
+ * The carried files whose text lacks a line the release brought, or still holds one it removed. The
+ * base of the merge can be a wrong guess, so what comes out of it is compared. Counted, because a
+ * line can repeat.
+ */
+const findMissingRelease = Effect.fn("KeptWork.findMissingRelease")(function* (
+  run: Run,
+  place: Place,
+  {
+    files,
+    released,
+    carried,
+  }: { readonly files: ReadonlyArray<string>; readonly released: string; readonly carried: string },
+) {
+  if (files.length === 0) return [];
+  const { baseSha, mergeBaseSha, upstreamSha } = run.pins;
+  // The checks compare a file that only upstream changed with the release.
+  const byFork = yield* changedPaths(place, mergeBaseSha, baseSha);
+  const byUpstream = yield* changedPaths(place, mergeBaseSha, upstreamSha);
+  const lacksRelease = Effect.fnUntraced(function* (path: string) {
+    const fork = yield* readLines(place, baseSha, path);
+    const merged = yield* readLines(place, released, path);
+    const now = yield* readLines(place, carried, path);
+    if (fork === null || merged === null || now === null) return true;
+    const [before, after, found] = [countIn(fork), countIn(merged), countIn(now)];
+    return [...new Set([...fork, ...merged])].some(
+      (line) =>
+        (after(line) > before(line) && found(line) < after(line)) ||
+        (after(line) < before(line) && found(line) > after(line)),
+    );
+  });
+  return yield* Effect.filter(
+    files.filter((path) => byFork.has(path) && byUpstream.has(path)),
+    lacksRelease,
+    { concurrency: BLOB_READS },
+  );
+});
+
 /** Which text an edited file was made on, by the lines in which the merged and the fork's differ. */
 const readOrigin = Effect.fn("KeptWork.readOrigin")(function* (
   place: Place,
@@ -703,18 +755,15 @@ const readOrigin = Effect.fn("KeptWork.readOrigin")(function* (
   path: string,
 ) {
   const linesIn = (commit: string) =>
-    git(place, ["cat-file", "blob", `${commit}:${path}`]).pipe(
-      Effect.map(({ stdout }) => new Set(stdout.split(/\r?\n/u))),
-    );
+    Effect.map(readLines(place, commit, path), (lines) => new Set(lines ?? []));
   const merged = yield* linesIn(save.base);
   const fork = yield* linesIn(save.baseSha);
   const saved = yield* linesIn(save.commit);
   const added = [...merged].filter((line) => !fork.has(line));
   const removed = [...fork].filter((line) => !merged.has(line));
   const holds = (line: string) => saved.has(line);
-  if (added.some(holds)) return "merged";
   if (removed.some(holds)) return "fork";
-  if (added.length === 0 && removed.length > 0) return "merged";
+  if (added.some(holds)) return "merged";
   return added.length > 0 && removed.length === 0 ? "fork" : "unclear";
 });
 
@@ -828,13 +877,20 @@ const mergeInto = Effect.fn("KeptWork.mergeInto")(function* (
       stdin: [...removals, ...stages].join(""),
     });
   }
+  const files = written.filter((path) => !marked.has(path)).toSorted();
+  const unsure = yield* findMissingRelease(run, place, {
+    files: files.filter((path) => !onOld.includes(path)),
+    released: oursTree,
+    carried: merged.tree,
+  });
   return {
-    files: written.filter((path) => !marked.has(path)).toSorted(),
+    files,
     conflicts: [...written.filter((path) => marked.has(path)), ...unmerged].toSorted(),
     unclear: save.unclear.filter((path) => differs.has(path) && !settled.has(path)),
     left: [...touched].filter((path) => !settled.has(path)).toSorted(),
     old,
     onOld,
+    unsure,
   };
 });
 

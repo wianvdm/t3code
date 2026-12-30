@@ -704,7 +704,7 @@ describe("upstream-sync verify, upstream's changes missing from the merge", () =
       const [finding, ...rest] = mergeState.findings;
       assert.ok(finding !== undefined);
       assert.deepStrictEqual(rest, []);
-      assert.match(finding.message, new RegExp(`^${counts} files that only upstream changed`));
+      assert.match(finding.message, new RegExp(`^${counts} files that upstream changed`));
       assert.match(finding.message, /Rebuild the merge\.$/);
       assert.strictEqual(checkOf(run.checks, "seam-refresh").state, "skipped");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -779,6 +779,38 @@ describe("upstream-sync verify, upstream's changes missing from the merge", () =
       assert.deepStrictEqual(yield* named(), [KEPT_ROW, "lib/two.txt"]);
       yield* stageRow(cwd, "override");
       assert.deepStrictEqual(yield* named(), ["lib/two.txt"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("counts a file with a legacy row that still holds the fork's version from before", () =>
+    Effect.gen(function* () {
+      const legacy = "legacy.txt";
+      const lines = Array.from({ length: 20 }, (_, index) => `line ${index}\n`).join("");
+      const { cwd } = yield* makePendingMerge({
+        base: { ...filesIn("app", 50, "old"), [legacy]: lines },
+        upstream: { ...filesIn("app", 50, "new"), [legacy]: `${lines}upstream\n` },
+        fork: { [legacy]: `fork\n${lines}` },
+        rows: { [legacy]: { delta: [1, 0], legacy: true } },
+      });
+      const mergeStateOf = Effect.fnUntraced(function* () {
+        return checkOf((yield* checkState(cwd)).checks, "merge-state");
+      });
+      assert.deepStrictEqual((yield* mergeStateOf()).findings, []);
+
+      yield* git(cwd, ["checkout", "HEAD", "--", legacy]);
+      const named = yield* mergeStateOf();
+      assert.strictEqual(named.state, "passed");
+      assert.deepStrictEqual(
+        named.findings.map((finding) => finding.path),
+        [legacy],
+      );
+      // Taking upstream's file would drop the fork's own change.
+      assert.notInclude(named.findings[0]?.commands?.join("\n"), "checkout");
+
+      yield* git(cwd, ["checkout", "HEAD", "--", "app"]);
+      const lost = yield* mergeStateOf();
+      assert.strictEqual(lost.state, "failed");
+      assert.match(lost.findings[0]?.message ?? "", /^51 of 52 files .* Rebuild the merge\.$/);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
