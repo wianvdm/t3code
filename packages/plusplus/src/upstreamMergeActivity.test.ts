@@ -46,6 +46,16 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
     activityText.scriptFilesLeft(BRANCH, "plusplus/seams.json"),
     "Not carried over: plusplus/seams.json. The merge's scripts write them, without the changes made since. Your version is on branch keep-08bd351.",
   ],
+  lockfileNeedsRegistry: [
+    "always",
+    activityText.lockfileNeedsRegistry(BRANCH, "/work/merge"),
+    'Could not rebuild pnpm-lock.yaml, because it needs a row of plusplus/seams.json, which was not carried over. Get that file back first, then choose "Rebuild it" for pnpm-lock.yaml: git -C "/work/merge" checkout keep-08bd351 -- plusplus/seams.json',
+  ],
+  unlistedLockfileNeedsRegistry: [
+    "always",
+    activityText.unlistedLockfileNeedsRegistry(BRANCH, "/work/merge"),
+    'Could not rebuild pnpm-lock.yaml, because it needs a row of plusplus/seams.json, which was not carried over. Get that file back first, then run vp i --lockfile-only and git add pnpm-lock.yaml in the merge folder: git -C "/work/merge" checkout keep-08bd351 -- plusplus/seams.json',
+  ],
   branchGone: [
     "always",
     activityText.branchGone(BRANCH, SHA),

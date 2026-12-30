@@ -14,7 +14,7 @@ import {
   type SeamRegistry,
 } from "./seamRegistry.ts";
 import { replaySeams, type SeamResult } from "./seamReplay.ts";
-import { REGENERATED_PATHS } from "./upstreamSync/paths.ts";
+import { LOCKFILE_SCOPE_REASON, REGENERATED_PATHS } from "./upstreamSync/paths.ts";
 
 export { REGENERATED_PATHS } from "./upstreamSync/paths.ts";
 
@@ -472,7 +472,7 @@ export function lockfileStops(input: {
   const reasons = [
     ...(input.breaches.length === 0
       ? []
-      : [`install changed packages outside ++ scope: ${input.breaches.join(", ")}`]),
+      : [`${LOCKFILE_SCOPE_REASON}: ${input.breaches.join(", ")}`]),
     ...(input.missingFromStore.length === 0
       ? []
       : [

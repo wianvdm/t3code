@@ -92,6 +92,14 @@ export const activityText = {
     `${WORDS.filesLeft.opening}${files}. They are on the list now, or below a file that is in conflict. Your version is on branch ${branch}; git show --stat ${branch} lists all of it.`,
   scriptFilesLeft: (branch: string, files: string) =>
     `${WORDS.filesLeft.opening}${files}. The merge's scripts write them, without the changes made since. Your version is on branch ${branch}.`,
+  lockfileNeedsRegistry: (branch: string, folder: string) =>
+    needsRegistry(branch, folder, 'choose "Rebuild it" for pnpm-lock.yaml'),
+  unlistedLockfileNeedsRegistry: (branch: string, folder: string) =>
+    needsRegistry(
+      branch,
+      folder,
+      "run vp i --lockfile-only and git add pnpm-lock.yaml in the merge folder",
+    ),
   branchGone: (branch: string, commit: string) =>
     `${WORDS.branchGone.opening}${branch} is gone or no longer holds commit ${commit}, which the app saved there.`,
   folderLeft: (folder: string) =>
@@ -116,6 +124,10 @@ export const activityText = {
   notRebuilt: (path: string, reason: string) => `${WORDS.notRebuilt.opening}${path}: ${reason}`,
   lockfileNotRefreshed: (reason: string) => `${WORDS.lockfileNotRefreshed.opening}${reason}`,
 };
+
+/** The command comes last, so that nothing is copied with it. Both Windows shells take it. */
+const needsRegistry = (branch: string, folder: string, next: string) =>
+  `${WORDS.notRebuilt.opening}pnpm-lock.yaml, because it needs a row of plusplus/seams.json, which was not carried over. Get that file back first, then ${next}: git -C "${folder}" checkout ${branch} -- plusplus/seams.json`;
 
 const holds = (text: string, { opening, middle = "" }: FixedWords) =>
   text.startsWith(opening) && text.includes(middle, opening.length);

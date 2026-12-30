@@ -1308,6 +1308,8 @@ interface RulesHooks {
   readonly items?: () => ReadonlyArray<Item>;
   /** What the script says when it rebuilds the lockfile and cannot. */
   readonly lockfileFails?: string;
+  /** Whether the script accepts a changed manifest only with its row in the staged registry. */
+  readonly needsRow?: boolean;
   readonly realDecisions?: boolean;
 }
 
@@ -1321,6 +1323,7 @@ const layerOtherModules = (
     applies = () => {},
     items = () => [PREPARED_ITEM],
     lockfileFails,
+    needsRow = false,
     realDecisions = false,
   }: RulesHooks,
 ) => {
@@ -1336,6 +1339,14 @@ const layerOtherModules = (
           writeFiles(folder, { "pnpm-lock.yaml": lockfileFails ?? `lock of ${manifest}` });
           if (lockfileFails !== undefined) {
             return yield* new ScriptFailed({ code: "tool", lines: [lockfileFails] });
+          }
+          const isChanged = manifest !== git(folder, "show", "HEAD:package.json").concat("\n");
+          if (needsRow && isChanged) {
+            const registry = JSON.parse(git(folder, "show", `:${SEAMS}`));
+            if (registry.files["package.json"] === undefined) {
+              const reason = "install changed packages outside ++ scope: importers/.";
+              return yield* new ScriptFailed({ code: "tool", lines: [reason] });
+            }
           }
           git(folder, "add", "pnpm-lock.yaml");
           return {};
@@ -3585,6 +3596,71 @@ it.live.each([
           realDecisions: true,
           items: () => (isListed ? [LOCK_ITEM] : []),
           ...(fails === undefined ? {} : { lockfileFails: fails }),
+        },
+      },
+    );
+  }),
+);
+
+it.live.each([
+  { name: "on the list", isListed: true, fails: undefined },
+  { name: "not on the list", isListed: false, fails: undefined },
+  { name: "on the list, offline", isListed: true, fails: "offline" },
+])("says how to get a lockfile that needs a row of the kept registry: $name", (row) =>
+  Effect.gen(function* () {
+    const first = '{"v":1}\n';
+    const second = '{"v":2}\n';
+    const { fixture, harness, during } = yield* makeRebuildWorld({
+      "package.json": first,
+      [LOCKFILE]: `lock of ${first}`,
+      [SEAMS]: registryOf("0".repeat(40), {}),
+    });
+    yield* during(
+      Effect.fnUntraced(function* (services) {
+        const { service, store } = services;
+        yield* rebuildAgain(harness, services);
+        const result = yield* store.putBlob(RUN_ID, new TextEncoder().encode(`lock of ${first}`));
+        const decision = { by: "ai", choice: "rebuild", result, at: NOW } as const;
+        yield* store.change(RUN_ID, {}, (run) => ({
+          ...run,
+          items: run.items.map((item) => ({ ...item, decision })),
+        }));
+        const rows = { "package.json": seamRow("manifest", { fingerprint: "1" }) };
+        writeFiles(fixture.folder, {
+          "package.json": second,
+          [SEAMS]: registryOf("0".repeat(40), rows),
+        });
+        const run = yield* rebuildAgain(harness, services);
+        const [branch] = keepBranches(fixture);
+
+        expect(run.stop?.lines).toBeUndefined();
+        const command = ["checkout", branch!, "--", SEAMS];
+        const why = `Could not rebuild ${LOCKFILE}, because it needs a row of ${SEAMS}, which was not carried over. Get that file back first, then`;
+        const how = row.isListed
+          ? `choose "Rebuild it" for ${LOCKFILE}`
+          : `run vp i --lockfile-only and git add ${LOCKFILE} in the merge folder`;
+        const line = `${why} ${how}: git -C "${fixture.folder}" ${command.join(" ")}`;
+        const important = importanceOf(run).filter(([, text]) => text.includes("because it needs"));
+        expect(important).toEqual(row.fails === undefined ? [["always", line]] : []);
+        if (!row.isListed || row.fails !== undefined) return yield* harness.asidesGone;
+
+        expect(run.items[0]?.decision).toBeUndefined();
+        git(fixture.folder, ...command);
+        expect(git(fixture.folder, "rev-parse", "--verify", "MERGE_HEAD")).not.toBe("");
+        const { path, revision } = run.items[0]!;
+        const input = { runId: RUN_ID, path, revision };
+        yield* service.decide({ ...input, decision: { choice: "rebuild" } });
+        const locked = yield* service.continueToChecks({ runId: RUN_ID });
+        expect(locked.items[0]?.locked).toBe(true);
+        expect(git(fixture.folder, "show", `:${LOCKFILE}`)).toBe(`lock of ${second.trim()}`);
+        yield* harness.asidesGone;
+      }),
+      {
+        rules: {
+          realDecisions: true,
+          needsRow: true,
+          items: () => (row.isListed ? [LOCK_ITEM] : []),
+          ...(row.fails === undefined ? {} : { lockfileFails: row.fails }),
         },
       },
     );

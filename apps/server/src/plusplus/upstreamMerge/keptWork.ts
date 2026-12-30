@@ -795,13 +795,13 @@ const refreshedRows = Effect.fn("KeptWork.refreshedRows")(function* (
 });
 
 /**
- * Names the files a script writes whose saved text holds somebody's work that is not back. They are
+ * Names and returns the files a script writes whose saved text holds work that is not back. They are
  * not carried over: the registry of a folder that was checked is already the next release's, and a
  * conflict in it would stop every script.
  */
 export const nameScriptFiles = Effect.fn("KeptWork.nameScriptFiles")(function* (run: Run) {
   const record = yield* readJson(yield* recordFile(run), CarryRecord);
-  if (record?.scriptFiles === undefined) return;
+  if (record?.scriptFiles === undefined) return [];
   const { branch, commit, scriptFiles } = record;
   const place = yield* requirePlace(run);
   const catalogs = yield* readCatalogs(run);
@@ -837,4 +837,5 @@ export const nameScriptFiles = Effect.fn("KeptWork.nameScriptFiles")(function* (
   const left = yield* Effect.filter(scriptFiles.changed, isLeft);
   // All by name, because the user has to fetch each one.
   if (left.length > 0) yield* note(run, [activityText.scriptFilesLeft(branch, left.join(", "))]);
+  return left;
 });
