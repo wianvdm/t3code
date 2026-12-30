@@ -173,7 +173,7 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const isMerging = (run: Run) =>
+  const readMerging = (run: Run) =>
     git
       .execute({
         operation: "RulesModule.isMerging",
@@ -182,9 +182,15 @@ const make = Effect.gen(function* () {
         allowNonZeroExit: true,
       })
       .pipe(
-        Effect.map(({ exitCode }) => exitCode === 0),
-        Effect.orElseSucceed(() => false),
+        Effect.mapError((error) => failure(error.message)),
+        Effect.flatMap(({ exitCode, stderr }) =>
+          exitCode === 0 || exitCode === 1
+            ? Effect.succeed(exitCode === 0)
+            : Effect.fail(failure(stderr.trim() || "Git could not read the merge folder.")),
+        ),
       );
+
+  const isMerging = (run: Run) => readMerging(run).pipe(Effect.orElseSucceed(() => false));
 
   /** A retry goes on from what is in the folder, so it is offered only where that can work. */
   const actionAfter = Effect.fn("RulesModule.actionAfter")(function* (run: Run, code: StopCode) {
@@ -267,8 +273,9 @@ const make = Effect.gen(function* () {
 
   /** A pending merge means that the rules ran here before, and they write over what they find. */
   const saveEdits = Effect.fn("RulesModule.saveEdits")(function* (run: Run) {
-    if (!(yield* isMerging(run))) return;
-    yield* KeptWork.saveEdits(run).pipe(
+    // An unread answer is no "no": the rules would write over an edit.
+    yield* readMerging(run).pipe(
+      Effect.flatMap((merging) => (merging ? KeptWork.saveEdits(run) : Effect.void)),
       Effect.mapError(
         ({ message }) => new RulesFailed({ code: "tool", lines: message.split("\n") }),
       ),

@@ -21,6 +21,11 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
     activityText.oldVersions(BRANCH, 2, "a.ts, b.ts"),
     "Not carried over: 2 files whose version in the old merge folder was the one from before the merge: a.ts, b.ts. The new folder holds the merged version. The old state is on branch keep-08bd351.",
   ],
+  editsMoved: [
+    "always",
+    activityText.editsMoved(BRANCH, 2, "a.ts, b.ts"),
+    "Your edits in 2 files stood on the version from before the merge, so they were put on the merged one. Check them: a.ts, b.ts. Your version is on branch keep-08bd351.",
+  ],
   commitKept: [
     "always",
     activityText.commitKept(BRANCH, "/work/app"),

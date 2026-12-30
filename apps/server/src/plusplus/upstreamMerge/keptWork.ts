@@ -73,7 +73,8 @@ const CarryRecord = Schema.Struct({
 });
 type CarryRecord = typeof CarryRecord.Type;
 
-const RulesLeft = Schema.Struct({ tree: Schema.String });
+/** Null once somebody edited the folder: from then on nothing tells an edit from the rules' work. */
+const RulesLeft = Schema.Struct({ tree: Schema.NullOr(Schema.String) });
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -567,6 +568,7 @@ const leftFile = ({ gitDir }: Place) => `${gitDir}/${RULES_LEFT_FILE}`;
 /** For `saveEdits`. A folder without this record can hold an edit. */
 export const recordLeft = Effect.fn("KeptWork.recordLeft")(function* (run: Run) {
   const place = yield* requirePlace(run);
+  if ((yield* readJson(leftFile(place), RulesLeft))?.tree === null) return;
   yield* writeJson(leftFile(place), { tree: yield* folderTree(place) });
 });
 
@@ -580,6 +582,7 @@ export const saveEdits = Effect.fn("KeptWork.saveEdits")(function* (run: Run) {
   const commit = yield* commitTree(run, place, { tree, parent, message });
   const branch = yield* keepBranch(run.forkCheckoutPath, commit);
   yield* note(run, [activityText.editsSaved(branch, run.forkCheckoutPath)]);
+  yield* writeJson(leftFile(place), { tree: null });
 });
 
 /** The files on the list whose text in the folder the run does not hold. */
@@ -668,13 +671,14 @@ const readMarked = Effect.fn("KeptWork.readMarked")(function* (place: Place, mer
   return new Set(marked);
 });
 
-const carryLines = (
-  branch: string,
-  { files, conflicts, left, unclear, old }: Effect.Success<ReturnType<typeof mergeInto>>,
-) => {
+const carryLines = (branch: string, carried: Effect.Success<ReturnType<typeof mergeInto>>) => {
+  const { files, conflicts, left, unclear, old, onOld } = carried;
   const lines: string[] = [];
   if (files.length > 0) {
     lines.push(activityText.carriedOver(branch, files.length, nameFiles(files)));
+  }
+  if (onOld.length > 0) {
+    lines.push(activityText.editsMoved(branch, onOld.length, nameFiles(onOld)));
   }
   if (unclear.length > 0) lines.push(activityText.unclearFiles(branch, nameFiles(unclear)));
   if (conflicts.length > 0) lines.push(activityText.conflicts(branch, nameFiles(conflicts)));
@@ -683,46 +687,106 @@ const carryLines = (
   return lines;
 };
 
+type FullRecord = CarryRecord & { readonly baseSha: string };
+
+const changedPaths = (place: Place, from: string, to: string) =>
+  readChanges(place, from, to).pipe(
+    Effect.map((changes) => new Set(changes.map(({ path }) => path))),
+  );
+
+/** The files that a merge with the saved work would still change, where that work wins a conflict. */
+const changedByMerge = Effect.fn("KeptWork.changedByMerge")(function* (
+  place: Place,
+  { commit }: FullRecord,
+  { base, side }: { readonly base: string; readonly side: string },
+) {
+  const options = ["-c", "merge.renames=false", "merge-tree", "--write-tree", "-X", "theirs"];
+  const args = [...options, `--merge-base=${base}`, side, commit];
+  // 129: git before 2.43 has no -X here, and then nothing tells.
+  const { exitCode, stdout } = yield* git(place, args, { allow: [0, 1, 129] });
+  if (exitCode === 129) return new Set<string>();
+  return yield* changedPaths(place, stdout.split(/\r?\n/u)[0]!, commit);
+});
+
 /**
- * The saved work without the files that stand as the fork had them before the merge. An aborted or
- * reset merge leaves those, also with MERGE_HEAD in place, and they would take the release out again.
+ * Which of these edited files stand on the fork's text from before the merge. An untouched change of
+ * the release in the file proves the merged text, and its absence the old one. When the edit covers
+ * every such change, only other undone files make the old text likely, and git shows a conflict then.
  */
-const withoutOldVersions = Effect.fn("KeptWork.withoutOldVersions")(function* (
+const findOnOld = Effect.fn("KeptWork.findOnOld")(function* (
   run: Run,
   place: Place,
-  save: CarryRecord & { readonly baseSha: string },
+  save: FullRecord,
+  { edited, hasOld }: { readonly edited: ReadonlyArray<string>; readonly hasOld: boolean },
+) {
+  if (edited.length === 0) return [];
+  const { base: merged, baseSha: fork } = save;
+  const holding = yield* changedByMerge(place, save, { base: merged, side: fork });
+  const lacking = yield* changedByMerge(place, save, { base: fork, side: merged });
+  const candidates = edited.filter((path) => !holding.has(path));
+  const sure = candidates.filter((path) => lacking.has(path));
+  const isLikely = hasOld || sure.length > 0;
+  if (!isLikely || sure.length === candidates.length) return sure;
+  // The checks compare a file that only upstream changed with the release, so none is lost there.
+  const mergeBase = yield* gitLine(place, ["merge-base", fork, run.pins.upstreamSha]);
+  const byFork = yield* changedPaths(place, mergeBase, fork);
+  return candidates.filter((path) => lacking.has(path) || byFork.has(path));
+});
+
+/**
+ * The base for the merge of the saved work: the fork's text for each file that stands on it. An
+ * aborted or reset merge leaves those, also with MERGE_HEAD in place. With the merged text as the
+ * base they would take the release out again.
+ */
+const findBase = Effect.fn("KeptWork.findBase")(function* (
+  run: Run,
+  place: Place,
+  save: FullRecord,
 ) {
   const work = yield* readChanges(place, save.base, save.commit);
-  const differing = new Set(
-    (yield* readChanges(place, save.baseSha, save.commit)).map(({ path }) => path),
+  const differing = yield* changedPaths(place, save.baseSha, save.commit);
+  const old = work.map(({ path }) => path).filter((path) => !differing.has(path));
+  const byMerge = new Map(
+    (yield* readChanges(place, save.baseSha, save.base)).map((change) => [change.path, change]),
   );
-  const old = work.filter(({ path }) => !differing.has(path));
-  // The name ends up in the conflict markers. `heads/` keeps a tag of that name out.
-  if (old.length === 0) return { theirs: `heads/${save.branch}`, old: [] };
-  const theirs = yield* commitTree(run, place, {
-    tree: yield* withoutChanges(place, save.commit, old),
-    parent: save.base,
-    message: "the saved work without the versions from before the merge",
+  const isInAll = ({ path, mode }: Change) => {
+    const change = byMerge.get(path);
+    const isAdded = change?.before.startsWith("0 ") === true;
+    return change !== undefined && !isAdded && change.mode !== NO_MODE && mode !== NO_MODE;
+  };
+  const edited = work.filter((change) => differing.has(change.path) && isInAll(change));
+  const onOld = yield* findOnOld(run, place, save, {
+    edited: edited.map(({ path }) => path),
+    hasOld: old.length > 0,
   });
-  return { theirs, old: old.map(({ path }) => path) };
+  const undone = [...old, ...onOld].flatMap((path) => byMerge.get(path) ?? []);
+  if (undone.length === 0) return { base: save.base, old, onOld };
+  const base = yield* commitTree(run, place, {
+    tree: yield* withoutChanges(place, save.base, undone),
+    parent: save.base,
+    message: "the rules result with the versions from before the merge",
+  });
+  return { base, old, onOld };
 });
 
 /** Git's three-way merge of the saved work onto the new folder. Only outside work can differ. */
 const mergeInto = Effect.fn("KeptWork.mergeInto")(function* (
   run: Run,
   place: Place,
-  save: CarryRecord & { readonly baseSha: string },
+  save: FullRecord,
 ) {
   const isHandled = yield* handledByMerge(run);
   const oursTree = yield* treeAfter(place, stageAll(place));
   const message = "the new merge folder";
   const ours = yield* commitTree(run, place, { tree: oursTree, parent: save.base, message });
-  const { theirs, old } = yield* withoutOldVersions(run, place, save);
+  // The name ends up in the conflict markers. `heads/` keeps a tag of that name out.
+  const theirs = `heads/${save.branch}`;
+  const { base, old, onOld } = yield* findBase(run, place, save);
   const options = ["-c", "merge.directoryRenames=false", "merge-tree", "-z", "--write-tree"];
-  const sides = [`--merge-base=${save.base}`, ours, theirs];
+  const sides = [`--merge-base=${base}`, ours, theirs];
   const merged = yield* mergeTrees(place, [...options, ...sides]);
   // Where a file met a folder, git adds the side to the name: `name~heads_keep-1234567`.
-  const suffix = new RegExp(`~(?:${ours}|${theirs.replace("/", "_")})(?:_\\d+)?$`, "u");
+  const suffix = new RegExp(`~(?:${ours}|heads_${save.branch})(?:_\\d+)?$`, "u");
   const realPath = (path: string) => path.replace(suffix, "");
 
   const marked = yield* readMarked(place, merged);
@@ -762,6 +826,7 @@ const mergeInto = Effect.fn("KeptWork.mergeInto")(function* (
     unclear: save.unclear.filter((path) => differs.has(path) && !settled.has(path)),
     left: [...touched].filter((path) => !settled.has(path)).toSorted(),
     old,
+    onOld,
   };
 });
 

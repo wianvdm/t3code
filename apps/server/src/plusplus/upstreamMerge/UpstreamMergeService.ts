@@ -191,8 +191,9 @@ export class PausedMerges extends Context.Service<
   PausedMerges,
   {
     /**
-     * Stops every turn in the thread of an interrupted merge, however late it starts. Ends once no
-     * such merge is left, because only a restart interrupts one.
+     * Stops every turn in the thread of a merge that a restart interrupted, however late it starts.
+     * It does so too for a merge that was being removed, and retries that removal once no turn runs.
+     * Ends when none of these merges waits any more.
      */
     readonly keepPaused: <R>(turn: PausedTurn<R>) => Effect.Effect<void, never, R>;
   }
@@ -244,7 +245,11 @@ const stopAt = (run: Run, code: Stop["code"], message: string): Outcome => ({
 const isRefreshed = (run: Run) =>
   run.status !== "removing" && run.status !== "discarded" && run.status !== "closed";
 const isActive = (run: Run) => isRefreshed(run) && run.status !== "done";
-const isPausedWithAi = (run: Run) => run.status === "interrupted" && run.ai !== undefined;
+const needsQuietThread = (run: Run) =>
+  run.ai !== undefined && (run.status === "interrupted" || run.status === "removing");
+const isAiStopped = (text: string) => text === activityText.aiStopped();
+const isAiNotStopped = (text: string) => text.startsWith(activityText.aiNotStopped(""));
+const isAboutResumedTurn = (text: string) => isAiStopped(text) || isAiNotStopped(text);
 const isInCi = (run: Run) => run.ship?.stage === "ci";
 const isWatched = (run: Run) =>
   (run.status === "running" || run.status === "waiting") &&
@@ -1188,13 +1193,19 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** These wait for `keepPaused`, because T3 may resume a turn in the folder they delete. */
+  const heldRemovals = new Set<RunId>();
+  const launchRetry = (run: Run) => launch(withoutOldError(run), retryRemoval);
+
   const recover = Effect.gen(function* () {
     const runs = yield* state.runs;
     yield* Effect.forEach(runs, interruptRun, { discard: true });
     if (config.error !== null) return;
+    const removals = runs.filter((run) => run.status === "removing");
+    for (const { runId } of removals.filter(needsQuietThread)) heldRemovals.add(runId);
     yield* Effect.forEach(
-      runs.filter((run) => run.status === "removing"),
-      (run) => launch(withoutOldError(run), retryRemoval),
+      removals.filter((run) => !heldRemovals.has(run.runId)),
+      launchRetry,
       { discard: true },
     );
   });
@@ -1210,46 +1221,78 @@ const make = Effect.gen(function* () {
 
   // After a restart
 
-  /** `told` keeps one line of each kind per run until the next restart. */
-  const tellOnce = Effect.fn("UpstreamMergeService.tellOnce")(function* (
+  /** The page shows at most one line about a resumed turn, the one that is true now. */
+  const replaceAiLine = Effect.fn("UpstreamMergeService.replaceAiLine")(function* (
     runId: RunId,
-    text: string,
-    told: Set<RunId>,
+    text?: string,
   ) {
-    if (told.has(runId)) return;
     const at = yield* currentTime;
-    yield* store.change(runId, {}, (current) => ({
-      ...current,
-      activity: trimActivity([...current.activity, { at, by: "app", text }]),
-    }));
-    told.add(runId);
+    const added = text === undefined ? [] : [{ at, by: "app" as const, text }];
+    yield* store.change(runId, {}, (current) => {
+      const others = current.activity.filter(({ text }) => !isAboutResumedTurn(text));
+      return { ...current, activity: trimActivity([...others, ...added]) };
+    });
   });
 
   const keepPaused = Effect.fn("UpstreamMergeService.keepPaused")(function* <R>(
     turn: PausedTurn<R>,
   ) {
     if (config.error !== null) return;
-    const toldStopped = new Set<RunId>();
-    const toldFailed = new Set<RunId>();
-    const stopLocked = Effect.fnUntraced(function* (runId: RunId) {
-      const run = yield* store.get(runId);
-      // The user may have continued while this waited for the lock.
-      if (!isPausedWithAi(run) || !(yield* turn.isActive(run))) return;
+    /** Seen without a turn once. T3 needs some seconds after a restart to resume one. */
+    const quiet = new Set<RunId>();
+
+    const stopTurn = Effect.fnUntraced(function* (run: Run) {
+      const shows = (isLine: (text: string) => boolean) =>
+        run.activity.some(({ text }) => isLine(text));
+      quiet.delete(run.runId);
       yield* callThread(turn.stop(run)).pipe(
         Effect.tapError(({ message }) =>
-          tellOnce(runId, activityText.aiNotStopped(message), toldFailed),
+          shows(isAiNotStopped)
+            ? Effect.void
+            : replaceAiLine(run.runId, activityText.aiNotStopped(message)),
         ),
       );
-      yield* tellOnce(runId, activityText.aiStopped(), toldStopped);
+      if (run.status === "interrupted" && !shows(isAiStopped)) {
+        yield* replaceAiLine(run.runId, activityText.aiStopped());
+      }
     });
-    const paused = Effect.map(state.runs, (runs) => runs.filter(isPausedWithAi));
-    for (let runs = yield* paused; runs.length > 0; runs = yield* paused) {
-      yield* Effect.forEach(
-        runs,
-        ({ runId }) => selfMade("paused AI", runLocks.withLock(runId, stopLocked(runId))),
-        { concurrency: "unbounded", discard: true },
+
+    const retryHeldRemoval = Effect.fnUntraced(function* (run: Run) {
+      if (run.status !== "removing" || !heldRemovals.has(run.runId)) return;
+      if (!quiet.has(run.runId)) {
+        quiet.add(run.runId);
+        return;
+      }
+      heldRemovals.delete(run.runId);
+      // "Try again" may have started it already.
+      if (!(yield* FiberMap.has(steps, run.runId))) yield* launchRetry(run);
+    });
+
+    /** Whether the merge still has to be looked at. */
+    const look = Effect.fnUntraced(function* (runId: RunId) {
+      const run = yield* store.get(runId);
+      const waits = needsQuietThread(run);
+      if (waits && (yield* turn.isActive(run))) {
+        yield* stopTurn(run);
+        return true;
+      }
+      const isStale = run.status === "interrupted" ? isAiNotStopped : isAboutResumedTurn;
+      if (run.activity.some(({ text }) => isStale(text))) yield* replaceAiLine(runId);
+      if (waits) yield* retryHeldRemoval(run);
+      return waits;
+    });
+
+    let waiting = (yield* state.runs).filter(needsQuietThread).map(({ runId }) => runId);
+    while (waiting.length > 0) {
+      waiting = yield* Effect.filter(
+        waiting,
+        (runId) =>
+          selfMade("paused AI", runLocks.withLock(runId, look(runId))).pipe(
+            Effect.map(Option.getOrElse(() => true)),
+          ),
+        { concurrency: "unbounded" },
       );
-      yield* Effect.sleep(WATCH_INTERVAL);
+      if (waiting.length > 0) yield* Effect.sleep(WATCH_INTERVAL);
     }
   });
 

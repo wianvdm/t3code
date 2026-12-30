@@ -829,6 +829,9 @@ it.effect.each(removals)("$name keeps its order", ({ name, run, invoke, expected
     );
     const world = yield* makeWorld({ run, behaviour: { remove } });
     if (run.status === "removing") {
+      const { turn } = yield* pausedThread(world);
+      yield* Effect.forkChild(world.paused.keepPaused(turn));
+      yield* TestClock.adjust("10 seconds");
       yield* world.called("remove close");
       yield* world.reached((saved) => saved.removal?.error !== undefined);
     }
@@ -1532,7 +1535,7 @@ it.effect("a turn resumed after a restart is stopped, however late, until the us
     yield* Fiber.join(guard);
     expect(yield* world.count("ai.stop")).toBe(2);
     expect(yield* world.count("ai.resume")).toBe(1);
-    expect((yield* world.run).status).toBe("running");
+    expect(yield* world.run).toMatchObject({ status: "running", activity: [] });
   }),
 );
 
@@ -1584,10 +1587,10 @@ it.effect("a look during Continue leaves the turn alone that Continue took over"
 it.effect("a stop that fails is said once, is tried again, and leaves the merge paused", () =>
   Effect.gen(function* () {
     const world = yield* makeWorld({ run: PAUSED });
+    const { isActive, turn } = yield* pausedThread(world);
+    yield* Ref.set(isActive, true);
     const stop = failingThread(world, "ai.stop");
-    yield* Effect.forkChild(
-      world.paused.keepPaused({ isActive: () => Effect.succeed(true), stop }),
-    );
+    yield* Effect.forkChild(world.paused.keepPaused({ ...turn, stop }));
     yield* TestClock.adjust("25 seconds");
     expect(yield* world.count("ai.stop")).toBe(3);
     const { status, activity } = yield* world.run;
@@ -1595,7 +1598,35 @@ it.effect("a stop that fails is said once, is tried again, and leaves the merge 
     expect(activity.map(({ text }) => text)).toEqual([
       activityText.aiNotStopped(threadFailure.message),
     ]);
+
+    yield* Ref.set(isActive, false);
+    yield* TestClock.adjust("10 seconds");
+    expect(yield* world.run).toMatchObject({ status: "interrupted", activity: [] });
   }),
+);
+
+it.effect.each(["0 seconds", "5 seconds"] as const)(
+  "boot retries a removal only after the turn resumed %s later is stopped",
+  (later) =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ run: { ...removingFor("discard"), ai: aiOf() } });
+      const { isActive, turn } = yield* pausedThread(world);
+      const ended = yield* Deferred.make<void>();
+      const stop = (run: Run) => Deferred.await(ended).pipe(Effect.andThen(turn.stop(run)));
+      if (later === "0 seconds") yield* Ref.set(isActive, true);
+      const guard = yield* Effect.forkChild(world.paused.keepPaused({ ...turn, stop }));
+      yield* TestClock.adjust("5 seconds");
+      yield* Ref.set(isActive, true);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* world.count("remove discard")).toBe(0);
+
+      yield* Deferred.succeed(ended, undefined);
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.join(guard);
+      const order = ["ai.stop", "remove discard"];
+      expect((yield* world.calls).filter((call) => order.includes(call))).toEqual(order);
+      expect(yield* world.run).toMatchObject({ status: "discarded", activity: [] });
+    }),
 );
 
 it.effect.each([

@@ -169,7 +169,7 @@ describe("buildUpstreamMergePrompt", () => {
         "Reopen requests are refused; change the file directly when the check needs it.",
       );
       expect(fixPrompt).toContain(
-        "These were decided, and a fix may change them when a check needs it.",
+        "These were decided, and a fix may change them when a check needs it, but a choice to keep ours never goes to upstream's version.",
       );
       expect(fixPrompt).not.toContain("Never ask about a locked item.");
       expect(fixPrompt).not.toContain("ask to reopen it with `t3_upstream_sync_ask` kind `reopen`");

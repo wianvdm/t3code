@@ -18,6 +18,11 @@ const WORDS = {
     scope: "always",
     opening: "Before the rules went on, the merge folder was saved on branch ",
   },
+  editsMoved: {
+    scope: "always",
+    opening: "Your edits in ",
+    middle: " stood on the version from before the merge, ",
+  },
   commitKept: {
     scope: "always",
     opening: "A commit that only the missing merge folder held is saved on branch ",
@@ -100,6 +105,8 @@ export const activityText = {
     `${WORDS.editsSaved.opening}${branch} in ${checkout}, because it may hold your changes. To see one file of it, run there: git show ${branch}:<path>`,
   oldVersions: (branch: string, fileCount: number, files: string) =>
     `${WORDS.filesLeft.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`} whose version in the old merge folder was the one from before the merge: ${files}. The new folder holds the merged version. The old state is on branch ${branch}.`,
+  editsMoved: (branch: string, fileCount: number, files: string) =>
+    `${WORDS.editsMoved.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`}${WORDS.editsMoved.middle}so they were put on the merged one. Check them: ${files}. Your version is on branch ${branch}.`,
   commitKept: (branch: string, checkout: string) =>
     `${WORDS.commitKept.opening}${branch} in ${checkout}.`,
   changesUnread: () =>

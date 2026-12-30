@@ -264,7 +264,9 @@ const lockedSectionLines = (run: Run, room: number): ReadonlyArray<string> => {
   const note =
     purposeOf(run) === "items"
       ? []
-      : ["These were decided, and a fix may change them when a check needs it."];
+      : [
+          "These were decided, and a fix may change them when a check needs it, but a choice to keep ours never goes to upstream's version.",
+        ];
   return ["Locked items:", ...note, ...(entries.length === 0 ? ["- None."] : entries)];
 };
 
