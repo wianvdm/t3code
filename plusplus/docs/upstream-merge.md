@@ -20,8 +20,8 @@ The UI needs a `plusplus` or `fork` build or a dev server. It is absent from the
 
 ## Set up
 
-You need git, the fork's development tools, and a subscription model for AI. Checks need about 6 GB
-of free memory.
+You need git, the fork's development tools, and a subscription model for AI. Checks need a
+machine with 16 GB of memory or more; close other programs first.
 
 Use a **normal PowerShell window**, not T3 Code's terminal. Choose a new folder outside your daily
 checkout and `.t3`. Paste this block into **every** PowerShell window used for the guide. It clears
