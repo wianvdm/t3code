@@ -1,4 +1,4 @@
-import type { Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import type { Item, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { useGT } from "gt-react";
 
 import { Button, cn, Tooltip, TooltipPopup, TooltipTrigger } from "../../facade";
@@ -50,6 +50,16 @@ function ItemPath({ path }: { readonly path: string }) {
   );
 }
 
+/** The changes the user locked in an item whose other changes are not theirs, or null. */
+export function lockedChoicesText(item: Item, gt: ReturnType<typeof useGT>): string | null {
+  const total = item.changes.length;
+  const decided = item.changes.filter(
+    (change) => change.locked === true && change.choice !== undefined,
+  ).length;
+  if (decided === 0 || decided === total) return null;
+  return gt`${{ decided }} of ${{ total }} decided by you`;
+}
+
 type ItemBadgeProps = {
   readonly resolved: Pick<ResolvedItem, "status" | "decidedChanges" | "totalChanges">;
 };
@@ -90,6 +100,11 @@ export function ItemHeader({ resolved, position }: ItemHeaderProps) {
   const gt = useGT();
   const { item, decidedChanges, totalChanges } = resolved;
   const partlyDecided = resolved.decidedBy === null && totalChanges > 1 && decidedChanges > 0;
+  const choicesMade =
+    lockedChoicesText(item, gt) ??
+    (partlyDecided
+      ? gt`${{ decided: decidedChanges }} of ${{ total: totalChanges }} changes decided`
+      : null);
   return (
     <header className="space-y-1">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -114,11 +129,9 @@ export function ItemHeader({ resolved, position }: ItemHeaderProps) {
         </span>
       </div>
       <p className={HELP_CLASS}>{item.summary}</p>
-      {partlyDecided ? (
-        <p className="text-xs text-warning-foreground">
-          {gt`${{ decided: decidedChanges }} of ${{ total: totalChanges }} changes decided`}
-        </p>
-      ) : null}
+      {choicesMade === null ? null : (
+        <p className="text-xs text-warning-foreground">{choicesMade}</p>
+      )}
     </header>
   );
 }

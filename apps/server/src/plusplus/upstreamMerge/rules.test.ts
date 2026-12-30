@@ -11,6 +11,7 @@ import {
   type Stop,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
+import { activityText, isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -496,6 +497,9 @@ describe("run", () => {
         expect(saved.items).toEqual(FOUND);
         expect(saved.checks.results).toEqual([CHECK]);
         expect((yield* test.state.readOutput(RUN_ID, "rules")).text).toContain(logged);
+        expect(saved.activity.map(({ text }) => [isImportantActivity(text), text])).toEqual([
+          ["always", activityText.changesUnread()],
+        ]);
       }),
     ),
   );

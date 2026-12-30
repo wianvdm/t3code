@@ -1011,6 +1011,28 @@ it("does not claim nothing is lost while a choice is not saved", async () => {
   await expect.element(page.getByText(/Nothing is lost/)).not.toBeInTheDocument();
 });
 
+it.each([
+  { name: "main-moved", press: "Rebuild the merge", folder: "old folder" },
+  { name: "merged", press: "Close this merge", folder: "merge folder" },
+  // The folder is already gone, so closing deletes nothing.
+  { name: "discard-gone", press: "Close this merge", folder: null },
+] as const)(
+  "says what the click deletes beside $press on $name",
+  async ({ name, press, folder }) => {
+    await using _app = await setup(mergeFixtures[name].snapshot);
+    await page.viewport(420, 800);
+    await expect.element(button(press)).toBeVisible();
+    const sentence = page.getByText(/Files that \.gitignore hides, such as \.env\.local/);
+    if (folder === null) {
+      await expect.element(sentence).not.toBeInTheDocument();
+      return;
+    }
+    await expect.element(sentence).toMatchTextContent(`are deleted with the ${folder}.`);
+    sentence.element().scrollIntoView({ block: "nearest" });
+    await expect.element(sentence).toBeInViewport({ ratio: 1 });
+  },
+);
+
 /** Labels that send a command and are not stop exits. */
 const OTHER_COMMAND_LABELS: ReadonlySet<string> = new Set([
   "Continue to checks",

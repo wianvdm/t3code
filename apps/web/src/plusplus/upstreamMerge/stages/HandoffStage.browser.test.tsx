@@ -1,10 +1,11 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- only the socket driver is replaced; all merge state crosses the real RPC boundary.
-import { ORCHESTRATION_V2_WS_METHODS, ProjectId, WS_METHODS } from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS, ProjectId, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import {
   MergeFailure,
   UPSTREAM_MERGE_WS_METHODS,
   type Item,
   type ItemKind,
+  type Run,
   type Snapshot,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type * as Context from "effect/Context";
@@ -65,6 +66,7 @@ vi.mock(
 );
 
 const PROJECT_ID = ProjectId.make("project-handoff");
+const NO_DEFAULT_PROJECT_ID = ProjectId.make("project-handoff-no-default");
 const TIME = "2026-12-27T08:00:00.000Z";
 
 // The shell stays subscribed across tests, so every test serves this same project.
@@ -80,6 +82,13 @@ const forkProject = {
   scripts: [],
   createdAt: TIME,
   updatedAt: TIME,
+};
+
+const noDefaultProject = {
+  ...forkProject,
+  id: NO_DEFAULT_PROJECT_ID,
+  title: "fork-no-default",
+  defaultModelSelection: null,
 };
 
 const shellItems = [
@@ -134,11 +143,15 @@ const ITEMS: ReadonlyArray<Item> = [
   item("src/i.ts", "both-changed", yours()),
 ];
 
-function handoffSnapshot(runId: string): Snapshot {
+function handoffSnapshot(
+  runId: string,
+  projectId: ProjectId = PROJECT_ID,
+  runOverrides: Partial<Run> = {},
+): Snapshot {
   const { snapshot } = mergeFixtures.handoff;
   return {
     ...snapshot,
-    run: { ...snapshot.run!, runId, projectId: PROJECT_ID, items: [...ITEMS] },
+    run: { ...snapshot.run!, runId, projectId, items: [...ITEMS], ...runOverrides },
   };
 }
 
@@ -228,13 +241,17 @@ function answerModels(stack: AsyncDisposableStack, failing: () => boolean) {
   );
 }
 
-async function setup(runId: string, prepare?: (stack: AsyncDisposableStack) => void) {
+async function setup(
+  runId: string,
+  prepare?: (stack: AsyncDisposableStack) => void,
+  options?: { readonly projectId?: ProjectId; readonly run?: Partial<Run> },
+) {
   closeReview();
   const stack = new AsyncDisposableStack();
   silent = false;
   await page.viewport(1000, 900);
-  stack.use(installFakeEnvironment([], { extraProjects: [forkProject] }));
-  publish(handoffSnapshot(runId));
+  stack.use(installFakeEnvironment([], { extraProjects: [forkProject, noDefaultProject] }));
+  publish(handoffSnapshot(runId, options?.projectId, options?.run));
   stack.use(answerRpc(UPSTREAM_MERGE_WS_METHODS.subscribe, mergeSubscription));
   answerModels(stack, () => false);
   const handedOver: unknown[] = [];
@@ -308,6 +325,20 @@ it("does not hand over before a reconnected session sends the run", async () => 
   socket.drop();
 
   await expect.element(primary()).toBeDisabled();
+});
+
+it("says that a partly decided item goes to AI with the user's changes locked", async () => {
+  const changes = [
+    { id: "change-1", label: "Guard", line: 1, choice: "ours" as const },
+    { id: "change-2", label: "Retry", line: 2 },
+  ];
+  await using _app = await setup("run-partly", undefined, {
+    run: { items: [item("src/b.ts", "both-changed", { changes })] },
+  });
+
+  await expect
+    .element(page.getByText("1 item is partly decided. It goes to AI with your changes locked."))
+    .toBeVisible();
 });
 
 it("states what goes to AI and sends only the run on the primary click", async () => {
@@ -457,4 +488,36 @@ it("keeps the review open and shows the server's reason when the handoff is refu
   await expect.element(page.getByText("The rules are not done yet.")).toBeVisible();
   await expect.element(heading()).toBeVisible();
   await expect.element(primary()).toBeEnabled();
+});
+
+it("sends the shown model on a first handoff without a project default, but leaves an existing thread alone", async () => {
+  {
+    await using first = await setup("run-no-default", undefined, {
+      projectId: NO_DEFAULT_PROJECT_ID,
+    });
+    await button("More").click();
+    await expect.element(button("Model")).toHaveTextContent("GPT-5.4");
+    await primary().click();
+
+    await expect.element(page.getByText("Deciding")).toBeVisible();
+    expect(first.handedOver).toStrictEqual([
+      { runId: "run-no-default", model: { instanceId: "codex", model: "gpt-5.4" } },
+    ]);
+  }
+
+  await using existing = await setup("run-existing-thread", undefined, {
+    projectId: NO_DEFAULT_PROJECT_ID,
+    run: {
+      ai: {
+        threadId: ThreadId.make("thread-existing"),
+        purpose: "items",
+        state: "stopped",
+        requests: [],
+      },
+    },
+  });
+  await primary().click();
+
+  await expect.element(page.getByText("Deciding")).toBeVisible();
+  expect(existing.handedOver).toStrictEqual([{ runId: "run-existing-thread" }]);
 });

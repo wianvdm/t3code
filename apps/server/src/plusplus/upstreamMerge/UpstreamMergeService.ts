@@ -25,6 +25,7 @@ import {
   type SubscriptionEvent,
   Tag,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -50,6 +51,9 @@ import * as Stream from "effect/Stream";
 import { ProjectService } from "../facade.ts";
 import { GitVcsDriver } from "../facade.server.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
+import { isMergeTurnActive } from "./aiWatch.ts";
+import { trimActivity } from "./applyDecisions.ts";
+import { readBaseSha } from "./facts.ts";
 import * as KeptWork from "./keptWork.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
@@ -176,6 +180,24 @@ export class UpstreamMergeService extends Context.Service<
   }
 >()("t3/plusplus/upstreamMerge/UpstreamMergeService") {}
 
+/** The thread calls of a merge that waits for the user after a restart. */
+export interface PausedTurn<R> {
+  readonly isActive: (run: Run) => Effect.Effect<boolean, MergeFailure, R>;
+  readonly stop: ThreadCall<R>;
+}
+
+/** Apart from `UpstreamMergeService`, because no client or agent may call it. */
+export class PausedMerges extends Context.Service<
+  PausedMerges,
+  {
+    /**
+     * Stops every turn in the thread of an interrupted merge, however late it starts. Ends once no
+     * such merge is left, because only a restart interrupts one.
+     */
+    readonly keepPaused: <R>(turn: PausedTurn<R>) => Effect.Effect<void, never, R>;
+  }
+>()("t3/plusplus/upstreamMerge/UpstreamMergeService/PausedMerges") {}
+
 const WATCH_INTERVAL = Duration.seconds(10);
 /** Counted in watch intervals: 30 seconds while CI runs, else 60. */
 const CI_REFRESH_TICKS = 3;
@@ -222,6 +244,7 @@ const stopAt = (run: Run, code: Stop["code"], message: string): Outcome => ({
 const isRefreshed = (run: Run) =>
   run.status !== "removing" && run.status !== "discarded" && run.status !== "closed";
 const isActive = (run: Run) => isRefreshed(run) && run.status !== "done";
+const isPausedWithAi = (run: Run) => run.status === "interrupted" && run.ai !== undefined;
 const isInCi = (run: Run) => run.ship?.stage === "ci";
 const isWatched = (run: Run) =>
   (run.status === "running" || run.status === "waiting") &&
@@ -351,7 +374,7 @@ const make = Effect.gen(function* () {
     });
 
   /** A call nobody asked for. Its failure is logged once per module and changes nothing. */
-  const selfMade = <A>(module: string, call: Effect.Effect<A, MergeFailure>) =>
+  const selfMade = <A, R>(module: string, call: Effect.Effect<A, MergeFailure, R>) =>
     withoutDefects(call).pipe(
       Effect.asSome,
       Effect.catch((error) => reportOnce(module, error).pipe(Effect.as(Option.none<A>()))),
@@ -620,7 +643,10 @@ const make = Effect.gen(function* () {
 
   const runCommit = Effect.fn("UpstreamMergeService.runCommit")(function* (run: Run) {
     yield* state.clearOutput(run.runId, "commit");
-    return yield* settle(run, yield* outcomeOf(run, checks.commit(run)));
+    const outcome = yield* outcomeOf(run, checks.commit(run));
+    const settled = yield* settle(run, outcome);
+    if (!("stopped" in outcome)) yield* refreshAfterCommit(run.runId);
+    return settled;
   });
 
   const callChecks = Effect.fn("UpstreamMergeService.callChecks")(function* (
@@ -890,6 +916,29 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
+  /**
+   * The offer can be hours old, and GitHub refuses a merge on an old base only at the very end. So
+   * nothing starts either while origin cannot say where the base is.
+   */
+  const requireCurrentBase = Effect.fn("UpstreamMergeService.requireCurrentBase")(function* (
+    project: MergeProject,
+    checkedSha: string,
+  ) {
+    const { baseBranch } = config;
+    const base = yield* readBaseSha(project, baseBranch).pipe(
+      Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+    );
+    if (!base.known) {
+      return yield* failure("operation_failed", `${base.reason}\nNo merge was started.`);
+    }
+    if (base.value === checkedSha) return;
+    yield* background("release check", checkReleaseUnasked(project));
+    return yield* failure(
+      "stale",
+      `origin/${baseBranch} moved since the release was checked. The release is being checked again. Start the merge when that is done.`,
+    );
+  });
+
   const readPins = Effect.fn("UpstreamMergeService.readPins")(function* (
     project: MergeProject,
     offered: Release,
@@ -898,6 +947,7 @@ const make = Effect.gen(function* () {
       return yield* failure("invalid_state", "Check the release again first.");
     }
     const { baseSha, upstreamSha } = offered.trial;
+    yield* requireCurrentBase(project, baseSha);
     const result = yield* git
       .execute({
         operation: "UpstreamMergeService.readPins",
@@ -1010,6 +1060,13 @@ const make = Effect.gen(function* () {
 
   const refreshRun = (runId: RunId) =>
     background(`refresh of ${runId}`, runLocks.withLock(runId, refreshLocked(runId)));
+
+  /** Under its own key, because a refresh that already runs may have read before the commit. */
+  const refreshAfterCommit = (runId: RunId) =>
+    background(
+      `refresh after the commit of ${runId}`,
+      runLocks.withLock(runId, refreshLocked(runId)),
+    );
 
   const rerunChecksAfterAi = (run: Run) => {
     // The same start as a fix the user saved.
@@ -1151,6 +1208,51 @@ const make = Effect.gen(function* () {
     yield* Effect.forkIn(ticker, scope);
   }
 
+  // After a restart
+
+  /** `told` keeps one line of each kind per run until the next restart. */
+  const tellOnce = Effect.fn("UpstreamMergeService.tellOnce")(function* (
+    runId: RunId,
+    text: string,
+    told: Set<RunId>,
+  ) {
+    if (told.has(runId)) return;
+    const at = yield* currentTime;
+    yield* store.change(runId, {}, (current) => ({
+      ...current,
+      activity: trimActivity([...current.activity, { at, by: "app", text }]),
+    }));
+    told.add(runId);
+  });
+
+  const keepPaused = Effect.fn("UpstreamMergeService.keepPaused")(function* <R>(
+    turn: PausedTurn<R>,
+  ) {
+    if (config.error !== null) return;
+    const toldStopped = new Set<RunId>();
+    const toldFailed = new Set<RunId>();
+    const stopLocked = Effect.fnUntraced(function* (runId: RunId) {
+      const run = yield* store.get(runId);
+      // The user may have continued while this waited for the lock.
+      if (!isPausedWithAi(run) || !(yield* turn.isActive(run))) return;
+      yield* callThread(turn.stop(run)).pipe(
+        Effect.tapError(({ message }) =>
+          tellOnce(runId, activityText.aiNotStopped(message), toldFailed),
+        ),
+      );
+      yield* tellOnce(runId, activityText.aiStopped(), toldStopped);
+    });
+    const paused = Effect.map(state.runs, (runs) => runs.filter(isPausedWithAi));
+    for (let runs = yield* paused; runs.length > 0; runs = yield* paused) {
+      yield* Effect.forEach(
+        runs,
+        ({ runId }) => selfMade("paused AI", runLocks.withLock(runId, stopLocked(runId))),
+        { concurrency: "unbounded", discard: true },
+      );
+      yield* Effect.sleep(WATCH_INTERVAL);
+    }
+  });
+
   // Agents
 
   const requireAgentTurn = Effect.fn("UpstreamMergeService.requireAgentTurn")(function* (
@@ -1174,7 +1276,7 @@ const make = Effect.gen(function* () {
   const refuseReplacement = () =>
     Effect.fail(failure("run_active", "This project already has a merge."));
 
-  return UpstreamMergeService.of({
+  const service = UpstreamMergeService.of({
     subscribe,
     checkRelease,
     setOffer,
@@ -1343,6 +1445,18 @@ const make = Effect.gen(function* () {
       ),
     },
   });
+  return Context.make(UpstreamMergeService, service).pipe(
+    Context.add(PausedMerges, PausedMerges.of({ keepPaused })),
+  );
 });
 
-export const layer = Layer.effect(UpstreamMergeService, make);
+export const layer = Layer.effectContext(make);
+
+/** T3 resumes a cut-off turn after a restart. Belongs above the thread runtime, which can stop it. */
+export const layerPausedMerges = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const { keepPaused } = yield* PausedMerges;
+    const { stop } = yield* AiModule;
+    yield* Effect.forkScoped(keepPaused({ isActive: isMergeTurnActive, stop }));
+  }),
+);

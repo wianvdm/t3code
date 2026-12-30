@@ -18,6 +18,8 @@ const DEFAULT_CHECKOUT_WORKERS = "6";
 
 const REF_MISSING = 1;
 const NO_COMMIT = "0".repeat(40);
+/** Git's own advice for this is to prune, which can drop the last holder of a commit. */
+const STILL_REGISTERED = /missing but (?:already registered|locked) worktree/u;
 
 const operationFailed = (cause: { readonly message: string }) =>
   new MergeFailure({ code: "operation_failed", message: cause.message });
@@ -160,6 +162,11 @@ const markFolder = Effect.fn("MergeSetup.markFolder")(function* (run: Run) {
   return yield* operationFailed({ message: "Git could not unlock the new merge folder." });
 });
 
+const stillRegisteredLines = ({ worktreePath }: Run) => [
+  `An earlier merge folder is still registered at '${worktreePath}', but the folder is gone.`,
+  "It may hold a commit that is nowhere else. Discard this merge: T3 Code puts such a commit on a branch first. Then start the merge again.",
+];
+
 /**
  * A full checkout: in a sparse one `git add`, `git rm` and `git checkout <commit> --` refuse or skip
  * the files that are left out, and the rules have to stage those. Runs outside the git driver,
@@ -202,7 +209,11 @@ const addWorktree = Effect.fn("MergeSetup.addWorktree")(function* (run: Run) {
   const stop: Stop = {
     step: "rules",
     code: "folder",
-    lines: lines.length > 0 ? lines : [`git worktree add ended with code ${result.exitCode}.`],
+    lines: lines.some((line) => STILL_REGISTERED.test(line))
+      ? stillRegisteredLines(run)
+      : lines.length > 0
+        ? lines
+        : [`git worktree add ended with code ${result.exitCode}.`],
     action: "rebuild",
     hasOutput: false,
   };

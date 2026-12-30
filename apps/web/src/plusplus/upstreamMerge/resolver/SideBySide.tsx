@@ -157,7 +157,7 @@ function SideBySideChange(props: ViewProps & { readonly change: ResolvedChange }
   const changeLabelId = useId();
   return (
     <section className="space-y-2" aria-label={change.label}>
-      <h3 className="text-sm font-medium">
+      <h3 className="text-sm font-medium wrap-anywhere">
         <span id={changeLabelId}>{change.label}</span>{" "}
         <span className="text-muted-foreground">{gt`line ${{ line: change.line }}`}</span>
       </h3>

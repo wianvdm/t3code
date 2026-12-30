@@ -236,8 +236,6 @@ function Failed({ run, view }: StageProps) {
   const gt = useGT();
   const checks = run.checks.results;
   const failed = checks.filter((check) => check.state === "failed");
-  // With no file to edit here, the other way is the merge folder and a new run.
-  const nothingToEdit = useFixPaths(run, failed).items.length === 0;
   return (
     <>
       <FailureAlert run={run} problems={problemCount(failed)} />
@@ -245,7 +243,7 @@ function Failed({ run, view }: StageProps) {
         <CheckRows checks={checks} run={run} />
       </StageCard>
       <Fixes run={run} view={view} failed={failed} />
-      {nothingToEdit || hasUserOnly(checks) ? <RunAgain run={run} view={view} /> : null}
+      <RunAgain run={run} view={view} />
     </>
   );
 }

@@ -139,13 +139,22 @@ const GIT_OUTPUT_BYTES = 32 * 1024 * 1024;
 const MAX_OUTPUT_CHARACTERS = 1024 * 1024;
 const LAST_LINES = 15;
 
-// The sync variables exempt a run from fork rules, so no command inherits them from the server.
+// No command inherits these from the server: the sync ones exempt a run from fork rules, and each
+// of the others changes what a test run reports.
 const CLEAN_ENVIRONMENT: Readonly<Record<string, string | undefined>> = {
   ELECTRON_RUN_AS_NODE: undefined,
   UPSTREAM_SYNC: undefined,
   SYNC_DESIGNATION_ERROR: undefined,
   SYNC_MERGE_RESULT: undefined,
   UPSTREAM_SYNC_FINISH_TAG: undefined,
+  // Overrides the server tests' one file at a time.
+  VITEST_MAX_WORKERS: undefined,
+  // Rewrites a failing snapshot and passes it.
+  UPDATE_SNAPSHOT: undefined,
+  // "production" breaks component tests.
+  NODE_ENV: undefined,
+  // Runs the upstream tests the fork expects to fail.
+  T3_RUN_DIVERGENT_TESTS: undefined,
 };
 
 const operationFailed = (cause: { readonly message: string }) =>
@@ -249,8 +258,8 @@ const LINE_PATTERNS: ReadonlyArray<RegExp> = [
   new RegExp(`^\\s*(${FILE})\\((\\d+),\\d+\\):\\s*(?:error|warning)\\b`),
   // tsc and oxlint: `path:line:col`, also inside `╭─[path:line:col]`
   new RegExp(`(?:^|[\\s\\[(])(${FILE}):(\\d+):\\d+`),
-  // vitest: ` FAIL  [project] path > suite > test`
-  new RegExp(`^\\s*FAIL\\s+(?:\\S+\\s+){0,2}?(${FILE})(?=\\s|$)`),
+  // vitest: ` FAIL  [project] path > suite > test`, where a browser project is three words
+  new RegExp(`^\\s*FAIL\\s+(?:\\S+\\s+){0,3}?(${FILE})(?=\\s|$)`),
   // oxfmt: `path (12ms)`
   new RegExp(`^\\s*(${ROOTS}/${RELATIVE_FILE})(?:\\s+\\(\\d+ms\\))?\\s*$`),
 ];
@@ -348,12 +357,28 @@ const VITEST_FAILURE = /^\s*FAIL\s+/;
 // Vitest's banner over each error that no test caught. The message is on the next line.
 const VITEST_UNHANDLED = /^⎯+ (?:Unhandled (?:Rejection|Error)|Uncaught Exception) ⎯+$/;
 const STACK_LOCATION = /^\s*(?:at\s|❯\s)/;
+// A passed or skipped test's line. Its name may read like a location.
+const VITEST_QUIET_TEST = /^\s*[✓↓]\s/;
+const VITEST_TIME_LIMIT = /^\w*Error: (?:Test|Hook) timed out in \d+ms/;
+const RAN_OUT_OF_TIME =
+  "It ran out of time. That can be a busy computer or a real hang. Close other programs and run the checks again. If it repeats, it is a real fault.";
+
+/** The error under a `FAIL` line. Vitest names tests with the same error one under another. */
+const vitestDetail = (lines: ReadonlyArray<string>, index: number) => {
+  const detail = lines
+    .slice(index + 1)
+    .find((line) => !VITEST_FAILURE.test(line))
+    ?.trim();
+  if (detail === undefined || !VITEST_TIME_LIMIT.test(detail)) return detail;
+  return `${detail}\n${RAN_OUT_OF_TIME}`;
+};
 
 const parseFindings = (lines: ReadonlyArray<string>, where: Where): ReadonlyArray<Finding> => {
   const found = new Map<string, Finding>();
   let previousKey: string | undefined;
   lines.forEach((_, index) => {
     const line = lines[index]!;
+    if (VITEST_QUIET_TEST.test(line)) return;
     const unhandled = VITEST_UNHANDLED.test(line) ? lines[index + 1]?.trim() : undefined;
     if (unhandled) {
       previousKey = `unhandled:${index}`;
@@ -374,7 +399,7 @@ const parseFindings = (lines: ReadonlyArray<string>, where: Where): ReadonlyArra
       found.set(previousKey, { ...finding, message: previous.message });
       return;
     }
-    const detail = VITEST_FAILURE.test(line) ? lines[index + 1]?.trim() : undefined;
+    const detail = VITEST_FAILURE.test(line) ? vitestDetail(lines, index) : undefined;
     const withDetail = detail ? { ...finding, message: `${finding.message}\n${detail}` } : finding;
     const key = `${withDetail.path}:${withDetail.line ?? ""}:${withDetail.message}`;
     found.set(key, withDetail);
@@ -458,7 +483,7 @@ const runCommand = Effect.fn("upstreamMerge.checkList.runCommand")(function* (
         broken(notStarted(error.command, error.message), [spawnCause(error)]),
       ProcessTimeoutError: (error) => {
         const limit = error.limit === "idle" ? command.idleLimit : command.totalLimit;
-        const reason = `${name} exceeded its ${error.limit} time limit of ${Duration.format(limit)}.`;
+        const reason = `${name} exceeded its ${error.limit} time limit of ${Duration.format(limit)}. ${RAN_OUT_OF_TIME}`;
         return broken(reason, failureLines(error));
       },
     }),
@@ -714,10 +739,10 @@ const testCommands = (files: ReadonlyArray<string>): ReadonlyArray<Command> => {
   });
   const vitest = chunksOf(files.filter((file) => !NODE_TEST.test(file)));
   const node = chunksOf(files.filter((file) => NODE_TEST.test(file)));
+  // Verbose prints each test as it ends, so a long file is not silent until the idle limit.
+  const flags = ["--passWithNoTests", "--maxWorkers=2", "--reporter=verbose"];
   return [
-    ...vitest.map((chunk) =>
-      commandOf(["test", "run", "--passWithNoTests", "--maxWorkers=2", ...chunk]),
-    ),
+    ...vitest.map((chunk) => commandOf(["test", "run", ...flags, ...chunk])),
     ...node.map((chunk) => commandOf(["exec", "node", "--test", ...chunk])),
   ];
 };

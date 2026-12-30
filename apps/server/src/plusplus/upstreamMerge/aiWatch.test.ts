@@ -20,9 +20,16 @@ import type * as Scope from "effect/Scope";
 
 import * as ServerConfig from "../../config.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
-import { ProjectionStoreV2 } from "../facade.ts";
+import { ProjectionStoreV2, ThreadManagementService } from "../facade.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
-import { applyAnswers, isTurnActive, settleAnswers, watch, type WatchMemory } from "./aiWatch.ts";
+import {
+  applyAnswers,
+  isMergeTurnActive,
+  isTurnActive,
+  settleAnswers,
+  watch,
+  type WatchMemory,
+} from "./aiWatch.ts";
 import { reopenForAi, reopenForUser } from "./settleFolder.ts";
 import { DecisionsModule, RunStore } from "./modules.ts";
 import { acceptCommand, applyOutcome, type RunCommand } from "./runMachine.ts";
@@ -333,6 +340,27 @@ describe("active AI work", () => {
     }),
   );
 });
+
+it.effect("only a turn in the merge's own thread and project counts as its AI", () =>
+  Effect.gen(function* () {
+    const asked: Array<ThreadId> = [];
+    const isActive = (thread: OrchestrationV2ThreadShell | null) =>
+      isMergeTurnActive(makeRun()).pipe(
+        Effect.provideService(ThreadManagementService.ThreadManagementService, {
+          getThreadShell: (id: ThreadId) => Effect.sync(() => (asked.push(id), thread)),
+        } as Pick<
+          ThreadManagementService.ThreadManagementService["Service"],
+          "getThreadShell"
+        > as ThreadManagementService.ThreadManagementService["Service"]),
+      );
+    const working = makeThread({ status: "running" });
+    expect(yield* isActive(working)).toBe(true);
+    expect(yield* isActive(makeThread())).toBe(false);
+    expect(yield* isActive({ ...working, projectId: ProjectId.make("project-2") })).toBe(false);
+    expect(yield* isActive(null)).toBe(false);
+    expect(new Set(asked)).toEqual(new Set([THREAD_ID]));
+  }),
+);
 
 describe("service-owned work", () => {
   it.effect.each([

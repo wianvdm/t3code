@@ -49,14 +49,6 @@
 /apps/desktop/src/app/DesktopVariant.ts @WianVDM
 /apps/desktop/src/app/DesktopVariant.test.ts @WianVDM
 /apps/desktop/resources/linux/com.t3tools.t3code.plusplus.metainfo.xml @WianVDM
-/apps/web/src/components/upstreamRelease.logic.ts @WianVDM
-/apps/web/src/components/upstreamRelease.logic.test.ts @WianVDM
-/apps/web/src/state/upstreamRelease.ts @WianVDM
-/apps/web/src/state/upstreamRelease.test.ts @WianVDM
-/apps/web/src/components/settings/UpstreamReleaseRow.tsx @WianVDM
-/apps/web/src/components/settings/UpstreamReleaseRow.browser.test.tsx @WianVDM
-/apps/web/src/components/sidebar/SidebarUpstreamReleasePill.tsx @WianVDM
-/apps/web/src/components/sidebar/SidebarUpstreamReleasePill.browser.test.tsx @WianVDM
 
 # The seam registry, sync history, and ++ rules.
 /plusplus/ @WianVDM

@@ -2778,8 +2778,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }
         }
       }
-      const clean = execute({
+      const clean = vcsProcess.run({
         operation,
+        command: "git",
         cwd: input.cwd,
         args: [...longPaths, "clean", "-fd", "--", ...scope],
         env: { LC_ALL: "C" },
@@ -2798,8 +2799,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }
       if (cleaned.exitCode === 0 && /^Removing /m.test(cleaned.stdout)) {
         yield* recreateWorkspace;
-        const remaining = yield* execute({
+        const remaining = yield* vcsProcess.run({
           operation,
+          command: "git",
           cwd: input.cwd,
           args: [...longPaths, "clean", "-dn", "--", ...scope],
           env: { LC_ALL: "C" },

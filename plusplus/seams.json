@@ -5834,7 +5834,7 @@
       ]
     },
     "apps/server/src/server.ts": {
-      "delta": [5, 0],
+      "delta": [7, 0],
       "seams": [
         {
           "id": "upstream-sync.server-vcs-import",
@@ -5871,6 +5871,42 @@
           },
           "reason": "Upstream-merge, project-instructions and token-efficiency layers enter at the head of the VCS chain.",
           "fingerprint": "sha256:53f2e8dbf90d5ddb"
+        },
+        {
+          "id": "upstream-sync.server-paused-merges-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "./plusplus/upstreamMerge/UpstreamMergeService.ts",
+            "names": ["layerPausedMerges"]
+          },
+          "anchor": {
+            "import": {
+              "from": "./sourceControl/sourceControlDefinitions.ts"
+            }
+          },
+          "reason": "The guard of a merge that a restart paused lives with the ++ merge service.",
+          "fingerprint": "sha256:89442d7f15d033ea"
+        },
+        {
+          "id": "upstream-sync.server-paused-merges",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "layerPausedMerges",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "layerMakeRoutes",
+              "kind": "CallExpression",
+              "text": "Layer.mergeAll(\n  Layer.mergeAll(\n    HttpApiBuilder.layer(EnvironmentHttpApi)"
+            }
+          },
+          "reason": "T3 resumes AI turns after a restart. Stopping one for a paused merge needs the thread runtime, which only the route layers sit above.",
+          "fingerprint": "sha256:31f3c70cc7f75fab"
         }
       ]
     },
@@ -6210,6 +6246,98 @@
           "issue": 175,
           "permanent": true,
           "fingerprint": "sha256:8467dba30ecd0d35"
+        }
+      ]
+    },
+    "apps/server/src/vcs/GitVcsDriver.test.ts": {
+      "delta": [8, 0],
+      "seams": [
+        {
+          "id": "windows-host-fixes.git-checkpoint-filter-socket",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "// Windows resets the connection of a killed filter.\n            socket.on(\"error\", (error: NodeJS.ErrnoException) => {\n              if (error.code !== \"ECONNRESET\") throw error;\n            });",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ExpressionStatement",
+              "text": "connected.resolve(socket);"
+            }
+          },
+          "reason": "Windows resets a socket when the test kills its Git filter, so ignore that expected reset.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:f490619cc02781dc"
+        },
+        {
+          "id": "windows-host-fixes.git-status-filter-socket",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "// Windows resets the connection of a killed filter.\n            socket.on(\"error\", (error: NodeJS.ErrnoException) => {\n              if (error.code !== \"ECONNRESET\") throw error;\n            });",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ExpressionStatement",
+              "text": "connected.resolve();"
+            }
+          },
+          "reason": "Windows resets a socket when the test kills its Git filter, so ignore that expected reset.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:e0b1a630785d03c9"
+        }
+      ]
+    },
+    "apps/server/src/vcs/GitVcsDriver.ts": {
+      "delta": [4, 2],
+      "seams": [
+        {
+          "id": "windows-host-fixes.git-restore-clean-cwd",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const clean = vcsProcess.run({\n        operation,\n        command: \"git\",\n        cwd: input.cwd,\n        args: [...longPaths, \"clean\", \"-fd\", \"--\", ...scope],\n        env: { LC_ALL: \"C\" },\n        allowNonZeroExit: true,\n        onSpawn,\n      });"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const clean = execute({"
+            }
+          },
+          "reason": "Git clean protects its process working directory, so restore must start it in the workspace instead of the server directory.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:e1c0c701ee8f6710"
+        },
+        {
+          "id": "windows-host-fixes.git-restore-clean-dry-run-cwd",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const remaining = yield* vcsProcess.run({\n          operation,\n          command: \"git\",\n          cwd: input.cwd,\n          args: [...longPaths, \"clean\", \"-dn\", \"--\", ...scope],\n          env: { LC_ALL: \"C\" },\n        });"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const remaining = yield* execute({"
+            }
+          },
+          "reason": "The clean dry run must inspect the same paths as the real clean from the workspace working directory.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:0486abc7cabd26d7"
         }
       ]
     },

@@ -14,6 +14,15 @@ export const KEEP_BRANCH = /\b(keep-[0-9a-f]{7}(?:-\d+)?)\b/u;
 // A sentence is built from the same words it is recognised by, so rewording it cannot hide it.
 const WORDS = {
   folderSaved: { scope: "always", opening: "The old merge folder is saved on branch " },
+  editsSaved: {
+    scope: "always",
+    opening: "Before the rules went on, the merge folder was saved on branch ",
+  },
+  commitKept: {
+    scope: "always",
+    opening: "A commit that only the missing merge folder held is saved on branch ",
+  },
+  changesUnread: { scope: "always", opening: "The changes inside the files could not be read, " },
   changesLeft: {
     scope: "always",
     opening: "The changes on branch ",
@@ -29,6 +38,15 @@ const WORDS = {
   filesLeft: { scope: "always", opening: "Not carried over: " },
   branchGone: { scope: "always", opening: "Nothing was carried over: branch " },
   folderLeft: { scope: "always", opening: "An old merge folder is still at '" },
+  aiStopped: {
+    scope: "always",
+    opening: "The app stopped AI, which had gone on by itself after a restart. ",
+  },
+  aiNotStopped: {
+    scope: "step",
+    opening:
+      "The app could not stop AI, which went on by itself after a restart, and keeps trying: ",
+  },
   tagMoved: {
     scope: "always",
     opening: "The upstream tag ",
@@ -77,7 +95,15 @@ const ALL_WORDS: ReadonlyArray<FixedWords> = Object.values(WORDS);
 /** The run's activity lines a user must see. `files` is a list already joined for reading. */
 export const activityText = {
   folderSaved: (branch: string, checkout: string) =>
-    `${WORDS.folderSaved.opening}${branch} in ${checkout}. To see one file of it, run there: git show ${branch}:<path>`,
+    `${WORDS.folderSaved.opening}${branch} in ${checkout}. To see one file of it, run there: git show ${branch}:<path>. Files that the project's own .gitignore names are not on it.`,
+  editsSaved: (branch: string, checkout: string) =>
+    `${WORDS.editsSaved.opening}${branch} in ${checkout}, because it may hold your changes. To see one file of it, run there: git show ${branch}:<path>`,
+  oldVersions: (branch: string, fileCount: number, files: string) =>
+    `${WORDS.filesLeft.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`} whose version in the old merge folder was the one from before the merge: ${files}. The new folder holds the merged version. The old state is on branch ${branch}.`,
+  commitKept: (branch: string, checkout: string) =>
+    `${WORDS.commitKept.opening}${branch} in ${checkout}.`,
+  changesUnread: () =>
+    `${WORDS.changesUnread.opening}so a file on the list may offer only whole versions. Choose one of them, or discard this merge and start it again to read the changes.`,
   changesLeft: (branch: string) =>
     `${WORDS.changesLeft.opening}${branch}${WORDS.changesLeft.middle}nothing tells them from what the rules did.`,
   unfinishedWork: (branch: string, files: string) =>
@@ -104,6 +130,9 @@ export const activityText = {
     `${WORDS.branchGone.opening}${branch} is gone or no longer holds commit ${commit}, which the app saved there.`,
   folderLeft: (folder: string) =>
     `${WORDS.folderLeft.opening}${folder}'. The app leaves it alone. Delete it when you no longer need it.`,
+  aiStopped: () =>
+    `${WORDS.aiStopped.opening}What it did is still in the merge folder. It goes on when you continue the merge.`,
+  aiNotStopped: (reason: string) => `${WORDS.aiNotStopped.opening}${reason}`,
   tagMoved: (tag: string, sha: string) =>
     `${WORDS.tagMoved.opening}${tag}${WORDS.tagMoved.middle}${sha}.`,
   landedWithoutMerge: () =>

@@ -52,6 +52,8 @@ const FETCH_ENVIRONMENT = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", 
 const REAPPLY_LABEL = "Putting your choices back";
 const REFIT_LABEL = "Rebuilding the lockfile";
 const CHANGES_LABEL = "Reading the changes";
+/** A cancel waits for this, so it must end. Without the record a retry saves the folder. */
+const RECORD_LIMIT = Duration.seconds(30);
 const CHANGES_FAILED = "Could not read the changes.";
 
 class RulesFailed extends Schema.TaggedError<RulesFailed>()("RulesFailed", {
@@ -254,12 +256,32 @@ const make = Effect.gen(function* () {
     } satisfies Partial<Run>;
   });
 
+  /** What the folder holds when the rules stop, so that a retry can tell a later edit from it. */
+  const recordLeft = Effect.fn("RulesModule.recordLeft")(function* (run: Run) {
+    if (!(yield* isMerging(run))) return;
+    yield* KeptWork.recordLeft(run).pipe(
+      Effect.timeoutOption(RECORD_LIMIT),
+      Effect.catch((error) => Effect.logWarning("Could not record what the rules left", error)),
+    );
+  });
+
+  /** A pending merge means that the rules ran here before, and they write over what they find. */
+  const saveEdits = Effect.fn("RulesModule.saveEdits")(function* (run: Run) {
+    if (!(yield* isMerging(run))) return;
+    yield* KeptWork.saveEdits(run).pipe(
+      Effect.mapError(
+        ({ message }) => new RulesFailed({ code: "tool", lines: message.split("\n") }),
+      ),
+    );
+  });
+
   const applyRules = Effect.fn("RulesModule.applyRules")(function* (run: Run) {
     // First of all: the script's own first event takes about two seconds on Windows.
     yield* saveProgress(run, { label: "Preparing the merge folder" });
     const unusable = yield* readyFolder(run);
     if (unusable !== null) return { stopped: unusable };
-    return yield* prepare(run);
+    yield* saveEdits(run);
+    return yield* prepare(run).pipe(Effect.onError(() => recordLeft(run)));
   });
 
   /**
@@ -276,8 +298,10 @@ const make = Effect.gen(function* () {
       progress: { label: CHANGES_LABEL },
     }));
     yield* log(current, CHANGES_LABEL);
-    const logFailure = (lines: ReadonlyArray<string>) =>
-      log(current, [...lines, CHANGES_FAILED].join("\n"));
+    const reportFailure = (lines: ReadonlyArray<string>) =>
+      log(current, [...lines, CHANGES_FAILED].join("\n")).pipe(
+        Effect.andThen(KeptWork.note(current, [activityText.changesUnread()])),
+      );
     // Without the marker a later rebuild still saves the folder, but carries nothing over.
     yield* KeptWork.readRules(saved).pipe(
       Effect.flatMap((rules) => KeptWork.finishRules(saved, { rules, carried: null })),
@@ -288,11 +312,11 @@ const make = Effect.gen(function* () {
       name: CHANGES_LABEL,
     }).pipe(
       Effect.catchTags({
-        MergeFailure: ({ message }) => logFailure([message]),
-        RulesFailed: ({ lines }) => logFailure(lines),
+        MergeFailure: ({ message }) => reportFailure([message]),
+        RulesFailed: ({ lines }) => reportFailure(lines),
       }),
       Effect.catchDefect((defect) =>
-        Effect.logWarning(CHANGES_FAILED, defect).pipe(Effect.andThen(logFailure([]))),
+        Effect.logWarning(CHANGES_FAILED, defect).pipe(Effect.andThen(reportFailure([]))),
       ),
     );
   });
@@ -308,7 +332,7 @@ const make = Effect.gen(function* () {
       Effect.catchTags({ ScriptFailed: stopWithAction, RulesFailed: stopWithAction }),
     );
     if ("stopped" in result) return result;
-    yield* readChanges(current, result);
+    yield* readChanges(current, result).pipe(Effect.onInterrupt(() => recordLeft(current)));
     // No patch: it would overwrite the items that `reapply` saved.
     return { next: "decide", status: "waiting" } satisfies Outcome;
   }, Effect.provideContext(services));
@@ -485,6 +509,8 @@ const make = Effect.gen(function* () {
       ...result,
       pins,
       items: keepChoices(latest.items, result.items),
+      // This rebuild reads the changes again, or stops.
+      activity: latest.activity.filter(({ text }) => text !== activityText.changesUnread()),
       progress: { label: REAPPLY_LABEL },
     }));
     yield* log(current, REAPPLY_LABEL);
@@ -512,7 +538,8 @@ const make = Effect.gen(function* () {
       Effect.catchTags({
         ScriptFailed: stopWithRebuild,
         RulesFailed: stopWithRebuild,
-        MergeFailure: ({ message }) => stopWithRebuild({ code: "tool", lines: [message] }),
+        MergeFailure: ({ message }) =>
+          stopWithRebuild({ code: "tool", lines: message.split("\n") }),
       }),
     );
   }, Effect.provideContext(services));

@@ -128,6 +128,7 @@
   "f1458edb28069089": "Upstream hat diese Datei gelöscht",
   "81d91c92ceef3b20": "Deine eigene Teständerung",
   "ca8cb1097ea3baa3": "Generierte Datei",
+  "3e9771584f84c486": [["decided"], " von ", ["total"], " von dir entschieden"],
   "45b05f021d050598": "Eigene Zeilenauswahl",
   "5e605435d482d393": "Upstream übernehmen",
   "9ac01f43add5439a": "Die Upstream-Version für diese Änderung verwenden.",
@@ -324,6 +325,8 @@
   "4559cdcafac8e5c8": ["Die Prüfung ", ["name"], " hat nichts gemeldet."],
   "f0760b48743394eb": ["Die Prüfung ", ["name"], " wurde übersprungen."],
   "0474eb6b3d2a9055": ["Die Prüfung ", ["name"], " ist fehlgeschlagen."],
+  "eb66f19dff6b3838": "Dateien, die .gitignore ausblendet, etwa .env.local, werden mit dem alten Ordner gelöscht.",
+  "7ca64d551128fdab": "Dateien, die .gitignore ausblendet, etwa .env.local, werden mit dem Merge-Ordner gelöscht.",
   "1e4ffdc25fe7eba1": "Ein neuer Versuch hilft hier nicht. Neu erstellen behält deine Entscheidungen; verwerfen beginnt von vorn.",
   "b24d8d7d27078ebe": "Ein neuer Versuch hilft hier nicht. Erstelle den Merge neu oder schließe ihn außerhalb der App ab; das Ergebnis wird aus dem Repository gelesen.",
   "247163f1533c6e71": "Der Branch hat sich verändert. Diese Seite zeigt den neuen Zustand.",
@@ -840,8 +843,8 @@
   "cbe0a0efc24be642": [["decided"], " von ", ["total"], " entschieden"],
   "c9aae24fd4741240": "Du",
   "142a3bea18012c84": "Regel",
-  "2d73953823ca7484": [["position"], " von ", ["total"]],
   "abbc4bf3d8c5aec6": [["decided"], " von ", ["total"], " Änderungen entschieden"],
+  "2d73953823ca7484": [["position"], " von ", ["total"]],
   "fad31d8861abe682": "Diese Datei hat keinen Neuerzeugungsschritt. Führe sie selbst zusammen oder lass die KI das tun.",
   "49c6777ac4ece335": "Es gibt keine zwei Seiten zur Auswahl. Wähle, was mit dieser Datei geschehen soll.",
   "dabe3b528411192f": "Eigene Zeilenauswahl. Bearbeite das Ergebnis oder ändere die ausgewählten Zeilen.",
@@ -1170,6 +1173,22 @@
       {
         "one": [["count"], " von dir begonnenes Element ist nicht fertig. Es geht an die KI."],
         "other": [["count"], " von dir begonnene Elemente sind nicht fertig. Sie gehen an die KI."]
+      }
+    ]
+  ],
+  "6d156bb0071a3942": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " Element ist teilweise entschieden. Es geht an die KI, deine Änderungen sind gesperrt."
+        ],
+        "other": [
+          ["count"],
+          " Elemente sind teilweise entschieden. Sie gehen an die KI, deine Änderungen sind gesperrt."
+        ]
       }
     ]
   ],

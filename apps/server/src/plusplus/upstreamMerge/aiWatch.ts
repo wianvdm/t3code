@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 
-import { ProjectionStoreV2 } from "../facade.ts";
+import { ProjectionStoreV2, ThreadManagementService } from "../facade.ts";
 import { GitVcsDriver, type ProcessRunner } from "../facade.server.ts";
 import { readUserCommit } from "./commit.ts";
 import { DecisionsModule, RunStore } from "./modules.ts";
@@ -111,6 +111,17 @@ export const isTurnActive = (thread: OrchestrationV2ThreadShell | null): boolean
     ACTIVE_STATUSES.includes(thread.status) ||
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
     (thread.runningSubagentCount ?? 0) > 0);
+
+/** Whether a turn runs in the merge's own thread. A thread now in another project is not it. */
+export const isMergeTurnActive = Effect.fn("AiWatch.isMergeTurnActive")(function* (run: Run) {
+  if (run.ai === undefined) return false;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const thread = yield* threads
+    .getThreadShell(run.ai.threadId)
+    .pipe(Effect.mapError(() => operationFailed("Could not read the AI thread.")));
+  const isOwn = thread?.projectId === run.projectId && thread.deletedAt === null;
+  return isOwn && isTurnActive(thread);
+});
 
 const checkUserCommit = Effect.fn("AiWatch.checkUserCommit")(function* (run: Run) {
   const refusal = yield* readUserCommit(run);

@@ -9,7 +9,27 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
   folderSaved: [
     "always",
     activityText.folderSaved(BRANCH, "/work/app"),
-    "The old merge folder is saved on branch keep-08bd351 in /work/app. To see one file of it, run there: git show keep-08bd351:<path>",
+    "The old merge folder is saved on branch keep-08bd351 in /work/app. To see one file of it, run there: git show keep-08bd351:<path>. Files that the project's own .gitignore names are not on it.",
+  ],
+  editsSaved: [
+    "always",
+    activityText.editsSaved(BRANCH, "/work/app"),
+    "Before the rules went on, the merge folder was saved on branch keep-08bd351 in /work/app, because it may hold your changes. To see one file of it, run there: git show keep-08bd351:<path>",
+  ],
+  oldVersions: [
+    "always",
+    activityText.oldVersions(BRANCH, 2, "a.ts, b.ts"),
+    "Not carried over: 2 files whose version in the old merge folder was the one from before the merge: a.ts, b.ts. The new folder holds the merged version. The old state is on branch keep-08bd351.",
+  ],
+  commitKept: [
+    "always",
+    activityText.commitKept(BRANCH, "/work/app"),
+    "A commit that only the missing merge folder held is saved on branch keep-08bd351 in /work/app.",
+  ],
+  changesUnread: [
+    "always",
+    activityText.changesUnread(),
+    "The changes inside the files could not be read, so a file on the list may offer only whole versions. Choose one of them, or discard this merge and start it again to read the changes.",
   ],
   changesLeft: [
     "always",
@@ -65,6 +85,16 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
     "always",
     activityText.folderLeft("/work/app-rebuilding-1"),
     "An old merge folder is still at '/work/app-rebuilding-1'. The app leaves it alone. Delete it when you no longer need it.",
+  ],
+  aiStopped: [
+    "always",
+    activityText.aiStopped(),
+    "The app stopped AI, which had gone on by itself after a restart. What it did is still in the merge folder. It goes on when you continue the merge.",
+  ],
+  aiNotStopped: [
+    "step",
+    activityText.aiNotStopped("The AI thread did not respond."),
+    "The app could not stop AI, which went on by itself after a restart, and keeps trying: The AI thread did not respond.",
   ],
   tagMoved: [
     "always",

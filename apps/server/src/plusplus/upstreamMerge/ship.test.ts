@@ -1103,21 +1103,19 @@ describe("a way out of every stage", () => {
       return world;
     });
 
-  it.effect("goes to main-moved when GitHub refuses an out-of-date branch, and stays", () =>
+  it.effect("goes to main-moved when GitHub refuses on a moved base, whatever it says", () =>
     Effect.gen(function* () {
-      for (const reason of [
-        "Head branch is Out Of Date",
-        "not up to date",
-        "not up-to-date",
-        "behind the base",
-      ]) {
+      for (const reason of ["Head branch is out of date", "Server error"]) {
         const world = yield* refusedMerge(reason, OTHER);
         expect(world.run.ship!.stage).toBe("main-moved");
         yield* refresh(world);
         expect(world.run.ship!.stage).toBe("main-moved");
       }
-      expect((yield* refusedMerge("Server error", OTHER)).run.ship!.stage).toBe("ready");
       expect((yield* refusedMerge("out of date", BASE)).run.ship!.stage).toBe("ready");
+
+      const accepted = readyWorld({ answer: "silent", baseSha: OTHER });
+      yield* settle(Effect.flip(withShip(accepted, (ship) => ship.merge(accepted.run, COMMIT))));
+      expect(accepted.run.ship!.stage).toBe("ready");
     }),
   );
 

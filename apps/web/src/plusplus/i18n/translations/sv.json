@@ -132,6 +132,7 @@
   "f1458edb28069089": "Uppströms har tagit bort filen",
   "81d91c92ceef3b20": "Din egen teständring",
   "ca8cb1097ea3baa3": "Genererad fil",
+  "3e9771584f84c486": [["decided"], " av ", ["total"], " bestämda av dig"],
   "45b05f021d050598": "Eget radurval",
   "5e605435d482d393": "Ta uppströms",
   "9ac01f43add5439a": "Använd uppströms version för den här ändringen.",
@@ -328,6 +329,8 @@
   "4559cdcafac8e5c8": ["Kontrollen ", ["name"], " har inte rapporterat."],
   "f0760b48743394eb": ["Kontrollen ", ["name"], " hoppades över."],
   "0474eb6b3d2a9055": ["Kontrollen ", ["name"], " misslyckades."],
+  "eb66f19dff6b3838": "Filer som .gitignore döljer, till exempel .env.local, tas bort tillsammans med den gamla mappen.",
+  "7ca64d551128fdab": "Filer som .gitignore döljer, till exempel .env.local, tas bort tillsammans med sammanfogningsmappen.",
   "1e4ffdc25fe7eba1": "Att försöka igen hjälper inte här. Om du bygger om behålls dina val; om du kastar börjar du om.",
   "b24d8d7d27078ebe": "Att försöka igen hjälper inte här. Bygg om sammanfogningen eller slutför den utanför appen; resultatet läses från repot.",
   "247163f1533c6e71": "Grenen har ändrats. Sidan visar det nya tillståndet.",
@@ -835,8 +838,8 @@
   "cbe0a0efc24be642": [["decided"], " av ", ["total"], " bestämda"],
   "c9aae24fd4741240": "Du",
   "142a3bea18012c84": "Regel",
-  "2d73953823ca7484": [["position"], " av ", ["total"]],
   "abbc4bf3d8c5aec6": [["decided"], " av ", ["total"], " ändringar bestämda"],
+  "2d73953823ca7484": [["position"], " av ", ["total"]],
   "fad31d8861abe682": "Filen har inget omgenereringssteg. Sammanfoga den för hand eller låt AI göra det.",
   "49c6777ac4ece335": "Det finns inga två sidor att välja mellan. Välj vad som ska hända med filen.",
   "dabe3b528411192f": "Eget radurval. Redigera resultatet eller ändra de valda raderna.",
@@ -1161,6 +1164,16 @@
       {
         "one": [["count"], " objekt du påbörjat för hand är inte klart. Det går till AI."],
         "other": [["count"], " objekt du påbörjat för hand är inte klara. De går till AI."]
+      }
+    ]
+  ],
+  "6d156bb0071a3942": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " objekt är delvis bestämt. Det går till AI med dina ändringar låsta."],
+        "other": [["count"], " objekt är delvis bestämda. De går till AI med dina ändringar låsta."]
       }
     ]
   ],

@@ -41,6 +41,8 @@ const TURN_LIMIT_MS = 60_000;
 const STATUS_OUTPUT_MAX_BYTES = 64 * 1024 * 1024;
 const FOREGROUND_WORKER_TIMEOUT = Duration.minutes(15);
 const RENAME_RETRY = Schedule.spaced("50 millis").pipe(Schedule.upTo({ duration: "5 seconds" }));
+/** For an attempt that checks or saves the whole folder first, which is heavy. */
+const CHECKED_RETRY = Schedule.spaced("1 second").pipe(Schedule.upTo({ duration: "5 seconds" }));
 /** What Windows answers while a program runs in the folder or has a file of it open. */
 const HELD_CODES: ReadonlySet<string> = new Set(["EBUSY", "EPERM", "EACCES"]);
 /** How long a rename waits for whoever holds the folder. Two of the app's own long reads fit in. */
@@ -59,6 +61,14 @@ const FOLDER_IDENTITY_FILE = "upstream-merge-folder-identity";
 const REBUILD_FILE = "upstream-merge-rebuild";
 /** A folder with this name still has to be compared, so no clean-up may match it. */
 const REBUILDING = ".rebuilding-";
+/** The same for a close, until it has looked at the renamed folder. */
+const CLOSING = ".closing-";
+
+/** Where a check looks: a renamed folder is a `Place`, so that git finds its worktree. */
+type WorkPlace = KeptWork.Place | string;
+const pathOf = (place: WorkPlace) => (typeof place === "string" ? place : place.workTree);
+const gitEnvOf = (place: WorkPlace): Readonly<Record<string, string>> =>
+  typeof place === "string" ? {} : { GIT_DIR: place.gitDir, GIT_WORK_TREE: place.workTree };
 
 const FolderIdentity = Schema.Struct({
   device: Schema.String,
@@ -494,7 +504,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const waitForHolder = <E extends PlatformError.PlatformError>(
+  const waitForHolder = <E extends PlatformError.PlatformError | StageFailure>(
     run: Run,
     attempt: Effect.Effect<void, E>,
   ) =>
@@ -503,12 +513,22 @@ const make = Effect.gen(function* () {
         label: "Something still uses the merge folder. T3 Code keeps trying to move it.",
       })
       .pipe(
-        Effect.andThen(attempt.pipe(Effect.retry(RENAME_RETRY))),
+        Effect.andThen(attempt),
         Effect.retry({
-          schedule: Schedule.forever.pipe(Schedule.upTo({ duration: heldFolderLimit })),
-          while: isHeld,
+          schedule: Schedule.spaced("1 second").pipe(Schedule.upTo({ duration: heldFolderLimit })),
+          while: (error) => error._tag === "PlatformError" && isHeld(error),
         }),
       );
+
+  const renameFailure = (from: string) => (cause: PlatformError.PlatformError) =>
+    causedFailure(
+      cause,
+      stageFailure(
+        "folder",
+        [`Could not rename '${from}': ${errorText(cause)}`],
+        quotedPath(errorText(cause)) ?? from,
+      ),
+    );
 
   /** `afterwards` runs even when the caller is interrupted, but the wait for the rename ends then. */
   const renameFolder = (
@@ -518,21 +538,25 @@ const make = Effect.gen(function* () {
   ) => {
     const attempt = fileSystem
       .rename(from, to)
-      .pipe(Effect.andThen(afterwards), Effect.uninterruptible);
+      .pipe(Effect.andThen(afterwards), Effect.uninterruptible, Effect.retry(RENAME_RETRY));
     return attempt.pipe(
-      Effect.retry(RENAME_RETRY),
       Effect.catchIf(isHeld, () => waitForHolder(run, attempt)),
       (move) => holdReadsDuring(from, move),
-      Effect.mapError((cause) =>
-        causedFailure(
-          cause,
-          stageFailure(
-            "folder",
-            [`Could not rename '${from}': ${errorText(cause)}`],
-            quotedPath(errorText(cause)) ?? from,
-          ),
-        ),
-      ),
+      Effect.mapError(renameFailure(from)),
+    );
+  };
+
+  /** Checks before each attempt, because work can be saved while a rename is refused. */
+  const deleteAfter = (
+    check: Effect.Effect<void, StageFailure>,
+    { from, to }: { readonly from: string; readonly to: string },
+  ) => {
+    const release = fileSystem
+      .rename(from, to)
+      .pipe(Effect.andThen(startDelete(to)), Effect.uninterruptible);
+    return check.pipe(
+      Effect.andThen(holdReadsDuring(from, release)),
+      Effect.retry({ schedule: CHECKED_RETRY, while: ({ _tag }) => _tag === "PlatformError" }),
     );
   };
 
@@ -544,6 +568,83 @@ const make = Effect.gen(function* () {
     return yield* renameFolder(run, { from: folder.path, to: aside }, startDelete(aside)).pipe(
       Effect.result,
     );
+  });
+
+  const closingPath = (run: Run, folder: Leftovers.MergeFolder) =>
+    `${folder.path}${CLOSING}${run.runId}`;
+
+  /** Without GIT_DIR git would write the new place of the folder into its registration. */
+  const closingPlace = (closing: string) =>
+    Effect.try({
+      try: (): WorkPlace => {
+        const target = readGitDirTarget(path.join(closing, ".git"));
+        if (target === null) return closing;
+        return { gitDir: path.resolve(closing, target), workTree: closing };
+      },
+      catch: (cause) => causedFailure(cause, stageFailure("folder", errorLines(cause), closing)),
+    });
+
+  /** Gives a folder that a close renamed its own name back. */
+  const putBack = Effect.fnUntraced(function* (
+    run: Run,
+    folder: Leftovers.MergeFolder,
+  ): Effect.fn.Return<void, StageFailure> {
+    const closing = closingPath(run, folder);
+    if (!(yield* pathExists(closing))) return;
+    if (yield* pathExists(folder.path)) {
+      return yield* stageFailure("folder", [
+        `The merge folder is now at '${closing}', because something else is at '${folder.path}'. Nothing in it was removed. Move '${folder.path}' away, then try again.`,
+      ]);
+    }
+    yield* renameFolder(run, { from: closing, to: folder.path }).pipe(
+      Effect.mapError((failure) =>
+        explained(failure, [
+          `The merge folder is now at '${closing}'. Nothing in it was removed. Close the program that uses it, then try again.`,
+        ]),
+      ),
+    );
+  });
+
+  const deleteUnchanged = Effect.fnUntraced(function* (run: Run, folder: Leftovers.MergeFolder) {
+    const closing = closingPath(run, folder);
+    const aside = yield* firstFreeName(`${folder.path}.removing-${run.runId}`);
+    const look = Effect.flatMap(closingPlace(closing), (place) => requireClose(folder, place));
+    yield* deleteAfter(look, { from: closing, to: aside }).pipe(
+      Effect.catchTags({ PlatformError: (cause) => Effect.fail(renameFailure(closing)(cause)) }),
+    );
+  });
+
+  /** Nobody agreed to lose work here, and the first rename can wait long enough for a new edit. */
+  const renameForClose = Effect.fnUntraced(function* (
+    run: Run,
+    folder: Leftovers.MergeFolder,
+  ): Effect.fn.Return<Result.Result<void, StageFailure>, StageFailure> {
+    const closing = closingPath(run, folder);
+    const renamed = yield* renameFolder(run, { from: folder.path, to: closing }).pipe(
+      Effect.result,
+    );
+    if (Result.isFailure(renamed)) return renamed;
+    yield* deleteUnchanged(run, folder).pipe(
+      Effect.catch((failure) =>
+        putBack(run, folder).pipe(
+          Effect.matchEffect({
+            onFailure: ({ lines }) => Effect.fail(explained(failure, lines)),
+            onSuccess: () =>
+              Effect.fail(
+                causedFailure(
+                  failure,
+                  stageFailure(
+                    failure.code,
+                    failure.lines.map((line) => line.replaceAll(closing, folder.path)),
+                    failure.lockedPath?.replaceAll(closing, folder.path),
+                  ),
+                ),
+              ),
+          }),
+        ),
+      ),
+    );
+    return renamed;
   });
 
   const recordFolderIdentity = Effect.fnUntraced(function* (run: Run) {
@@ -589,7 +690,9 @@ const make = Effect.gen(function* () {
   ) =>
     work.pipe(
       Effect.provideContext(context),
-      Effect.mapError((cause) => causedFailure(cause, stageFailure("git", [cause.message]))),
+      Effect.mapError((cause) =>
+        causedFailure(cause, stageFailure("git", cause.message.split("\n"))),
+      ),
     );
 
   const siblings = (name: (sibling: string) => boolean, folderPath: string) =>
@@ -636,11 +739,21 @@ const make = Effect.gen(function* () {
   /** Only after this may anything delete the folder: all it holds is on a branch. */
   const releaseRenamed = Effect.fnUntraced(
     function* (run: Run, folder: Leftovers.MergeFolder, place: KeptWork.Place) {
-      const { left } = yield* kept(KeptWork.save(run, place));
       const aside = yield* firstFreeName(`${folder.path}.removing-${run.runId}`);
-      // Before the rename, so that a failure still finds the folder where the text says it is.
-      yield* kept(KeptWork.note(run, left));
-      yield* renameFolder(run, { from: place.workTree, to: aside }, startDelete(aside));
+      // The note comes before the rename, so that a failure still finds the folder where it says.
+      const saveAll = kept(KeptWork.save(run, place)).pipe(
+        Effect.flatMap(({ left }) => kept(KeptWork.note(run, left))),
+      );
+      const attempt = deleteAfter(saveAll, { from: place.workTree, to: aside });
+      yield* attempt.pipe(
+        Effect.catchTags({
+          PlatformError: (error) =>
+            isHeld(error) ? waitForHolder(run, attempt) : Effect.fail(error),
+        }),
+        Effect.catchTags({
+          PlatformError: (cause) => Effect.fail(renameFailure(place.workTree)(cause)),
+        }),
+      );
     },
     (effect, _run, _folder, place) =>
       effect.pipe(
@@ -740,9 +853,12 @@ const make = Effect.gen(function* () {
     if (reason === "rebuild") return yield* rebuildFolderStage(run, folder);
     const registration = yield* currentRegistration(folder);
     if (reason === "close") yield* requireClose(folder);
+    const wasMissing = !(yield* pathExists(folder.path));
     let renameFailed = false;
-    if (yield* pathExists(folder.path)) {
-      const renamed = yield* renameAside(run, folder);
+    if (!wasMissing) {
+      const renamed = yield* reason === "close"
+        ? renameForClose(run, folder)
+        : renameAside(run, folder);
       renameFailed = Result.isFailure(renamed);
     }
     if (renameFailed) {
@@ -760,6 +876,7 @@ const make = Effect.gen(function* () {
       );
     }
     if (reason === "close") yield* requireCloseCommits(folder);
+    if (reason === "discard" && wasMissing) yield* keepLostCommit(run, folder);
     yield* dropRegistration(folder, registration);
   });
 
@@ -920,11 +1037,10 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const containedElsewhere = Effect.fnUntraced(function* (
+  const refsHolding = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
     sha: string,
-    excludedRef?: string,
-  ): Effect.fn.Return<boolean, StageFailure> {
+  ): Effect.fn.Return<ReadonlyArray<string>, StageFailure> {
     const result = yield* execute(folder, [
       "for-each-ref",
       "--contains",
@@ -935,15 +1051,24 @@ const make = Effect.gen(function* () {
       "refs/remotes",
     ]);
     if (result.exitCode !== 0) return yield* stageFailure("git", outputLines(result));
-    const excluded = new Set([`refs/heads/${folder.branch}`, folder.tagRef]);
-    if (excludedRef !== undefined) excluded.add(excludedRef);
     return result.stdout
       .split(/\r?\n/u)
-      .some((ref) => ref.trim() !== "" && !excluded.has(ref.trim()));
+      .map((ref) => ref.trim())
+      .filter((ref) => ref !== "");
   });
 
-  const belowLink = Effect.fnUntraced(function* (folder: Leftovers.MergeFolder, relative: string) {
-    let current = folder.path;
+  const containedElsewhere = Effect.fnUntraced(function* (
+    folder: Leftovers.MergeFolder,
+    sha: string,
+    excludedRef?: string,
+  ): Effect.fn.Return<boolean, StageFailure> {
+    const excluded = new Set([`refs/heads/${folder.branch}`, folder.tagRef]);
+    if (excludedRef !== undefined) excluded.add(excludedRef);
+    return (yield* refsHolding(folder, sha)).some((ref) => !excluded.has(ref));
+  });
+
+  const belowLink = Effect.fnUntraced(function* (root: string, relative: string) {
+    let current = root;
     for (const part of relative.split("/")) {
       current = path.join(current, part);
       if (Option.isSome(yield* fileSystem.readLink(current).pipe(Effect.option))) return true;
@@ -952,35 +1077,36 @@ const make = Effect.gen(function* () {
   });
 
   const unreadableWork = Effect.fnUntraced(function* (
-    folder: Leftovers.MergeFolder,
+    place: WorkPlace,
   ): Effect.fn.Return<null, StageFailure> {
-    const inspected = yield* leftovers
-      .inspect(folder.path)
-      .pipe(
-        Effect.mapError((cause) => causedFailure(cause, stageFailure("folder", errorLines(cause)))),
-      );
-    if (inspected.realFiles.count > 0) {
+    const hasFiles = yield* KeptWork.holdsFiles(pathOf(place)).pipe(
+      Effect.provideContext(context),
+      Effect.mapError((cause) => causedFailure(cause, stageFailure("folder", errorLines(cause)))),
+    );
+    if (hasFiles) {
       return yield* stageFailure("folder", [
-        `Git cannot read '${folder.path}' and it contains real files; move that folder away and try again.`,
+        `Git cannot read '${pathOf(place)}' and it contains real files; move that folder away and try again.`,
       ]);
     }
     return null;
   });
 
-  const uncommittedWork = Effect.fnUntraced(function* (
-    folder: Leftovers.MergeFolder,
-  ): Effect.fn.Return<
+  const uncommittedWork = Effect.fnUntraced(function* (place: WorkPlace): Effect.fn.Return<
     {
       readonly paths: ReadonlyArray<string>;
       readonly count: number;
       readonly truncated: boolean;
+      readonly hidden: ReadonlyArray<string>;
     } | null,
     StageFailure
   > {
+    const root = pathOf(place);
+    const env = gitEnvOf(place);
     const top = yield* git
       .execute({
         operation: "CleanupModule.closeStatus",
-        cwd: folder.path,
+        cwd: root,
+        env,
         args: ["rev-parse", "--show-prefix"],
         allowNonZeroExit: true,
       })
@@ -988,12 +1114,13 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) => causedFailure(cause, stageFailure("git", errorLines(cause)))),
       );
     if (top.exitCode !== 0 || top.stdout.trim() !== "") {
-      return yield* unreadableWork(folder);
+      return yield* unreadableWork(place);
     }
     const missingIgnores = yield* git
       .execute({
         operation: "CleanupModule.closeRestoreIgnores",
-        cwd: folder.path,
+        cwd: root,
+        env,
         args: ["ls-files", "-d", "-z", "--", ":(glob)**/.gitignore"],
         allowNonZeroExit: true,
         maxOutputBytes: STATUS_OUTPUT_MAX_BYTES,
@@ -1003,13 +1130,14 @@ const make = Effect.gen(function* () {
       );
     const restorePaths: string[] = [];
     for (const name of missingIgnores.stdout.split("\0")) {
-      if (name !== "" && !(yield* belowLink(folder, name))) restorePaths.push(name);
+      if (name !== "" && !(yield* belowLink(root, name))) restorePaths.push(name);
     }
     if (missingIgnores.exitCode === 0 && restorePaths.length > 0) {
       yield* git
         .execute({
           operation: "CleanupModule.closeRestoreIgnores",
-          cwd: folder.path,
+          cwd: root,
+          env,
           args: ["checkout-index", "-z", "--stdin"],
           stdin: restorePaths.join("\0"),
           allowNonZeroExit: true,
@@ -1021,7 +1149,8 @@ const make = Effect.gen(function* () {
     const status = yield* git
       .execute({
         operation: "CleanupModule.closeStatus",
-        cwd: folder.path,
+        cwd: root,
+        env,
         appendTruncationMarker: true,
         maxOutputBytes: STATUS_OUTPUT_MAX_BYTES,
         args: ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
@@ -1030,7 +1159,7 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError((cause) => causedFailure(cause, stageFailure("git", errorLines(cause)))),
       );
-    if (status.exitCode !== 0) return yield* unreadableWork(folder);
+    if (status.exitCode !== 0) return yield* unreadableWork(place);
     const fields = status.stdout.split("\0");
     if (status.stdoutTruncated) fields.pop();
     const paths: string[] = [];
@@ -1041,27 +1170,32 @@ const make = Effect.gen(function* () {
       const name = entry.slice(3);
       if (state.includes("R") || state.includes("C")) index++;
       if (state === " D" || state === "D " || state === "DD") continue;
-      if (!(yield* belowLink(folder, name))) paths.push(name);
+      if (!(yield* belowLink(root, name))) paths.push(name);
     }
-    return paths.length === 0 && !status.stdoutTruncated
+    const hidden = yield* kept(KeptWork.hiddenLines(place));
+    const truncated = status.stdoutTruncated;
+    return paths.length === 0 && !truncated && hidden.length === 0
       ? null
-      : { paths: paths.slice(0, 10), count: paths.length, truncated: status.stdoutTruncated };
+      : { paths: paths.slice(0, 10), count: paths.length, truncated, hidden };
   });
 
   const requireClose = Effect.fnUntraced(function* (
     folder: Leftovers.MergeFolder,
+    place: WorkPlace = folder.path,
   ): Effect.fn.Return<void, StageFailure> {
     yield* requireCloseCommits(folder);
-    if (!(yield* pathExists(folder.path))) return;
-    const work = yield* uncommittedWork(folder);
+    if (!(yield* pathExists(pathOf(place)))) return;
+    const work = yield* uncommittedWork(place);
     if (work === null) return;
+    if (work.count === 0 && !work.truncated) return yield* stageFailure("folder", work.hidden);
     const count = work.truncated ? `at least ${work.count}` : `${work.count}`;
     const description =
       work.paths.length === 0
         ? "The merge folder has too many changes to list."
         : `The merge folder has uncommitted work in ${count} path(s): ${work.paths.join(", ")}.`;
     return yield* stageFailure("folder", [
-      `${description} Commit it to another branch or move it out, or delete the folder '${folder.path}' yourself if you do not need it, then try again.`,
+      `${description} Commit it to another branch or move it out, or delete the folder '${pathOf(place)}' yourself if you do not need it, then try again.`,
+      ...work.hidden,
     ]);
   });
 
@@ -1172,6 +1306,7 @@ const make = Effect.gen(function* () {
         "The branch is already pushed. Close its pull request before discarding the merge.",
       ]);
     }
+    if (reason === "close") yield* putBack(run, folder);
     const restored = reason === "rebuild" ? null : yield* restoreInterruptedGit(run);
     const names = yield* readMergeNames(run).pipe(
       Effect.provideService(GitVcsDriver.GitVcsDriver, git),
@@ -1422,25 +1557,24 @@ const make = Effect.gen(function* () {
     return yield* stageFailure(
       "git",
       commits.map(
-        (sha, index) =>
-          `Commit '${sha}' would be lost. Put it on another branch with 'git branch keep-${index + 1} ${sha}', then try again.`,
+        (sha) =>
+          `Commit '${sha}' would be lost. Put it on another branch with 'git branch keep-${sha.slice(0, 7)} ${sha}', then try again.`,
       ),
     );
   });
 
-  const requireRebuildCommits = Effect.fnUntraced(function* (
-    run: Run,
-    folder: Leftovers.MergeFolder,
-  ) {
-    const expendable = new Set(
+  /** What the app can make or fetch again. */
+  const expendableCommits = (run: Run) =>
+    new Set(
       [
         run.commit?.byUser === true ? undefined : run.commit?.sha,
         run.pins.baseSha,
         run.pins.upstreamSha,
       ].filter((sha): sha is string => sha !== undefined),
     );
-    return yield* requireCloseCommits(folder, expendable, `refs/remotes/origin/${folder.branch}`);
-  });
+
+  const requireRebuildCommits = (run: Run, folder: Leftovers.MergeFolder) =>
+    requireCloseCommits(folder, expendableCommits(run), `refs/remotes/origin/${folder.branch}`);
 
   const inspectClear = Effect.fnUntraced(function* (leftover: Leftover, afterWorker = false) {
     const fresh = yield* leftovers.inspect(leftover.path);
@@ -1480,6 +1614,24 @@ const make = Effect.gen(function* () {
     const name = yield* kept(KeptWork.keepBranch(folder.checkout, sha));
     yield* Effect.logInfo(`Kept commit '${sha}' on branch '${name}'.`);
     return name;
+  });
+
+  /** Only the entry of a folder deleted by hand may still hold a commit nobody was told about. */
+  const keepLostCommit = Effect.fnUntraced(function* (
+    run: Run,
+    folder: Leftovers.MergeFolder,
+  ): Effect.fn.Return<void, StageFailure> {
+    const state = yield* worktreeState(folder);
+    if (state === null || state.branch !== null || state.head === null) return;
+    const { head } = state;
+    if (/^0+$/u.test(head) || expendableCommits(run).has(head)) return;
+    const readable = yield* execute(folder, ["cat-file", "-e", `${head}^{commit}`]);
+    if (readable.exitCode !== 0) return;
+    // Its own branch counts as none: a discard cut off after making it has not told the user yet.
+    const own = `refs/heads/keep-${head.slice(0, 7)}`;
+    if ((yield* refsHolding(folder, head)).some((ref) => !ref.startsWith(own))) return;
+    const branch = yield* keepCommit(folder, head);
+    yield* kept(KeptWork.note(run, [activityText.commitKept(branch, run.forkCheckoutPath)]));
   });
 
   const clearWork = Effect.fnUntraced(function* (

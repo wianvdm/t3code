@@ -119,6 +119,7 @@ function useHandoffModel(run: Run, environmentId: EnvironmentId) {
     settings,
     resolved,
     picked,
+    hasProjectDefault: projectModel != null,
     projectCause,
     catalogCause,
     ready: projectCause === null && project !== null && AsyncResult.isSuccess(catalog),
@@ -304,6 +305,26 @@ function Unfinished({ items }: { readonly items: ReadonlyArray<Item> }) {
   );
 }
 
+function PartlyDecided({ items }: { readonly items: ReadonlyArray<Item> }) {
+  const gt = useGT();
+  // The handoff locks every choice in an item that has no decision yet.
+  const count = items.filter(
+    (item) => item.decision === undefined && item.changes.some((change) => change.choice),
+  ).length;
+  if (count === 0) return null;
+  return (
+    <p className="text-sm text-muted-foreground">
+      {gt`${plural(
+        { count },
+        {
+          one: part`${{ count }} item is partly decided. It goes to AI with your changes locked.`,
+          other: part`${{ count }} items are partly decided. They go to AI with your changes locked.`,
+        },
+      )}`}
+    </p>
+  );
+}
+
 function HandoffReview({
   run,
   view,
@@ -337,11 +358,16 @@ function HandoffReview({
     !saveFailure &&
     unconfirmed.length === 0;
 
+  const hasShownModel =
+    model.resolved.selectedProviderEntry != null && model.resolved.selectedModel !== "";
+  const sendModel =
+    model.picked !== null || (run.ai === undefined && !model.hasProjectDefault && hasShownModel);
+
   const handOver = () => {
     setAttempted(true);
     const { runId } = run;
     void guard.send(
-      model.picked === null ? { runId } : { runId, model: model.resolved.selectedModelSelection },
+      sendModel ? { runId, model: model.resolved.selectedModelSelection } : { runId },
     );
   };
 
@@ -362,6 +388,7 @@ function HandoffReview({
       <KindTable items={items} />
       <SkippedNote items={items} />
       <Unfinished items={goingToAi(items, resolver.drafts)} />
+      <PartlyDecided items={items} />
       {loadFailed ? <LoadFailure model={model} /> : null}
       {model.ready ? (
         <ModelOption run={run} environmentId={environmentId} model={model} />
