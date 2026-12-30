@@ -1,4 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node creates directory junctions without elevated Windows rights.
+import * as NodeFSP from "node:fs/promises";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -455,7 +457,7 @@ describe("readAntigravityUsage", () => {
         // Symlinked root alias reuses provisional records while reporting the alias root and paths.
         const aliasParent = yield* tempDir;
         const aliasDir = path.join(aliasParent, "alias-root");
-        yield* fs.symlink(dir, aliasDir);
+        yield* Effect.promise(() => NodeFSP.symlink(dir, aliasDir, "junction"));
         const aliasCache = reloadCache(firstCache);
         yield* readAntigravityUsageFromCache([dir], 0, aliasCache);
         const { result: aliasExact, resolutions: aliasResolutions } = yield* countResolutions(

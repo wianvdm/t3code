@@ -340,14 +340,45 @@ const withoutDependency = (finding: Finding): Finding => {
   return Struct.omit(finding, ["path", "line"]);
 };
 
+const notStarted = (what: string, message: string) =>
+  `${what} could not start. This is not a failing test. Close other programs, then run the checks again.\n${message}`;
+
+const BROWSER_NOT_STARTED = "Failed to connect to the browser session";
+const VITEST_FAILURE = /^\s*FAIL\s+/;
+// Vitest's banner over each error that no test caught. The message is on the next line.
+const VITEST_UNHANDLED = /^⎯+ (?:Unhandled (?:Rejection|Error)|Uncaught Exception) ⎯+$/;
+const STACK_LOCATION = /^\s*(?:at\s|❯\s)/;
+
 const parseFindings = (lines: ReadonlyArray<string>, where: Where): ReadonlyArray<Finding> => {
   const found = new Map<string, Finding>();
+  let previousKey: string | undefined;
   lines.forEach((_, index) => {
+    const line = lines[index]!;
+    const unhandled = VITEST_UNHANDLED.test(line) ? lines[index + 1]?.trim() : undefined;
+    if (unhandled) {
+      previousKey = `unhandled:${index}`;
+      const message = unhandled.includes(BROWSER_NOT_STARTED)
+        ? notStarted("The test browser", unhandled)
+        : unhandled;
+      found.set(previousKey, { message });
+      return;
+    }
     const parsed = lineFinding(lines, index, where);
     if (parsed === undefined) return;
     const finding = withoutDependency(parsed);
-    const key = `${finding.path}:${finding.line ?? ""}:${finding.message}`;
-    found.set(key, finding);
+    if (STACK_LOCATION.test(line)) {
+      if (previousKey === undefined || finding.line === undefined) return;
+      const previous = found.get(previousKey);
+      if (previous === undefined || previous.line !== undefined) return;
+      if (previous.path !== undefined && previous.path !== finding.path) return;
+      found.set(previousKey, { ...finding, message: previous.message });
+      return;
+    }
+    const detail = VITEST_FAILURE.test(line) ? lines[index + 1]?.trim() : undefined;
+    const withDetail = detail ? { ...finding, message: `${finding.message}\n${detail}` } : finding;
+    const key = `${withDetail.path}:${withDetail.line ?? ""}:${withDetail.message}`;
+    found.set(key, withDetail);
+    previousKey = key;
   });
   return [...found.values()];
 };
@@ -423,7 +454,8 @@ const runCommand = Effect.fn("upstreamMerge.checkList.runCommand")(function* (
   ).pipe(
     Effect.map((result): Ran => ({ exitCode: result.exitCode, lines: output.lines() })),
     Effect.catchTags({
-      ProcessSpawnError: (error) => broken(error.message, [spawnCause(error)]),
+      ProcessSpawnError: (error) =>
+        broken(notStarted(error.command, error.message), [spawnCause(error)]),
       ProcessTimeoutError: (error) => {
         const limit = error.limit === "idle" ? command.idleLimit : command.totalLimit;
         const reason = `${name} exceeded its ${error.limit} time limit of ${Duration.format(limit)}.`;
@@ -764,11 +796,24 @@ const i18nCommand = (mode: "check" | "generate", limits: Limits): Command => ({
   ...limits,
 });
 
+const existingCatalogs = (run: Run) =>
+  Effect.filter(OVERLAY_CATALOGS, (file) => readText(run, file).pipe(Effect.map(Option.isSome)));
+
+/** The script writes its own layout, which the format check refuses. */
+const formatCatalogs = Effect.fn("upstreamMerge.checkList.formatCatalogs")(function* (run: Run) {
+  const catalogs = yield* existingCatalogs(run);
+  if (catalogs.length === 0) return passed;
+  return yield* judge(run, {
+    label: LABELS["i18n-regenerate"],
+    command: "vp",
+    args: ["fmt", ...catalogs],
+    ...I18N_CHECK_LIMITS,
+  });
+});
+
 /** Returns whether staging changed the index. */
 const stageCatalogs = Effect.fn("upstreamMerge.checkList.stageCatalogs")(function* (run: Run) {
-  const catalogs = yield* Effect.filter(OVERLAY_CATALOGS, (file) =>
-    readText(run, file).pipe(Effect.map(Option.isSome)),
-  );
+  const catalogs = yield* existingCatalogs(run);
   if (catalogs.length === 0) return false;
   // Not `write-tree`, which fails while any file of the merge is still in conflict.
   const readStaged = git(run, ["ls-files", "--stage", "-z", "--", ...catalogs]);
@@ -788,11 +833,13 @@ const unstagedCatalogs = Effect.fn("upstreamMerge.checkList.unstagedCatalogs")(f
   return entries.filter((entry) => UNSTAGED_EDIT.test(entry)).map((entry) => entry.slice(3));
 });
 
-/** Stages the catalogs, and names those that held a change the user had not staged. */
+/** Formats and stages the catalogs, and names those that held a change the user had not staged. */
 const stageWithMerge = Effect.fn("upstreamMerge.checkList.stageWithMerge")(function* (
   run: Run,
   unstaged: ReadonlyArray<string>,
 ) {
+  const formatted = yield* formatCatalogs(run);
+  if (formatted.state === "failed") return { ...formatted, changed: false };
   const changed = yield* stageCatalogs(run);
   const findings = unstaged.map((path) => ({
     path,

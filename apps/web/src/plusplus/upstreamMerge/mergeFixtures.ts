@@ -17,6 +17,8 @@ import type {
   UnreadableFile,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 
+import { activityText } from "@t3tools/plusplus-extensions/upstreamMergeActivity";
+
 import type { MergeCommandName } from "./mergeState";
 import type { Review, ScreenName } from "./mergeView.logic";
 
@@ -890,6 +892,30 @@ export const mergeFixtures: Readonly<Record<FixtureName, MergeFixture>> = {
     release: makeRelease({ tag: "v9.10.0", previousTag: TAG }),
   }),
 };
+
+export const keptBranch = "keep-08bd351";
+
+/** What a Rebuild and the work after it write, oldest first. */
+export const rebuiltActivity: Run["activity"] = [
+  "The merge folder is ready.",
+  activityText.folderSaved(keptBranch, "/work/app"),
+  activityText.carriedOver(keptBranch, 1, "src/file-7.ts"),
+  activityText.unfinishedWork(keptBranch, `src/file-1.ts, ${LONG_PATH}`),
+  activityText.unclearFiles(keptBranch, LONG_PATH),
+  "Your decision for src/file-4.ts was restored, because AI changed it.",
+  "AI updated src/file-5.ts.",
+  `AI updated ${LONG_PATH}.`,
+  "src/file-2.ts is open again, because its inputs changed.",
+  "The results were written again after a cut-off save.",
+  "AI updated src/file-3.ts.",
+  "origin/main moved on from sha-base, where this merge starts.",
+  activityText.labelMissing("sync", "gh pr edit 7 -R example/app --add-label sync"),
+  "AI updated src/file-6.ts.",
+].map((text, index) => ({
+  at: `2026-12-27T08:${String(index * 4).padStart(2, "0")}:00.000Z`,
+  by: "app" as const,
+  text,
+}));
 
 export const folderCommit = "0123456789abcdef0123456789abcdef01234567";
 export const folderConfirmationSnapshot: Snapshot = (() => {

@@ -23,6 +23,7 @@ import { ConflictList } from "./ConflictList";
 import { toneDotClass } from "./mergeCopy";
 import { openReview, useMerge, useMergeCommand, useMergeRetry } from "./mergeState";
 import type { ConflictSelection, MergeView, ScreenName, StageProps, Tone } from "./mergeView.logic";
+import { ActivityHistory, ImportantActivity } from "./RunActivity";
 import { SkippedList } from "./SkippedList";
 import { StepList } from "./StepList";
 import { AiStage, Banner as AiBanner } from "./stages/AiStage";
@@ -122,7 +123,7 @@ function UnreadableEntries({ view }: { readonly view: MergeView }) {
       {view.unreadable.map((file) => (
         <div key={`${file.path}:${file.error}`}>
           <div className="font-mono text-xs break-all">{file.path}</div>
-          <div className="text-muted-foreground">{file.error}</div>
+          <div className="text-muted-foreground wrap-anywhere">{file.error}</div>
         </div>
       ))}
     </div>
@@ -346,13 +347,17 @@ function RunPage({
         ) : null}
 
         <stage.banner {...stageProps} />
-        <div className="flex min-h-0 flex-1 flex-col @min-[801px]/merge:flex-row">
+        <div className="flex flex-1 flex-col @min-[801px]/merge:flex-row">
           <StepList view={view} />
           <div
             className={`min-w-0 flex-1 p-4 @min-[801px]/merge:p-5 ${hasConflicts && narrowConflicts ? "@max-[801px]/merge:hidden" : ""}`}
           >
-            <div ref={stageContainer} data-merge-stage className="mx-auto w-full max-w-3xl">
-              <stage.stage {...stageProps} />
+            <div className="mx-auto w-full max-w-3xl space-y-4">
+              <ImportantActivity run={run} className="max-h-[33dvh] text-sm" />
+              <div ref={stageContainer} data-merge-stage>
+                <stage.stage {...stageProps} />
+              </div>
+              <ActivityHistory run={run} />
             </div>
           </div>
           {hasConflicts ? (

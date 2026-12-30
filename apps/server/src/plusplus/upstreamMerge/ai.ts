@@ -59,6 +59,8 @@ import { applyOutcome } from "./runMachine.ts";
 const TURN_WAIT = "60 seconds";
 const POLL = Schedule.spaced("1 second");
 const CHOOSE_MODEL = "Choose a model for the AI merge thread first.";
+const SET_DEFAULT_MODEL =
+  "Set a default model for this project in Settings first, then ask AI again.";
 const HAND_OVER_AGAIN =
   "Press Decide the rest yourself, then hand the items over again with a model.";
 
@@ -287,8 +289,9 @@ const make = Effect.gen(function* () {
     const newThread = run.ai === undefined || deleted;
     const threadId = newThread ? ThreadId.make(yield* randomUuidV4) : run.ai.threadId;
     // Only a continued handoff of items has something to take back first.
-    const missingModel =
-      input.continued && purpose === "items" ? `${CHOOSE_MODEL} ${HAND_OVER_AGAIN}` : CHOOSE_MODEL;
+    const chooseModel = input.continued ? `${CHOOSE_MODEL} ${HAND_OVER_AGAIN}` : CHOOSE_MODEL;
+    // Only the handoff of items has a model picker.
+    const missingModel = purpose === "items" ? chooseModel : SET_DEFAULT_MODEL;
     const defaults = thread === null ? yield* projectDefaults(run, model, missingModel) : undefined;
     const now = yield* timestamp;
     const saved = yield* store.change(run.runId, {}, (current) => {

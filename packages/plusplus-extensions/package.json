@@ -19,6 +19,10 @@
       "types": "./src/tokenEfficiency.ts",
       "import": "./src/tokenEfficiency.ts"
     },
+    "./upstreamMergeActivity": {
+      "types": "./src/upstreamMergeActivity.ts",
+      "import": "./src/upstreamMergeActivity.ts"
+    },
     "./usageReporting": {
       "types": "./src/usageReporting.ts",
       "import": "./src/usageReporting.ts"

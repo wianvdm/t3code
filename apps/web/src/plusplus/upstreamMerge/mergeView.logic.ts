@@ -615,13 +615,15 @@ function runMapping(input: RunMappingInput, gt: Translate): RunMapping {
         need: run.removal.error,
       };
     }
+    // Later stages report the progress of the rules, which has its own place.
+    const waitsForFolder = run.removal?.stage === "folder" ? run.progress?.label : undefined;
     if (run.removal?.reason === "rebuild") {
       return {
         screen: "rules",
         tone: "working",
         detail: gt`Rebuilding the merge`,
         headline: gt`The merge is being rebuilt. Your choices are kept.`,
-        need: null,
+        need: waitsForFolder ?? null,
       };
     }
     return {
@@ -629,7 +631,7 @@ function runMapping(input: RunMappingInput, gt: Translate): RunMapping {
       tone: "working",
       detail: gt`Removing the folder`,
       headline: gt`The merge folder is being removed.`,
-      need: null,
+      need: waitsForFolder ?? null,
     };
   }
   if (run.status === "discarded") {

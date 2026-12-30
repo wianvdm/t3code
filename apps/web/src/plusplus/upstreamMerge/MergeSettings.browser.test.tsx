@@ -14,6 +14,7 @@ import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
 import { mergeFixtures } from "./mergeFixtures";
@@ -148,4 +149,23 @@ it("lists an unreadable run file and never offers a fresh check", async () => {
   await expect.element(page.getByText(file!.error)).toBeVisible();
   await expect.element(button("Try again")).toBeVisible();
   await expect.element(button("Check now")).not.toBeInTheDocument();
+});
+
+it("breaks the long path of a folder that could not be deleted", async () => {
+  const path = `C:\\work\\${"old_merge_folder_".repeat(6)}`;
+  await using _app = await setup({
+    ...mergeFixtures.decide.snapshot,
+    unreadable: [{ path, error: `An old merge folder could not be deleted. '${path}' is open.` }],
+  });
+
+  for (const text of [
+    page.getByText(path, { exact: true }),
+    page.getByText(/could not be deleted/),
+  ]) {
+    await expect.element(text).toBeVisible();
+    // The text itself: the box around it fits also when the text runs out of it.
+    const range = document.createRange();
+    range.selectNodeContents(text.element());
+    expect(range.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+  }
 });

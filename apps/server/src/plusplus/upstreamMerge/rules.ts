@@ -9,6 +9,7 @@ import {
   StopCode,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
+import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -17,7 +18,13 @@ import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
+import { LOCKFILE_PATH } from "../../../../../scripts/upstreamSync/core.ts";
+import {
+  LOCKFILE_SCOPE_REASON,
+  SEAM_REGISTRY_PATH,
+} from "../../../../../scripts/upstreamSync/paths.ts";
 import { GitVcsDriver } from "../facade.server.ts";
+import { isManifest } from "./applyDecisions.ts";
 import { requireStoredFork } from "./facts.ts";
 import { findMergeBase } from "./history.ts";
 import * as KeptWork from "./keptWork.ts";
@@ -43,6 +50,7 @@ const REAPPLY_LIMIT = Duration.minutes(15);
 /** Nobody can answer a prompt here, so a missing login must fail instead of waiting. */
 const FETCH_ENVIRONMENT = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", LC_ALL: "C" };
 const REAPPLY_LABEL = "Putting your choices back";
+const REFIT_LABEL = "Rebuilding the lockfile";
 const CHANGES_LABEL = "Reading the changes";
 const CHANGES_FAILED = "Could not read the changes.";
 
@@ -406,6 +414,55 @@ const make = Effect.gen(function* () {
     return { baseSha, upstreamSha, mergeBaseSha } satisfies Pins;
   });
 
+  /** A lockfile on the list is rebuilt with the choices. One that is not fits only git's merge. */
+  const refitLockfile = Effect.fn("RulesModule.refitLockfile")(function* (
+    run: Run,
+    carried: ReadonlyArray<string>,
+  ) {
+    const isListed = run.items.some((item) => item.path === LOCKFILE_PATH);
+    if (isListed || !carried.some(isManifest)) return null;
+    const putBack = git
+      .execute({
+        operation: "RulesModule.refitLockfile",
+        cwd: run.worktreePath,
+        args: ["checkout-index", "--force", "--", LOCKFILE_PATH],
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.mapError((error) => failure(error.message)));
+    const rebuilt = runTrackedScript({
+      runId: run.runId,
+      label: "rebuild",
+      command: "rebuild",
+      args: ["--cwd", run.worktreePath, "--target-ref", run.pins.upstreamSha],
+      onEvent: () => Effect.void,
+    });
+    return yield* limited(rebuilt, { duration: REAPPLY_LIMIT, name: REFIT_LABEL }).pipe(
+      Effect.as(null),
+      Effect.catchTags({
+        ScriptFailed: ({ lines }) => {
+          const text = activityText.notRebuilt(LOCKFILE_PATH, lines.join("\n"));
+          return putBack.pipe(Effect.andThen(KeptWork.note(run, [text])), Effect.as(text));
+        },
+      }),
+    );
+  });
+
+  /** Without the registry left behind, a changed package has no row, and trying again fails again. */
+  const explainLockfile = Effect.fn("RulesModule.explainLockfile")(function* (
+    run: Run,
+    { branch, refusal }: { readonly branch: string; readonly refusal: string | null },
+  ) {
+    const refused = activityText.notRebuilt(LOCKFILE_PATH, LOCKFILE_SCOPE_REASON);
+    if (refusal?.startsWith(refused)) {
+      const text = activityText.unlistedLockfileNeedsRegistry(branch, run.worktreePath);
+      return yield* KeptWork.note(run, [text]);
+    }
+    // `reapply` rebuilds a lockfile on the list and leaves only a line when it cannot.
+    const { activity } = yield* store.get(run.runId);
+    if (!activity.some(({ at, text }) => at >= run.updatedAt && text.startsWith(refused))) return;
+    yield* KeptWork.note(run, [activityText.lockfileNeedsRegistry(branch, run.worktreePath)]);
+  });
+
   const repeatRules = Effect.fn("RulesModule.repeatRules")(function* (current: Run) {
     // Everything that can refuse comes before the removal, so a refusal leaves the old folder whole.
     yield* KeptWork.requireSettled(current);
@@ -432,9 +489,18 @@ const make = Effect.gen(function* () {
     }));
     yield* log(current, REAPPLY_LABEL);
     const rules = yield* KeptWork.readRules(saved);
+    // Before the choices, which rebuild the lockfile from the manifests in the folder.
+    const carried = yield* KeptWork.carry(saved);
     yield* limited(decisions.reapply(saved), { duration: REAPPLY_LIMIT, name: REAPPLY_LABEL });
-    const carried = yield* KeptWork.carry(yield* store.get(current.runId));
-    yield* KeptWork.finishRules(saved, { rules, carried });
+    if (carried !== null) {
+      const refusal = yield* refitLockfile(saved, [...carried.files, ...carried.conflicts]);
+      const left = yield* KeptWork.nameScriptFiles(saved);
+      if (left.includes(SEAM_REGISTRY_PATH)) {
+        yield* explainLockfile(saved, { branch: carried.branch, refusal });
+      }
+    }
+    const settled = carried === null ? null : Struct.pick(carried, ["branch", "conflicts"]);
+    yield* KeptWork.finishRules(saved, { rules, carried: settled });
     // No patch: it would overwrite the items that `reapply` saved.
     return { next: "decide", status: "waiting" } satisfies Outcome;
   });

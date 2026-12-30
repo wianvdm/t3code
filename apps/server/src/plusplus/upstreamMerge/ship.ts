@@ -10,6 +10,7 @@ import {
   type Status,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { FORK_HOST, FORK_REPOSITORY } from "@t3tools/plusplus/forkRepository";
+import { activityText, isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -33,7 +34,7 @@ import {
 } from "./facts.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import { trimActivity } from "./applyDecisions.ts";
-import { RunStore, ShipModule } from "./modules.ts";
+import { type Allowed, RunStore, ShipModule } from "./modules.ts";
 import { adopt, adoptable, landedPatch, outsideNotes } from "./outsideMerge.ts";
 import { pullRequestBody, pullRequestTitle, replaceMergeRecord } from "./pullRequestBody.ts";
 
@@ -112,7 +113,11 @@ const withActivity = (run: Run, entries: ReadonlyArray<Activity>): Run => ({
   activity: trimActivity([...run.activity, ...entries]),
 });
 
-const isNewText = (run: Run) => (text: string) => !run.activity.some((each) => each.text === text);
+/** The page shows a line of scope `step` only during its step, so a later step writes it again. */
+const isNewText = (run: Run) => (text: string) => {
+  const since = isImportantActivity(text) === "step" ? run.stepStartedAt : "";
+  return !run.activity.some((each) => each.text === text && each.at >= since);
+};
 
 const isShipping = (run: Run): run is Shipping =>
   run.step === "ship" &&
@@ -309,8 +314,6 @@ const referenceOf = (run: Run, number: number) => ({
   number,
 });
 
-const notDescribed = (reason: string) => `The pull request description was not updated: ${reason}`;
-
 const rewriteRecord = Effect.fn("upstreamMerge.ship.rewriteRecord")(function* (
   run: Run & { readonly commit: MergeCommit },
   number: number,
@@ -325,7 +328,9 @@ const rewriteRecord = Effect.fn("upstreamMerge.ship.rewriteRecord")(function* (
     }),
   );
   const next = replaceMergeRecord(body, run);
-  if (next === null) return [notDescribed("its record markers are missing or changed.")];
+  if (next === null) {
+    return [activityText.descriptionNotUpdated("its record markers are missing or changed.")];
+  }
   if (next === body) return [];
   yield* pullRequests.update({ ...reference, body: next }).pipe(
     Effect.timeoutOrElse({
@@ -345,11 +350,11 @@ const describePush = Effect.fn("upstreamMerge.ship.describePush")(function* (
   if (commit === undefined || ship?.pushedSha === commit.sha) return [];
   const reading = observation.pullRequest;
   if (!reading.known) {
-    return ship?.prNumber === undefined ? [] : [notDescribed(reading.reason)];
+    return ship?.prNumber === undefined ? [] : [activityText.descriptionNotUpdated(reading.reason)];
   }
   if (reading.value?.state !== "open") return [];
   return yield* rewriteRecord({ ...run, commit }, reading.value.number).pipe(
-    Effect.catch((cause) => Effect.succeed([notDescribed(reasonOf(cause))])),
+    Effect.catch((cause) => Effect.succeed([activityText.descriptionNotUpdated(reasonOf(cause))])),
   );
 });
 
@@ -363,9 +368,8 @@ const ownTexts = (run: Run, observation: Observation, note: string | undefined) 
 const missingLabel = ({ pullRequest }: Observation) => {
   const open = pullRequest.known && pullRequest.value?.state === "open" ? pullRequest.value : null;
   if (open === null || open.labels.includes(SYNC_LABEL)) return [];
-  return [
-    `The pull request has no ${SYNC_LABEL} label. Run: gh pr edit ${open.number} -R ${FORK_REPOSITORY} --add-label ${SYNC_LABEL}`,
-  ];
+  const command = `gh pr edit ${open.number} -R ${FORK_REPOSITORY} --add-label ${SYNC_LABEL}`;
+  return [activityText.labelMissing(SYNC_LABEL, command)];
 };
 
 const finishPush = Effect.fn("upstreamMerge.ship.finishPush")(function* (
@@ -388,15 +392,20 @@ const finishPush = Effect.fn("upstreamMerge.ship.finishPush")(function* (
   });
 });
 
+interface LandedSave {
+  readonly patch: NonNullable<ReturnType<typeof landedPatch>>;
+  readonly allowed: Allowed;
+}
+
 const finishLanded = Effect.fn("upstreamMerge.ship.finishLanded")(function* (
   run: Run,
   observation: Observation,
-  patch: NonNullable<ReturnType<typeof landedPatch>>,
+  save: LandedSave,
 ) {
   const store = yield* RunStore;
   const now = yield* currentTime;
-  return yield* store.change(run.runId, COMMAND_STATE, (current) => {
-    const next = patch(current, now);
+  return yield* store.change(run.runId, save.allowed, (current) => {
+    const next = save.patch(current, now);
     return { ...next, facts: factsOf(next, observation, now) };
   });
 });
@@ -410,7 +419,9 @@ const settleMerged = Effect.fn("upstreamMerge.ship.settleMerged")(function* (
   observation: Observation,
 ) {
   const patch = isKnown(observation.upstreamInBase, true) ? landedPatch(run, observation) : null;
-  if (patch !== null) return yield* finishLanded(run, observation, patch);
+  if (patch !== null) {
+    return yield* finishLanded(run, observation, { patch, allowed: COMMAND_STATE });
+  }
   const derived = isShipping(run) ? yield* deriveShip(run, observation) : undefined;
   const texts = ownTexts(run, observation, derived?.note);
   yield* record(run, observation, derived === undefined ? {} : { ship: derived.ship, texts });
@@ -800,9 +811,7 @@ const pushedShipOf = Effect.fn("upstreamMerge.ship.pushedShipOf")(function* (
   const note =
     run.ship.pushedSha === run.commit.sha
       ? {}
-      : {
-          note: `origin holds the merge commit ${run.commit.sha}, but the description of pull request #${pullRequest.number} may still name an older one.`,
-        };
+      : { note: activityText.descriptionOutdated(run.commit.sha, pullRequest.number) };
   if (pullRequest.conflicting || isStillBehind(run, observation)) {
     return { ship: { ...open, stage: "main-moved", requiredChecks: forgeChecks(run) }, ...note };
   }
@@ -814,9 +823,7 @@ const movedShip = (run: Shipping, observation: Observation, remote: Sha): Derive
   const reading = observation.pullRequest;
   const pullRequest = reading.known ? reading.value : null;
   const isForeign = remote !== run.ship.pushedSha;
-  const note = isForeign
-    ? { note: `origin/${run.branch} is at ${remote}, which this merge did not push.` }
-    : {};
+  const note = isForeign ? { note: activityText.foreignPush(run.branch, remote) } : {};
   if (pullRequest?.state === "closed" && isForeign) {
     return { ship: closedShip(run, pullRequest), ...note };
   }
@@ -824,7 +831,7 @@ const movedShip = (run: Shipping, observation: Observation, remote: Sha): Derive
     const ship = withPullRequest(run.ship, pullRequest);
     return {
       ship: { ...ship, stage: "push-fix", requiredChecks: [] },
-      note: `Pull request #${pullRequest.number} is closed. Push the new merge commit; after that you can open a new pull request or discard the merge.`,
+      note: activityText.pullRequestClosed(pullRequest.number),
     };
   }
   const neverPushed = pullRequest === null && run.ship.stage === "push";
@@ -966,7 +973,9 @@ const readMergeBack = Effect.fn("upstreamMerge.ship.readMergeBack")(function* (
     }),
   );
   const patch = isKnown(after.upstreamInBase, true) ? landedPatch(run, after) : null;
-  if (patch !== null) return yield* finishLanded(run, after, patch);
+  if (patch !== null) {
+    return yield* finishLanded(run, after, { patch, allowed: COMMAND_STATE });
+  }
   if (isMerged(after)) return yield* recordDerived(run, after);
   return yield* failMerge(run, after, problem ?? "GitHub does not show the merge yet.");
 });
@@ -1032,7 +1041,7 @@ const driftNotes = Effect.fn("upstreamMerge.ship.driftNotes")(function* (
     ...(baseMoved
       ? [`origin/${baseBranch} moved on from ${pins.baseSha}, where this merge starts.`]
       : []),
-    ...(tagMoved ? [`The upstream tag ${tag} no longer points at ${pins.upstreamSha}.`] : []),
+    ...(tagMoved ? [activityText.tagMoved(tag, pins.upstreamSha)] : []),
   ];
 });
 
@@ -1059,14 +1068,12 @@ const saveRefresh = Effect.fn("upstreamMerge.ship.saveRefresh")(function* (
 
 /** Writes nothing to a remote: it runs on a timer, without anybody's click. */
 const refresh = Effect.fn("upstreamMerge.ship.refresh")(function* (run: Run) {
-  const store = yield* RunStore;
   const observation = yield* observeRun(run, "recent");
 
   const patch = landedPatch(run, observation);
   if (patch !== null) {
-    const now = yield* currentTime;
     const allowed = { step: [run.step], status: [run.status] };
-    return yield* store.change(run.runId, allowed, (current) => patch(current, now));
+    return yield* finishLanded(run, observation, { patch, allowed });
   }
   const commit = adoptable(run, observation);
   if (commit !== null) return yield* adopt(run, commit);

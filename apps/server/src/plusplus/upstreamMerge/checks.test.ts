@@ -54,6 +54,12 @@ const INSTALL = "vp i --ignore-scripts --frozen-lockfile";
 const REBUILD = "vp pm rebuild esbuild node-pty sharp";
 const RELEASE_SMOKE = "vp exec node scripts/release-smoke.ts";
 const I18N = "vp exec node scripts/plusplus-i18n.ts";
+const TESTS = "vp test run --passWithNoTests --maxWorkers=2";
+const BOUNDARIES = "scripts/check-fork-boundaries.ts";
+const COMPAT = "check-shared-persistence-compat.cjs";
+const HEAVY_IDS = ["check", "typecheck", "tests", "release-smoke"];
+const isHeavy = (line: string) =>
+  [CHECK, "vp run typecheck", RELEASE_SMOKE].includes(line) || line.startsWith(TESTS);
 const CATALOG = "apps/web/src/plusplus/i18n/translations/en.json";
 const STATE_IDS = ["merge-state", "seam-refresh"];
 const GATE_IDS = [
@@ -89,7 +95,7 @@ interface Fixture {
   /** Commands and script stages, in the order they started. */
   readonly calls: ReadonlyArray<string>;
   /** The check results after every saved change. */
-  readonly saves: ReadonlyArray<ReadonlyArray<Check>>;
+  readonly saves: Array<ReadonlyArray<Check>>;
   /** What was appended to the full output. */
   readonly output: ReadonlyArray<string>;
   readonly create: (overrides?: Partial<Run>) => Effect.Effect<Run>;
@@ -660,10 +666,94 @@ describe("run", () => {
     ),
   );
 
+  it.live("runs the heavy checks one at a time, also when each one fails", () =>
+    withChecks(({ checks, create, behave, write, git, calls, saves }) =>
+      Effect.gen(function* () {
+        yield* write("fork.test.ts", "");
+        yield* write("packages/plusplus/package.json", '{"scripts":{"typecheck":"tsc"}}');
+        yield* git("add", "--all");
+        const fork = { ...lockedItem, path: "fork.ts" };
+        let heavy = 0;
+        let atOnce = 0;
+        const boundariesStarted = yield* Deferred.make<void>();
+        const compatStarted = yield* Deferred.make<void>();
+        const runHeavy = Effect.gen(function* () {
+          heavy += 1;
+          atOnce = Math.max(atOnce, heavy);
+          // Every light command has to start beside the first heavy one.
+          yield* Deferred.await(compatStarted);
+          yield* Effect.yieldNow;
+          heavy -= 1;
+          return 1;
+        });
+        behave({
+          command: (line) => {
+            if (isHeavy(line)) return runHeavy;
+            if (line.includes(BOUNDARIES)) {
+              return Deferred.succeed(boundariesStarted, undefined).pipe(Effect.as(0));
+            }
+            if (!line.includes(COMPAT)) return Effect.succeed(0);
+            return Deferred.succeed(compatStarted, undefined).pipe(Effect.as(0));
+          },
+          stage: (stage) => (stage === "gates" ? Deferred.await(boundariesStarted) : Effect.void),
+        });
+
+        const { results } = checksOf(yield* checks.run(yield* create({ items: [fork] })));
+
+        expect(calls.filter(isHeavy)).toEqual([
+          "vp run typecheck",
+          RELEASE_SMOKE,
+          CHECK,
+          `${TESTS} fork.test.ts`,
+        ]);
+        expect(idsIn(results, "failed")).toEqual(["check", "typecheck", "tests", "release-smoke"]);
+        expect(atOnce).toBe(1);
+        const shown = saves.map((saved) =>
+          idsIn(saved, "running").filter((id) => HEAVY_IDS.includes(id)),
+        );
+        expect(Math.max(...shown.map((ids) => ids.length))).toBe(1);
+      }),
+    ),
+  );
+
+  it.live.each(["cancel", "restart"])("keeps to one heavy check in the pass after a %s", (cut) =>
+    withChecks(({ checks, create, behave, store, saves }) =>
+      Effect.gen(function* () {
+        const reached = yield* Deferred.make<void>();
+        behave({
+          command: (line) =>
+            line === CHECK
+              ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.succeed(0),
+        });
+        const pass = yield* Effect.forkChild(checks.run(yield* create()));
+        yield* Deferred.await(reached);
+        const midway = yield* store.get(RUN_ID);
+        yield* Fiber.interrupt(pass);
+        // A process that dies saves nothing more, so its checks still read as running.
+        const next =
+          cut === "cancel"
+            ? yield* store.get(RUN_ID)
+            : yield* store.change(RUN_ID, {}, (current) => ({ ...current, checks: midway.checks }));
+        saves.splice(0);
+
+        behave({});
+        const { state } = checksOf(yield* checks.run(next));
+
+        expect(state).toBe("passed");
+        const shown = saves.map((saved) =>
+          idsIn(saved, "running").filter((id) => HEAVY_IDS.includes(id)),
+        );
+        expect(Math.max(...shown.map((ids) => ids.length))).toBe(1);
+      }),
+    ),
+  );
+
   it.live("still runs the checks that need only git when the install fails", () =>
     withChecks(({ checks, create, behave, calls }) =>
       Effect.gen(function* () {
-        behave(failing(INSTALL));
+        // Without the dependencies the script cannot read the texts of the source.
+        behave({ ...failing(INSTALL), failingGates: ["i18n-overlay"] });
 
         const { state, results } = checksOf(yield* checks.run(yield* create()));
 
@@ -677,6 +767,7 @@ describe("run", () => {
           "release-smoke",
           "persistence-compat",
           "i18n-regenerate",
+          "i18n-overlay",
         ]);
         expect(idsIn(results, "passed")).toContain("context-budget");
         expect(calls).toContain("verify gates");

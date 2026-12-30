@@ -128,7 +128,11 @@ function RunRow({ run, view }: { readonly run: Run; readonly view: MergeView }) 
 
 function UnreadableRows({ files }: { readonly files: ReadonlyArray<UnreadableFile> }) {
   return files.map((file) => (
-    <SettingsRow key={file.path} title={file.path} description={file.error} />
+    <SettingsRow
+      key={file.path}
+      title={<span className="wrap-anywhere">{file.path}</span>}
+      description={<span className="wrap-anywhere">{file.error}</span>}
+    />
   ));
 }
 

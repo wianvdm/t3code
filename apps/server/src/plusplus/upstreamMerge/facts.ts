@@ -577,10 +577,19 @@ const mergeCommitFact = (reading: Observation["localCommit"]): Fact => {
   return nextFact("yes", reading.value.sha);
 };
 
-const branchPushedFact = (run: Run, reading: Observation["remoteSha"]): Fact => {
+const commitForFacts = (run: Run, observation: Observation): Observation["localCommit"] => {
+  if (run.commit !== undefined) return { known: true, value: run.commit };
+  if (run.outside === true) return observation.localCommit;
+  return { known: true, value: null };
+};
+
+const branchPushedFact = (run: Run, observation: Observation): Fact => {
+  const reading = observation.remoteSha;
   if (!reading.known) return nextFact("unknown", reading.reason);
-  if (run.commit !== undefined && reading.value === run.commit.sha) {
-    return nextFact("yes", run.commit.sha);
+  const commit = commitForFacts(run, observation);
+  if (!commit.known) return nextFact("unknown", commit.reason);
+  if (commit.value !== null && reading.value === commit.value.sha) {
+    return nextFact("yes", commit.value.sha);
   }
   return nextFact("no");
 };
@@ -591,7 +600,8 @@ const prOpenFact = (reading: Observation["pullRequest"]): Fact => {
   return nextFact("no");
 };
 
-const ciGreenFact = (run: Run, reading: Observation["checks"]): Fact => {
+const ciGreenFact = (run: Run, observation: Observation): Fact => {
+  const reading = observation.checks;
   if (!reading.known) return nextFact("unknown", reading.reason);
   if (reading.value === null) return nextFact("no");
   const checks = reading.value;
@@ -601,10 +611,12 @@ const ciGreenFact = (run: Run, reading: Observation["checks"]): Fact => {
   if (unsuccessful !== undefined) {
     return nextFact("failed", `${unsuccessful.label}: ${unsuccessful.state}`);
   }
-  if (run.commit === undefined || checks.headSha !== run.commit.sha) {
+  const commit = commitForFacts(run, observation);
+  if (!commit.known) return nextFact("unknown", commit.reason);
+  if (commit.value === null || checks.headSha !== commit.value.sha) {
     return nextFact(
       "no",
-      `Checks are on ${checks.headSha}; the merge commit is ${run.commit?.sha ?? "missing"}.`,
+      `Checks are on ${checks.headSha}; the merge commit is ${commit.value?.sha ?? "missing"}.`,
     );
   }
   if (checks.required.every((check) => check.state === "passed")) {
@@ -637,9 +649,9 @@ export const factsOf: (run: Run, observation: Observation, now: string) => Facts
     "no-conflicts": noConflictsFact(run),
     "checks-pass": checksPassFact(run),
     "merge-commit": mergeCommitFact(observation.localCommit),
-    "branch-pushed": branchPushedFact(run, observation.remoteSha),
+    "branch-pushed": branchPushedFact(run, observation),
     "pr-open": prOpenFact(observation.pullRequest),
-    "ci-green": ciGreenFact(run, observation.checks),
+    "ci-green": ciGreenFact(run, observation),
     "tag-in-main": tagInMainFact(run, observation),
   };
   const settle = (name: FactName) => {

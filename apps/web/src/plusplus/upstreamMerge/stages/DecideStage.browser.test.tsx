@@ -230,6 +230,13 @@ function mergeServer(first: Run) {
       current = { ...first, items: first.items.map(edit) };
       for (const queue of queues) Queue.offerUnsafe(queue, decideSnapshot(current));
     },
+    /** Saves the run where a command left it. */
+    moveTo: (move: Pick<Run, "status"> & Partial<Pick<Run, "stop" | "removal">>) => {
+      const { stop: _stop, removal: _removal, ...rest } = current;
+      current = { ...rest, ...move, revision: current.revision + 1 };
+      for (const queue of queues) Queue.offerUnsafe(queue, decideSnapshot(current));
+      return { runId: current.runId, revision: current.revision };
+    },
     decide: (input: DecideInput): Effect.Effect<unknown, MergeFailure> =>
       Effect.sync(() => save(input)),
   };
@@ -368,6 +375,17 @@ function answerWithReadOnlySession(stack: AsyncDisposableStack) {
   stack.defer(() => void (globalThis.fetch = fakeFetch));
 }
 
+it("explains when a file is too large to edit", async () => {
+  await using _app = await setup([{ ...byHand, path: "assets/large.txt" }]);
+
+  await expect
+    .element(page.getByText("This file is too large to edit here.", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByText(/There are no two sides to pick from/))
+    .not.toBeInTheDocument();
+});
+
 it("shows the decide page copy and counts an unfinished item", async () => {
   await using _app = await setup([byHand, twoSided], { files: 34_198, noted: 46, estimate: 63 });
 
@@ -433,6 +451,40 @@ it("continues to the checks once everything is decided", async () => {
     .toBeVisible();
   await button("Continue to checks").click();
   await vi.waitFor(() => expect(app.continued).toEqual([{ runId: app.server.runId }]));
+});
+
+it("says that it continues, and drops a refusal once the merge is rebuilt", async () => {
+  await using app = await setup([
+    { ...twoSided, decision: { ...handDecision, choice: "upstream" } },
+  ]);
+  const refusal = Deferred.makeUnsafe<never, MergeFailure>();
+  app.answer(UPSTREAM_MERGE_WS_METHODS.continueToChecks, () => Deferred.await(refusal));
+
+  await button("Continue to checks").click();
+  await expect.element(button("Continuing…")).toBeDisabled();
+
+  // The server saves the stop, then refuses. A rebuild from here never leaves the step, so the
+  // run comes back with the same start time.
+  const message = "The merge folder is on other instead of sync/upstream-v9.9.0.";
+  const stop = { step: "decide", code: "folder", action: "rebuild", hasOutput: false } as const;
+  app.server.moveTo({ status: "stopped", stop: { ...stop, lines: [message] } });
+  const failure = new MergeFailure({ code: "operation_failed", message });
+  Deferred.doneUnsafe(refusal, Effect.fail(failure));
+  const from = { step: "decide", status: "stopped" } as const;
+  app.answer(UPSTREAM_MERGE_WS_METHODS.rebuild, () =>
+    Effect.sync(() =>
+      app.server.moveTo({
+        status: "removing",
+        removal: { reason: "rebuild", stage: "stop-work", from },
+      }),
+    ),
+  );
+  await button("Rebuild the merge").click();
+  await expect.element(button("Rebuild the merge")).not.toBeInTheDocument();
+
+  app.server.moveTo({ status: "waiting" });
+  await expect.element(button("Continue to checks")).toBeEnabled();
+  await expect.element(page.getByText(message)).not.toBeInTheDocument();
 });
 
 it("does not continue to the checks before a reconnected session sends the run", async () => {

@@ -5,6 +5,7 @@ import { mergeCounts } from "../mergeView.logic";
 import { ActionErrors, CloseMergeButton } from "../MergeActions";
 import type { StageProps } from "../mergeView.logic";
 import { AnsweredRequests } from "../RequestCard";
+import { KeptBranches } from "../RunActivity";
 import { CommitBlock } from "./CommitStage";
 import { StageAlert, StageBanner, StageTitle } from "./StageParts";
 
@@ -28,6 +29,7 @@ function SelfMerged({ run, view }: StageProps) {
 function Closing({ run, view }: StageProps) {
   return (
     <div className="space-y-2">
+      <KeptBranches run={run} className="text-sm" />
       <CloseMergeButton run={run} view={view} />
       <ActionErrors names={["close"]} run={run} />
       <p className="text-sm text-muted-foreground">

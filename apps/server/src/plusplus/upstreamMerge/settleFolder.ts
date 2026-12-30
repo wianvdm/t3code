@@ -5,6 +5,7 @@ import {
   type Run,
   type Sha,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
@@ -345,8 +346,12 @@ const latestAfterFailure = Effect.fn("SettleFolder.latestAfterFailure")(function
   return { run: yield* store.get(run.runId), failure };
 });
 
-const alreadyNoted = (run: Run, failure: MergeFailure) =>
-  run.activity.at(-1)?.text.endsWith(failure.message) === true;
+const alreadyNoted = (run: Run, failure: MergeFailure) => {
+  const last = run.activity.at(-1);
+  // The page shows the line only during the step that wrote it.
+  if (last === undefined || last.at < run.stepStartedAt) return false;
+  return last.text.endsWith(failure.message);
+};
 
 const lockUserDecisions = Effect.fn("SettleFolder.lockUserDecisions")(function* (
   run: Run,
@@ -362,7 +367,7 @@ const lockUserDecisions = Effect.fn("SettleFolder.lockUserDecisions")(function* 
   if (locked.failure === null || alreadyNoted(locked.run, locked.failure)) {
     return { run: locked.run, activity: [] };
   }
-  const text = `Some decisions could not be locked: ${locked.failure.message}`;
+  const text = activityText.notLocked(locked.failure.message);
   return { run: locked.run, activity: [note(at, "app", text)] };
 });
 
@@ -641,7 +646,7 @@ const settleRebuild = Effect.fn("SettleFolder.settleRebuild")(function* (
   const rebuilt = yield* tryRebuild(run);
   if (rebuilt.failure !== null) {
     yield* restorePrepared(run, [item.path]);
-    const text = `Could not rebuild ${item.path}: ${rebuilt.failure.message}`;
+    const text = activityText.notRebuilt(item.path, rebuilt.failure.message);
     const entry = note(at, "app", text);
     if (item.decision === undefined) return { note: entry };
     return { update: withoutRebuild(item), note: entry };
@@ -677,7 +682,7 @@ const refreshAfterSettle = Effect.fn("SettleFolder.refreshAfterSettle")(function
     }),
   );
   if (refreshed.failure === null) return refreshed.run;
-  const text = `Could not refresh the lockfile: ${refreshed.failure.message}`;
+  const text = activityText.lockfileNotRefreshed(refreshed.failure.message);
   return yield* saveNote(refreshed.run, note(at, "app", text));
 });
 
@@ -804,7 +809,7 @@ const applyRebuild = Effect.fn("SettleFolder.applyRebuild")(function* (run: Run,
   }
   const rebuilt = yield* tryRebuild(run);
   if (rebuilt.failure !== null) {
-    const text = `Could not rebuild ${item.path}: ${rebuilt.failure.message}`;
+    const text = activityText.notRebuilt(item.path, rebuilt.failure.message);
     return yield* dropRebuild(run, item.path, [note(at, "app", text)]);
   }
   yield* applyResults(run, [{ path: item.path, result: rebuilt.result }]);

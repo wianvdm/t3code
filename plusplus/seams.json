@@ -4341,6 +4341,111 @@
       "legacy": true,
       "reason": "++ service fixture: Four shared MCP thread-toolkit layers provide Layer.mock(ThreadHandoverService)({}), required by the ++ thread toolkit even where handover is not invoked."
     },
+    "apps/server/src/mcp/toolkits/pullRequests/handlers.ts": {
+      "delta": [25, 22],
+      "seams": [
+        {
+          "id": "upstream-sync.agent-pull-request-guard-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../../plusplus/upstreamMerge/agentPullRequestGuard.ts",
+            "names": ["AgentPullRequestGuard"],
+            "statement": "import * as AgentPullRequestGuard from \"../../../plusplus/upstreamMerge/agentPullRequestGuard.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../../../pullRequest/PullRequestWatchService.ts"
+            }
+          },
+          "reason": "Only the merge page may push, open or merge an upstream-sync pull request.",
+          "fingerprint": "sha256:7ad79a76cee5d89c"
+        },
+        {
+          "id": "upstream-sync.agent-pull-request-guard-create",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "create = (\n          pushHooks?: Parameters<\n            GitManager.GitManager[\"Service\"][\"createPullRequest\"]\n          >[0][\"pushHooks\"],\n        ) =>\n          AgentPullRequestGuard.create({ cwd, head: input.head, fileSystem }).pipe(\n            Effect.andThen(\n              git.createPullRequest({\n                cwd,\n                headBranch: input.head,\n                projectId: project.id,\n                title: input.title,\n                body: input.body,\n                baseBranch: input.base,\n                draft: input.draft,\n                private: input.private,\n                labels: input.labels,\n                pushHooks,\n              }),\n            ),\n            Effect.mapError((error) =>\n              isPushHooksUnapproved(error)\n                ? error\n                : isPullRequestNotOpened(error)\n                  ? createFailure(error, `${error.message} ${error.cause.message}`)\n                  : createFailure(error),\n            ),\n          )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "VariableDeclaration",
+              "text": "create = ("
+            }
+          },
+          "reason": "The guard runs inside every create attempt, including retries after a push-hook question.",
+          "issue": 168,
+          "permanent": true,
+          "fingerprint": "sha256:d623dcf9f0096a2a"
+        },
+        {
+          "id": "upstream-sync.agent-pull-request-guard-merge",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* AgentPullRequestGuard.merge({ pullRequests, ref, input, forgeFailure });",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "make",
+              "kind": "VariableDeclaration",
+              "text": "mergeLandsStack(ref)"
+            }
+          },
+          "reason": "The guard reads the fresh target and any layers the requested or host-defined merge can land.",
+          "fingerprint": "sha256:7646152a1c573f88"
+        }
+      ]
+    },
+    "apps/server/src/mcp/toolkits/pullRequests/tools.ts": {
+      "delta": [2, 1],
+      "seams": [
+        {
+          "id": "upstream-sync.agent-pull-request-guard-driver-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../../../vcs/GitVcsDriver.ts",
+            "names": ["GitVcsDriver"],
+            "statement": "import * as GitVcsDriver from \"../../../vcs/GitVcsDriver.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../../../git/GitManager.ts"
+            }
+          },
+          "reason": "The create guard reads the local branch's upstream through the same driver GitManager uses.",
+          "fingerprint": "sha256:b28c36fe03cdbed0"
+        },
+        {
+          "id": "upstream-sync.agent-pull-request-guard-driver-dependency",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "[...forgeDependencies, GitManager.GitManager, GitVcsDriver.GitVcsDriver]"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "CreatePullRequestTool",
+              "kind": "ArrayLiteralExpression",
+              "text": "forgeDependencies"
+            }
+          },
+          "reason": "The guard's driver must be in the tool's handler context; no separate statement can declare it.",
+          "issue": 168,
+          "permanent": true,
+          "fingerprint": "sha256:7365a6b9869a3f33"
+        }
+      ]
+    },
     "apps/server/src/observability/RpcInstrumentation.ts": {
       "delta": [2, 0],
       "seams": [
@@ -5540,6 +5645,51 @@
         }
       ]
     },
+    "apps/server/src/provider/Drivers/antigravityUsageReader.test.ts": {
+      "delta": [3, 1],
+      "seams": [
+        {
+          "id": "windows-host-fixes.antigravity-cache-alias-junction-import",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "node:fs/promises",
+            "names": ["fixture"],
+            "statement": "// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node creates directory junctions without elevated Windows rights.\nimport * as NodeFSP from \"node:fs/promises\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@effect/platform-node/NodeServices"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:6a7c4b9594d9f6f3"
+        },
+        {
+          "id": "windows-host-fixes.antigravity-cache-alias-junction",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "Effect.promise(() => NodeFSP.symlink(dir, aliasDir, \"junction\"))"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "fs.symlink(dir, aliasDir)"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:64a070780bad5864"
+        }
+      ]
+    },
     "apps/server/src/provider/Drivers/antigravityUsageReader.ts": {
       "delta": [5, 0],
       "seams": [
@@ -6060,6 +6210,400 @@
           "issue": 175,
           "permanent": true,
           "fingerprint": "sha256:8467dba30ecd0d35"
+        }
+      ]
+    },
+    "apps/server/src/vcs/GitVcsDriverCore.test.ts": {
+      "delta": [18, 5],
+      "seams": [
+        {
+          "id": "windows-host-fixes.git-driver-status-waiter-children",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "addArgument",
+            "text": "Effect.awaitAllChildren",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "assert.equal(targetFetches, 0); }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)))"
+            }
+          },
+          "reason": "Windows host correctness (#145): Windows cannot delete a folder a git process runs in, so the test waits for its own status calls before its temporary folders go.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:307a45b76148af25"
+        },
+        {
+          "id": "windows-host-fixes.git-driver-packed-cased-branch",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "// Loose refs would put both spellings in one folder where file names ignore case.\n    yield* git(cwd, [\"pack-refs\", \"--all\"]);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ExpressionStatement",
+              "text": "yield* git(cwd, [\"branch\", \"Feature/Cafe-menu\"]);"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:3568153f83ef05ab"
+        },
+        {
+          "id": "windows-host-fixes.git-driver-ssh-command-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "GIT_SSH_COMMAND: fakeSsh.replaceAll(\"\\\\\", \"/\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "PropertyAssignment",
+              "text": "GIT_SSH_COMMAND: fakeSsh"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:7f0750e71410a954"
+        },
+        {
+          "id": "windows-host-fixes.git-driver-whitespace-root",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "// Windows cannot start a process in a folder that ends in an ASCII space.\n        const rootName = (yield* HostProcess.Platform) === \"win32\" ? \"repo\\u00a0\" : \"repo \";\n        const cwd = path.join(yield* makeTmpDir(), rootName);"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const cwd = path.join(yield* makeTmpDir(), \"repo \");"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:bf021c6e9d1581a3"
+        },
+        {
+          "id": "windows-host-fixes.git-driver-killed-hook-socket",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "// Windows resets the connection of a killed hook.\n                socket.on(\"error\", (error: NodeJS.ErrnoException) => {\n                  if (error.code !== \"ECONNRESET\") throw error;\n                });",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ExpressionStatement",
+              "text": "sockets.add(socket);"
+            }
+          },
+          "reason": "Windows host correctness (#145): Windows resets the socket of a process that is killed, so the test's server ignores that one error.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:45a2b966990a8d85"
+        },
+        {
+          "id": "windows-host-fixes.git-driver-cancelled-worktree-list",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const worktrees = git(cwd, [\"worktree\", \"list\", \"--porcelain\"]).pipe(\n            Effect.map((listed) => listed.replaceAll(\"/\", NodePath.sep)),\n          );"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const worktrees = git(cwd, [\"worktree\", \"list\", \"--porcelain\"]);"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:b7942005d42b1f4e"
+        },
+        {
+          "id": "windows-host-fixes.git-driver-owned-worktree-list",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "assert.include(\n          (yield* git(cwd, [\"worktree\", \"list\", \"--porcelain\"])).replaceAll(\"/\", NodePath.sep),\n          worktreePath,\n        );"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ExpressionStatement",
+              "text": "assert.include(yield* git(cwd, [\"worktree\", \"list\", \"--porcelain\"]), worktreePath);"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:a9970b8bde78363d"
+        }
+      ]
+    },
+    "apps/server/src/vcs/GitVcsDriverCore.ts": {
+      "delta": [8, 6],
+      "seams": [
+        {
+          "id": "upstream-sync.git-folder-move-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/upstreamMerge/folderReads.ts",
+            "names": ["yieldToFolderMove"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../config.ts"
+            }
+          },
+          "reason": "The hook's import.",
+          "fingerprint": "sha256:ca7e4369d1ceedf2"
+        },
+        {
+          "id": "upstream-sync.git-folder-move",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "addArgument",
+            "text": "(execution) => yieldToFolderMove(input, execution)",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeGitVcsDriverCore",
+              "kind": "CallExpression",
+              "text": "executeRaw(input).pipe("
+            }
+          },
+          "reason": "Windows cannot rename a folder a git process runs in, so the server's own reads step aside while a merge folder moves.",
+          "fingerprint": "sha256:2e0b5b1014403532"
+        },
+        {
+          "id": "windows-host-fixes.git-empty-tree-stdin",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "yield* runGitStdoutWithOptions(\n      \"GitVcsDriver.review.emptyTree\",\n      cwd,\n      [\"hash-object\", \"-t\", \"tree\", \"--stdin\"],\n      { stdin: \"\" },\n    )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeGitVcsDriverCore",
+              "kind": "YieldExpression",
+              "text": "yield* runGitStdout(\"GitVcsDriver.review.emptyTree\""
+            }
+          },
+          "reason": "Windows host correctness (#145): git cannot open NUL from a subfolder of the repository, so the empty tree is hashed from empty stdin on every host.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:271d86e02092aa8a"
+        }
+      ]
+    },
+    "apps/server/src/workflows/WorkflowForge.test.ts": {
+      "delta": [304, 4],
+      "seams": [
+        {
+          "id": "upstream-sync.workflow-forge-test-import",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/plusplus/forkRepository",
+            "names": ["FORK_HOST", "FORK_REPOSITORY"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/contracts"
+            }
+          },
+          "reason": "Registered fork-only test import in an upstream zero-delta test file.",
+          "issue": 168,
+          "permanent": true,
+          "fingerprint": "sha256:a56d3a8f46c914d1"
+        },
+        {
+          "id": "upstream-sync.workflow-forge-test-error-import",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "@t3tools/source-control-core/server/PullRequestProvider",
+            "names": ["PullRequestProviderError"]
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/source-control-core/server/PullRequestProvider"
+            }
+          },
+          "reason": "The workflow not-found fixture constructs the provider error.",
+          "issue": 168,
+          "permanent": true,
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "upstream-sync.workflow-forge-test-options",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "makeForge = (\n  workspaceRoot: string,\n  options: {\n    readonly detail?: ProviderChangeRequestDetail;\n    readonly actions?: Array<string>;\n    readonly identity?: RepositoryIdentity;\n    readonly reads?: Array<string>;\n    readonly readError?: PullRequestProviderError;\n  } = {},\n) =>\n  Layer.unwrap(\n    Effect.gen(function* () {\n      const prHarness = yield* makePullRequestServiceHarness({\n        projects: [\n          {\n            ...makeProject(workspaceRoot),\n            repositoryIdentity: options.identity ?? ME_APP,\n          },\n        ],\n        providers: [\n          fakePullRequestProvider(SourceControlProviderKind.make(\"github\"), {\n            getChangeRequest: (input) =>\n              Effect.suspend(() => {\n                options.reads?.push(input.repository);\n                return options.readError === undefined\n                  ? Effect.succeed(options.detail ?? changeRequestDetail)\n                  : Effect.fail(options.readError);\n              }),\n            runAction: (input) => Effect.sync(() => void options.actions?.push(input.action)),\n          }),\n        ],\n      });\n      const projectServiceLayer = Layer.succeed(\n        ProjectService.ProjectService,\n        prHarness.projectService,\n      );\n      const issueServiceLayer = IssueService.layer.pipe(\n        Layer.provide(\n          Layer.mergeAll(\n            IssueTrackerBindings.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),\n            Layer.succeed(\n              IssueTrackerRegistry.IssueTrackerRegistry,\n              IssueTrackerRegistry.fromTrackers([fakeGithubTracker]),\n            ),\n            projectServiceLayer,\n            Layer.succeed(\n              RepositoryIdentityResolver.RepositoryIdentityResolver,\n              RepositoryIdentityResolver.RepositoryIdentityResolver.of({\n                resolve: () => Effect.succeed(null),\n              }),\n            ),\n          ),\n        ),\n      );\n      return WorkflowForge.layer.pipe(\n        Layer.provide(Layer.mergeAll(issueServiceLayer, prHarness.layer, projectServiceLayer)),\n      );\n    }),\n  )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "makeForge ="
+            }
+          },
+          "reason": "The existing real forge harness needs per-test host detail and action recording; one replacement preserves the multiline signature.",
+          "issue": 168,
+          "permanent": true,
+          "fingerprint": "sha256:9a41b52aa5b9caba"
+        },
+        {
+          "id": "upstream-sync.workflow-forge-test-cases",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const syncChangeRequest: ProviderChangeRequestDetail = {\n  ...changeRequestDetail,\n  state: \"open\",\n  headBranch: \"sync/upstream-v1.2.3\",\n  headRepositoryNameWithOwner: FORK_REPOSITORY,\n  url: `https://${FORK_HOST}/${FORK_REPOSITORY}/pull/7`,\n};\n\nit.effect.each([\"merge\", \"enable-auto-merge\"] as const)(\n  \"refuses to %s an upstream merge pull request through a workflow\",\n  (action) =>\n    Effect.gen(function* () {\n      const fs = yield* FileSystem.FileSystem;\n      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: \"t3-workflow-forge-\" });\n      const actions: Array<string> = [];\n      const error = yield* Effect.gen(function* () {\n        const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n        return yield* pullRequests.act(\n          { project: workspaceRoot, url: syncChangeRequest.url },\n          action,\n        );\n      }).pipe(\n        Effect.flip,\n        Effect.provide(makeForge(workspaceRoot, { detail: syncChangeRequest, actions })),\n      );\n      assert.strictEqual(error._tag, \"WorkflowForgeError\");\n      assert.strictEqual(\n        error.message,\n        \"Pull request #7 is an upstream merge. Only you can do this, on the merge page.\",\n      );\n      assert.deepStrictEqual(actions, []);\n    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),\n);",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "what a step does through the forge"
+            }
+          },
+          "reason": "Registered fork-only workflow guard cases in an upstream zero-delta test file.",
+          "issue": 168,
+          "permanent": true,
+          "fingerprint": "sha256:b96fabc86a1df22e"
+        },
+        {
+          "id": "upstream-sync.workflow-forge-test-normalization",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "\nconst forkIdentity: RepositoryIdentity = {\n  ...ME_APP,\n  canonicalKey: `github.com/${FORK_REPOSITORY}`,\n  locator: {\n    source: \"git-remote\",\n    remoteName: \"origin\",\n    remoteUrl: `https://github.com/${FORK_REPOSITORY}.git`,\n  },\n  displayName: FORK_REPOSITORY,\n  owner: \"WianVDM\",\n  name: \"t3code\",\n};\n\nit.effect.each(\n  [\n    { name: \"hostless\", host: undefined, repository: FORK_REPOSITORY },\n    { name: \"padded\", host: \" GitHub.COM \", repository: ` ${FORK_REPOSITORY} ` },\n    { name: \"differently cased\", host: \"GitHub.com\", repository: FORK_REPOSITORY.toUpperCase() },\n  ].flatMap((reference) =>\n    ([\"merge\", \"enable-auto-merge\"] as const).map((action) => ({ reference, action })),\n  ),\n)(\"normalises the $reference.name reference before workflow $action\", ({ reference, action }) =>\n  Effect.gen(function* () {\n    const fs = yield* FileSystem.FileSystem;\n    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: \"t3-workflow-forge-\" });\n    const actions: Array<string> = [];\n    const error = yield* Effect.gen(function* () {\n      const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n      return yield* pullRequests.act(\n        {\n          projectId,\n          repository: reference.repository,\n          number: 7,\n          // The service accepts a missing host although PullRequestAddress marks it required.\n          host: reference.host as string,\n        },\n        action,\n      );\n    }).pipe(\n      Effect.flip,\n      Effect.provide(\n        makeForge(workspaceRoot, {\n          detail: syncChangeRequest,\n          actions,\n          identity: forkIdentity,\n        }),\n      ),\n    );\n    assert.strictEqual(error._tag, \"WorkflowForgeError\");\n    assert.strictEqual(\n      error.message,\n      \"Pull request #7 is an upstream merge. Only you can do this, on the merge page.\",\n    );\n    assert.deepStrictEqual(actions, []);\n  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),\n);\n\nit.effect.each([\n  `${FORK_REPOSITORY}/`,\n  \"WianVDM//t3code\",\n  `github.com/${FORK_REPOSITORY}`,\n  `${FORK_REPOSITORY}.git`,\n])(\"judges the host answer rather than the repository spelling %s\", (repository) =>\n  Effect.gen(function* () {\n    const fs = yield* FileSystem.FileSystem;\n    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: \"t3-workflow-forge-\" });\n    const error = yield* Effect.gen(function* () {\n      const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n      return yield* pullRequests.act(\n        { projectId, host: \"github.com\", repository, number: 7 },\n        \"merge\",\n      );\n    }).pipe(\n      Effect.flip,\n      Effect.provide(\n        makeForge(workspaceRoot, { detail: syncChangeRequest, identity: forkIdentity }),\n      ),\n    );\n    assert.strictEqual(\n      error.message,\n      \"Pull request #7 is an upstream merge. Only you can do this, on the merge page.\",\n    );\n  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),\n);\n\nit.effect(\"reads a sync head on an unknown host before refusing it\", () =>\n  Effect.gen(function* () {\n    const fs = yield* FileSystem.FileSystem;\n    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: \"t3-workflow-forge-\" });\n    const error = yield* Effect.gen(function* () {\n      const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n      return yield* pullRequests.act(\n        {\n          projectId,\n          host: \"git.example.com\",\n          repository: FORK_REPOSITORY,\n          number: 7,\n        },\n        \"merge\",\n      );\n    }).pipe(\n      Effect.flip,\n      Effect.provide(\n        makeForge(workspaceRoot, {\n          detail: syncChangeRequest,\n          identity: {\n            ...forkIdentity,\n            canonicalKey: `git.example.com/${FORK_REPOSITORY}`,\n            locator: {\n              source: \"git-remote\",\n              remoteName: \"origin\",\n              remoteUrl: `https://git.example.com/${FORK_REPOSITORY}.git`,\n            },\n          },\n        }),\n      ),\n    );\n    assert.strictEqual(\n      error.message,\n      \"Pull request #7 is an upstream merge. Only you can do this, on the merge page.\",\n    );\n  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),\n);\n\nit.effect(\"keeps the workflow not-found text after the guard reads\", () =>\n  Effect.gen(function* () {\n    const fs = yield* FileSystem.FileSystem;\n    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: \"t3-workflow-forge-\" });\n    const error = yield* Effect.gen(function* () {\n      const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n      return yield* pullRequests.act(\n        { projectId, host: \"github.com\", repository: FORK_REPOSITORY, number: 7 },\n        \"merge\",\n      );\n    }).pipe(\n      Effect.flip,\n      Effect.provide(\n        makeForge(workspaceRoot, {\n          identity: forkIdentity,\n          readError: new PullRequestProviderError({\n            provider: SourceControlProviderKind.make(\"github\"),\n            operation: \"detail\",\n            detail: \"Missing.\",\n            reason: \"not-found\",\n          }),\n        }),\n      ),\n    );\n    assert.strictEqual(error.message, \"Could not merge the pull request\");\n  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),\n);\n\nit.effect(\"adds a guard read only for the fork, not another owner or repository\", () =>\n  Effect.gen(function* () {\n    const fs = yield* FileSystem.FileSystem;\n    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: \"t3-workflow-forge-\" });\n    const reads: Array<string> = [];\n    const ordinary = (owner: string): ProviderChangeRequestDetail => ({\n      ...changeRequestDetail,\n      state: \"open\",\n      url: `https://github.com/${owner}/t3code/pull/7`,\n    });\n    yield* Effect.gen(function* () {\n      const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n      yield* pullRequests.act(\n        { projectId, host: \"github.com\", repository: FORK_REPOSITORY, number: 7 },\n        \"merge\",\n      );\n      yield* pullRequests.act(\n        { projectId, host: \"github.com\", repository: \"another/t3code\", number: 7 },\n        \"merge\",\n      );\n    }).pipe(\n      Effect.provide(\n        makeForge(workspaceRoot, { reads, detail: ordinary(\"another\"), identity: forkIdentity }),\n      ),\n    );\n    assert.deepStrictEqual(reads, [FORK_REPOSITORY, FORK_REPOSITORY, \"another/t3code\"]);\n    yield* Effect.gen(function* () {\n      const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n      yield* pullRequests.act(\n        { projectId, host: \"github.com\", repository: \"me/app\", number: 7 },\n        \"merge\",\n      );\n    }).pipe(Effect.provide(makeForge(workspaceRoot, { reads })));\n    assert.deepStrictEqual(reads, [FORK_REPOSITORY, FORK_REPOSITORY, \"another/t3code\", \"Me/App\"]);\n  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),\n);\n\nit.effect(\"allows an enterprise host and another repository\", () =>\n  Effect.gen(function* () {\n    const fs = yield* FileSystem.FileSystem;\n    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: \"t3-workflow-forge-\" });\n    const enterpriseIdentity: RepositoryIdentity = {\n      ...forkIdentity,\n      canonicalKey: \"github.enterprise.example/wianvdm/t3code\",\n      locator: {\n        source: \"git-remote\",\n        remoteName: \"origin\",\n        remoteUrl: \"https://github.enterprise.example/wianvdm/t3code.git\",\n      },\n    };\n    const actions: Array<string> = [];\n    yield* Effect.gen(function* () {\n      const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n      yield* pullRequests.act(\n        {\n          projectId,\n          host: \"github.enterprise.example\",\n          repository: FORK_REPOSITORY,\n          number: 7,\n        },\n        \"merge\",\n      );\n    }).pipe(Effect.provide(makeForge(workspaceRoot, { actions, identity: enterpriseIdentity })));\n    yield* Effect.gen(function* () {\n      const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n      yield* pullRequests.act(\n        { projectId, host: \"github.com\", repository: \"me/app\", number: 7 },\n        \"merge\",\n      );\n    }).pipe(Effect.provide(makeForge(workspaceRoot, { actions })));\n    assert.deepStrictEqual(actions, [\"merge\", \"merge\"]);\n  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),\n);",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "what a step does through the forge"
+            }
+          },
+          "reason": "Registered hostless, padded, cased, enterprise and repository controls for the workflow guard.",
+          "issue": 168,
+          "permanent": true,
+          "fingerprint": "sha256:b96fabc86a1df22e"
+        },
+        {
+          "id": "upstream-sync.workflow-forge-test-action-controls",
+          "feature": "upstream-sync",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "\nit.effect(\"keeps ready, close and an ordinary pull request merge unchanged\", () =>\n  Effect.gen(function* () {\n    const fs = yield* FileSystem.FileSystem;\n    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: \"t3-workflow-forge-\" });\n    const actions: Array<string> = [];\n    yield* Effect.gen(function* () {\n      const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n      yield* pullRequests.act({ project: workspaceRoot, url: syncChangeRequest.url }, \"ready\");\n      yield* pullRequests.act({ project: workspaceRoot, url: syncChangeRequest.url }, \"close\");\n    }).pipe(Effect.provide(makeForge(workspaceRoot, { detail: syncChangeRequest, actions })));\n    yield* Effect.gen(function* () {\n      const { pullRequests } = yield* WorkflowForge.WorkflowForge;\n      yield* pullRequests.act({ project: workspaceRoot, url: changeRequestDetail.url }, \"merge\");\n    }).pipe(Effect.provide(makeForge(workspaceRoot, { actions })));\n    assert.deepStrictEqual(actions, [\"ready\", \"close\", \"merge\"]);\n  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),\n);\n",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "what a step does through the forge"
+            }
+          },
+          "reason": "Registered ready, close and ordinary-merge controls for the workflow guard.",
+          "issue": 168,
+          "permanent": true,
+          "fingerprint": "sha256:b96fabc86a1df22e"
+        }
+      ]
+    },
+    "apps/server/src/workflows/WorkflowForge.ts": {
+      "delta": [19, 0],
+      "seams": [
+        {
+          "id": "upstream-sync.workflow-forge-error-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../mcp/toolkits/pullRequests/tools.ts",
+            "names": ["PullRequestForgeError"]
+          },
+          "anchor": {
+            "import": {
+              "from": "../pullRequest/PullRequestService.ts"
+            }
+          },
+          "reason": "The workflow guard shares the MCP forge error at its linkStack error boundary.",
+          "fingerprint": "sha256:f087a72031bc1900"
+        },
+        {
+          "id": "upstream-sync.workflow-forge-guard-import",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertImport",
+            "from": "../plusplus/upstreamMerge/agentPullRequestGuard.ts",
+            "names": ["AgentPullRequestGuard"],
+            "statement": "import * as AgentPullRequestGuard from \"../plusplus/upstreamMerge/agentPullRequestGuard.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "../mcp/toolkits/pullRequests/tools.ts"
+            }
+          },
+          "reason": "Workflow merge and auto-merge actions share the MCP guard; the merge page and user WS actions stay direct.",
+          "fingerprint": "sha256:e3b0c44298fc1c14"
+        },
+        {
+          "id": "upstream-sync.workflow-forge-guard-merge",
+          "feature": "upstream-sync",
+          "mechanism": "hook",
+          "op": {
+            "kind": "insertStatement",
+            "text": "if (action === \"merge\" || action === \"enable-auto-merge\") {\n            yield* AgentPullRequestGuard.merge({\n              pullRequests,\n              ref,\n              input: {},\n              forgeFailure: (cause) =>\n                new PullRequestForgeError({\n                  detail:\n                    \"reason\" in cause && cause.reason === \"not-found\"\n                      ? `Could not ${action} the pull request`\n                      : cause.message,\n                  cause,\n                }),\n            }).pipe(\n              Effect.mapError((cause) => new WorkflowForgeError({ reason: cause.message, cause })),\n            );\n          }",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "Identifier",
+              "text": "runAction"
+            }
+          },
+          "reason": "An agent-started workflow must not merge an upstream-sync pull request; other actions keep their direct host calls.",
+          "fingerprint": "sha256:6da788d27b95aecf"
         }
       ]
     },
@@ -7166,7 +7710,7 @@
       ]
     },
     "apps/web/src/components/settings/SettingsPanels.tsx": {
-      "delta": [28, 23],
+      "delta": [29, 23],
       "seams": [
         {
           "id": "upstream-sync.about-release-import",
@@ -7221,6 +7765,25 @@
           "issue": 178,
           "permanent": true,
           "fingerprint": "sha256:c5f4deeefc71c3a9"
+        },
+        {
+          "id": "upstream-sync.about-release-browser-mount",
+          "feature": "upstream-sync",
+          "mechanism": "mount",
+          "op": {
+            "kind": "addJsxChild",
+            "text": "<AboutUpstreamSlot />",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "AboutSettingsPanel",
+              "kind": "JsxSelfClosingElement",
+              "text": "id={setting(\"app-version\").id}"
+            }
+          },
+          "reason": "Plain browser and own-server Settings need the same upstream release controls as Electron and hosted channels.",
+          "fingerprint": "sha256:c0073623d38951c4"
         }
       ]
     },
@@ -10039,6 +10602,98 @@
         }
       ]
     },
+    "packages/provider-cursor/src/server/CursorAgentSdk.ts": {
+      "delta": [8, 6],
+      "seams": [
+        {
+          "id": "windows-host-fixes.cursor-prewarm-session-store",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const localStore = options.local?.store;\n          // The SDK never closes a store it opens itself, so it gets the session's store.\n          const platform = await sdk.load().createAgentPlatform({\n            ...(cwd === undefined ? {} : { workspaceRef: cwd }),\n            ...(localStore === undefined ? {} : { localStore }),\n          });"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAgentSdkRunner",
+              "kind": "VariableStatement",
+              "text": "const platform = await sdk"
+            }
+          },
+          "reason": "Windows host correctness (#145): the SDK never closes a store it opens itself, so the sandbox prewarm borrows the session's store and closing the session releases index.db.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:52a4949b77e943be"
+        },
+        {
+          "id": "windows-host-fixes.cursor-prewarm-condition",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const needsSandboxPriming = input.options.local?.sandboxOptions?.enabled === false;"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAgentSdkRunner",
+              "kind": "IfStatement",
+              "text": "yield* primeCursorSandboxSupport(input.options);"
+            }
+          },
+          "reason": "Windows host correctness (#145): the SDK never closes a store it opens itself, so the sandbox prewarm borrows the session's store and closing the session releases index.db.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:d70cf93a11aa4fef"
+        },
+        {
+          "id": "windows-host-fixes.cursor-prewarm-after-store",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "if (needsSandboxPriming) yield* primeCursorSandboxSupport(effectiveOptions);",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeCursorAgentSdkRunner",
+              "kind": "VariableStatement",
+              "text": "const resolvedStorePlatform ="
+            }
+          },
+          "reason": "Windows host correctness (#145): the SDK never closes a store it opens itself, so the sandbox prewarm borrows the session's store and closing the session releases index.db.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:295d8bbe5b098219"
+        }
+      ]
+    },
+    "packages/provider-cursor/src/server/adapter.test.ts": {
+      "delta": [1, 0],
+      "seams": [
+        {
+          "id": "windows-host-fixes.cursor-live-store-disposal",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* Effect.addFinalizer(() => Effect.promise(() => Agent.disposeLocalStores()));",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "liveCursorEnv",
+              "kind": "VariableStatement",
+              "text": "const home = yield* fileSystem.makeTempDirectoryScoped({ prefix });"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:869b3aee90faffbc"
+        }
+      ]
+    },
     "packages/provider-cursor/src/server/adapter.ts": {
       "delta": [17, 6],
       "seams": [
@@ -10921,6 +11576,431 @@
         }
       ]
     },
+    "packages/provider-pi/src/server/adapter.test.ts": {
+      "delta": [30, 22],
+      "seams": [
+        {
+          "id": "windows-host-fixes.pi-adapter-host-path-import",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "node:path",
+            "names": ["fixture"],
+            "statement": "// oxlint-disable effecttsgo/node-builtin-import -- Fake session paths must resolve with host path semantics.\nimport * as NodePath from \"node:path\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@effect/vitest"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:3006435ae5db8c4c"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-session-fixture-import",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "import {\n  FAKE_SESSION_FILE as POSIX_FAKE_SESSION_FILE,\n  type FakePi,\n  PI_COMPACTING_PROMPT_ERROR,\n  PI_INSTANCE_ID,\n  at,\n  makeFakeChildHandle,\n  makeFakePi,\n  makeFakePiAdapter,\n  makeSessionTreeFake,\n  pi,\n  piRef,\n  recordedIdleState,\n  sessionMessage,\n  textResult,\n} from \"./fakePi.testkit.ts\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "./fakePi.testkit.ts",
+              "specifier": "FAKE_SESSION_FILE"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:83060ba45ff95854"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-host-path-helpers",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const FAKE_SESSION_FILE = NodePath.resolve(POSIX_FAKE_SESSION_FILE);\nconst fakePath = (path: string) => NodePath.resolve(path);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const layerTest = AdapterHarness.testLayer();"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:3abef4326a830d3a"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-rollback-fork-state",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "fake.queueState({ sessionFile: fakePath(\"/fake/rolled-back-session.jsonl\") })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "fake.queueState({ sessionFile: \"/fake/rolled-back-session.jsonl\" })"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:c23a7e8ac7d2c4a9"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-rollback-fork-ref",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "assert.equal(\n        result.success.providerThread.nativeThreadRef?.nativeId,\n        fakePath(\"/fake/rolled-back-session.jsonl\"),\n      )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "result.success.providerThread.nativeThreadRef?.nativeId"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:632f151402422175"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-respawn-state",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "replacement.queueState({ sessionFile: fakePath(\"/fake/default-session.jsonl\") })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "replacement.queueState({ sessionFile: \"/fake/default-session.jsonl\" })"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:79575f8e9dd54354"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-fork-worktree-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "forkFile = fakePath(\"/fake/forked-into-worktree.jsonl\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "forkFile = \"/fake/forked-into-worktree.jsonl\""
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:212f425d16371708"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-rejected-resume-state",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "fake.queueState({ sessionFile: fakePath(\"/fake/other-session.jsonl\") })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "fake.queueState({ sessionFile: \"/fake/other-session.jsonl\" })"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:ae335f207eb73215"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-rejected-respawn-state",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "failing.queueState({ sessionFile: fakePath(\"/fake/other-session.jsonl\") })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "failing.queueState({ sessionFile: \"/fake/other-session.jsonl\" })"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:d9730f8b108fe976"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-replacement-state",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "sessionFile: fakePath(\"/fake/replacement.jsonl\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "PropertyAssignment",
+              "text": "sessionFile: \"/fake/replacement.jsonl\""
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:0f298c1114bd2f8d"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-extension-child-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "childFile = fakePath(\"/fake/extension-child.jsonl\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "childFile = \"/fake/extension-child.jsonl\""
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:4db417882cecc701"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-native-fork-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "forkFile = fakePath(\"/fake/forked.jsonl\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "forkFile = \"/fake/forked.jsonl\""
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:ff0799967523ad16"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-legacy-checkpoint-paths",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "[original, switched, priorFork] = [\n          NodePath.join(dir, \"z-original.jsonl\"),\n          NodePath.join(dir, \"current.jsonl\"),\n          NodePath.join(dir, \"fork.jsonl\"),\n        ]"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "[original, switched, priorFork]"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:1a7b6b08e4b5308a"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-roundtrip-fork-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "forkFile = fakePath(\"/fake/rewound.jsonl\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "forkFile = \"/fake/rewound.jsonl\""
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:67058761fdaac1f0"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-roundtrip-turn-paths",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "restored = yield* thread.rollback(turnCheckpoint(target), [\n          ...(ordinal === 2 ? [mk(1, piRef(\"u1\"))] : []),\n          target,\n          mk(\n            ordinal + 1,\n            handoff === \"prompt\" ? piRef(\"away\") : null,\n            fakePath(\"/fake/other.jsonl\"),\n          ),\n          mk(ordinal + 2, null, fakePath(\"/fake/clone.jsonl\")),\n          mk(ordinal + 3, null),\n          ...(returnedPrompt ? [mk(ordinal + 4, piRef(\"u5\"))] : []),\n        ])"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "restored = yield* thread.rollback(turnCheckpoint(target), ["
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:0e76630ce89b1667"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-released-session-state",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "f.queueState({ sessionFile: fakePath(\"/fake/rolled-back-session.jsonl\") })"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "f.queueState({ sessionFile: \"/fake/rolled-back-session.jsonl\" })"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:5d57b92cce2ab19b"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-released-session-ref",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "assert.equal(\n        restored.providerThread.nativeThreadRef?.nativeId,\n        fakePath(\"/fake/rolled-back-session.jsonl\"),\n      )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "restored.providerThread.nativeThreadRef?.nativeId, \"/fake/rolled-back-session.jsonl\""
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:024b8089b3cc2919"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-compaction-native-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "nativeThreadId: NodePath.resolve(sessionFile)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "PropertyAssignment",
+              "text": "nativeThreadId: sessionFile"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:5def21aeab8354ba"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-compaction-source-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "sourceNativeThreadId: NodePath.resolve(sessionFile)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "PropertyAssignment",
+              "text": "sourceNativeThreadId: sessionFile"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:3080677fdcd2ce81"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-compaction-other-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "thresh(NodePath.join(dir, \"other.jsonl\"))"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "thresh(`${dir}/other.jsonl`)"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:0c94cf7aeb5135e7"
+        },
+        {
+          "id": "windows-host-fixes.pi-adapter-compaction-threshold-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "thresh = (f = NodePath.resolve(sessionFile)) => rt.compactionThreshold!(f)"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableDeclaration",
+              "text": "thresh = (f = sessionFile)"
+            }
+          },
+          "reason": "Windows host correctness (#145): resolve the compaction threshold key with host path semantics.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:51ff7a59942ee8c9"
+        }
+      ]
+    },
     "packages/provider-pi/src/server/adapter.ts": {
       "delta": [10, 1],
       "seams": [
@@ -11121,6 +12201,51 @@
           },
           "reason": "A replaced native session needs project instructions again.",
           "fingerprint": "sha256:32ff49c75c264f73"
+        }
+      ]
+    },
+    "packages/provider-pi/src/server/driver.test.ts": {
+      "delta": [2, 2],
+      "seams": [
+        {
+          "id": "windows-host-fixes.pi-driver-status-probe-fixture",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "cwd?.endsWith(\"pi-status-probe\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePiSpawner",
+              "kind": "CallExpression",
+              "text": "cwd?.endsWith(\"/pi-status-probe\")"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:26b8c1ccd350496a"
+        },
+        {
+          "id": "windows-host-fixes.pi-driver-status-probe-launch",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "cwd?.endsWith(\"pi-status-probe\") === true"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "BinaryExpression",
+              "text": "cwd?.endsWith(\"/pi-status-probe\") === true"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:07f10ce1c6cf0987"
         }
       ]
     },
@@ -11435,6 +12560,51 @@
             }
           },
           "fingerprint": "sha256:53b3eb4da131a8b0"
+        }
+      ]
+    },
+    "packages/provider-testing/src/adapterContract.ts": {
+      "delta": [3, 1],
+      "seams": [
+        {
+          "id": "windows-host-fixes.adapter-contract-junction-import",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "node:fs/promises",
+            "names": ["NodeFSP"],
+            "statement": "// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node creates directory junctions without elevated Windows rights.\nimport * as NodeFSP from \"node:fs/promises\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@effect/vitest"
+            }
+          },
+          "reason": "Windows host correctness (#145): directory junctions exercise aliased-workspace behavior without elevated symlink rights; POSIX still creates symlinks.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:3006435ae5db8c4c"
+        },
+        {
+          "id": "windows-host-fixes.adapter-contract-junction",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "Effect.promise(() => NodeFSP.symlink(real, link, \"junction\"))"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "fs.symlink(real, link)"
+            }
+          },
+          "reason": "Windows host correctness (#145): directory junctions exercise aliased-workspace behavior without elevated symlink rights; POSIX still creates symlinks.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:2a1c5d98a7e704bc"
         }
       ]
     },
@@ -12421,6 +13591,94 @@
               "text": "const fs = yield* FileSystem.FileSystem;"
             }
           },
+          "fingerprint": "sha256:80df55a423910f9e"
+        }
+      ]
+    },
+    "scripts/build-desktop-artifact.test.ts": {
+      "delta": [23, 0],
+      "seams": [
+        {
+          "id": "windows-host-fixes.desktop-probe-env-import",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertImport",
+            "from": "vite-plus/test",
+            "names": ["fixture"],
+            "statement": "import { vi } from \"vite-plus/test\";"
+          },
+          "anchor": {
+            "import": {
+              "from": "@t3tools/shared/schemaYaml"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:d52597c1cccb49a8"
+        },
+        {
+          "id": "windows-host-fixes.desktop-probe-temp-fixture",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "const isolateBundleProbeTemp = Effect.gen(function* () {\n  const fs = yield* FileSystem.FileSystem;\n  const path = yield* Path.Path;\n  const root = yield* fs.makeTempDirectoryScoped({\n    prefix: \"t3-bundle-probe-root-\",\n    // Avoid unrelated node_modules directories above the Windows user's ordinary temp folder.\n    ...(HostProcess.Platform.defaultValue() === \"win32\"\n      ? { directory: path.parse(import.meta.dirname).root }\n      : {}),\n  });\n  yield* Effect.acquireRelease(\n    Effect.sync(() => {\n      vi.stubEnv(\"TMPDIR\", root);\n      vi.stubEnv(\"TEMP\", root);\n      vi.stubEnv(\"TMP\", root);\n    }),\n    () => Effect.sync(() => vi.unstubAllEnvs()),\n  );\n});\n",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const makeWindowsPayloadFixture ="
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:6cdcaa51b781cbea"
+        },
+        {
+          "id": "windows-host-fixes.desktop-windows-probe-temp",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* isolateBundleProbeTemp;",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeWindowsPayloadFixture",
+              "kind": "VariableStatement",
+              "text": "const fs = yield* FileSystem.FileSystem;"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:80df55a423910f9e"
+        },
+        {
+          "id": "windows-host-fixes.desktop-mac-probe-temp",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "yield* isolateBundleProbeTemp;",
+            "position": "before"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makePackagedAppFixture",
+              "kind": "VariableStatement",
+              "text": "const fs = yield* FileSystem.FileSystem;"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
           "fingerprint": "sha256:80df55a423910f9e"
         }
       ]

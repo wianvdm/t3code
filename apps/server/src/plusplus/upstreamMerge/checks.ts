@@ -27,6 +27,7 @@ import {
   type CheckEnd,
   type CheckId,
   type CheckServices,
+  type CommandCheck,
   commandChecks,
   isDependencyPath,
   MAX_PARALLEL_CHECKS,
@@ -71,7 +72,9 @@ const STAGE_LIMITS: Readonly<Record<Stage, Duration.Duration>> = {
   state: Duration.minutes(15),
   gates: Duration.minutes(30),
 };
-/** `i18n-overlay` is not here: the script's gates stage cannot leave one gate out. */
+/** The script's gates stage cannot leave a gate out, so its answer on this one is not used. */
+const GATES_NEEDING_INSTALL: ReadonlySet<CheckId> = new Set<CheckId>(["i18n-overlay"]);
+const NO_CHECKS: ReadonlySet<CheckId> = new Set();
 const NEEDS_INSTALL: ReadonlySet<CheckId> = new Set<CheckId>([
   "i18n-regenerate",
   "check",
@@ -81,6 +84,11 @@ const NEEDS_INSTALL: ReadonlySet<CheckId> = new Set<CheckId>([
   "release-smoke",
   "persistence-compat",
 ]);
+/**
+ * These run one after the other: beside "Format, lint and types", which takes up to 16 GB, the test
+ * browser cannot start on a 16 GB machine. The shortest comes first, so that a failure shows early.
+ */
+const HEAVY_CHECKS: ReadonlyArray<CheckId> = ["typecheck", "release-smoke", "check", "tests"];
 const INSTALL_FAILED = "Not run: the dependencies could not be installed.";
 const STATE_FAILED = "Not run: the merge state checks did not pass.";
 const NO_RESULT = "The script ended without a result for this check.";
@@ -189,8 +197,13 @@ const failEnded = Effect.fn("ChecksModule.failEnded")(function* (
   yield* appendFindings(run, saved?.label ?? id, [{ message }]);
 });
 
+const skippedFor = (reason: string): CheckEnd => ({
+  state: "skipped",
+  findings: [{ message: reason }],
+});
+
 const skipCheck = (run: Run, id: CheckId, reason: string) =>
-  finishCheck(run, id, { state: "skipped", findings: [{ message: reason }] });
+  finishCheck(run, id, skippedFor(reason));
 
 const failedWith = (message: string): CheckEnd => ({
   state: "failed",
@@ -231,11 +244,16 @@ const stageCheck = (stage: Stage, id: string | undefined) =>
   STAGE_CHECKS[stage].find((candidate) => candidate === id);
 
 /** Runs one stage of the script and answers whether all its checks passed. */
-const runStage = Effect.fn("ChecksModule.runStage")(function* (run: Run, stage: Stage) {
+const runStage = Effect.fn("ChecksModule.runStage")(function* (
+  run: Run,
+  stage: Stage,
+  notInstalled = NO_CHECKS,
+) {
   const waiting = new Set(STAGE_CHECKS[stage]);
   let passed = true;
   let last: Reported | undefined;
-  const report = (id: CheckId, end: Ended) => {
+  const report = (id: CheckId, reported: Ended) => {
+    const end = notInstalled.has(id) ? skippedFor(INSTALL_FAILED) : reported;
     waiting.delete(id);
     passed &&= end.state === "passed";
     last = { id, end };
@@ -316,8 +334,9 @@ const prepare = Effect.fn("ChecksModule.prepare")(function* (run: Run) {
   return { installed, merged: yield* runStage(run, "state") } satisfies Prepared;
 });
 
-const gates = (run: Run, { merged }: Prepared) => {
-  if (merged) return Effect.asVoid(runStage(run, "gates"));
+const gates = (run: Run, { installed, merged }: Prepared) => {
+  const notInstalled = installed ? NO_CHECKS : GATES_NEEDING_INSTALL;
+  if (merged) return Effect.asVoid(runStage(run, "gates", notInstalled));
   return Effect.forEach(STAGE_CHECKS.gates, (id) => skipCheck(run, id, STATE_FAILED), {
     discard: true,
   });
@@ -328,14 +347,18 @@ interface Judged {
   readonly prepared: Prepared;
 }
 
-/** The checks that only read the folder, at most `MAX_PARALLEL_CHECKS` at once. */
+/** The checks that only read the folder, at most `MAX_PARALLEL_CHECKS` and one heavy one at once. */
 const judge = Effect.fn("ChecksModule.judge")(function* (run: Run, judged: Judged) {
-  const commands = commandChecks(run, judged.subject).map(({ id, run: work }) =>
+  const commands = commandChecks(run, judged.subject);
+  const judgeOne = ({ id, run: work }: CommandCheck) =>
     !judged.prepared.installed && NEEDS_INSTALL.has(id)
       ? skipCheck(run, id, INSTALL_FAILED)
-      : runOne(run, id, work),
-  );
-  yield* Effect.all([gates(run, judged.prepared), ...commands], {
+      : runOne(run, id, work);
+  const heavy = HEAVY_CHECKS.flatMap((id) => commands.filter((command) => command.id === id));
+  const light = commands.filter(({ id }) => !HEAVY_CHECKS.includes(id));
+  // One member, so that a heavy check that waits takes no place from a light one.
+  const heavyLane = Effect.forEach(heavy, judgeOne, { discard: true });
+  yield* Effect.all([gates(run, judged.prepared), heavyLane, ...light.map(judgeOne)], {
     concurrency: MAX_PARALLEL_CHECKS,
     discard: true,
   });

@@ -27,6 +27,7 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -68,7 +69,10 @@ export class MergeState extends Context.Service<
     readonly changeRelease: (
       f: (release: Release) => Release,
     ) => Effect.Effect<Release, MergeFailure>;
-    /** Published to every project and not saved. */
+    /**
+     * Published to every project and not saved. Progress goes out at most twice a second, its last
+     * one always unless another state follows it. Every other state goes out at once.
+     */
     readonly showRelease: (release: Release) => Effect.Effect<void>;
     readonly showAccess: (access: Access) => Effect.Effect<void>;
     /** The snapshot, then every later event of the project, with none lost or repeated between. */
@@ -128,6 +132,10 @@ type Publication =
       readonly snapshot: Snapshot;
       readonly includeSnapshot: boolean;
       readonly queue: Queue.Queue<SubscriptionEvent>;
+    }
+  | {
+      readonly _tag: "unreadable";
+      readonly unreadable: ReadonlyArray<UnreadableFile>;
     }
   | {
       readonly _tag: "unsubscribe";
@@ -335,8 +343,14 @@ const make = Effect.gen(function* () {
     ...loaded.unreadable,
     ...initialRelease.unreadable,
   ]);
+  // Apart from `unreadableRef`, whose entries keep a new run from starting.
+  const undeletedRef = yield* Ref.make<ReadonlyArray<UnreadableFile>>([]);
   const releaseRef = yield* Ref.make(initialRelease.release);
   const lastReports = yield* Ref.make(new Map<RunId, number>());
+  let progressShownAt: number | null = null;
+  /** The newest progress of a release that came too soon after the one before it. */
+  let waitingProgress: Release | null = null;
+  const scope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   const outputLocks = yield* KeyedLock.make<RunId>();
   const childLocks = yield* KeyedLock.make<RunId>();
@@ -387,6 +401,16 @@ const make = Effect.gen(function* () {
         });
         if (publication.includeSnapshot) {
           yield* Queue.offer(publication.queue, publication.snapshot);
+        }
+        return;
+      }
+      case "unreadable": {
+        for (const subscriber of subscribers) {
+          subscriber.snapshot = snapshotOf({
+            ...subscriber.snapshot,
+            unreadable: publication.unreadable,
+          });
+          yield* Queue.offer(subscriber.queue, subscriber.snapshot);
         }
         return;
       }
@@ -742,7 +766,11 @@ const make = Effect.gen(function* () {
               access,
               release: yield* Ref.get(releaseRef),
               run: currentFrom(yield* Ref.get(runsRef), projectId),
-              unreadable: [...(yield* Ref.get(unreadableRef)), ...old.unreadable],
+              unreadable: [
+                ...(yield* Ref.get(unreadableRef)),
+                ...old.unreadable,
+                ...(yield* Ref.get(undeletedRef)),
+              ],
             });
             yield* Queue.offer(publications, {
               _tag: "subscribe",
@@ -756,6 +784,51 @@ const make = Effect.gen(function* () {
         return Stream.fromQueue(queue);
       }),
     );
+
+  const showUndeleted = Effect.fn("RunStore.showUndeleted")(function* (
+    folders: ReadonlyArray<UnreadableFile>,
+  ) {
+    if (Equal.equals(yield* Ref.get(undeletedRef), folders)) return;
+    const old = yield* legacy.read;
+    yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        yield* Ref.set(undeletedRef, folders);
+        yield* Queue.offer(publications, {
+          _tag: "unreadable",
+          unreadable: [...(yield* Ref.get(unreadableRef)), ...old.unreadable, ...folders],
+        });
+      }),
+    );
+  });
+
+  const publishRelease = (release: Release) =>
+    publish(null, (run) => unsavedEvent(run, { release }));
+
+  const publishProgress = Effect.fnUntraced(function* (release: Release) {
+    progressShownAt = yield* Clock.currentTimeMillis;
+    yield* publishRelease(release);
+  });
+
+  const publishWaitingProgress = lock.withPermits(1)(
+    Effect.suspend(() => {
+      const release = waitingProgress;
+      waitingProgress = null;
+      return release === null ? Effect.void : publishProgress(release);
+    }),
+  );
+
+  const showProgress = Effect.fnUntraced(function* (release: Release) {
+    const now = yield* Clock.currentTimeMillis;
+    const pause = progressShownAt === null ? 0 : progressShownAt + PROGRESS_INTERVAL_MS - now;
+    if (pause <= 0) return yield* publishProgress(release);
+    const isScheduled = waitingProgress !== null;
+    waitingProgress = release;
+    if (isScheduled) return;
+    yield* Effect.sleep(pause).pipe(
+      Effect.andThen(publishWaitingProgress),
+      Effect.forkIn(scope, { startImmediately: true }),
+    );
+  });
 
   const state = MergeState.of({
     runs: Ref.get(runsRef).pipe(
@@ -779,14 +852,21 @@ const make = Effect.gen(function* () {
             const after = f(before);
             yield* saveRelease(after);
             yield* Ref.set(releaseRef, after);
-            yield* publish(null, (run) => unsavedEvent(run, { release: after }));
+            waitingProgress = null;
+            yield* publishRelease(after);
             return after;
           }),
         ),
       );
     }),
     showRelease: Effect.fn("MergeState.showRelease")(function* (release) {
-      yield* publish(null, (run) => unsavedEvent(run, { release }));
+      yield* lock.withPermits(1)(
+        Effect.suspend(() => {
+          if (release.blocker?.progress !== undefined) return showProgress(release);
+          waitingProgress = null;
+          return publishRelease(release);
+        }),
+      );
     }),
     showAccess: Effect.fn("MergeState.showAccess")(function* (access) {
       yield* publish(null, (run) => unsavedEvent(run, { access }));
@@ -880,6 +960,7 @@ const make = Effect.gen(function* () {
     trackChild,
     changes,
     byWorktree,
+    showUndeleted,
   });
   return Context.make(RunStore, store).pipe(Context.add(MergeState, state));
 });

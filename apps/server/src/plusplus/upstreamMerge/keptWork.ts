@@ -1,10 +1,13 @@
 import { MergeFailure, type Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 import {
   REGENERATED_PATHS,
@@ -24,6 +27,8 @@ const NO_MODE = "000000";
 const GITLINK_MODE = "160000";
 const TRANSLATED_APPS = ["apps/web", "apps/mobile"];
 const MAX_NAMES = 10;
+/** As `scripts/upstreamSync/apply.ts` has it for a registry that names none. */
+const RENAME_SIMILARITY = 50;
 const FILE_CHECKS = 64;
 const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const IDENTITY = {
@@ -56,6 +61,10 @@ const CarryRecord = Schema.Struct({
   commit: Schema.String,
   base: Schema.String,
   unclear: Schema.Array(Schema.String),
+  /** Files a script writes that differ from `rules`, the tree it wrote. Older saves have none. */
+  scriptFiles: Schema.optionalKey(
+    Schema.Struct({ rules: Schema.String, changed: Schema.Array(Schema.String) }),
+  ),
 });
 type CarryRecord = typeof CarryRecord.Type;
 
@@ -264,6 +273,7 @@ const GeneratedRegistry = Schema.Struct({
   files: Schema.Record(Schema.String, Schema.Struct({ seams: Schema.optionalKey(Seams) })),
 });
 const TranslationConfig = Schema.Struct({
+  defaultLocale: Schema.optionalKey(Schema.String),
   files: Schema.Struct({ gt: Schema.Struct({ output: Schema.String }) }),
 });
 
@@ -280,6 +290,26 @@ const readBase = Effect.fn("KeptWork.readBase")(function* <A>(
   return yield* decode(stdout).pipe(orFail(`Could not read ${file}`));
 });
 
+interface Catalogs {
+  readonly holds: (file: string) => boolean;
+  /** The catalog in the source language, which holds only what the script reads from the code. */
+  readonly source: string;
+}
+
+const readCatalogs = Effect.fn("KeptWork.readCatalogs")(function* (run: Run) {
+  const catalogs: Catalogs[] = [];
+  for (const app of TRANSLATED_APPS) {
+    const config = yield* readBase(run, `${app}/gt.plusplus.config.json`, TranslationConfig);
+    if (config === null) continue;
+    const [prefix = "", suffix = ""] = config.files.gt.output.split("[locale]");
+    catalogs.push({
+      holds: (file) => file.startsWith(`${app}/${prefix}`) && file.endsWith(suffix),
+      source: `${app}/${prefix}${config.defaultLocale ?? "en"}${suffix}`,
+    });
+  }
+  return catalogs;
+});
+
 /** Whether the merge handles a path itself: it is on the list, or a script writes it. */
 const handledByMerge = Effect.fn("KeptWork.handledByMerge")(function* (run: Run) {
   const exact = new Set([
@@ -294,16 +324,8 @@ const handledByMerge = Effect.fn("KeptWork.handledByMerge")(function* (run: Run)
     const isGenerated = seams.every((seam) => seam.mechanism === "generated");
     if (seams.length > 0 && isGenerated) exact.add(file);
   }
-  const catalogs: Array<readonly [string, string]> = [];
-  for (const app of TRANSLATED_APPS) {
-    const config = yield* readBase(run, `${app}/gt.plusplus.config.json`, TranslationConfig);
-    if (config === null) continue;
-    const [prefix = "", suffix = ""] = config.files.gt.output.split("[locale]");
-    catalogs.push([`${app}/${prefix}`, suffix]);
-  }
-  return (file: string) =>
-    exact.has(file) ||
-    catalogs.some(([prefix, suffix]) => file.startsWith(prefix) && file.endsWith(suffix));
+  const catalogs = yield* readCatalogs(run);
+  return (file: string) => exact.has(file) || catalogs.some(({ holds }) => holds(file));
 });
 
 const placeOf = Effect.fn("KeptWork.placeOf")(function* (run: Run) {
@@ -496,7 +518,7 @@ export const save = Effect.fn("KeptWork.save")(function* (run: Run, place: Place
   const saveOn = Effect.fnUntraced(function* (base: string) {
     const commit = yield* commitTree(run, place, { tree, parent: base, message });
     const branch = yield* keepBranch(run.forkCheckoutPath, commit);
-    yield* note(run, [`The old merge folder is saved on branch ${branch}.`]);
+    yield* note(run, [activityText.folderSaved(branch, run.forkCheckoutPath)]);
     return { branch, commit, base, unclear: marker?.rules.unclear ?? [] };
   });
   // Git may have pruned the tree of the rules.
@@ -504,12 +526,11 @@ export const save = Effect.fn("KeptWork.save")(function* (run: Run, place: Place
     marker === null
       ? null
       : yield* readChanges(place, marker.rules.tree, tree).pipe(Effect.orElseSucceed(() => null));
-  if (changes === null) {
+  if (marker === null || changes === null) {
     const { branch } = yield* saveOn(head);
     // Without a marker the rebuild before this one never finished, and its record still counts.
     if (marker !== null) yield* removeRecord(run);
-    const left = `The changes on branch ${branch} were not carried over, because nothing tells them from what the rules did.`;
-    return { branch, left: [left] };
+    return { branch, left: [activityText.changesLeft(branch)] };
   }
   const isHandled = yield* handledByMerge(run);
   const outside = changes.filter(({ path }) => !isHandled(path));
@@ -520,9 +541,14 @@ export const save = Effect.fn("KeptWork.save")(function* (run: Run, place: Place
     message: "the rules result and the files on the list",
   });
   const saved = yield* saveOn(base);
-  yield* writeJson(yield* recordFile(run), saved);
+  const listed = new Set(run.items.map((item) => item.path));
+  const scripted = changes.filter(({ path }) => isHandled(path) && !listed.has(path));
+  yield* writeJson(yield* recordFile(run), {
+    ...saved,
+    scriptFiles: { rules: marker.rules.tree, changed: scripted.map(({ path }) => path) },
+  });
   const files = yield* unfinishedFiles(run, changes);
-  const left = `Unfinished work in files on the list is saved on branch ${saved.branch}, because you decide them again: ${files.join(", ")}.`;
+  const left = activityText.unfinishedWork(saved.branch, files.join(", "));
   return { branch: saved.branch, left: files.length === 0 ? [] : [left] };
 });
 
@@ -548,25 +574,12 @@ const carryLines = (
   { files, conflicts, left, unclear }: Effect.Success<ReturnType<typeof mergeInto>>,
 ) => {
   const lines: string[] = [];
-  if (files > 0) {
-    const count = files === 1 ? "1 file" : `${files} files`;
-    lines.push(`Carried over your and AI's changes in ${count} from branch ${branch}.`);
+  if (files.length > 0) {
+    lines.push(activityText.carriedOver(branch, files.length, nameFiles(files)));
   }
-  if (unclear.length > 0) {
-    lines.push(
-      `Not carried over, check it: ${nameFiles(unclear)}. The new text differs from the old one, which may hold somebody's edit from while the rules ran. The old text is on branch ${branch}.`,
-    );
-  }
-  if (conflicts.length > 0) {
-    lines.push(
-      `Settle the conflicts in ${nameFiles(conflicts)} before you go on. Your version is on branch ${branch}.`,
-    );
-  }
-  if (left.length > 0) {
-    lines.push(
-      `Not carried over: ${nameFiles(left)}. They are on the list now, or below a file that is in conflict. Your version is on branch ${branch}; git show --stat ${branch} lists all of it.`,
-    );
-  }
+  if (unclear.length > 0) lines.push(activityText.unclearFiles(branch, nameFiles(unclear)));
+  if (conflicts.length > 0) lines.push(activityText.conflicts(branch, nameFiles(conflicts)));
+  if (left.length > 0) lines.push(activityText.filesLeft(branch, nameFiles(left)));
   return lines;
 };
 
@@ -621,7 +634,7 @@ const mergeInto = Effect.fn("KeptWork.mergeInto")(function* (
     });
   }
   return {
-    files: written.filter((path) => !marked.has(path)).length,
+    files: written.filter((path) => !marked.has(path)).toSorted(),
     conflicts: [...written.filter((path) => marked.has(path)), ...unmerged].toSorted(),
     unclear: save.unclear.filter((path) => differs.has(path) && !settled.has(path)),
     left: [...touched].filter((path) => !settled.has(path)).toSorted(),
@@ -636,9 +649,7 @@ export const carry = Effect.fn("KeptWork.carry")(function* (run: Run) {
   const args = ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`];
   const found = yield* gitLine(run.forkCheckoutPath, args, { allow: [0, 1] });
   if (found !== commit) {
-    yield* note(run, [
-      `Nothing was carried over: branch ${branch} is gone or no longer holds commit ${commit}, which the app saved there.`,
-    ]);
+    yield* note(run, [activityText.branchGone(branch, commit)]);
     return null;
   }
   const carried = yield* requirePlace(run).pipe(
@@ -650,5 +661,181 @@ export const carry = Effect.fn("KeptWork.carry")(function* (run: Run) {
     ),
   );
   yield* note(run, carryLines(branch, carried));
-  return { branch, conflicts: carried.conflicts };
+  return { branch, files: carried.files, conflicts: carried.conflicts };
+});
+
+const Json = Schema.Record(Schema.String, Schema.Unknown);
+type Json = typeof Json.Type;
+const decodeText = <A>(schema: Schema.Codec<A>, text: string) =>
+  Schema.decodeOption(Schema.fromJsonString(schema))(text);
+
+/** What a file says, by name, without what the app writes in it by itself. */
+type Statements = Map<string, unknown>;
+
+/** For a file that is no list of statements, or cannot be read as one. */
+const wholeText = (text: string): Statements => new Map([["", text]]);
+
+const Registry = Schema.Struct({
+  upstreamRef: Schema.optionalKey(Schema.String),
+  renameSimilarity: Schema.optionalKey(Schema.Int),
+  files: Schema.Record(Schema.String, Json),
+  siblings: Schema.optionalKey(Schema.Array(Json)),
+});
+const ROW = "files ";
+const isJson = Schema.is(Json);
+const withoutFingerprint = (value: unknown) =>
+  isJson(value) ? Struct.omit(value, ["fingerprint"]) : value;
+const isLegacy = (row: unknown) => isJson(row) && row.legacy === true;
+
+/** The refresh of the checks sets `upstreamRef`, every delta and the fingerprints of the seams. */
+const registryStatements = (text: string): Statements => {
+  const all = Option.getOrNull(decodeText(Json, text));
+  const registry = Option.getOrNull(decodeText(Registry, text));
+  if (all === null || registry === null) return wholeText(text);
+  const rows = Object.entries(registry.files).map(([path, { delta: _delta, seams, ...row }]) => {
+    const own = Array.isArray(seams) ? seams.map(withoutFingerprint) : seams;
+    return [`${ROW}${path}`, { ...row, seams: own }] as const;
+  });
+  const siblings = (registry.siblings ?? []).map(
+    (sibling) => [`sibling ${sibling.plusplus}`, withoutFingerprint(sibling)] as const,
+  );
+  return new Map([
+    ...Object.entries(Struct.omit(all, ["upstreamRef", "files", "siblings"])),
+    ...rows,
+    ...siblings,
+  ]);
+};
+
+const SyncEntries = Schema.Struct({ syncs: Schema.Array(Json) });
+
+/** The refresh writes the entry of the release that is being merged. */
+const syncStatements = (text: string, tag: string): Statements => {
+  const decoded = Option.getOrNull(decodeText(SyncEntries, text));
+  if (decoded === null) return wholeText(text);
+  const others = decoded.syncs.filter((entry) => entry.tag !== tag);
+  return new Map(others.map((entry) => [String(entry.tag), entry]));
+};
+
+/** The script gives a text without a translation the text of the source language. */
+const translations = (text: string, source: string | null): Statements => {
+  const catalog = Option.getOrNull(decodeText(Json, text));
+  if (catalog === null) return wholeText(text);
+  const untranslated = Option.getOrElse(decodeText(Json, source ?? "{}"), () => ({}) as Json);
+  return new Map(
+    Object.entries(catalog).filter(([key, value]) => !Equal.equals(value, untranslated[key])),
+  );
+};
+
+/** The rows as the refresh has them once it moved each to the name upstream gave its file. */
+const movedRows = Effect.fn("KeptWork.movedRows")(function* (
+  run: Run,
+  before: string,
+  after: string,
+) {
+  const [from, to] = [before, after].map((text) => Option.getOrNull(decodeText(Registry, text)));
+  if (from?.upstreamRef === undefined || to?.upstreamRef === undefined) return new Map();
+  if (from.upstreamRef === to.upstreamRef) return new Map();
+  const similarity = `-M${from.renameSimilarity ?? RENAME_SIMILARITY}%`;
+  const args = ["diff-tree", "-r", "-z", "--name-status", "--diff-filter=R", similarity];
+  // 128: one of the two is no commit here, so nothing says what moved.
+  const refs = [from.upstreamRef, to.upstreamRef];
+  const { stdout } = yield* git(run.forkCheckoutPath, [...args, ...refs], { allow: [0, 128] });
+  const fields = stdout.split("\0");
+  const moved = new Map<string, string>();
+  for (let index = 0; index + 2 < fields.length; index += 3) {
+    moved.set(`${ROW}${fields[index + 1]}`, `${ROW}${fields[index + 2]}`);
+  }
+  return moved;
+});
+
+/** The rows the refresh drops: their files no longer differ from upstream's. */
+const droppedRows = Effect.fn("KeptWork.droppedRows")(function* (
+  run: Run,
+  commit: string,
+  rows: ReadonlyMap<string, unknown>,
+) {
+  const names = [...rows.keys()].filter((name) => name.startsWith(ROW));
+  if (names.length === 0) return [];
+  const args = ["diff-tree", "-r", "-z", "--no-renames", "--name-status", run.pins.upstreamSha];
+  const paths = names.map((name) => name.slice(ROW.length));
+  const { stdout } = yield* git(run.forkCheckoutPath, [...args, commit, "--", ...paths]);
+  const fields = stdout.split("\0");
+  const statuses = new Map<string, string | undefined>(
+    paths.map((path) => [`${ROW}${path}`, fields[fields.indexOf(path) - 1]] as const),
+  );
+  return names.filter((name) => {
+    const status = statuses.get(name);
+    // A row with seams stays when upstream has no such file, and the refresh asks for its removal.
+    return status === undefined || (status === "A" && isLegacy(rows.get(name)));
+  });
+});
+
+/** Whether the saved file says something that neither the old rules nor the new folder say. */
+const holdsMore = (saved: Statements, rules: Statements, now: Statements) =>
+  [...new Set([...saved.keys(), ...rules.keys()])].some(
+    (name) =>
+      !Equal.equals(saved.get(name), rules.get(name)) &&
+      !Equal.equals(saved.get(name), now.get(name)),
+  );
+
+/** The rows of the old rules as the refresh of the checks would have left them in the saved work. */
+const refreshedRows = Effect.fn("KeptWork.refreshedRows")(function* (
+  run: Run,
+  commit: string,
+  { saved, rules }: { readonly saved: string; readonly rules: string },
+) {
+  const mine = registryStatements(saved);
+  const moved = yield* movedRows(run, rules, saved);
+  const rows = new Map(
+    [...registryStatements(rules)].map(([name, row]) => [moved.get(name) ?? name, row]),
+  );
+  const missing = new Map([...rows].filter(([name]) => !mine.has(name)));
+  for (const name of yield* droppedRows(run, commit, missing)) rows.delete(name);
+  return rows;
+});
+
+/**
+ * Names and returns the files a script writes whose saved text holds work that is not back. They are
+ * not carried over: the registry of a folder that was checked is already the next release's, and a
+ * conflict in it would stop every script.
+ */
+export const nameScriptFiles = Effect.fn("KeptWork.nameScriptFiles")(function* (run: Run) {
+  const record = yield* readJson(yield* recordFile(run), CarryRecord);
+  if (record?.scriptFiles === undefined) return [];
+  const { branch, commit, scriptFiles } = record;
+  const place = yield* requirePlace(run);
+  const catalogs = yield* readCatalogs(run);
+  const textOf = (object: string) =>
+    git(place, ["cat-file", "blob", object], { allow: [0, 128] }).pipe(
+      Effect.map(({ exitCode, stdout }) => (exitCode === 0 ? stdout : null)),
+    );
+  const isLeft = Effect.fnUntraced(function* (file: string) {
+    const saved = yield* textOf(`${commit}:${file}`);
+    const rules = yield* textOf(`${scriptFiles.rules}:${file}`);
+    const now = yield* textOf(`:${file}`);
+    if (saved === now) return false;
+    const catalog = catalogs.find(({ holds }) => holds(file));
+    if (file === catalog?.source) return false;
+    const source = catalog === undefined ? null : yield* textOf(`${commit}:${catalog.source}`);
+    const read = (text: string | null): Statements => {
+      if (text === null) return new Map();
+      if (file === SEAM_REGISTRY_PATH) return registryStatements(text);
+      if (file === SYNC_HISTORY_PATH || file === SYNC_STATS_PATH) {
+        return syncStatements(text, run.tag);
+      }
+      return catalog === undefined ? wholeText(text) : translations(text, source);
+    };
+    const mine = read(saved);
+    if (file === SEAM_REGISTRY_PATH && saved !== null && rules !== null) {
+      return holdsMore(mine, yield* refreshedRows(run, commit, { saved, rules }), read(now));
+    }
+    const old = [...read(rules)];
+    // The script itself drops the texts the code no longer has.
+    const kept = catalog === undefined ? old : old.filter(([key]) => mine.has(key));
+    return holdsMore(mine, new Map(kept), read(now));
+  });
+  const left = yield* Effect.filter(scriptFiles.changed, isLeft);
+  // All by name, because the user has to fetch each one.
+  if (left.length > 0) yield* note(run, [activityText.scriptFilesLeft(branch, left.join(", "))]);
+  return left;
 });

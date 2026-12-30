@@ -1,9 +1,11 @@
 import type { importOldForkCommand, retryOldForkMergeCommand } from "../cli/importOldFork.ts";
+import type { deleteSetAsideFolderCommand } from "./upstreamMerge/folderDelete.ts";
 import type { upstreamMergeScriptCommand } from "./upstreamMerge/scriptCommand.ts";
 
 export type PlusPlusSubcommand =
   | typeof importOldForkCommand
   | typeof retryOldForkMergeCommand
+  | typeof deleteSetAsideFolderCommand
   | typeof upstreamMergeScriptCommand;
 
 // Mirrors binCli.ts's LazySubcommandDescriptor, optional keys included: TypeScript only narrows an
@@ -37,5 +39,11 @@ export const plusPlusSubcommandEntries: ReadonlyArray<PlusPlusSubcommandEntry> =
     unlisted: true,
     load: () =>
       import("./upstreamMerge/scriptCommand.ts").then((m) => m.upstreamMergeScriptCommand),
+  },
+  {
+    name: "__delete-set-aside-merge-folder",
+    unlisted: true,
+    load: () =>
+      import("./upstreamMerge/folderDelete.ts").then((m) => m.deleteSetAsideFolderCommand),
   },
 ];

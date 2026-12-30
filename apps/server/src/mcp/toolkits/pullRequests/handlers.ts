@@ -38,6 +38,7 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
+import * as AgentPullRequestGuard from "../../../plusplus/upstreamMerge/agentPullRequestGuard.ts";
 import { resolveTarget, type ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
@@ -1398,28 +1399,29 @@ const make = Effect.gen(function* () {
             GitManager.GitManager["Service"]["createPullRequest"]
           >[0]["pushHooks"],
         ) =>
-          git
-            .createPullRequest({
-              cwd,
-              headBranch: input.head,
-              projectId: project.id,
-              title: input.title,
-              body: input.body,
-              baseBranch: input.base,
-              draft: input.draft,
-              private: input.private,
-              labels: input.labels,
-              pushHooks,
-            })
-            .pipe(
-              Effect.mapError((error) =>
-                isPushHooksUnapproved(error)
-                  ? error
-                  : isPullRequestNotOpened(error)
-                    ? createFailure(error, `${error.message} ${error.cause.message}`)
-                    : createFailure(error),
-              ),
-            );
+          AgentPullRequestGuard.create({ cwd, head: input.head, fileSystem }).pipe(
+            Effect.andThen(
+              git.createPullRequest({
+                cwd,
+                headBranch: input.head,
+                projectId: project.id,
+                title: input.title,
+                body: input.body,
+                baseBranch: input.base,
+                draft: input.draft,
+                private: input.private,
+                labels: input.labels,
+                pushHooks,
+              }),
+            ),
+            Effect.mapError((error) =>
+              isPushHooksUnapproved(error)
+                ? error
+                : isPullRequestNotOpened(error)
+                  ? createFailure(error, `${error.message} ${error.cause.message}`)
+                  : createFailure(error),
+            ),
+          );
         // The repository's push hooks are its owner's code. Below Full access the agent's own
         // commands wait for a person, so these do too: by the rule a worktree's commands follow.
         const fullAccess =
@@ -1661,6 +1663,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { target, ref } = yield* locate(input);
         // A host whose plain merge lands the layers below takes no stack scope.
+        yield* AgentPullRequestGuard.merge({ pullRequests, ref, input, forgeFailure });
         const stack =
           input.stack === true && !(yield* pullRequests.mergeLandsStack(ref))
             ? yield* stackMergeScope(ref, input)

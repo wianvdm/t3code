@@ -32,7 +32,8 @@ const OUTPUT_BUFFER_BYTES = 4 * 1024 * 1024;
 // More than any pipe holds, so output this long after the exit is not the child's.
 const EXITED_STREAM_MAX_BYTES = 4 * 1024 * 1024;
 const NANOS_PER_MILLI = 1_000_000;
-const START_TIME_COMMAND_TIMEOUT_MS = 15_000;
+// PowerShell alone can take more than 15 seconds to start while the checks fill the machine.
+const START_TIME_COMMAND_TIMEOUT_MS = 60_000;
 const START_TIME_OUTPUT_LIMIT = 64 * 1024;
 const TASKKILL_TIMEOUT_MS = 10_000;
 const LINUX_START_TICK_FIELD = 19;
@@ -139,13 +140,40 @@ export const failureLines = (result: {
   return [...result.errorLines, ...result.stderrTail.slice(lastError + 1)];
 };
 
+const isForeignPackageBin = (entry: string, cwd: string, platform: NodeJS.Platform) => {
+  const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
+  const normalized = platform === "win32" ? entry.trim().replace(/^"+|"+$/g, "") : entry;
+  const bin = path.resolve(cwd, normalized);
+  const name = (value: string) =>
+    platform === "win32" ? path.basename(value).toLowerCase() : path.basename(value);
+  if (name(bin) !== ".bin" || name(path.dirname(bin)) !== "node_modules") return false;
+  const workspace = path.dirname(path.dirname(bin));
+  const relative = path.relative(workspace, path.resolve(cwd));
+  return relative !== "" && (path.isAbsolute(relative) || relative.split(path.sep)[0] === "..");
+};
+
+const withoutForeignPackageBins = (value: string, cwd: string, platform: NodeJS.Platform) => {
+  const delimiter = platform === "win32" ? ";" : ":";
+  const entries = value.split(delimiter);
+  const kept = entries.filter((entry) => !isForeignPackageBin(entry, cwd, platform));
+  return kept.length === entries.length ? value : kept.join(delimiter);
+};
+
 const commandEnvironment = (
   inherited: NodeJS.ProcessEnv,
   overrides: Readonly<Record<string, string | undefined>> | undefined,
+  cwd?: string,
+  platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
 ) => {
   const environment: NodeJS.ProcessEnv = { ...inherited, ...overrides };
   for (const [name, value] of Object.entries(overrides ?? {})) {
     if (value === undefined) delete environment[name];
+  }
+  for (const [name, value] of Object.entries(environment)) {
+    const isPath = platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH";
+    if (cwd !== undefined && value !== undefined && isPath) {
+      environment[name] = withoutForeignPackageBins(value, cwd, platform);
+    }
   }
   environment.GIT_TERMINAL_PROMPT = "0";
   environment.LC_ALL = "C";
@@ -667,7 +695,7 @@ const make = Effect.gen(function* () {
   });
 
   const run = Effect.fn("ProcessRunner.run")(function* <E, R>(command: ProcessCommand<E, R>) {
-    const env = commandEnvironment(environment, command.env);
+    const env = commandEnvironment(environment, command.env, command.cwd, platform);
     const resolved = yield* resolveSpawnCommand(command.command, command.args, { env });
     const spawnError = (cause: unknown) =>
       new ProcessSpawnError({ command: command.command, cause });

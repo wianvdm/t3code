@@ -11,6 +11,7 @@ import type {
   Run,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { LEAVE_TO_ME, ReopenAnswer } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -925,7 +926,11 @@ describe("outsideMerge recognition", () => {
     expect(landed.progress).toBeUndefined();
     expect(landed.activity.at(-1)?.text).toMatch(/finished|landed/i);
 
-    const insideRun = runOf({ commit: commitOf() });
+    const insideRun = runOf({
+      step: "ship",
+      commit: commitOf(),
+      ship: { stage: "ready", pushedSha: commitOf().sha, requiredChecks: [] },
+    });
     const inside = landedPatch(
       insideRun,
       observationOf({ upstreamInBase: known(true), commitInBase: known(true) }),
@@ -1002,19 +1007,24 @@ describe("outsideMerge recognition", () => {
     const run = runOf();
     const squash = observationOf({ landedWithoutMerge: known(true) });
     expect(landedPatch(run, squash)).toBeNull();
-    expect(outsideNotes(run, squash).join("\n")).toMatch(/squash or rebase/);
-    expect(outsideNotes(run, squash).join("\n")).toMatch(/not done/);
+    const squashed =
+      "Release content landed in the base by squash or rebase; git does not know the release as merged, so this run is not done.";
+    expect(outsideNotes(run, squash)).toEqual([squashed]);
+    expect(isImportantActivity(squashed)).toBe("step");
 
     const remote = observationOf({ remoteSha: known("remote-merge") });
     expect(landedPatch(run, remote)).toBeNull();
     expect(adoptable(run, remote)).toBeNull();
-    expect(outsideNotes(run, remote).join("\n")).toMatch(/origin/i);
-    expect(outsideNotes(run, remote).join("\n")).toMatch(/will not move|not moving/i);
+    const foreign =
+      "Origin has merge commit remote-merge that this folder does not have. This run will not move the local branch to take it over.";
+    expect(outsideNotes(run, remote)).toEqual([foreign]);
+    expect(isImportantActivity(foreign)).toBe("step");
 
     const ownPush = runOf({
       ship: { stage: "push-fix", pushedSha: "remote-merge", requiredChecks: [] },
     });
     expect(outsideNotes(ownPush, remote)).toEqual([]);
+    expect(outsideNotes(run, observationOf({ remoteSha: known(BASE) }))).toEqual([]);
   });
 
   it.live("batches 300 paths and keeps every path's own content", () =>
@@ -1187,6 +1197,20 @@ describe("outsideMerge adoption", () => {
         expect(
           adopted.items.find((item) => item.path === "upstream.txt")?.decision?.skipped,
         ).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.live("says that the skipped upstream changes could not be read", () =>
+    withWorld(({ repository, run }) =>
+      Effect.gen(function* () {
+        const inputs = { base: null, ours: "f".repeat(40), theirs: null };
+        const unreadable = { ...run, items: run.items.map((item) => ({ ...item, inputs })) };
+        const adopted = yield* adoptAccepted(unreadable, repository.commit);
+        const text =
+          "The upstream changes skipped by the outside merge could not be read; the pull request body may not list them.";
+        expect(adopted.activity.at(-1)).toEqual({ at: adopted.stepStartedAt, by: "app", text });
+        expect(isImportantActivity(text)).toBe("always");
       }),
     ),
   );

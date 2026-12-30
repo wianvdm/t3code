@@ -6,6 +6,7 @@ import { ActionErrors, CloseMergeButton, ContinueRunButton, DiscardButton } from
 import { closeReview } from "../mergeState";
 import { mergeCounts, type ConflictSelection, type StageProps } from "../mergeView.logic";
 import { AnsweredRequests } from "../RequestCard";
+import { KeptBranches } from "../RunActivity";
 import {
   CopyButton,
   StageAlert,
@@ -253,7 +254,8 @@ function DiscardedMerge({ run, view }: StageProps) {
         </StageRows>
       </StageCard>
       <ActionErrors names={["close"]} run={run} />
-      <div>
+      <div className="space-y-2">
+        <KeptBranches run={run} className="text-sm" />
         <CloseMergeButton run={run} view={view} />
       </div>
     </>

@@ -615,6 +615,26 @@ const rekeyRenamedRows = Effect.fn("upstream-sync.rekeyRenamedRows")(function* (
   };
 });
 
+// The committed registry under upstream's new names, and the rows a first refresh of it drops.
+const firstRefreshOf = Effect.fn("upstream-sync.firstRefreshOf")(function* (
+  cwd: string,
+  input: {
+    readonly committed: SeamRegistry;
+    readonly upstreamSha: string;
+    readonly forkTree: string;
+  },
+) {
+  const { committed, upstreamSha, forkTree } = input;
+  const registry = yield* rekeyRenamedRows(cwd, { registry: committed, mergeHead: upstreamSha });
+  const refreshed = yield* refreshRegistry({
+    cwd,
+    registry,
+    upstreamRef: upstreamSha,
+    forkTree,
+  }).pipe(Effect.mapError(asSyncError));
+  return { registry, dropped: refreshed.dropped };
+});
+
 // What the refresh would write, or the problems that block it. Changes nothing in the folder.
 const planSeamRefresh = Effect.fn("upstream-sync.planSeamRefresh")(function* (
   cwd: string,
@@ -650,8 +670,9 @@ const planSeamRefresh = Effect.fn("upstream-sync.planSeamRefresh")(function* (
   const history = yield* parseSyncHistory(historyText).pipe(Effect.mapError(asSyncError));
   const statsText = savedText(SYNC_STATS_PATH);
   const stats = yield* parseSyncStats(statsText).pipe(Effect.mapError(asSyncError));
+  const committed = yield* readRegistryAt(cwd, baseSha);
   const statsEntry = yield* syncStatsEntryOf(cwd, {
-    registry: yield* readRegistryAt(cwd, baseSha),
+    registry: committed,
     tag,
     baseSha,
     upstreamSha,
@@ -659,16 +680,26 @@ const planSeamRefresh = Effect.fn("upstream-sync.planSeamRefresh")(function* (
   const existing = history.syncs.find((sync) => sync.upstreamRef === upstreamSha);
   const conflicts =
     existing === undefined ? yield* mergeTreeConflicts(cwd, baseSha, upstreamSha) : null;
+  const isRefreshed = stagedRegistry.upstreamRef !== committed.upstreamRef;
+  // A staged registry from an earlier merge folder is already refreshed: it names this release and
+  // has lost the rows to drop.
+  const first =
+    existing === undefined && isRefreshed
+      ? yield* firstRefreshOf(cwd, { committed, upstreamSha, forkTree })
+      : { registry, dropped: refreshed.dropped };
   const entry: SyncHistoryEntry = existing ?? {
     tag,
     upstreamRef: upstreamSha,
-    previousUpstreamRef: registry.upstreamRef,
+    previousUpstreamRef: committed.upstreamRef,
     conflicts: [...(conflicts ?? [])].map(([conflictPath, hunks]) => ({
       path: conflictPath,
       hunks,
-      features: featuresOf(registry, conflictPath),
+      features: featuresOf(
+        conflictPath in registry.files ? registry : first.registry,
+        conflictPath,
+      ),
     })),
-    dropped: refreshed.dropped,
+    dropped: first.dropped,
   };
   const nextHistory: SyncHistory = upsertSyncEntry(history, entry);
 

@@ -3,6 +3,7 @@ import {
   MergeFailure,
   UPSTREAM_MERGE_WS_METHODS,
   type Item,
+  type Run,
   type Snapshot,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type * as Context from "effect/Context";
@@ -12,7 +13,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -20,7 +21,7 @@ import { newProjectId } from "~/lib/utils";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
-import { mergeFixtures, STOP_STATES } from "./mergeFixtures";
+import { keptBranch, mergeFixtures, rebuiltActivity, STOP_STATES } from "./mergeFixtures";
 import { closeReview, openReview } from "./mergeState";
 import {
   contentFor,
@@ -484,6 +485,7 @@ it("keeps a seen done run's own headline and steps when a newer release is offer
 it("marks a done run seen once on a real StrictMode page leave", async () => {
   await using app = await setup(mergeFixtures.merged.snapshot, undefined, { strictMode: true });
   await expect.element(page.getByText("v9.9.0 is merged into main.").last()).toBeVisible();
+  await expect.element(button("Close this merge")).toBeEnabled();
   expect(app.seen).toEqual([]);
   await app.screen.unmount();
   await vi.waitFor(() => expect(app.seen).toEqual([{ runId: "run-1" }]));
@@ -720,6 +722,7 @@ it("does not report a result another client has already seen", async () => {
   await expect.element(page.getByText("/work/seen", { exact: true })).toBeVisible();
   server.push({ ...snapshot, run: { ...run, runId: "run-2", worktreePath: "/work/next" } });
   await expect.element(page.getByText("/work/next", { exact: true })).toBeVisible();
+  await expect.element(button("Close this merge")).toBeEnabled();
   await app.screen.unmount();
 
   await vi.waitFor(() => expect(app.seen).toEqual([{ runId: "run-2" }]));
@@ -1092,3 +1095,119 @@ it("sends each command button of every screen once and keeps it shut until the r
   expect(new Set(sent)).toContain("continueToChecks");
   expect(new Set(sent)).toContain("continueRun");
 });
+
+const withActivity = (name: keyof typeof mergeFixtures, overrides: Partial<Run> = {}): Snapshot => {
+  const { snapshot } = mergeFixtures[name];
+  return { ...snapshot, run: { ...snapshot.run!, activity: rebuiltActivity, ...overrides } };
+};
+const important = () => page.getByRole("note");
+const activity = () => page.getByRole("region", { name: "Activity" });
+const linesIn = (locator: Locator) =>
+  locator
+    .getByRole("listitem")
+    .elements()
+    .map((line) => line.querySelector("p")!.textContent);
+
+it("shows what a rebuild saved without a click, and the whole history by keyboard", async () => {
+  await using app = await setup(withActivity("decide"));
+  const copied: string[] = [];
+  using _clipboard = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (text) => {
+    copied.push(text);
+  });
+  const texts = rebuiltActivity.map(({ text }) => text);
+
+  await expect.element(important().getByText(/Not carried over, check it/)).toBeInTheDocument();
+  expect(linesIn(important())).toEqual([...texts.slice(1, 5), texts[12]]);
+  const box = important().element();
+  const stage = page.getByRole("heading", { name: "Your decisions" });
+  expect(box.compareDocumentPosition(stage.element())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(box.getBoundingClientRect().height).toBeLessThanOrEqual(300);
+  await expect.element(stage).toBeInViewport({ ratio: 1 });
+  await userEvent.hover(box.querySelector("time")!);
+  await expect.element(page.getByText(/^December 27, 2026/)).toBeVisible();
+
+  const copy = important()
+    .getByRole("button", { name: `Copy ${keptBranch}` })
+    .first();
+  (copy.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(copied).toEqual([keptBranch]));
+
+  const history = activity().getByRole("button", { name: "Activity", exact: true });
+  await expect.element(history).toHaveAttribute("aria-expanded", "false");
+  (history.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(history).toHaveAttribute("aria-expanded", "true");
+  expect(linesIn(activity())).toEqual(texts.toReversed());
+  await app[Symbol.asyncDispose]();
+
+  await using nothingMore = await setup(
+    withActivity("decide", { activity: rebuiltActivity.slice(1, 5) }),
+  );
+  await expect.element(important()).toBeVisible();
+  await expect.element(activity()).not.toBeInTheDocument();
+  await nothingMore[Symbol.asyncDispose]();
+
+  await using _quiet = await setup(mergeFixtures.decide.snapshot);
+  await expect.element(page.getByRole("navigation", { name: "Merge steps" })).toBeVisible();
+  await expect.element(important()).not.toBeInTheDocument();
+  await expect.element(activity()).not.toBeInTheDocument();
+});
+
+it("copies a selected line as the one line it is, also around the branch", async () => {
+  const command = `Not carried over: seams.json. To take it, run: git -C "/work/app" checkout ${keptBranch} -- plusplus/seams.json`;
+  const entry = { at: "2026-12-27T09:00:00.000Z", by: "app", text: command } as const;
+  await using _app = await setup(withActivity("decide", { activity: [...rebuiltActivity, entry] }));
+  await expect.element(important().getByText(/To take it, run/)).toBeInTheDocument();
+
+  const selected = [...important().element().querySelectorAll("li p")].map((line) => {
+    const selection = getSelection()!;
+    selection.selectAllChildren(line);
+    return selection.toString();
+  });
+
+  const texts = rebuiltActivity.map(({ text }) => text);
+  expect(selected).toEqual([...texts.slice(1, 5), texts[12], command]);
+});
+
+it("drops a line about a step once the step is over, and shows a repeated one once", async () => {
+  const label = rebuiltActivity[12]!;
+  const repeated = [...rebuiltActivity, { ...rebuiltActivity[1]!, at: "2026-12-27T09:00:00.000Z" }];
+  const first = withActivity("ship-ci", { activity: repeated });
+  const server = movingSubscription(first);
+  await using _app = await setup(first, server.subscription);
+  await expect.element(important().getByText(label.text)).toBeInTheDocument();
+  expect(linesIn(important()).filter((text) => text === rebuiltActivity[1]!.text)).toHaveLength(1);
+
+  server.push(withActivity("merged", { stepStartedAt: "2026-12-27T09:00:00.000Z" }));
+
+  await expect.element(important().getByText(label.text)).not.toBeInTheDocument();
+  await expect.element(important().getByText(/old merge folder is saved/)).toBeVisible();
+});
+
+it.each(["stopped", "discard", "discard-removing", "removal-failed"] as const)(
+  "still names the branch with saved work on %s",
+  async (name) => {
+    await using _app = await setup(withActivity(name));
+    if (name === "discard") openReview("discard", "run-1");
+    await expect.element(important().getByText(/old merge folder is saved/)).toBeVisible();
+  },
+);
+
+it.each(["merged", "outside", "discard-gone"] as const)(
+  "never shows Close on %s without the branch beside it",
+  async (name) => {
+    await using _app = await setup(withActivity(name));
+    await page.viewport(420, 800);
+    await expect.element(important().getByText(/old merge folder is saved/)).toBeVisible();
+    const close = button("Close this merge");
+    close.element().scrollIntoView({ block: "nearest" });
+
+    await expect.element(close).toBeInViewport({ ratio: 1 });
+    const line = page.getByText(/old merge folder is saved/).last();
+    await expect.element(line).toBeInViewport({ ratio: 1 });
+    await expect
+      .element(line.getByRole("button", { name: `Copy ${keptBranch}` }))
+      .toBeInViewport({ ratio: 1 });
+  },
+);

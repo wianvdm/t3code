@@ -8,6 +8,7 @@ import {
   Status,
   Step,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -30,7 +31,7 @@ import {
 import { MergeConfig } from "./mergeConfig.ts";
 import { RunStore, ShipModule } from "./modules.ts";
 import { pullRequestBody } from "./pullRequestBody.ts";
-import { createRun } from "./runMachine.ts";
+import { applyOutcome, createRun } from "./runMachine.ts";
 import * as ShipLayer from "./ship.ts";
 
 const BASE = "b".repeat(40);
@@ -38,6 +39,8 @@ const UPSTREAM = "a".repeat(40);
 const COMMIT = "c".repeat(40);
 const OTHER = "d".repeat(40);
 const BRANCH = "sync/upstream-v1.2.0";
+/** Where the test clock starts. */
+const CLOCK_START = "1970-01-01T00:00:00.000Z";
 const STAGES: ReadonlyArray<Ship["stage"]> = [
   "push",
   "open-pr",
@@ -58,7 +61,7 @@ const runAt = (ship: Partial<Ship> & Pick<Ship, "stage">): Run => ({
     tag: "v1.2.0",
     release: { state: "ready", attention: "new", skipped: [] },
     pins: { baseSha: BASE, upstreamSha: UPSTREAM, mergeBaseSha: BASE },
-    now: "2026-12-28T00:00:00.000Z",
+    now: CLOCK_START,
   }),
   step: "ship",
   status: "waiting",
@@ -396,6 +399,16 @@ const settle = <A, E>(effect: Effect.Effect<A, E>) =>
 
 const refresh = (world: World) => withShip(world, (ship) => ship.refresh(world.run));
 
+/** The lines that count only for the step the run is in, as the merge page picks them. */
+const stepLines = ({ activity, stepStartedAt }: Run) =>
+  activity
+    .filter(({ at, text }) => isImportantActivity(text) === "step" && at >= stepStartedAt)
+    .map(({ text }) => text);
+
+const LABEL_LINE =
+  "The pull request has no upstream-sync label. Run: gh pr edit 7 -R WianVDM/t3code --add-label upstream-sync";
+const FOREIGN_MERGE_LINE = `Origin has merge commit ${OTHER} that this folder does not have. This run will not move the local branch to take it over.`;
+
 const readyShip = { stage: "ready", pushedSha: COMMIT, prNumber: 7 } as const;
 
 const readyWorld = (change: Partial<World> = {}) =>
@@ -507,6 +520,29 @@ describe("refresh", () => {
     }),
   );
 
+  it.effect("lands from any waiting step with facts computed from the finished run", () =>
+    Effect.gen(function* () {
+      const pending = runAt({ stage: "push" });
+      const { commit: _commit, ...withoutCommit } = pending;
+      const world = worldOf(
+        { ...withoutCommit, step: "checks", status: "waiting" },
+        {
+          localSha: COMMIT,
+          remote: COMMIT,
+          pullRequest: pullRequest(),
+          checks: checksOf(),
+          upstreamInBase: true,
+        },
+      );
+      yield* refresh(world);
+      expect(world.run).toMatchObject({ step: "land", status: "done", outside: true });
+      expect(Object.values(world.run.facts).map((fact) => fact.state)).toEqual(
+        Array(7).fill("yes"),
+      );
+      expect(world.writes).toEqual([]);
+    }),
+  );
+
   it.effect("is ready only with every required check passed on the pushed head", () =>
     Effect.gen(function* () {
       const stageFor = (checks: ChecksReading | null, stage: Ship["stage"] = "ci") =>
@@ -608,6 +644,100 @@ describe("refresh", () => {
       yield* refresh(foreign);
       expect(foreign.run.ship!.stage).toBe("push-fix");
       expect(foreign.run.activity).toHaveLength(1);
+
+      // Without the local commit the outside merge says nothing, so this line does.
+      const unread = readyWorld({ remote: OTHER, unknown: new Set(["localCommit"]) });
+      yield* refresh(unread);
+      expect(stepLines(unread.run)).toEqual([
+        `origin/${BRANCH} is at ${OTHER}, which this merge did not push.`,
+      ]);
+    }),
+  );
+
+  it.effect("says a line that counts for one step once in every step it is true in", () =>
+    Effect.gen(function* () {
+      const world = readyWorld({ remote: OTHER });
+      yield* refresh(world);
+      yield* refresh(world);
+      expect(stepLines(world.run)).toEqual([FOREIGN_MERGE_LINE]);
+
+      yield* TestClock.adjust("1 second");
+      const next = { next: "checks", status: "waiting" } as const;
+      world.run = applyOutcome(world.run, next, "1970-01-01T00:00:01.000Z");
+      expect(stepLines(world.run)).toEqual([]);
+      yield* refresh(world);
+      yield* refresh(world);
+      expect(stepLines(world.run)).toEqual([FOREIGN_MERGE_LINE]);
+      expect(world.run.activity).toHaveLength(2);
+    }),
+  );
+
+  it.effect("says that a squash is not done in every step until the run is done", () =>
+    Effect.gen(function* () {
+      const line =
+        "Release content landed in the base by squash or rebase; git does not know the release as merged, so this run is not done.";
+      const world = readyWorld({ landedWithoutMerge: true });
+      yield* refresh(world);
+      expect(stepLines(world.run)).toEqual([line]);
+
+      yield* TestClock.adjust("1 second");
+      const next = { next: "checks", status: "waiting" } as const;
+      world.run = applyOutcome(world.run, next, "1970-01-01T00:00:01.000Z");
+      yield* refresh(world);
+      expect(stepLines(world.run)).toEqual([line]);
+
+      yield* TestClock.adjust("1 second");
+      world.landedWithoutMerge = false;
+      world.upstreamInBase = true;
+      yield* refresh(world);
+      expect(world.run.status).toBe("done");
+      expect(stepLines(world.run)).toEqual([]);
+      expect(
+        world.run.activity.filter(({ text }) => isImportantActivity(text) === "always"),
+      ).toEqual([]);
+    }),
+  );
+
+  it.effect.each<{ name: string; ship: Ship; step: Step; outside?: true }>([
+    {
+      name: "a commit the app never pushed",
+      ship: { stage: "push", requiredChecks: [] },
+      step: "ship",
+      outside: true,
+    },
+    {
+      name: "a commit made after the last push of the app",
+      ship: { stage: "push-fix", pushedSha: OLD, prNumber: 7, requiredChecks: [] },
+      step: "ship",
+      outside: true,
+    },
+    {
+      name: "the pushed commit, merged on GitHub",
+      ship: { ...readyShip, requiredChecks: [] },
+      step: "ship",
+    },
+    {
+      name: "the pushed commit, merged on GitHub during a fix",
+      ship: { ...readyShip, stage: "ci-failed", requiredChecks: [] },
+      step: "checks",
+    },
+  ])("knows whose merge $name is", ({ ship, step, outside }) =>
+    Effect.gen(function* () {
+      const world = readyWorld({ upstreamInBase: true });
+      world.run = { ...runAt(ship), step };
+      yield* refresh(world);
+      expect(world.run).toMatchObject({ step: "land", status: "done" });
+      expect(world.run.outside).toBe(outside);
+    }),
+  );
+
+  it.effect("does not call the merge of the app itself outside", () =>
+    Effect.gen(function* () {
+      const world = readyWorld();
+      yield* settle(withShip(world, (ship) => ship.merge(world.run, COMMIT)));
+      expect(world.writes).toEqual(["merge"]);
+      expect(world.run).toMatchObject({ step: "land", status: "done" });
+      expect(world.run.outside).toBeUndefined();
     }),
   );
 
@@ -621,7 +751,8 @@ describe("refresh", () => {
       const texts = world.run.activity.map((entry) => entry.text);
       expect(texts).toHaveLength(2);
       expect(texts[0]).toContain(BASE);
-      expect(texts[1]).toContain(UPSTREAM);
+      expect(texts[1]).toBe(`The upstream tag v1.2.0 no longer points at ${UPSTREAM}.`);
+      expect(texts.map(isImportantActivity)).toEqual([null, "always"]);
     }),
   );
 
@@ -1074,7 +1205,9 @@ describe("the pull request description", () => {
         const world = fixWorld(change);
         yield* push(world);
         expect(world.run.ship).toMatchObject({ stage: "ci", pushedSha: COMMIT });
-        expect(world.run.activity.map((entry) => entry.text).at(-1)).toContain("description");
+        expect(stepLines(world.run)).toEqual([
+          expect.stringMatching(/^The pull request description was not updated: ./),
+        ]);
       }
     }),
   );
@@ -1188,7 +1321,9 @@ describe("council round 1", () => {
       yield* refresh(world);
       expect(world.run.ship).toMatchObject({ stage: "push-fix", prNumber: 7 });
       expect(world.run.activity).toHaveLength(1);
-      expect(world.run.activity[0]!.text).toMatch(/closed.*discard/);
+      expect(stepLines(world.run)).toEqual([
+        "Pull request #7 is closed. Push the new merge commit; after that you can open a new pull request or discard the merge.",
+      ]);
       yield* withShip(world, (ship) => ship.push(world.run, COMMIT));
       expect(world.run.ship!.stage).toBe("pr-closed");
     }),
@@ -1203,7 +1338,7 @@ describe("council round 1", () => {
       });
       for (const world of [created, existing]) {
         yield* withShip(world, (ship) => ship.openPullRequest(world.run));
-        expect(world.run.activity.at(-1)!.text).toContain("--add-label upstream-sync");
+        expect(stepLines(world.run)).toEqual([LABEL_LINE]);
       }
     }),
   );
@@ -1219,7 +1354,9 @@ describe("council round 1", () => {
       yield* refresh(world);
       yield* refresh(world);
       expect(world.run.activity).toHaveLength(1);
-      expect(world.run.activity[0]!.text).toContain("description");
+      expect(stepLines(world.run)).toEqual([
+        `origin holds the merge commit ${COMMIT}, but the description of pull request #7 may still name an older one.`,
+      ]);
       expect(world.writes).toEqual([]);
       expect(world.body).toBe(recordOf(OLD));
     }),

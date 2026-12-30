@@ -411,6 +411,139 @@ describe("commandChecks", () => {
     ),
   );
 
+  it.live("reports each failing vitest test once, with its assertion and location", () =>
+    withFixture(
+      Effect.fnUntraced(function* (test) {
+        const root = test.folder.replaceAll("\\", "/");
+        const file = "scripts/build-desktop-artifact.test.ts";
+        const first = ` FAIL  |root| ${file} > build-desktop-artifact > rejects a sidecar whose extracted server bundle cannot resolve`;
+        const second = ` FAIL  |root| ${file} > build-desktop-artifact > rejects a macOS app whose packaged server bundle cannot resolve`;
+        const assertion =
+          "AssertionError: expected 'Refusing to report success: C:\\Users\\…' to include 't3code-deliberately-missing-package'";
+        test.behave(
+          failing([
+            `stdout | ${file} > build-desktop-artifact > rejects a sidecar whose extracted server bundle cannot resolve`,
+            `    at ${root}/${file}:802:16 {`,
+            "⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯",
+            first,
+            assertion,
+            ` ❯ ${file}:802:16`,
+            '    802|         assert.include(error.output, "t3code-deliberately-missing-pack…',
+            " ❯ ~effect/Effect/successCont node_modules/.pnpm/effect@4.2.0/node_modules/effect/src/internal/effect.ts:1587:28",
+            second,
+            assertion,
+            ` ❯ ${file}:836:16`,
+            " ❯ FiberImpl.runLoop node_modules/.pnpm/effect@4.2.0/node_modules/effect/src/internal/effect.ts:741:43",
+          ]),
+        );
+
+        const { findings } = yield* test.check("tests");
+
+        expect(findings).toEqual([
+          { path: file, line: 802, message: `${first.trim()}\n${assertion}` },
+          { path: file, line: 836, message: `${second.trim()}\n${assertion}` },
+        ]);
+      }),
+    ),
+  );
+
+  it.live("reports an unhandled error beside a failing vitest test", () =>
+    withFixture(
+      Effect.fnUntraced(function* (test) {
+        const vitest = "node_modules/.pnpm/vitest@5.1.2/node_modules/vitest/dist/chunks/run.js";
+        const origin =
+          'This error originated in "scripts/a.test.ts" test file. It doesn\'t mean the error was thrown inside the file itself, but while it was running.';
+        test.behave(
+          failing([
+            "⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯",
+            "",
+            " FAIL  |root| scripts/a.test.ts > fails",
+            "AssertionError: expected 1 to be 2 // Object.is equality",
+            "",
+            " ❯ scripts/a.test.ts:5:13",
+            "      5|   expect(1).toBe(2);",
+            "       |             ^",
+            "",
+            "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯",
+            "",
+            "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯",
+            "",
+            "Vitest caught 2 unhandled errors during the test run.",
+            "This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.",
+            "",
+            "⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯",
+            "TypeError: two",
+            "lines",
+            ` ❯ runWithTimeout ${vitest}:3339:10`,
+            " ❯ scripts/a.test.ts:9:23",
+            '      9|   void Promise.reject(new TypeError("two\\nlines"));',
+            "       |                       ^",
+            ` ❯ ${vitest}:1695:35`,
+            "",
+            origin,
+            "",
+            "⎯⎯⎯⎯⎯ Uncaught Exception ⎯⎯⎯⎯⎯",
+            "Error: boom",
+            " ❯ Timeout._onTimeout scripts/boom.ts:3:11",
+            "      3|     throw new Error(message);",
+            "       |           ^",
+            " ❯ listOnTimeout node:internal/timers:685:17",
+            "",
+            origin,
+            "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯",
+          ]),
+        );
+
+        const { findings } = yield* test.check("tests");
+
+        expect(findings).toEqual([
+          {
+            path: "scripts/a.test.ts",
+            line: 5,
+            message:
+              "FAIL  |root| scripts/a.test.ts > fails\nAssertionError: expected 1 to be 2 // Object.is equality",
+          },
+          { path: "scripts/a.test.ts", line: 9, message: "TypeError: two" },
+          { path: "scripts/boom.ts", line: 3, message: "Error: boom" },
+        ]);
+      }),
+    ),
+  );
+
+  it.live("says that a test browser that could not start is no failing test", () =>
+    withFixture(
+      Effect.fnUntraced(function* (test) {
+        const error =
+          'Error: Failed to connect to the browser session "fdd119f0-0656-4369-85f5-2fc97469a745" [@t3tools/web (browser) (chromium)] within the timeout.';
+        test.behave(
+          failing([
+            "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯",
+            "",
+            "Vitest caught 1 unhandled error during the test run.",
+            "This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.",
+            "",
+            "⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯",
+            error,
+            " ❯ Timeout.<anonymous> node_modules/.pnpm/vitest@5.1.2/node_modules/vitest/dist/chunks/cli-api.9v9AxcPO.js:5619:33",
+            " ❯ listOnTimeout node:internal/timers:685:17",
+            "",
+            " Test Files  119 passed | 5 skipped (135)",
+            "      Tests  1093 passed | 124 skipped (1217)",
+            "     Errors  1 error",
+          ]),
+        );
+
+        const { findings } = yield* test.check("tests");
+
+        expect(findings).toEqual([
+          {
+            message: `The test browser could not start. This is not a failing test. Close other programs, then run the checks again.\n${error}`,
+          },
+        ]);
+      }),
+    ),
+  );
+
   it.live("reads paths and lines from what each tool prints", () =>
     withFixture(
       Effect.fnUntraced(function* (test) {
@@ -431,9 +564,9 @@ describe("commandChecks", () => {
         );
         const tested = yield* test.check("tests");
         expect(tested.findings.map(({ path, line }) => [path, line])).toEqual([
-          ["apps/server/src/a.test.ts", undefined],
           ["apps/server/src/a.test.ts", 8],
         ]);
+        expect(tested.findings[0]!.message).toContain("AssertionError: expected 1 to be 2");
 
         test.behave((name) =>
           name === "vp run typecheck"
@@ -596,7 +729,12 @@ describe("commandChecks", () => {
           Effect.fail(new Process.ProcessSpawnError({ command: "vp", cause: "missing" })),
         );
         const absent = yield* test.check("check");
-        expect(absent.findings[0]!.message).toBe("Failed to start vp.\nmissing");
+        expect(absent.findings).toEqual([
+          {
+            message:
+              "vp could not start. This is not a failing test. Close other programs, then run the checks again.\nFailed to start vp.\nmissing",
+          },
+        ]);
       }),
     ),
   );
@@ -671,6 +809,7 @@ describe("regenerateTranslations", () => {
         expect(current).toEqual({ state: "passed", findings: [], changed: false });
         expect(test.calls.map((call) => call.name)).toEqual([
           "vp exec node scripts/plusplus-i18n.ts check",
+          `vp fmt ${CATALOG}`,
         ]);
 
         const staged = () => test.git("diff", "--cached", "--name-only", "HEAD");
@@ -702,6 +841,16 @@ describe("regenerateTranslations", () => {
         });
         expect(yield* test.git("show", `:${CATALOG}`)).toBe('{"key":"Neu"}');
         expect(yield* test.regenerate).toEqual({ state: "passed", findings: [], changed: false });
+
+        // The script writes one array item a line, which the format check refuses.
+        test.behave((name) => {
+          if (name.endsWith(" check")) return { exitCode: 1 };
+          const isFormat = name === `vp fmt ${CATALOG}`;
+          const text = isFormat ? '{ "key": ["Neu"] }\n' : '{\n  "key": [\n    "Neu"\n  ]\n}\n';
+          return test.write(CATALOG, text).pipe(Effect.as({}));
+        });
+        expect((yield* test.regenerate).changed).toBe(true);
+        expect(yield* test.git("show", `:${CATALOG}`)).toBe('{ "key": ["Neu"] }');
 
         // The same when the catalogs have to be generated over such a change.
         yield* test.write(CATALOG, '{"key":"Hand"}\n');

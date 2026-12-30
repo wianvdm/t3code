@@ -2658,6 +2658,7 @@ export function AboutSettingsPanel() {
               title={<AboutVersionTitle />}
               description={gt`Current version of the application.`}
             />
+            <AboutUpstreamSlot />
           </>
         )}
         <MobileAppSettingsRow />
