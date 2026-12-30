@@ -469,7 +469,8 @@ Use a fresh run after destructive scenarios unless you are testing resume.
 
 ### Cut history
 
-After the release check fetches the tag, cut history only in the disposable clone:
+Close or discard an open merge first, or a restart returns to that run. After the release check fetches
+the tag, cut history only in the disposable clone:
 
 ```powershell
 Test-CutHistory
