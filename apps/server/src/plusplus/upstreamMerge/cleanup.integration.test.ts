@@ -3661,10 +3661,10 @@ it.live.each([
     expected: MERGED_BOTH.replace("three", "three-hand"),
   },
   {
-    name: "over upstream's line in the merged text",
+    name: "beside upstream's line in the merged text",
     undo: null,
-    edited: MERGED_BOTH.replace("five-released", "five-hand"),
-    expected: MERGED_BOTH.replace("five-released", "five-hand"),
+    edited: MERGED_BOTH.replace("four", "four-hand"),
+    expected: MERGED_BOTH.replace("four", "four-hand"),
   },
   {
     name: "on several lines of the merged text",
@@ -3698,19 +3698,24 @@ it.live.each([
   }),
 );
 
-it.live("an edit over upstream's line after a reset becomes a conflict, not a choice", () =>
+it.live.each([
+  { name: "over upstream's line after a reset of the folder", undo: ".", line: "five" },
+  { name: "over upstream's line after a reset of that file", undo: "both.txt", line: "five" },
+  { name: "beside upstream's line after a reset of that file", undo: "both.txt", line: "four" },
+  { name: "over upstream's line in the merged text", undo: null, line: "five" },
+])("an edit $name becomes a named conflict", ({ undo, line }) =>
   Effect.gen(function* () {
     const { fixture, harness, during } = yield* makeRebuildWorld(RELEASED.before, RELEASED.release);
     commitMain(fixture, forkEdit);
     yield* during(
       Effect.fnUntraced(function* (services) {
         yield* rebuildAgain(harness, services);
-        git(fixture.folder, "checkout", "HEAD", "--", ".");
-        writeFiles(fixture.folder, { "both.txt": FORK_BOTH.replace("five", "five-hand") });
+        if (undo !== null) git(fixture.folder, "checkout", "HEAD", "--", undo);
+        writeFiles(fixture.folder, { "both.txt": FORK_BOTH.replace(line, `${line}-hand`) });
         const run = yield* rebuildAgain(harness, services);
         const [branch] = keepBranches(fixture);
         const text = NodeFS.readFileSync(NodePath.join(fixture.folder, "both.txt"), "utf8");
-        expect(text).toMatch(/^<<<<<<< [^]*five-released\n[^]*=======\nfive-hand\n>>>>>>> /mu);
+        expect(text).toMatch(/^<<<<<<< [^]*five-released\n[^]*=======\n[^]*-hand\n[^]*>>>>>>> /mu);
         expect(importanceOf(run)).toContainEqual([
           "always",
           activityText.conflicts(branch!, "both.txt"),

@@ -33,6 +33,8 @@ const MAX_NAMES = 10;
 /** As `scripts/upstreamSync/apply.ts` has it for a registry that names none. */
 const RENAME_SIMILARITY = 50;
 const FILE_CHECKS = 64;
+/** Each is a git process of its own. */
+const BLOB_READS = 8;
 const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const IDENTITY = {
   GIT_AUTHOR_NAME: "T3 Code",
@@ -694,43 +696,50 @@ const changedPaths = (place: Place, from: string, to: string) =>
     Effect.map((changes) => new Set(changes.map(({ path }) => path))),
   );
 
-/** The files that a merge with the saved work would still change, where that work wins a conflict. */
-const changedByMerge = Effect.fn("KeptWork.changedByMerge")(function* (
+/** Which text an edited file was made on, by the lines in which the merged and the fork's differ. */
+const readOrigin = Effect.fn("KeptWork.readOrigin")(function* (
   place: Place,
-  { commit }: FullRecord,
-  { base, side }: { readonly base: string; readonly side: string },
+  save: FullRecord,
+  path: string,
 ) {
-  const options = ["-c", "merge.renames=false", "merge-tree", "--write-tree", "-X", "theirs"];
-  const args = [...options, `--merge-base=${base}`, side, commit];
-  // 129: git before 2.43 has no -X here, and then nothing tells.
-  const { exitCode, stdout } = yield* git(place, args, { allow: [0, 1, 129] });
-  if (exitCode === 129) return new Set<string>();
-  return yield* changedPaths(place, stdout.split(/\r?\n/u)[0]!, commit);
+  const linesIn = (commit: string) =>
+    git(place, ["cat-file", "blob", `${commit}:${path}`]).pipe(
+      Effect.map(({ stdout }) => new Set(stdout.split(/\r?\n/u))),
+    );
+  const merged = yield* linesIn(save.base);
+  const fork = yield* linesIn(save.baseSha);
+  const saved = yield* linesIn(save.commit);
+  const added = [...merged].filter((line) => !fork.has(line));
+  const removed = [...fork].filter((line) => !merged.has(line));
+  const holds = (line: string) => saved.has(line);
+  if (added.some(holds)) return "merged";
+  if (removed.some(holds)) return "fork";
+  if (added.length === 0 && removed.length > 0) return "merged";
+  return added.length > 0 && removed.length === 0 ? "fork" : "unclear";
 });
 
 /**
- * Which of these edited files stand on the fork's text from before the merge. An untouched change of
- * the release in the file proves the merged text, and its absence the old one. When the edit covers
- * every such change, only other undone files make the old text likely, and git shows a conflict then.
+ * Which of these edited files are merged on the fork's text from before the merge. An edit over all
+ * that the release changed fits both texts, and on the fork's it becomes a conflict instead of a
+ * silent choice: a normal edit of that kind costs the user one conflict.
  */
 const findOnOld = Effect.fn("KeptWork.findOnOld")(function* (
   run: Run,
   place: Place,
   save: FullRecord,
-  { edited, hasOld }: { readonly edited: ReadonlyArray<string>; readonly hasOld: boolean },
+  edited: ReadonlyArray<string>,
 ) {
-  if (edited.length === 0) return [];
-  const { base: merged, baseSha: fork } = save;
-  const holding = yield* changedByMerge(place, save, { base: merged, side: fork });
-  const lacking = yield* changedByMerge(place, save, { base: fork, side: merged });
-  const candidates = edited.filter((path) => !holding.has(path));
-  const sure = candidates.filter((path) => lacking.has(path));
-  const isLikely = hasOld || sure.length > 0;
-  if (!isLikely || sure.length === candidates.length) return sure;
+  const read = (path: string) =>
+    Effect.map(readOrigin(place, save, path), (origin) => ({ path, origin }));
+  const files = yield* Effect.forEach(edited, read, { concurrency: BLOB_READS });
+  const onFork = files.filter(({ origin }) => origin !== "merged");
+  if (onFork.every(({ origin }) => origin === "fork")) return onFork.map(({ path }) => path);
   // The checks compare a file that only upstream changed with the release, so none is lost there.
-  const mergeBase = yield* gitLine(place, ["merge-base", fork, run.pins.upstreamSha]);
-  const byFork = yield* changedPaths(place, mergeBase, fork);
-  return candidates.filter((path) => lacking.has(path) || byFork.has(path));
+  const mergeBase = yield* gitLine(place, ["merge-base", save.baseSha, run.pins.upstreamSha]);
+  const byFork = yield* changedPaths(place, mergeBase, save.baseSha);
+  return onFork
+    .filter(({ path, origin }) => origin === "fork" || byFork.has(path))
+    .map(({ path }) => path);
 });
 
 /**
@@ -754,11 +763,10 @@ const findBase = Effect.fn("KeptWork.findBase")(function* (
     const isAdded = change?.before.startsWith("0 ") === true;
     return change !== undefined && !isAdded && change.mode !== NO_MODE && mode !== NO_MODE;
   };
-  const edited = work.filter((change) => differing.has(change.path) && isInAll(change));
-  const onOld = yield* findOnOld(run, place, save, {
-    edited: edited.map(({ path }) => path),
-    hasOld: old.length > 0,
-  });
+  const edited = work
+    .filter((change) => differing.has(change.path) && isInAll(change))
+    .map(({ path }) => path);
+  const onOld = yield* findOnOld(run, place, save, edited);
   const undone = [...old, ...onOld].flatMap((path) => byMerge.get(path) ?? []);
   if (undone.length === 0) return { base: save.base, old, onOld };
   const base = yield* commitTree(run, place, {

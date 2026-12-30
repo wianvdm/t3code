@@ -24,7 +24,7 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
   editsMoved: [
     "always",
     activityText.editsMoved(BRANCH, 2, "a.ts, b.ts"),
-    "Your edits in 2 files stood on the version from before the merge, so they were put on the merged one. Check them: a.ts, b.ts. Your version is on branch keep-08bd351.",
+    "Your edits in 2 files may have stood on the version from before the merge, so they were merged with the release again. Check them: a.ts, b.ts. Your version is on branch keep-08bd351.",
   ],
   commitKept: [
     "always",
