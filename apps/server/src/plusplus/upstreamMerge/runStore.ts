@@ -69,7 +69,10 @@ export class MergeState extends Context.Service<
     readonly changeRelease: (
       f: (release: Release) => Release,
     ) => Effect.Effect<Release, MergeFailure>;
-    /** Published to every project and not saved. */
+    /**
+     * Published to every project and not saved. Progress goes out at most twice a second, its last
+     * one always unless another state follows it. Every other state goes out at once.
+     */
     readonly showRelease: (release: Release) => Effect.Effect<void>;
     readonly showAccess: (access: Access) => Effect.Effect<void>;
     /** The snapshot, then every later event of the project, with none lost or repeated between. */
@@ -344,6 +347,10 @@ const make = Effect.gen(function* () {
   const undeletedRef = yield* Ref.make<ReadonlyArray<UnreadableFile>>([]);
   const releaseRef = yield* Ref.make(initialRelease.release);
   const lastReports = yield* Ref.make(new Map<RunId, number>());
+  let progressShownAt: number | null = null;
+  /** The newest progress of a release that came too soon after the one before it. */
+  let waitingProgress: Release | null = null;
+  const scope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   const outputLocks = yield* KeyedLock.make<RunId>();
   const childLocks = yield* KeyedLock.make<RunId>();
@@ -794,6 +801,35 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const publishRelease = (release: Release) =>
+    publish(null, (run) => unsavedEvent(run, { release }));
+
+  const publishProgress = Effect.fnUntraced(function* (release: Release) {
+    progressShownAt = yield* Clock.currentTimeMillis;
+    yield* publishRelease(release);
+  });
+
+  const publishWaitingProgress = lock.withPermits(1)(
+    Effect.suspend(() => {
+      const release = waitingProgress;
+      waitingProgress = null;
+      return release === null ? Effect.void : publishProgress(release);
+    }),
+  );
+
+  const showProgress = Effect.fnUntraced(function* (release: Release) {
+    const now = yield* Clock.currentTimeMillis;
+    const pause = progressShownAt === null ? 0 : progressShownAt + PROGRESS_INTERVAL_MS - now;
+    if (pause <= 0) return yield* publishProgress(release);
+    const isScheduled = waitingProgress !== null;
+    waitingProgress = release;
+    if (isScheduled) return;
+    yield* Effect.sleep(pause).pipe(
+      Effect.andThen(publishWaitingProgress),
+      Effect.forkIn(scope, { startImmediately: true }),
+    );
+  });
+
   const state = MergeState.of({
     runs: Ref.get(runsRef).pipe(
       Effect.map((runs) => [...runs.values()].filter((run) => run.status !== "closed")),
@@ -816,14 +852,21 @@ const make = Effect.gen(function* () {
             const after = f(before);
             yield* saveRelease(after);
             yield* Ref.set(releaseRef, after);
-            yield* publish(null, (run) => unsavedEvent(run, { release: after }));
+            waitingProgress = null;
+            yield* publishRelease(after);
             return after;
           }),
         ),
       );
     }),
     showRelease: Effect.fn("MergeState.showRelease")(function* (release) {
-      yield* publish(null, (run) => unsavedEvent(run, { release }));
+      yield* lock.withPermits(1)(
+        Effect.suspend(() => {
+          if (release.blocker?.progress !== undefined) return showProgress(release);
+          waitingProgress = null;
+          return publishRelease(release);
+        }),
+      );
     }),
     showAccess: Effect.fn("MergeState.showAccess")(function* (access) {
       yield* publish(null, (run) => unsavedEvent(run, { access }));

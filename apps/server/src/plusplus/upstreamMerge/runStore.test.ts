@@ -6,6 +6,7 @@ import { ProjectId } from "@t3tools/contracts";
 import {
   applyChanged,
   type Item,
+  type Release,
   type Run,
   type RunId,
   type Snapshot,
@@ -371,6 +372,51 @@ describe("durable runs", () => {
         yield* store.report(created.runId, { label: "later" });
         expect(yield* pull).toHaveLength(1);
         expect(yield* Ref.get(writes)).toBe(before);
+      }),
+    ),
+  );
+
+  it.effect("shows a repair's progress at most twice a second, its last line and its end", () =>
+    withStore(
+      Effect.fnUntraced(function* ({ state }) {
+        const offer = { state: "blocked", attention: "new", skipped: [] } as const;
+        const blocker = { kind: "history", message: "Shallow." } as const;
+        const progressAt = (done: number): Release => ({
+          ...offer,
+          blocker: { ...blocker, fix: "running", progress: { label: "Fetching", done, total: 30 } },
+        });
+        const failed: Release = { ...offer, blocker: { ...blocker, fix: "failed" } };
+        const pull = yield* Stream.toPull(state.subscribe(PROJECT, "allowed"));
+        yield* pull;
+        // The access event marks the end of what was published before it.
+        const shownSince = Effect.gen(function* () {
+          yield* state.showAccess("allowed");
+          const shown: Array<number | "end" | undefined> = [];
+          for (;;) {
+            for (const event of yield* pull) {
+              if (event._tag !== "changed") continue;
+              if (event.access !== undefined) return shown;
+              const next = event.release?.blocker;
+              shown.push(next?.fix === "failed" ? "end" : next?.progress?.done);
+            }
+          }
+        });
+
+        for (let done = 1; done <= 20; done += 1) yield* state.showRelease(progressAt(done));
+        yield* TestClock.adjust("499 millis");
+        expect(yield* shownSince).toEqual([1]);
+        // Git goes silent after the last line of a phase.
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* shownSince).toEqual([20]);
+
+        yield* state.showRelease(progressAt(21));
+        yield* state.showRelease(progressAt(22));
+        yield* state.showRelease(failed);
+        expect(yield* shownSince).toEqual([21, "end"]);
+        yield* state.showRelease(progressAt(23));
+        yield* state.changeRelease(() => failed);
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* shownSince).toEqual(["end"]);
       }),
     ),
   );
