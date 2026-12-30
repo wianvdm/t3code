@@ -1173,7 +1173,7 @@ describe("pullCurrentBranch", () => {
           assert.isTrue(waiterSucceeded);
           assert.equal(refreshed.behindCount, 0);
           assert.equal(targetFetches, 0);
-        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)), Effect.awaitAllChildren);
       }),
     ).pipe(Effect.provide(layerTest)),
   );
@@ -1715,6 +1715,8 @@ it.effect("matches an ASCII query against accented and differently cased branche
     const cwd = yield* makeTmpDir();
     yield* initRepoWithCommit(cwd);
     yield* git(cwd, ["branch", "Feature/Cafe-menu"]);
+    // Loose refs would put both spellings in one folder where file names ignore case.
+    yield* git(cwd, ["pack-refs", "--all"]);
     yield* git(cwd, ["branch", "feature/café"]);
     yield* git(cwd, ["branch", "other"]);
     const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -2792,7 +2794,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               operation: "GitVcsDriver.test.sshRefusal",
               cwd,
               args: ["fetch", "origin"],
-              env: { LC_ALL: "C", GIT_SSH_COMMAND: fakeSsh },
+              env: { LC_ALL: "C", GIT_SSH_COMMAND: fakeSsh.replaceAll("\\", "/") },
             })
             .pipe(Effect.flip);
 
@@ -6421,7 +6423,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       Effect.gen(function* () {
         const path = yield* Path.Path;
         // A root basename ending in whitespace catches a root lookup that trims Git's output.
-        const cwd = path.join(yield* makeTmpDir(), "repo ");
+        // Windows cannot start a process in a folder that ends in an ASCII space.
+        const rootName = (yield* HostProcess.Platform) === "win32" ? "repo\u00a0" : "repo ";
+        const cwd = path.join(yield* makeTmpDir(), rootName);
         yield* (yield* FileSystem.FileSystem).makeDirectory(cwd);
         yield* initRepoWithCommit(cwd);
         yield* writeTextFile(cwd, "nested/tracked.txt", "one\n");
@@ -7763,6 +7767,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             Effect.sync(() =>
               NodeNet.createServer((socket) => {
                 sockets.add(socket);
+                // Windows resets the connection of a killed hook.
+                socket.on("error", (error: NodeJS.ErrnoException) => {
+                  if (error.code !== "ECONNRESET") throw error;
+                });
                 connected.resolve();
               }),
             ),
@@ -7801,7 +7809,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             refName: initialBranch,
             newRefName: "t3/cancel",
           };
-          const worktrees = git(cwd, ["worktree", "list", "--porcelain"]);
+          const worktrees = git(cwd, ["worktree", "list", "--porcelain"]).pipe(
+            Effect.map((listed) => listed.replaceAll("/", NodePath.sep)),
+          );
 
           const cancelled = yield* driver
             .createWorktree(input, {
@@ -8875,7 +8885,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.isTrue(Result.isFailure(result));
         assert.isTrue(NodeFS.existsSync(pathService.join(worktreePath, ".git")));
-        assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
+        assert.include(
+          (yield* git(cwd, ["worktree", "list", "--porcelain"])).replaceAll("/", NodePath.sep),
+          worktreePath,
+        );
       }),
     );
 

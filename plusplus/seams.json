@@ -6213,8 +6213,156 @@
         }
       ]
     },
+    "apps/server/src/vcs/GitVcsDriverCore.test.ts": {
+      "delta": [18, 5],
+      "seams": [
+        {
+          "id": "windows-host-fixes.git-driver-status-waiter-children",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "addArgument",
+            "text": "Effect.awaitAllChildren",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "CallExpression",
+              "text": "assert.equal(targetFetches, 0); }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)))"
+            }
+          },
+          "reason": "Windows host correctness (#145): Windows cannot delete a folder a git process runs in, so the test waits for its own status calls before its temporary folders go.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:307a45b76148af25"
+        },
+        {
+          "id": "windows-host-fixes.git-driver-packed-cased-branch",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "// Loose refs would put both spellings in one folder where file names ignore case.\n    yield* git(cwd, [\"pack-refs\", \"--all\"]);",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ExpressionStatement",
+              "text": "yield* git(cwd, [\"branch\", \"Feature/Cafe-menu\"]);"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:3568153f83ef05ab"
+        },
+        {
+          "id": "windows-host-fixes.git-driver-ssh-command-path",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "GIT_SSH_COMMAND: fakeSsh.replaceAll(\"\\\\\", \"/\")"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "PropertyAssignment",
+              "text": "GIT_SSH_COMMAND: fakeSsh"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:7f0750e71410a954"
+        },
+        {
+          "id": "windows-host-fixes.git-driver-whitespace-root",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "// Windows cannot start a process in a folder that ends in an ASCII space.\n        const rootName = (yield* HostProcess.Platform) === \"win32\" ? \"repo\\u00a0\" : \"repo \";\n        const cwd = path.join(yield* makeTmpDir(), rootName);"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const cwd = path.join(yield* makeTmpDir(), \"repo \");"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:bf021c6e9d1581a3"
+        },
+        {
+          "id": "windows-host-fixes.git-driver-killed-hook-socket",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "insertStatement",
+            "text": "// Windows resets the connection of a killed hook.\n                socket.on(\"error\", (error: NodeJS.ErrnoException) => {\n                  if (error.code !== \"ECONNRESET\") throw error;\n                });",
+            "position": "after"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ExpressionStatement",
+              "text": "sockets.add(socket);"
+            }
+          },
+          "reason": "Windows host correctness (#145): Windows resets the socket of a process that is killed, so the test's server ignores that one error.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:45a2b966990a8d85"
+        },
+        {
+          "id": "windows-host-fixes.git-driver-cancelled-worktree-list",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "const worktrees = git(cwd, [\"worktree\", \"list\", \"--porcelain\"]).pipe(\n            Effect.map((listed) => listed.replaceAll(\"/\", NodePath.sep)),\n          );"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "VariableStatement",
+              "text": "const worktrees = git(cwd, [\"worktree\", \"list\", \"--porcelain\"]);"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:b7942005d42b1f4e"
+        },
+        {
+          "id": "windows-host-fixes.git-driver-owned-worktree-list",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "assert.include(\n          (yield* git(cwd, [\"worktree\", \"list\", \"--porcelain\"])).replaceAll(\"/\", NodePath.sep),\n          worktreePath,\n        );"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "$file",
+              "kind": "ExpressionStatement",
+              "text": "assert.include(yield* git(cwd, [\"worktree\", \"list\", \"--porcelain\"]), worktreePath);"
+            }
+          },
+          "reason": "Windows host correctness (#145): preserve the upstream assertions with host-correct fixtures and explicit resource cleanup.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:a9970b8bde78363d"
+        }
+      ]
+    },
     "apps/server/src/vcs/GitVcsDriverCore.ts": {
-      "delta": [2, 0],
+      "delta": [8, 6],
       "seams": [
         {
           "id": "upstream-sync.git-folder-move-import",
@@ -6251,6 +6399,26 @@
           },
           "reason": "Windows cannot rename a folder a git process runs in, so the server's own reads step aside while a merge folder moves.",
           "fingerprint": "sha256:2e0b5b1014403532"
+        },
+        {
+          "id": "windows-host-fixes.git-empty-tree-stdin",
+          "feature": "windows-host-fixes",
+          "mechanism": "override",
+          "op": {
+            "kind": "replaceNode",
+            "with": "yield* runGitStdoutWithOptions(\n      \"GitVcsDriver.review.emptyTree\",\n      cwd,\n      [\"hash-object\", \"-t\", \"tree\", \"--stdin\"],\n      { stdin: \"\" },\n    )"
+          },
+          "anchor": {
+            "node": {
+              "symbol": "makeGitVcsDriverCore",
+              "kind": "YieldExpression",
+              "text": "yield* runGitStdout(\"GitVcsDriver.review.emptyTree\""
+            }
+          },
+          "reason": "Windows host correctness (#145): git cannot open NUL from a subfolder of the repository, so the empty tree is hashed from empty stdin on every host.",
+          "issue": 145,
+          "permanent": true,
+          "fingerprint": "sha256:271d86e02092aa8a"
         }
       ]
     },
