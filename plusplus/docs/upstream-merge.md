@@ -414,7 +414,8 @@ offer; **Show it again** under **Settings → About** restores it.
 
 - **Click:** decide at least one item yourself and leave another for AI. Use **Continue to checks**
   when everything is decided. Otherwise click `Hand {left} undecided items to AI` on the decide
-  page, then `Hand {left} items to AI` in the handoff review.
+  page, then `Hand {left} items to AI` in the handoff review. If it answers **Choose a model for the AI
+  merge thread first**, open **More** there and pick one under **Model**, also when it already shows it.
 - **See:** **Your decisions**, the **Side by side**, **In place** and **One at a time** views, and
   matching counts. **Settle similar undecided items** repeats the item-choice buttons for its bulk
   selection; check that selection before applying it. Choices lock at handoff or before checks.
@@ -691,4 +692,12 @@ shipping remains unproven until the first real merge.
 - The newer-release line is proven by tests only.
 - An old merge folder is found by its name.
 
-TODO after the final replay: add measured times and any scenarios still not reached.
+Measured with v0.1.17 on a 16 GB Windows machine: 89 seconds from Start to the first decision, 14 minutes
+for a green pass, "discarded" 1.6 seconds after the click, and 9 minutes until the old folder with its
+install is gone. A pass needs almost all of the 16 GB: close other programs first.
+
+- An answer to AI can show **Sending…** for more than a minute while AI saves its own results.
+- After **Close this merge**, **Start merge** is free again after about 50 seconds: the app tries the same
+  merge once more.
+- Until the last removed folder is deleted, the page already says it is gone; **Settings → About** shows a
+  folder that could not be deleted.
