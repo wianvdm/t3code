@@ -41,6 +41,11 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
     activityText.filesLeft(BRANCH, "b.ts"),
     "Not carried over: b.ts. They are on the list now, or below a file that is in conflict. Your version is on branch keep-08bd351; git show --stat keep-08bd351 lists all of it.",
   ],
+  scriptFilesLeft: [
+    "always",
+    activityText.scriptFilesLeft(BRANCH, "plusplus/seams.json"),
+    "Not carried over: plusplus/seams.json. The merge's scripts write them, without the changes made since. Your version is on branch keep-08bd351.",
+  ],
   branchGone: [
     "always",
     activityText.branchGone(BRANCH, SHA),

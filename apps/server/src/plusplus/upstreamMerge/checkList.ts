@@ -796,11 +796,24 @@ const i18nCommand = (mode: "check" | "generate", limits: Limits): Command => ({
   ...limits,
 });
 
+const existingCatalogs = (run: Run) =>
+  Effect.filter(OVERLAY_CATALOGS, (file) => readText(run, file).pipe(Effect.map(Option.isSome)));
+
+/** The script writes its own layout, which the format check refuses. */
+const formatCatalogs = Effect.fn("upstreamMerge.checkList.formatCatalogs")(function* (run: Run) {
+  const catalogs = yield* existingCatalogs(run);
+  if (catalogs.length === 0) return passed;
+  return yield* judge(run, {
+    label: LABELS["i18n-regenerate"],
+    command: "vp",
+    args: ["fmt", ...catalogs],
+    ...I18N_CHECK_LIMITS,
+  });
+});
+
 /** Returns whether staging changed the index. */
 const stageCatalogs = Effect.fn("upstreamMerge.checkList.stageCatalogs")(function* (run: Run) {
-  const catalogs = yield* Effect.filter(OVERLAY_CATALOGS, (file) =>
-    readText(run, file).pipe(Effect.map(Option.isSome)),
-  );
+  const catalogs = yield* existingCatalogs(run);
   if (catalogs.length === 0) return false;
   // Not `write-tree`, which fails while any file of the merge is still in conflict.
   const readStaged = git(run, ["ls-files", "--stage", "-z", "--", ...catalogs]);
@@ -820,11 +833,13 @@ const unstagedCatalogs = Effect.fn("upstreamMerge.checkList.unstagedCatalogs")(f
   return entries.filter((entry) => UNSTAGED_EDIT.test(entry)).map((entry) => entry.slice(3));
 });
 
-/** Stages the catalogs, and names those that held a change the user had not staged. */
+/** Formats and stages the catalogs, and names those that held a change the user had not staged. */
 const stageWithMerge = Effect.fn("upstreamMerge.checkList.stageWithMerge")(function* (
   run: Run,
   unstaged: ReadonlyArray<string>,
 ) {
+  const formatted = yield* formatCatalogs(run);
+  if (formatted.state === "failed") return { ...formatted, changed: false };
   const changed = yield* stageCatalogs(run);
   const findings = unstaged.map((path) => ({
     path,

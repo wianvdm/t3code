@@ -928,6 +928,38 @@ describe("upstream-sync helpers", () => {
   });
 });
 
+it.live("the history entry is the same when the registry was already refreshed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeRepositoryFixture({
+        variant: "clean",
+        // The fork no longer changes this file, so the refresh drops its row.
+        registryFiles: { "README.md": { delta: [1, 0], legacy: true } },
+      });
+      const { git } = fixture;
+      const spawner = yield* localFetchSpawner(fixture);
+      const options = { tag: TAG, cwd: fixture.cwd };
+      yield* Effect.gen(function* () {
+        yield* prepareUpstreamSync(options);
+        yield* verifyUpstreamSync(options);
+        const staged = yield* git(["show", `:${SYNC_HISTORY_PATH}`]);
+        const [entry] = (yield* parseSyncHistory(staged)).syncs.slice(-1);
+        assert.equal(entry?.previousUpstreamRef, fixture.baseHead);
+        assert.deepStrictEqual(entry?.dropped, ["README.md"]);
+        const tree = yield* git(["write-tree"]);
+
+        // As after a rebuild: the registry comes from the old folder, the history does not.
+        yield* git(["rm", "--quiet", "--force", "--", SYNC_HISTORY_PATH, SYNC_STATS_PATH]);
+        yield* git(["checkout", "HEAD", "--", SYNC_HISTORY_PATH]);
+        assert.notEqual(yield* git(["show", `:${SYNC_HISTORY_PATH}`]), staged);
+        yield* verifyUpstreamSync(options);
+        assert.equal(yield* git(["show", `:${SYNC_HISTORY_PATH}`]), staged);
+        assert.equal(yield* git(["write-tree"]), tree);
+      }).pipe(withSpawner(spawner));
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.live("prepare, verify, and finish create a real two-parent merge", () =>
   Effect.scoped(
     Effect.gen(function* () {

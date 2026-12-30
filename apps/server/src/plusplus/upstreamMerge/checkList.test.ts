@@ -809,6 +809,7 @@ describe("regenerateTranslations", () => {
         expect(current).toEqual({ state: "passed", findings: [], changed: false });
         expect(test.calls.map((call) => call.name)).toEqual([
           "vp exec node scripts/plusplus-i18n.ts check",
+          `vp fmt ${CATALOG}`,
         ]);
 
         const staged = () => test.git("diff", "--cached", "--name-only", "HEAD");
@@ -840,6 +841,16 @@ describe("regenerateTranslations", () => {
         });
         expect(yield* test.git("show", `:${CATALOG}`)).toBe('{"key":"Neu"}');
         expect(yield* test.regenerate).toEqual({ state: "passed", findings: [], changed: false });
+
+        // The script writes one array item a line, which the format check refuses.
+        test.behave((name) => {
+          if (name.endsWith(" check")) return { exitCode: 1 };
+          const isFormat = name === `vp fmt ${CATALOG}`;
+          const text = isFormat ? '{ "key": ["Neu"] }\n' : '{\n  "key": [\n    "Neu"\n  ]\n}\n';
+          return test.write(CATALOG, text).pipe(Effect.as({}));
+        });
+        expect((yield* test.regenerate).changed).toBe(true);
+        expect(yield* test.git("show", `:${CATALOG}`)).toBe('{ "key": ["Neu"] }');
 
         // The same when the catalogs have to be generated over such a change.
         yield* test.write(CATALOG, '{"key":"Hand"}\n');

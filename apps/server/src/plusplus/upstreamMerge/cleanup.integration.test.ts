@@ -40,6 +40,7 @@ import { isProcessAlive, ProjectService } from "../facade.ts";
 import { GitVcsDriver, ProcessRunner } from "../facade.server.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
 import * as Cleanup from "./cleanup.ts";
+import * as Decisions from "./decisions.ts";
 import * as Folder from "./folder.ts";
 import { DELETE_SET_ASIDE_FOLDER } from "./folderDelete.ts";
 import * as LegacyRuns from "./legacyRuns.ts";
@@ -430,13 +431,16 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture) {
       Effect.map(GitVcsDriver.GitVcsDriver, (real) => ({
         ...real,
         execute: (input: Parameters<typeof real.execute>[0]) =>
-          real
-            .execute(input)
-            .pipe(
-              Effect.tap(() =>
-                input.args.includes("restore") ? hooks.at("after restore") : Effect.void,
-              ),
+          real.execute(input).pipe(
+            Effect.tap(() =>
+              input.args.includes("restore") ? hooks.at("after restore") : Effect.void,
             ),
+            Effect.tap(() =>
+              /^refs\/heads\/keep-/u.test(input.args.at(-1) ?? "")
+                ? hooks.at("after a look at the kept branch")
+                : Effect.void,
+            ),
+          ),
         removeWorktree: (input: Parameters<typeof real.removeWorktree>[0]) =>
           Effect.flatMap(Ref.get(hooks.failDeregistration), (fail) =>
             fail
@@ -1302,6 +1306,9 @@ interface RulesHooks {
   /** What the script writes and stages where it does not keep git's merge. */
   readonly applies?: (folder: string) => void;
   readonly items?: () => ReadonlyArray<Item>;
+  /** What the script says when it rebuilds the lockfile and cannot. */
+  readonly lockfileFails?: string;
+  readonly realDecisions?: boolean;
 }
 
 const layerOtherModules = (
@@ -1313,6 +1320,8 @@ const layerOtherModules = (
     stopsAfterMerge = () => false,
     applies = () => {},
     items = () => [PREPARED_ITEM],
+    lockfileFails,
+    realDecisions = false,
   }: RulesHooks,
 ) => {
   const folder = realRules
@@ -1321,8 +1330,17 @@ const layerOtherModules = (
   const script = Layer.succeed(Script, {
     run: (command, args, { onEvent }) =>
       Effect.gen(function* () {
-        if (command !== "prepare") return yield* Effect.die(`Unexpected script: ${command}`);
         const folder = args[args.indexOf("--cwd") + 1];
+        if (command === "rebuild" && folder !== undefined) {
+          const manifest = NodeFS.readFileSync(NodePath.join(folder, "package.json"), "utf8");
+          writeFiles(folder, { "pnpm-lock.yaml": lockfileFails ?? `lock of ${manifest}` });
+          if (lockfileFails !== undefined) {
+            return yield* new ScriptFailed({ code: "tool", lines: [lockfileFails] });
+          }
+          git(folder, "add", "pnpm-lock.yaml");
+          return {};
+        }
+        if (command !== "prepare") return yield* Effect.die(`Unexpected script: ${command}`);
         const upstream = args[args.indexOf("--upstream-sha") + 1];
         if (folder === undefined || upstream === undefined) {
           return yield* Effect.die("Prepare arguments are missing.");
@@ -1343,7 +1361,7 @@ const layerOtherModules = (
         return {};
       }),
   });
-  const decisions = Layer.succeed(DecisionsModule, {
+  const layerNoDecisions = Layer.succeed(DecisionsModule, {
     content: notBuilt,
     decide: notBuilt,
     decideMany: notBuilt,
@@ -1353,6 +1371,9 @@ const layerOtherModules = (
     reapply: realRules ? (run: Run) => at("after rules").pipe(Effect.as(run)) : notBuilt,
     settleFromFolder: notBuilt,
   });
+  const decisions = realDecisions
+    ? Decisions.layer.pipe(Layer.provide(script), Layer.provide(ProcessRunner.layer))
+    : layerNoDecisions;
   const rules = realRules
     ? Rules.layer.pipe(
         Layer.provideMerge(Cleanup.layer),
@@ -3134,8 +3155,10 @@ it.live("the save leaves the index and ignored files alone, and a deletion is ca
           );
           expect(git(fixture.folder, "ls-files", "b.txt")).toBe("");
           expect(git(fixture.folder, "show", ":pnpm-lock.yaml")).toBe("base");
-          expect(activityOf(run)).toContain("in 1 file from");
-          expect(activityOf(run)).not.toContain("pnpm-lock.yaml");
+          expect(run.activity.slice(1).map(({ text }) => text)).toEqual([
+            activityText.carriedOver(branch!, 1, "b.txt"),
+            scriptFilesLeft(branch!, "pnpm-lock.yaml"),
+          ]);
         }),
       {
         hooks: {
@@ -3181,13 +3204,14 @@ it.live("branch names outlive the other lines of the activity", () =>
 it.live("a carry-over that cannot read the new folder names the branch", () =>
   Effect.gen(function* () {
     const { fixture, harness, during } = yield* makeRebuildWorld();
-    let isHidden = false;
+    let isSecond = false;
+    let isPrepared = false;
     const mark = NodePath.join(adminFolder(fixture), "upstream-merge-run");
     yield* during(
       Effect.fnUntraced(function* (services) {
         yield* rebuildAgain(harness, services);
         writeFiles(fixture.folder, worked);
-        isHidden = true;
+        isSecond = true;
         const stopped = yield* rebuildAgain(harness, services);
         const [branch] = keepBranches(fixture);
         expect(stopped.stop?.lines.join("\n")).toContain(`git branch -m ${branch} my-${branch}`);
@@ -3195,9 +3219,12 @@ it.live("a carry-over that cannot read the new folder names the branch", () =>
       {
         hooks: {
           at: (point) =>
-            isHidden && point === "after rules"
-              ? Effect.sync(() => NodeFS.rmSync(mark, { force: true }))
-              : Effect.void,
+            Effect.sync(() => {
+              isPrepared ||= isSecond && point === "during prepare";
+              // The save looks at this branch too, before the new folder is there.
+              if (!isPrepared || point !== "after a look at the kept branch") return;
+              NodeFS.rmSync(mark, { force: true });
+            }),
         },
       },
     );
@@ -3316,7 +3343,7 @@ it.live("a failing activity write leaves the old folder where its text says", ()
   }),
 );
 
-it.live("generated files and translation catalogs are no outside work", () =>
+it.live("generated files and translation catalogs are not carried, and named", () =>
   Effect.gen(function* () {
     const generated = "apps/web/src/routeTree.gen.ts";
     const catalog = "apps/web/src/plusplus/i18n/translations/de.json";
@@ -3340,8 +3367,226 @@ it.live("generated files and translation catalogs are no outside work", () =>
           expect(git(fixture.folder, "show", `:${catalog}`)).toBe("{}");
           expect(run.activity.map(({ text }) => text)).toEqual([
             activityText.folderSaved(branch!, fixture.checkout),
+            scriptFilesLeft(branch!, catalog, generated),
           ]);
         }),
+    );
+  }),
+);
+
+const CATALOGS = "apps/web/src/plusplus/i18n/translations";
+const HISTORY = "plusplus/sync-history.json";
+const STATS = "plusplus/sync-stats.json";
+const SEAMS = "plusplus/seams.json";
+const LOCKFILE = "pnpm-lock.yaml";
+
+const syncsOf = (...entries: ReadonlyArray<object>) =>
+  `${JSON.stringify({ version: 1, syncs: entries }, null, 2)}\n`;
+
+const seamRow = (id: string, more: { readonly fingerprint: string; readonly reason?: string }) => ({
+  delta: [more.fingerprint.length, 0],
+  seams: [{ id, feature: "sample", mechanism: "hook", anchor: { file: true }, ...more }],
+});
+
+const registryOf = (
+  upstreamRef: string,
+  files: Readonly<Record<string, object>>,
+  more: object = {},
+) => `${JSON.stringify({ version: 2, upstreamRef, features: {}, files, siblings: [], ...more })}\n`;
+
+/** A fork with a registry, and a release that renames one of the files it has a row for. */
+const makeScriptedWorld = Effect.gen(function* () {
+  const output = "src/plusplus/i18n/translations/[locale].json";
+  const world = yield* makeRebuildWorld({
+    "old.txt": KEEPER_LINES,
+    "gone.txt": KEEPER_LINES,
+    "kept.txt": KEEPER_LINES,
+    [LOCKFILE]: "lock\n",
+    [HISTORY]: syncsOf({ tag: "v1.0.0", conflicts: [] }),
+    [STATS]: syncsOf({ tag: "v1.0.0", rates: 1 }),
+    [`${CATALOGS}/en.json`]: '{"one":"One","stale":"Stale"}\n',
+    [`${CATALOGS}/de.json`]: '{"one":"Eins","stale":"Alt"}\n',
+    "apps/web/gt.plusplus.config.json": JSON.stringify({ files: { gt: { output } } }),
+  });
+  const { fixture, harness } = world;
+  const mergeBaseSha = git(fixture.checkout, "rev-parse", "HEAD");
+  git(fixture.checkout, "checkout", "--quiet", "--detach");
+  git(fixture.checkout, "mv", "old.txt", "new.txt");
+  git(fixture.checkout, "commit", "--quiet", "-m", "release");
+  const upstreamSha = git(fixture.checkout, "rev-parse", "HEAD");
+  git(fixture.checkout, "checkout", "--quiet", "main");
+  const forkText = KEEPER_LINES.replace("one", "one-fork");
+  const rows = {
+    "gone.txt": seamRow("gone", { fingerprint: "1" }),
+    "kept.txt": seamRow("kept", { fingerprint: "1" }),
+    "old.txt": seamRow("moved", { fingerprint: "1" }),
+  };
+  const baseSha = commitMain(fixture, {
+    "old.txt": forkText,
+    "gone.txt": forkText,
+    "kept.txt": forkText,
+    [SEAMS]: registryOf(mergeBaseSha, rows),
+  });
+  yield* inServer(harness, {}, ({ store }) =>
+    store.change(RUN_ID, {}, (run) => ({ ...run, pins: { baseSha, upstreamSha, mergeBaseSha } })),
+  );
+  // As `verify` and the translation script leave them once a person took upstream's `gone.txt`.
+  const checked = {
+    "gone.txt": KEEPER_LINES,
+    [SEAMS]: registryOf(upstreamSha, {
+      "kept.txt": seamRow("kept", { fingerprint: "22" }),
+      "new.txt": seamRow("moved", { fingerprint: "22" }),
+    }),
+    [HISTORY]: syncsOf({ tag: "v1.0.0", conflicts: [] }, { tag: TAG, conflicts: ["a.txt"] }),
+    [STATS]: syncsOf({ tag: "v1.0.0", rates: 1 }, { tag: TAG, rates: 2 }),
+    [`${CATALOGS}/en.json`]: '{\n  "one": "One",\n  "two": "Two"\n}\n',
+    [`${CATALOGS}/de.json`]: '{\n  "one": "Eins",\n  "two": "Two"\n}\n',
+  };
+  return { ...world, rows, checked, mergeBaseSha, upstreamSha };
+});
+
+const scriptFilesLeft = (branch: string, ...files: ReadonlyArray<string>) =>
+  `Not carried over: ${files.join(", ")}. The merge's scripts write them, without the changes made since. Your version is on branch ${branch}.`;
+
+it.live("what the checks wrote into the script's files is not named after a rebuild", () =>
+  Effect.gen(function* () {
+    const world = yield* makeScriptedWorld;
+    const { fixture, checked } = world;
+    yield* rebuildTwice(
+      world,
+      () => {
+        writeFiles(fixture.folder, checked);
+        commitMain(fixture, movedMain);
+      },
+      (_services, run) =>
+        Effect.sync(() => {
+          const [branch] = keepBranches(fixture);
+          expect(run.stop?.lines).toBeUndefined();
+          expect(git(fixture.checkout, "show", `${branch}:${HISTORY}`)).toContain(TAG);
+          expect(run.activity.map(({ text }) => text)).toEqual([
+            activityText.folderSaved(branch!, fixture.checkout),
+            activityText.carriedOver(branch!, 1, "gone.txt"),
+          ]);
+        }),
+    );
+  }),
+);
+
+it.live("names each file of the scripts that holds work the rebuild did not bring back", () =>
+  Effect.gen(function* () {
+    const world = yield* makeScriptedWorld;
+    const { fixture, checked, upstreamSha } = world;
+    const stats = syncsOf({ tag: "v1.0.0", rates: 7 });
+    const translated = ["de", "es", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "zh"].map(
+      (locale) => `${CATALOGS}/${locale}.json`,
+    );
+    yield* rebuildTwice(
+      world,
+      () => {
+        writeFiles(fixture.folder, {
+          ...checked,
+          [SEAMS]: registryOf(upstreamSha, {
+            "kept.txt": seamRow("kept", { fingerprint: "22", reason: "somebody's" }),
+            "new.txt": seamRow("moved", { fingerprint: "22" }),
+          }),
+          [HISTORY]: syncsOf({ tag: "v1.0.0", conflicts: ["b.txt"] }),
+          [STATS]: stats,
+          [LOCKFILE]: "somebody's lock\n",
+          ...Object.fromEntries(translated.map((file) => [file, '{ "one": "1", "two": "2" }\n'])),
+        });
+        // Main has this one meanwhile.
+        commitMain(fixture, { [STATS]: stats });
+      },
+      (_services, run) =>
+        Effect.sync(() => {
+          const [branch] = keepBranches(fixture);
+          // All of them, because each has to be fetched by its name.
+          const left = [...translated, SEAMS, HISTORY, LOCKFILE];
+          expect(importanceOf(run)).toContainEqual(["always", scriptFilesLeft(branch!, ...left)]);
+          expect(git(fixture.checkout, "show", `${branch}:${SEAMS}`)).toContain("somebody's");
+        }),
+    );
+  }),
+);
+
+it.live.each([
+  { name: "a row added", change: { "side.txt": seamRow("side", { fingerprint: "1" }) } },
+  { name: "a row taken out", change: { "kept.txt": undefined } },
+])("names the registry after a rebuild that lost $name", ({ change }) =>
+  Effect.gen(function* () {
+    const world = yield* makeScriptedWorld;
+    const { fixture, rows, mergeBaseSha } = world;
+    yield* rebuildTwice(
+      world,
+      () => {
+        const files = Object.entries({ ...rows, ...change }).filter(([, row]) => row !== undefined);
+        const text = registryOf(mergeBaseSha, Object.fromEntries(files) as typeof rows);
+        writeFiles(fixture.folder, { [SEAMS]: text });
+      },
+      (_services, run) =>
+        Effect.sync(() => {
+          const [branch] = keepBranches(fixture);
+          expect(run.activity.map(({ text }) => text)).toEqual([
+            activityText.folderSaved(branch!, fixture.checkout),
+            scriptFilesLeft(branch!, SEAMS),
+          ]);
+        }),
+    );
+  }),
+);
+
+const LOCK_ITEM: Item = {
+  ...PREPARED_ITEM,
+  path: LOCKFILE,
+  kind: "generated",
+  canRebuild: true,
+  inputs: { base: null, ours: null, theirs: null },
+};
+
+it.live.each([
+  { name: "on the list", isListed: true, fails: undefined },
+  { name: "not on the list", isListed: false, fails: undefined },
+  { name: "not on the list, offline", isListed: false, fails: "offline" },
+])("a carried manifest gets its lockfile: $name", ({ isListed, fails }) =>
+  Effect.gen(function* () {
+    const first = '{"v":1}\n';
+    const second = '{"v":2}\n';
+    const { fixture, harness, during } = yield* makeRebuildWorld({
+      "package.json": first,
+      [LOCKFILE]: `lock of ${first}`,
+    });
+    yield* during(
+      Effect.fnUntraced(function* (services) {
+        const { store } = services;
+        yield* rebuildAgain(harness, services);
+        const result = yield* store.putBlob(RUN_ID, new TextEncoder().encode(`lock of ${first}`));
+        const decision = { by: "you", choice: "rebuild", result, at: NOW } as const;
+        yield* store.change(RUN_ID, {}, (run) => ({
+          ...run,
+          items: run.items.map((item) => ({ ...item, decision, locked: true as const })),
+        }));
+        writeFiles(fixture.folder, { "package.json": second });
+        const run = yield* rebuildAgain(harness, services);
+
+        expect(run.stop?.lines).toBeUndefined();
+        const read = (name: string) =>
+          NodeFS.readFileSync(NodePath.join(fixture.folder, name), "utf8");
+        expect(read("package.json")).toBe(second);
+        const lockfile = `lock of ${fails === undefined ? second : first}`;
+        expect(read(LOCKFILE)).toBe(lockfile);
+        expect(git(fixture.folder, "show", `:${LOCKFILE}`)).toBe(lockfile.trim());
+        expect(activityOf(run).includes(`Could not rebuild ${LOCKFILE}: offline`)).toBe(
+          fails !== undefined,
+        );
+        yield* harness.asidesGone;
+      }),
+      {
+        rules: {
+          realDecisions: true,
+          items: () => (isListed ? [LOCK_ITEM] : []),
+          ...(fails === undefined ? {} : { lockfileFails: fails }),
+        },
+      },
     );
   }),
 );

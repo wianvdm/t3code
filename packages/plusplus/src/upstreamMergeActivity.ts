@@ -90,6 +90,8 @@ export const activityText = {
     `${WORDS.conflicts.opening}${files} before you go on. Your version is on branch ${branch}.`,
   filesLeft: (branch: string, files: string) =>
     `${WORDS.filesLeft.opening}${files}. They are on the list now, or below a file that is in conflict. Your version is on branch ${branch}; git show --stat ${branch} lists all of it.`,
+  scriptFilesLeft: (branch: string, files: string) =>
+    `${WORDS.filesLeft.opening}${files}. The merge's scripts write them, without the changes made since. Your version is on branch ${branch}.`,
   branchGone: (branch: string, commit: string) =>
     `${WORDS.branchGone.opening}${branch} is gone or no longer holds commit ${commit}, which the app saved there.`,
   folderLeft: (folder: string) =>

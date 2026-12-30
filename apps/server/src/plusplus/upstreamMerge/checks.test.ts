@@ -752,7 +752,8 @@ describe("run", () => {
   it.live("still runs the checks that need only git when the install fails", () =>
     withChecks(({ checks, create, behave, calls }) =>
       Effect.gen(function* () {
-        behave(failing(INSTALL));
+        // Without the dependencies the script cannot read the texts of the source.
+        behave({ ...failing(INSTALL), failingGates: ["i18n-overlay"] });
 
         const { state, results } = checksOf(yield* checks.run(yield* create()));
 
@@ -766,6 +767,7 @@ describe("run", () => {
           "release-smoke",
           "persistence-compat",
           "i18n-regenerate",
+          "i18n-overlay",
         ]);
         expect(idsIn(results, "passed")).toContain("context-budget");
         expect(calls).toContain("verify gates");
