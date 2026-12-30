@@ -928,24 +928,42 @@ describe("upstream-sync helpers", () => {
   });
 });
 
-it.live("the history entry is the same when the registry was already refreshed", () =>
+it.live("a new history entry is the same from a registry that was already refreshed", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const fixture = yield* makeRepositoryFixture({
-        variant: "clean",
-        // The fork no longer changes this file, so the refresh drops its row.
-        registryFiles: { "README.md": { delta: [1, 0], legacy: true } },
+        variant: "conflict",
+        // The merge keeps no fork change in either file, so the refresh drops both rows.
+        registryFiles: {
+          "README.md": { delta: [1, 0], legacy: true },
+          "conflict.txt": {
+            delta: [1, 1],
+            seams: [
+              {
+                id: "demo.conflict",
+                feature: "demo",
+                mechanism: "hook",
+                anchor: { file: true },
+                fingerprint: PLACEHOLDER_FINGERPRINT,
+              },
+            ],
+          },
+        },
       });
       const { git } = fixture;
       const spawner = yield* localFetchSpawner(fixture);
       const options = { tag: TAG, cwd: fixture.cwd };
       yield* Effect.gen(function* () {
-        yield* prepareUpstreamSync(options);
+        yield* Effect.flip(prepareUpstreamSync(options));
+        yield* git(["checkout", "MERGE_HEAD", "--", "conflict.txt"]);
         yield* verifyUpstreamSync(options);
         const staged = yield* git(["show", `:${SYNC_HISTORY_PATH}`]);
         const [entry] = (yield* parseSyncHistory(staged)).syncs.slice(-1);
         assert.equal(entry?.previousUpstreamRef, fixture.baseHead);
-        assert.deepStrictEqual(entry?.dropped, ["README.md"]);
+        assert.deepStrictEqual(entry?.dropped, ["README.md", "conflict.txt"]);
+        assert.deepStrictEqual(entry?.conflicts, [
+          { path: "conflict.txt", hunks: 1, features: ["demo"] },
+        ]);
         const tree = yield* git(["write-tree"]);
 
         // As after a rebuild: the registry comes from the old folder, the history does not.

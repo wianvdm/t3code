@@ -615,8 +615,8 @@ const rekeyRenamedRows = Effect.fn("upstream-sync.rekeyRenamedRows")(function* (
   };
 });
 
-// The rows a first refresh of the committed registry drops.
-const droppedRowsOf = Effect.fn("upstream-sync.droppedRowsOf")(function* (
+// The committed registry under upstream's new names, and the rows a first refresh of it drops.
+const firstRefreshOf = Effect.fn("upstream-sync.firstRefreshOf")(function* (
   cwd: string,
   input: {
     readonly committed: SeamRegistry;
@@ -632,7 +632,7 @@ const droppedRowsOf = Effect.fn("upstream-sync.droppedRowsOf")(function* (
     upstreamRef: upstreamSha,
     forkTree,
   }).pipe(Effect.mapError(asSyncError));
-  return refreshed.dropped;
+  return { registry, dropped: refreshed.dropped };
 });
 
 // What the refresh would write, or the problems that block it. Changes nothing in the folder.
@@ -681,22 +681,25 @@ const planSeamRefresh = Effect.fn("upstream-sync.planSeamRefresh")(function* (
   const conflicts =
     existing === undefined ? yield* mergeTreeConflicts(cwd, baseSha, upstreamSha) : null;
   const isRefreshed = stagedRegistry.upstreamRef !== committed.upstreamRef;
-  const dropped =
+  // A staged registry from an earlier merge folder is already refreshed: it names this release and
+  // has lost the rows to drop.
+  const first =
     existing === undefined && isRefreshed
-      ? yield* droppedRowsOf(cwd, { committed, upstreamSha, forkTree })
-      : refreshed.dropped;
+      ? yield* firstRefreshOf(cwd, { committed, upstreamSha, forkTree })
+      : { registry, dropped: refreshed.dropped };
   const entry: SyncHistoryEntry = existing ?? {
     tag,
     upstreamRef: upstreamSha,
-    // Not from the staged registry: one taken from an earlier merge folder is already refreshed, so
-    // it names this release and has lost the rows to drop.
     previousUpstreamRef: committed.upstreamRef,
     conflicts: [...(conflicts ?? [])].map(([conflictPath, hunks]) => ({
       path: conflictPath,
       hunks,
-      features: featuresOf(registry, conflictPath),
+      features: featuresOf(
+        conflictPath in registry.files ? registry : first.registry,
+        conflictPath,
+      ),
     })),
-    dropped,
+    dropped: first.dropped,
   };
   const nextHistory: SyncHistory = upsertSyncEntry(history, entry);
 
