@@ -1154,6 +1154,22 @@ it("shows what a rebuild saved without a click, and the whole history by keyboar
   await expect.element(activity()).not.toBeInTheDocument();
 });
 
+it("copies a selected line as the one line it is, also around the branch", async () => {
+  const command = `Not carried over: seams.json. To take it, run: git -C "/work/app" checkout ${keptBranch} -- plusplus/seams.json`;
+  const entry = { at: "2026-12-27T09:00:00.000Z", by: "app", text: command } as const;
+  await using _app = await setup(withActivity("decide", { activity: [...rebuiltActivity, entry] }));
+  await expect.element(important().getByText(/To take it, run/)).toBeInTheDocument();
+
+  const selected = [...important().element().querySelectorAll("li p")].map((line) => {
+    const selection = getSelection()!;
+    selection.selectAllChildren(line);
+    return selection.toString();
+  });
+
+  const texts = rebuiltActivity.map(({ text }) => text);
+  expect(selected).toEqual([...texts.slice(1, 5), texts[12], command]);
+});
+
 it("drops a line about a step once the step is over, and shows a repeated one once", async () => {
   const label = rebuiltActivity[12]!;
   const repeated = [...rebuiltActivity, { ...rebuiltActivity[1]!, at: "2026-12-27T09:00:00.000Z" }];

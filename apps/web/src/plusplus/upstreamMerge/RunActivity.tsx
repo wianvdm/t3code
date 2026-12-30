@@ -58,9 +58,12 @@ function EntryText({ text }: { readonly text: string }) {
   return (
     <>
       {before}
-      <span className="inline-flex items-center align-bottom whitespace-nowrap">
+      {/* Plain inline: a flex box here puts line breaks into the text a user selects and copies. */}
+      <span className="whitespace-nowrap">
         <code className="text-xs">{branch}</code>
-        <CopyBranchButton branch={branch} />
+        <span className="inline-block align-bottom select-none">
+          <CopyBranchButton branch={branch} />
+        </span>
       </span>
       {rest.join("")}
     </>
