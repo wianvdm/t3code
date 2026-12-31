@@ -9,7 +9,8 @@ import {
   type Run,
   type Sha,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
-import { isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
+import { activityText, isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -34,6 +35,7 @@ const NULL_SHA = "0".repeat(40);
 const DEFAULT_MODE = "100644";
 const GIT_OUTPUT_LIMIT = 64 * 1024 * 1024;
 const GIT_BUSY_MESSAGE = "Git is busy in the merge folder. Try again in a moment.";
+const NAMED_EDITS_PER_LINE = 10;
 const ResolverRecordJson = Schema.fromJsonString(ResolverRecord);
 const AppliedJournalJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const decodeResolverRecord = Schema.decodeEffect(ResolverRecordJson);
@@ -43,6 +45,11 @@ const encodeAppliedJournal = Schema.encodeEffect(AppliedJournalJson);
 const failure = (code: MergeFailure["code"], message: string) =>
   new MergeFailure({ code, message });
 const operationFailed = (message: string) => failure("operation_failed", message);
+const gitFailed = (reason: string) =>
+  operationFailed(`Git could not read or update the merge folder. ${reason}`.trim());
+
+const errorLine = (stderr: string) =>
+  stderr.split(/\r?\n/u).find((line) => /^(?:error|fatal):/u.test(line)) ?? stderr.trim();
 
 /** Cuts the activity to its limit: the least important lines first, and of those the oldest. */
 export const trimActivity = (entries: ReadonlyArray<Activity>): ReadonlyArray<Activity> => {
@@ -98,17 +105,15 @@ const gitResult = Effect.fn("ApplyDecisions.git")(function* (
       allowNonZeroExit: true,
       maxOutputBytes: GIT_OUTPUT_LIMIT,
     })
-    .pipe(Effect.mapError(() => operationFailed("Git could not read or update the merge folder.")));
+    .pipe(Effect.mapError(({ detail }) => gitFailed(detail)));
 });
 
 const git = Effect.fn("ApplyDecisions.gitText")(
   function* (cwd: string, args: ReadonlyArray<string>, stdin?: string | Uint8Array) {
     const result = yield* gitResult(cwd, args, stdin === undefined ? {} : { stdin });
     if (result.exitCode === 0) return result.stdout;
-    const busy = result.stderr.includes("index.lock");
-    return yield* operationFailed(
-      busy ? GIT_BUSY_MESSAGE : "Git could not read or update the merge folder.",
-    );
+    if (result.stderr.includes("index.lock")) return yield* operationFailed(GIT_BUSY_MESSAGE);
+    return yield* gitFailed(errorLine(result.stderr));
   },
   Effect.retry({
     times: 7,
@@ -452,6 +457,70 @@ const readView = Effect.fn("ApplyDecisions.readView")(function* (run: Run) {
   return { prepared, index: yield* readIndex(run) } satisfies FolderView;
 });
 
+/** A file and the command that shows its text, which git holds. */
+export const describeEdit = (path: string, sha: string) =>
+  sha === INDEX_ABSENT ? `${path} (there was no file)` : `${path} (git show ${sha.slice(0, 12)})`;
+
+/** Lines that name every edit: past a "10 more" nobody finds the command of the eleventh. */
+export const editLines = (run: Run, edits: ReadonlyArray<string>) =>
+  Arr.chunksOf(edits, NAMED_EDITS_PER_LINE).map((chunk) =>
+    activityText.editReplaced(chunk.join(", "), run.forkCheckoutPath),
+  );
+
+/** What is about to be written over, and the text that may stand there without being an edit. */
+interface Overwritten {
+  readonly path: string;
+  readonly gitSha?: Sha | null | undefined;
+}
+
+/** The states of a file that the rules or this app left. */
+const ownStates = ({ prepared }: FolderView, path: string) =>
+  [
+    ...writtenStates(prepared, path),
+    prepared.paths[path]?.index,
+    prepared.paths[path]?.worktree,
+    preparedFile(prepared, path),
+  ].filter((state) => state !== undefined);
+
+/**
+ * Names the edits that the caller is about to write over. `hashFiles` puts each text into git, and
+ * its failure stops the caller before the first write.
+ */
+const keepEdits = Effect.fn("ApplyDecisions.keepEdits")(function* (
+  run: Run,
+  view: FolderView,
+  files: ReadonlyArray<Overwritten>,
+) {
+  const hashes = yield* hashFiles(
+    run,
+    files.map(({ path }) => path),
+  );
+  const edits = files.flatMap(({ path, gitSha }) => {
+    const known = [...ownStates(view, path), ...(gitSha === undefined ? [] : [gitSha])];
+    const isOnDisk = (state: string) => holdsState(hashes, path, state);
+    const onDisk = known.some((state) => isOnDisk(state ?? INDEX_ABSENT))
+      ? []
+      : [hashes.raw.get(path) ?? INDEX_ABSENT];
+    const staged = indexState(view.index.get(path));
+    const stagedSha = staged.split(" ")[1];
+    // A staged text can be older than the file, and is then lost with the index entry.
+    const isOwn = stagedSha === undefined || stagedSha === gitSha || known.includes(staged);
+    const inIndex = isOwn || isOnDisk(staged) ? [] : [stagedSha];
+    return [...onDisk, ...inIndex].map((sha) => describeEdit(path, sha));
+  });
+  if (edits.length === 0) return;
+  const at = DateTime.formatIso(yield* DateTime.now);
+  const store = yield* RunStore;
+  yield* store.change(run.runId, {}, (current) => {
+    // A write that was cut off is tried again over the same text.
+    const known = new Set(current.activity.map(({ text }) => text));
+    const added = editLines(run, edits)
+      .filter((text) => !known.has(text))
+      .map((text): Activity => ({ at, by: "app", text }));
+    return { ...current, activity: trimActivity([...current.activity, ...added]) };
+  });
+});
+
 export const applyResults = Effect.fn("ApplyDecisions.applyResults")(function* (
   run: Run,
   results: ReadonlyArray<FolderResult>,
@@ -465,6 +534,7 @@ export const applyResults = Effect.fn("ApplyDecisions.applyResults")(function* (
       `${drifted.path} was changed in the merge folder by something else. Wait until AI is finished, then decide it again.`,
     );
   }
+  yield* keepEdits(run, view, loaded);
   yield* writeBlobs(run, view.prepared.gitDir, loaded);
   const states = yield* updateIndex(run, loaded, view);
   yield* updateWorktree(run, loaded);
@@ -578,6 +648,16 @@ const checkoutSide = Effect.fn("ApplyDecisions.checkoutSide")(function* (
   if (items.length === 0) return;
   const paths = items.map((item) => item.path);
   yield* git(run.worktreePath, ["--literal-pathspecs", "checkout", side, "--", ...paths]);
+});
+
+/** For a decision that is taken back, whose file goes back to its state before. */
+export const undoDecision = Effect.fn("ApplyDecisions.undoDecision")(function* (
+  run: Run,
+  item: Item,
+) {
+  const result = yield* loadResult(run, folderResult(item));
+  yield* keepEdits(run, yield* readView(run), [result]);
+  yield* restorePrepared(run, [item.path]);
 });
 
 export const restorePrepared = Effect.fn("ApplyDecisions.restorePrepared")(function* (
@@ -770,6 +850,15 @@ export const readFolder = Effect.fn("ApplyDecisions.readFolder")(function* (
   return states;
 });
 
+/** Apart from the rebuild, because what follows a failed rebuild writes over the lockfile too. */
+export const keepLockfileEdit = Effect.fn("ApplyDecisions.keepLockfileEdit")(function* (run: Run) {
+  // In its own turn AI's installs rewrite the lockfile, which is no edit to name.
+  if (run.ai?.state === "working") return;
+  const release = run.items.find((item) => item.path === LOCKFILE_PATH)?.inputs.theirs;
+  // A rebuild that was cut off leaves the release's lockfile.
+  yield* keepEdits(run, yield* readView(run), [{ path: LOCKFILE_PATH, gitSha: release }]);
+});
+
 export const rebuildLockfile = Effect.fn("ApplyDecisions.rebuildLockfile")(function* (run: Run) {
   const store = yield* RunStore;
   yield* runTrackedScript<never, never>({
@@ -927,6 +1016,7 @@ export const refreshLockfile = Effect.fn("ApplyDecisions.refreshLockfile")(funct
     (item) => item.path === LOCKFILE_PATH && item.decision?.choice === "rebuild",
   );
   if (lockfile === undefined || waitsForManifest(run)) return run;
+  yield* keepLockfileEdit(run);
   const result = yield* Effect.gen(function* () {
     const rebuilt = yield* rebuildLockfile(run);
     yield* applyResults(run, [{ path: lockfile.path, result: rebuilt }]);
@@ -1011,8 +1101,11 @@ const putBackForeign = Effect.fn("ApplyDecisions.putBackForeign")(function* (
 ) {
   if (run.ai?.state === "working" || items.length === 0) return;
   const loaded = yield* Effect.forEach(items, (item) => loadResult(run, folderResult(item)));
-  const foreign = foreignResults(run, loaded, yield* readView(run)).map((result) => result.path);
-  if (foreign.length === 0) return;
+  const view = yield* readView(run);
+  const results = foreignResults(run, loaded, view);
+  if (results.length === 0) return;
+  yield* keepEdits(run, view, results);
+  const foreign = results.map((result) => result.path);
   yield* restorePrepared(run, foreign);
   const at = DateTime.formatIso(yield* DateTime.now);
   const notes: ReadonlyArray<Activity> = foreign.map((path) => ({

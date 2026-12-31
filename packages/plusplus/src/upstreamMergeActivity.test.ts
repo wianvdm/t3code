@@ -49,6 +49,11 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
     }),
     "The result of your decision was changed while checks were being fixed: a.ts (git show 368da00e1234). The app found this during or right after a turn of AI. A command behind a name shows the text from before this change; run it in /work/app. Git keeps that text until it cleans up.",
   ],
+  editReplaced: [
+    "always",
+    activityText.editReplaced("a.ts (git show 368da00e1234)", "/work/app"),
+    'The app put its saved state back over an edit in the merge folder: a.ts (git show 368da00e1234). It cannot tell whose edit it was. To change a file you decided, use the page ("Fix it here") or let AI fix the check. A command behind a name shows the text that was there; run it in /work/app. Git keeps that text until it cleans up.',
+  ],
   commitKept: [
     "always",
     activityText.commitKept(BRANCH, "/work/app"),

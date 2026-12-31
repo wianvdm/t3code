@@ -392,7 +392,13 @@ it.live("restores locked item decisions, but accepts clean check and CI fixes", 
         const fs = yield* FileSystem.FileSystem;
         const listed = { whole: false, labels: ["upstream"] };
         const cases = [
-          { purpose: "items", fix: "AI fix\n", before: undefined, after: undefined },
+          {
+            purpose: "items",
+            fix: "AI fix\n",
+            before: undefined,
+            after: undefined,
+            state: "working",
+          },
           {
             purpose: "checks",
             fix: "AI fix\n",
@@ -450,12 +456,13 @@ it.live("restores locked item decisions, but accepts clean check and CI fixes", 
           expect(NodeFS.readFileSync(NodePath.join(world.folder, "a.txt"), "utf8")).toBe(
             purpose === "items" ? "original decision\n" : fix,
           );
-          const [entry, overruled, ...others] = settled.activity;
+          const [first, second, ...others] = settled.activity;
+          const [entry, overruled] = purpose === "items" ? [second, first] : [first, second];
           expect(others).toEqual([]);
           expect(entry?.text).toContain("a.txt");
           expect(entry?.by).toBe(purpose === "items" ? "app" : "ai");
           if (purpose === "items") {
-            expect(overruled).toBeUndefined();
+            expect(overruled?.text).toContain("put its saved state back over an edit");
             continue;
           }
           expect(entry?.text).toContain("server tests");
@@ -620,7 +627,7 @@ it.live("restores assigned-you edits once and leaves untouched unmerged items un
           settled.items.every((item) => item.decision === undefined && item.assigned === "you"),
         ).toBe(true);
         expect(settled.activity.map((entry) => entry.text)).toEqual([
-          expect.stringContaining("a.txt"),
+          expect.stringMatching(/^The app put its saved state back .*a\.txt/u),
         ]);
         const saves = yield* Ref.get(world.saves);
         const second = yield* settle(world, settled);
@@ -1555,6 +1562,7 @@ it.live("never takes AI's text for a lockfile it already rebuilt", () =>
             decided(world.run.items[0]!, manifest, "ai", "ours"),
             decided(world.run.items[1]!, oldLock, "ai", "rebuild"),
           ],
+          ai: { ...AI_RUN, purpose: "items" as const, state: "working" as const },
         };
         writeFiles(world.folder, { "package.json": "ours\n", "pnpm-lock.yaml": "AI lock\n" });
         yield* Ref.set(world.current, run);
@@ -1564,6 +1572,15 @@ it.live("never takes AI's text for a lockfile it already rebuilt", () =>
         expect(readLock(world)).toBe("rebuilt lock\n");
         expect(yield* Ref.get(calls)).toBe(1);
         expect(settled.items[1]?.revision).toBe(1);
+        expect(settled.activity).toEqual([]);
+
+        // Outside its turn the text is not from an install of AI's.
+        const waiting: Run = { ...settled, ai: { ...AI_RUN, purpose: "items" } };
+        writeFiles(world.folder, { "pnpm-lock.yaml": "by hand\n" });
+        const later = yield* runWith(world, countingScript(world, calls), settle(world, waiting));
+        const line = later.activity.at(-1)?.text ?? "";
+        const id = /pnpm-lock\.yaml \(git show ([0-9a-f]+)\)/u.exec(line)?.[1] ?? "none";
+        expect(git(world.fork, "show", id)).toBe("by hand");
       }),
     ),
   ),
@@ -1862,6 +1879,7 @@ it.live("keeps the entries of the restores it did when a settle fails halfway", 
         );
         const stored = yield* Ref.get(world.current);
         expect(stored.activity.map((entry) => entry.text)).toEqual([
+          expect.stringMatching(/^The app put its saved state back .*a\.txt/u),
           expect.stringContaining("a.txt"),
         ]);
       }),
@@ -2488,6 +2506,50 @@ const EDIT = twoChanges("up1", "edit2");
 /** The columns, and a finished check pass that no fix was asked for. */
 type Situation = Column | "checked";
 
+it.live("names the edits it replaces for half a merge, a lost lock and a reopened file", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const marked = "<<<<<<< HEAD\nmine\n=======\nhalf done\n>>>>>>> upstream\n";
+        const replacedText = (world: World, run: Run) => {
+          const texts = run.activity.map(({ text }) => text);
+          const line =
+            texts.find((text) => text.startsWith("The app put its saved state back")) ?? "";
+          const id = /a\.txt \(git show ([0-9a-f]+)\)/u.exec(line)?.[1] ?? "none";
+          return `${git(world.fork, "show", id)}\n`;
+        };
+        for (const [row, edit] of [
+          ["open", marked],
+          ["locked-changes", EDIT],
+        ] as const) {
+          const { world, item } = yield* makePartlyLocked(conflictsInTwoPlaces, "ours");
+          const result = yield* put(world, MINE);
+          yield* provide(world, applyResults(world.run, [{ path: "a.txt", result }]));
+          NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), edit);
+          const items = [itemOfRow(row, item, { plain: world.run.items[0]!, result })];
+          const settled = yield* settle(world, { ...world.run, ...DURING.checked, items });
+          expect(readA(world), row).toBe(MINE);
+          expect(replacedText(world, settled), row).toBe(edit);
+        }
+
+        const { world, item } = yield* makePartlyLocked(conflictsInTwoPlaces, "ours");
+        const result = yield* put(world, MINE);
+        yield* provide(world, applyResults(world.run, [{ path: "a.txt", result }]));
+        const run = { ...world.run, items: [{ ...decided(item, result), locked: true as const }] };
+        yield* Ref.set(world.current, run);
+        const clean = yield* provide(world, reopenForUser(run, "a.txt"));
+        expect(clean.activity).toEqual([]);
+
+        yield* provide(world, applyResults(world.run, [{ path: "a.txt", result }]));
+        yield* Ref.set(world.current, run);
+        NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), EDIT);
+        const reopened = yield* provide(world, reopenForUser(run, "a.txt"));
+        expect(replacedText(world, reopened)).toBe(EDIT);
+      }),
+    ),
+  ),
+);
+
 const DURING: Readonly<Record<Situation, Partial<Run>>> = {
   "ai-items": { step: "ai", ai: { ...AI_RUN, purpose: "items" } },
   fix: { step: "checks", ai: { ...AI_RUN, purpose: "checks" }, checks: PASSED_ONCE },
@@ -2546,6 +2608,60 @@ const itemOfRow = (
   if (row === "open") return decided(plain, result, "ai");
   return { ...plain, draft: result };
 };
+
+it.live.each(["locked", "decided", "yours"] as const)(
+  "keeps an edit in git before it puts back a %s file outside a turn of AI",
+  (row) =>
+    live(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { world, item } = yield* makePartlyLocked(conflictsInTwoPlaces, "ours");
+          const result = yield* put(world, MINE);
+          yield* provide(world, applyResults(world.run, [{ path: "a.txt", result }]));
+          writeFiles(world.folder, { "a.txt": EDIT });
+          // Not staged, as an editor leaves it.
+          NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), `${EDIT}by hand\n`);
+          const items = [itemOfRow(row, item, { plain: world.run.items[0]!, result })];
+          const run: Run = { ...world.run, step: "checks", checks: PASSED_ONCE, items };
+
+          const refused = yield* Ref.set(world.current, run).pipe(
+            Effect.andThen(provide(world, settleFromFolder(run))),
+            Effect.provideService(GitVcsDriver.GitVcsDriver, {
+              ...world.driver,
+              execute: (input) =>
+                input.args.includes("hash-object")
+                  ? Effect.fail(
+                      new GitCommandError({
+                        operation: "test",
+                        command: "git hash-object",
+                        cwd: input.cwd,
+                        detail: "the disk is full",
+                      }),
+                    )
+                  : world.driver.execute(input),
+            }),
+            Effect.flip,
+          );
+          expect(refused.message).toBe(
+            "Git could not read or update the merge folder. the disk is full",
+          );
+          expect(readA(world)).toBe(`${EDIT}by hand\n`);
+
+          const settled = yield* settle(world, run);
+          expect(readA(world)).not.toContain("by hand");
+          const lines = settled.activity.filter(({ text }) => isImportantActivity(text) !== null);
+          expect(lines).toHaveLength(1);
+          const id = /a\.txt \(git show ([0-9a-f]+)\)/u.exec(lines[0]!.text)?.[1] ?? "none";
+          expect(lines[0]!.text).toBe(
+            activityText.editReplaced(`a.txt (git show ${id})`, world.fork),
+          );
+          expect(`${git(world.fork, "show", id)}\n`).toBe(`${EDIT}by hand\n`);
+          const next = yield* settle(world, settled);
+          expect(next.activity).toHaveLength(settled.activity.length);
+        }),
+      ),
+    ),
+);
 
 it.live.each(CELLS)("$row / $column", ({ row, column, file, by, noted }) =>
   live(

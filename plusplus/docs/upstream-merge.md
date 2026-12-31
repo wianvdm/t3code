@@ -462,7 +462,11 @@ Repair-WindowsChecks
   folder. A pass takes 15 to 25 minutes on a 16 GB Windows machine, and the first one also installs:
   leave the computer alone. If a finding says it ran out of time, or a check says
   `Failed to start vp`, close other programs and run the checks again. **Run the checks again** is
-  offered after every failed pass, also after a fix you made in the merge folder.
+  offered after every failed pass, also after a fix you made in the merge folder to a file that is
+  not on the decision list. Change a file you decided on the page, under **Fix it here**: over an edit
+  in the folder the app puts its own version back, names the file and gives a command that shows your
+  text. The app does the same when it locks your choices, and for a decided file that was edited
+  while AI worked.
 - Expect a red first pass: without installed packages AI cannot type check its work. Use **Ask AI to
   fix** (**it**, **both** or **all**). **Release smoke** can fail with only a stack trace, and the
   page has no full output for it: ask AI, or read

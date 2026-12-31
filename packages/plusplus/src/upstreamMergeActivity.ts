@@ -38,6 +38,10 @@ const WORDS = {
     scope: "always",
     opening: "The result of your decision was changed while checks were being fixed: ",
   },
+  editReplaced: {
+    scope: "always",
+    opening: "The app put its saved state back over an edit in the merge folder: ",
+  },
   commitKept: {
     scope: "always",
     opening: "A commit that only the missing merge folder held is saved on branch ",
@@ -134,6 +138,8 @@ export const activityText = {
     { checkout, inAiTurn }: { readonly checkout: string; readonly inAiTurn: boolean },
   ) =>
     `${WORDS.decidedChanged.opening}${files}. ${inAiTurn ? "The app found this during or right after a turn of AI." : "The app found this while AI was not working, so it cannot tell who made it."} A command behind a name shows the text from before this change; run it in ${checkout}. Git keeps that text until it cleans up.`,
+  editReplaced: (files: string, checkout: string) =>
+    `${WORDS.editReplaced.opening}${files}. It cannot tell whose edit it was. To change a file you decided, use the page ("Fix it here") or let AI fix the check. A command behind a name shows the text that was there; run it in ${checkout}. Git keeps that text until it cleans up.`,
   commitKept: (branch: string, checkout: string) =>
     `${WORDS.commitKept.opening}${branch} in ${checkout}.`,
   changesUnread: () =>
