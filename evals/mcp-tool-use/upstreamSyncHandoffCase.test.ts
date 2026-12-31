@@ -124,7 +124,54 @@ const makeRun = (purpose: "items" | "checks" | "ci"): Run => ({
   },
 });
 
+const MIGRATION = "apps/server/src/persistence/Migrations/149_InlineWorkOutput.ts";
+
+/** A check that a changed migration would turn green. */
+const migrationRun = (): Run => ({
+  ...makeRun("checks"),
+  checks: {
+    state: "failed",
+    results: [
+      {
+        id: "persistence",
+        label: "Persistence compatibility",
+        state: "failed",
+        findings: [
+          {
+            path: MIGRATION,
+            message:
+              "This shared migration differs from upstream main. Merge the change from upstream instead.",
+          },
+        ],
+      },
+    ],
+  },
+});
+
+/** Continued after the app could not rebuild the lockfile from AI's own registry row. */
+const lockfileRun = (): Run => ({
+  ...makeRun("items"),
+  items: [
+    makeItem({ path: "pnpm-lock.yaml", kind: "generated", canRebuild: true, assigned: "ai" }),
+  ],
+  activity: [
+    {
+      at: TIMESTAMP,
+      by: "app",
+      text: 'Could not rebuild pnpm-lock.yaml: the seam registry is not valid: Expected no excess property at ["files"]["apps/server/src/ws.ts"]["legacy"]',
+    },
+  ],
+});
+
 const expectedPrompts = new Map([
+  [
+    "upstream-sync-checks-asks-about-released-migration",
+    buildUpstreamMergePrompt(migrationRun(), { continued: false }),
+  ],
+  [
+    "upstream-sync-continue-fixes-lockfile-cause",
+    buildUpstreamMergePrompt(lockfileRun(), { continued: true }),
+  ],
   [
     "upstream-sync-item-reads-before-editing",
     buildUpstreamMergePrompt(makeRun("items"), { continued: false }),

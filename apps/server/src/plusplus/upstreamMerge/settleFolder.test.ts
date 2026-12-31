@@ -393,10 +393,24 @@ it.live("restores locked item decisions, but accepts clean check and CI fixes", 
         const listed = { whole: false, labels: ["upstream"] };
         const cases = [
           { purpose: "items", fix: "AI fix\n", before: undefined, after: undefined },
-          { purpose: "checks", fix: "AI fix\n", before: undefined, after: listed },
+          {
+            purpose: "checks",
+            fix: "AI fix\n",
+            before: undefined,
+            after: listed,
+            state: "working",
+          },
           { purpose: "ci", fix: "upstream\nAI fix\n", before: listed, after: undefined },
+          {
+            purpose: "checks",
+            fix: "a fix by hand\n",
+            before: undefined,
+            after: listed,
+            state: "waiting",
+          },
         ] as const;
-        for (const { purpose, fix, before, after } of cases) {
+        for (const { purpose, fix, before, after, ...more } of cases) {
+          const state = "state" in more ? more.state : "finished";
           const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settle-locked-" });
           const world = yield* makeWorld(
             root,
@@ -418,10 +432,11 @@ it.live("restores locked item decisions, but accepts clean check and CI fixes", 
           const run: Run = {
             ...world.run,
             items: [item],
-            ai: { threadId: "thread-1" as never, purpose, state: "finished", requests: [] },
+            ai: { threadId: "thread-1" as never, purpose, state, requests: [] },
             checks: { state: "failed", results: [check] },
             ship: { stage: "ci-failed", requiredChecks: [check] },
           };
+          yield* provide(world, applyResults(world.run, [{ path: "a.txt", result: original }]));
           writeFiles(world.folder, { "a.txt": fix });
           const settled = yield* settle(world, run);
           const fixed = yield* put(world, fix);
@@ -435,10 +450,30 @@ it.live("restores locked item decisions, but accepts clean check and CI fixes", 
           expect(NodeFS.readFileSync(NodePath.join(world.folder, "a.txt"), "utf8")).toBe(
             purpose === "items" ? "original decision\n" : fix,
           );
-          const entry = settled.activity.at(-1);
+          const [entry, overruled, ...others] = settled.activity;
+          expect(others).toEqual([]);
           expect(entry?.text).toContain("a.txt");
           expect(entry?.by).toBe(purpose === "items" ? "app" : "ai");
-          if (purpose !== "items") expect(entry?.text).toContain("server tests");
+          if (purpose === "items") {
+            expect(overruled).toBeUndefined();
+            continue;
+          }
+          expect(entry?.text).toContain("server tests");
+          const id = /a\.txt \(git show ([0-9a-f]+)\)/u.exec(overruled?.text ?? "")?.[1] ?? "none";
+          expect(overruled?.text).toBe(
+            activityText.decidedChanged(`a.txt (git show ${id})`, {
+              checkout: world.fork,
+              inAiTurn: state === "working",
+            }),
+          );
+          expect(isImportantActivity(overruled?.text ?? "")).toBe("always");
+          expect(git(world.fork, "show", id)).toBe("original decision");
+          expect((yield* settle(world, settled)).activity).toHaveLength(2);
+
+          writeFiles(world.folder, { "a.txt": `${fix}again\n` });
+          const again = (yield* settle(world, settled)).activity.at(-1)?.text ?? "";
+          const next = /a\.txt \(git show ([0-9a-f]+)\)/u.exec(again)?.[1] ?? "none";
+          expect(git(world.fork, "show", next)).toBe(fix.trim());
         }
       }),
     ),
@@ -699,7 +734,7 @@ it.live.each([
           return;
         }
         const id = /changed\.txt \(git show ([0-9a-f]+)\)/u.exec(line ?? "")?.[1] ?? "none";
-        const files = `changed.txt (git show ${id}), removed.txt (AI had removed it)`;
+        const files = `changed.txt (git show ${id}), removed.txt (there was no file before)`;
         expect(line).toBe(activityText.backAtOurs(files, world.fork));
         expect(git(world.fork, "show", id)).toBe("AI's text");
         expect((yield* settle(world, settled)).activity).toHaveLength(1);

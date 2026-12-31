@@ -473,6 +473,8 @@ Repair-WindowsChecks
   **Rebuild the merge**.
 - A file AI had decided that is back at your fork's old version is named above the step, with the
   command that shows AI's text. Take the release's change again, or keep your version on purpose.
+- If a check fix changes a file you had decided, a line above the step names it, with the command
+  that shows the text from before. Read AI's changes to migrations before you merge into `main`.
 
 ### 5. Merged locally
 

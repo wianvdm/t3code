@@ -39,7 +39,15 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
   nowOurs: [
     "always",
     activityText.nowOurs("a.ts, b.ts"),
-    "AI's decision is now your fork's version, which skips the release's change: a.ts, b.ts.",
+    "A file that AI had decided otherwise is now at your fork's version, which skips the release's change: a.ts, b.ts.",
+  ],
+  decidedChanged: [
+    "always",
+    activityText.decidedChanged("a.ts (git show 368da00e1234)", {
+      checkout: "/work/app",
+      inAiTurn: true,
+    }),
+    "The result of your decision was changed while checks were being fixed: a.ts (git show 368da00e1234). The app found this during or right after a turn of AI. A command behind a name shows the text from before this change; run it in /work/app. Git keeps that text until it cleans up.",
   ],
   commitKept: [
     "always",
@@ -195,6 +203,11 @@ describe("isImportantActivity", () => {
     expect(activityText.carriedOver("keep-08bd351-2", 3, "a.ts, b.ts, c.ts")).toBe(
       "Carried over your and AI's changes in 3 files from branch keep-08bd351-2: a.ts, b.ts, c.ts.",
     );
+  });
+
+  it("names no author of a change it found while AI was not working", () => {
+    const text = activityText.decidedChanged("a.ts", { checkout: "/work/app", inAiTurn: false });
+    expect(text).toContain("while AI was not working, so it cannot tell who made it.");
   });
 
   it.each([

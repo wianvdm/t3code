@@ -8,7 +8,7 @@ import { CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon } from "lucide-reac
 import { useState } from "react";
 
 import { Button, cn, Tooltip, TooltipPopup, TooltipTrigger, useRelativeTimeState } from "../facade";
-import { useCopyToClipboard } from "../facade.upstreamMerge";
+import { ScrollArea, useCopyToClipboard } from "../facade.upstreamMerge";
 import { mergeSastDateTime } from "./mergeCopy";
 
 /** The lines a user must see, oldest first. A repeated text counts from its newest entry. */
@@ -104,17 +104,23 @@ interface ActivityProps {
   readonly className: string;
 }
 
-/** What the user must have seen before going on with the run or closing it. */
+/**
+ * What the user must have seen before going on with the run or closing it. Newest first: the box
+ * has a limited height, and the latest warning must not start below its edge.
+ */
 export function ImportantActivity({ run, className }: ActivityProps) {
   const important = importantEntries(run);
   if (important.length === 0) return null;
   return (
-    <div role="note" className={cn("overflow-y-auto rounded-lg border p-3", className)}>
-      <ul className="space-y-2">
-        {important.map((entry) => (
-          <Entry key={entryKey(entry)} entry={entry} />
-        ))}
-      </ul>
+    <div role="note" className={cn("overflow-hidden rounded-lg border", className)}>
+      {/* Its fade at the edge is what says that more lines are below. */}
+      <ScrollArea scrollFade observeContent className="h-auto max-h-[inherit]">
+        <ul className="space-y-2 p-3">
+          {important.toReversed().map((entry) => (
+            <Entry key={entryKey(entry)} entry={entry} />
+          ))}
+        </ul>
+      </ScrollArea>
     </div>
   );
 }
