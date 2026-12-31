@@ -746,8 +746,9 @@ shipping remains unproven until the first real merge.
   release's change that you or AI took out by hand. Read your own edits in them.
 - Edit `pnpm-lock.yaml` only when AI is not working: at the end of its turn the app can rebuild the
   file over your edit. Or ask AI to make the change.
-- If the app puts back more than about 50 edited files at once, the page can drop the earliest commands that
-  show your texts, though git still holds them. Keep your own copies before you lock a batch that big.
+- The page can drop the earliest commands that show your texts, though git still holds them: past about
+  500 edited files when you lock your choices in one go, past about 50 when the app puts files back at
+  the checks or after a turn of AI. Keep your own copies when you edit that many.
 - If you delete a `.gitignore` in the merge folder without staging it, **Close this merge** can restore
   the file and remove the folder, so the deletion is lost. Stage it, and Close stops.
 - `resolve` on the command line (the app never runs it) can regenerate a stopped `pnpm-lock.yaml` over
