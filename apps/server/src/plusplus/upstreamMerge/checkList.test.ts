@@ -26,6 +26,7 @@ import * as Process from "./process.ts";
 const TAG = "v1.2.3";
 const BUDGET = "apps/server/src/provider/agentContextBudget.json";
 const CATALOG = "apps/web/src/plusplus/i18n/translations/de.json";
+const ENGLISH = "apps/web/src/plusplus/i18n/translations/en.json";
 const BOUNDARIES = "scripts/check-fork-boundaries.ts";
 const CLEAN = {
   ELECTRON_RUN_AS_NODE: undefined,
@@ -161,7 +162,14 @@ const makeFixture = Effect.gen(function* () {
         };
       }),
   });
-  const store: Pick<RunStore["Service"], "trackChild" | "appendOutput"> = {
+  let activity: Run["activity"] = [];
+  const store: Pick<RunStore["Service"], "trackChild" | "appendOutput" | "change"> = {
+    change: (_runId, _allowed, change) =>
+      Effect.sync(() => {
+        const next = change(run());
+        activity = next.activity;
+        return next;
+      }),
     trackChild: (_runId, child) => Effect.sync(() => void tracked.push(child.label)),
     appendOutput: (_runId, _step, text) => Effect.sync(() => void output.push(text)),
   };
@@ -172,9 +180,11 @@ const makeFixture = Effect.gen(function* () {
     ({
       runId: "run-1",
       tag: TAG,
+      forkCheckoutPath: folder,
       worktreePath: folder,
       pins: { baseSha, upstreamSha, mergeBaseSha: baseSha },
       items,
+      activity,
     }) as unknown as Run;
   const check = (id: CheckId, subject: Subject = "pending") =>
     Effect.suspend(() => commandChecks(run(), subject).find((each) => each.id === id)!.run).pipe(
@@ -201,6 +211,7 @@ const makeFixture = Effect.gen(function* () {
       calls.length = 0;
       output.length = 0;
     },
+    lines: () => activity.map(({ text }) => text),
     setItems: (next: ReadonlyArray<Pick<Item, "path" | "decision">>) => {
       items = next;
     },
@@ -868,7 +879,7 @@ describe("regenerateTranslations", () => {
         expect(current).toEqual({ state: "passed", findings: [], changed: false });
         expect(test.calls.map((call) => call.name)).toEqual([
           "vp exec node scripts/plusplus-i18n.ts check",
-          `vp fmt ${CATALOG}`,
+          `vp fmt --check ${CATALOG}`,
         ]);
 
         const staged = () => test.git("diff", "--cached", "--name-only", "HEAD");
@@ -911,10 +922,12 @@ describe("regenerateTranslations", () => {
         expect((yield* test.regenerate).changed).toBe(true);
         expect(yield* test.git("show", `:${CATALOG}`)).toBe('{ "key": ["Neu"] }');
 
-        // The same when the catalogs have to be generated over such a change.
+        // Not when the script wrote over such a change.
+        const named = test.lines().length;
         yield* test.write(CATALOG, '{"key":"Hand"}\n');
         test.behave(generate);
-        expect((yield* test.regenerate).findings).toEqual([taken]);
+        expect((yield* test.regenerate).findings).toEqual([]);
+        expect(test.lines()).toHaveLength(named + 1);
 
         test.behave(() => ({ exitCode: 1, stderr: ["gt failed"] }));
         const broken = yield* test.regenerate;
@@ -922,6 +935,57 @@ describe("regenerateTranslations", () => {
 
         yield* test.git("rm", "--quiet", "--force", "scripts/plusplus-i18n.ts");
         expect((yield* test.regenerate).state).toBe("skipped");
+      }),
+    ),
+  );
+
+  it.live("keeps and names the catalogs edited by hand before it writes over them", () =>
+    withFixture(
+      Effect.fnUntraced(function* (test) {
+        const shown = Effect.fnUntraced(function* (line = "") {
+          const texts: Array<string> = [];
+          for (const [, file, id] of line.matchAll(/(\w+\.json) \(git show ([0-9a-f]+)\)/gu)) {
+            texts.push(`${file}: ${yield* test.git("show", id!)}`);
+          }
+          return texts;
+        });
+        const generate =
+          (text: string): Behaviour =>
+          (name) => {
+            if (name.endsWith(" check")) return { exitCode: 1 };
+            if (!name.endsWith(" generate")) return undefined;
+            return test
+              .write(ENGLISH, `{"key":"${text}"}\n`)
+              .pipe(Effect.andThen(test.write(CATALOG, '{"key":"Von Hand"}\n')), Effect.as({}));
+          };
+        yield* test.write(ENGLISH, '{"key":"By hand"}\n');
+        yield* test.git("add", ENGLISH);
+        yield* test.write(CATALOG, '{"key":"Von Hand","stale":"Alt"}\n');
+        test.behave(generate("Source"));
+        expect(yield* test.regenerate).toEqual({ state: "passed", findings: [], changed: true });
+        expect(test.lines()).toHaveLength(1);
+        expect(yield* shown(test.lines()[0])).toEqual([
+          'en.json: {"key":"By hand"}',
+          'de.json: {"key":"Von Hand","stale":"Alt"}',
+        ]);
+
+        // What it wrote itself is no edit.
+        test.behave(generate("New source"));
+        yield* test.regenerate;
+        expect(test.lines()).toHaveLength(1);
+
+        // An edit that stands in the file is part of the merge until something writes over it.
+        yield* test.write(CATALOG, '{"key":"Besser"}\n');
+        test.behave(() => undefined);
+        expect((yield* test.regenerate).findings.map(({ path }) => path)).toEqual([CATALOG]);
+        expect(test.lines()).toHaveLength(1);
+        test.behave((name) => {
+          if (name.startsWith("vp fmt --check")) return { exitCode: 1 };
+          if (!name.startsWith("vp fmt")) return undefined;
+          return test.write(CATALOG, '{ "key": "Besser" }\n').pipe(Effect.as({}));
+        });
+        expect((yield* test.regenerate).findings).toEqual([]);
+        expect(yield* shown(test.lines()[1])).toEqual(['de.json: {"key":"Besser"}']);
       }),
     ),
   );

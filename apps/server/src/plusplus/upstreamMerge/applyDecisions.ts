@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   ACTIVITY_LIMIT,
   type Activity,
+  type FixedFile,
   type Item,
   MergeFailure,
   type Run,
@@ -458,19 +459,20 @@ const readView = Effect.fn("ApplyDecisions.readView")(function* (run: Run) {
 });
 
 /** A file and the command that shows its text, which git holds. */
-export const describeEdit = (path: string, sha: string) =>
+const describeEdit = (path: string, sha: string) =>
   sha === INDEX_ABSENT ? `${path} (there was no file)` : `${path} (git show ${sha.slice(0, 12)})`;
 
 /** Lines that name every edit: past a "10 more" nobody finds the command of the eleventh. */
-export const editLines = (run: Run, edits: ReadonlyArray<string>) =>
+const editLines = (run: Run, edits: ReadonlyArray<string>) =>
   Arr.chunksOf(edits, NAMED_EDITS_PER_LINE).map((chunk) =>
     activityText.editReplaced(chunk.join(", "), run.forkCheckoutPath),
   );
 
-/** What is about to be written over, and the text that may stand there without being an edit. */
+/** What is about to be written over, and the texts that may stand there without being an edit. */
 interface Overwritten {
   readonly path: string;
-  readonly gitSha?: Sha | null | undefined;
+  /** `null` for no file. */
+  readonly own: ReadonlyArray<Sha | null | undefined>;
 }
 
 /** The states of a file that the rules or this app left. */
@@ -482,9 +484,23 @@ const ownStates = ({ prepared }: FolderView, path: string) =>
     preparedFile(prepared, path),
   ].filter((state) => state !== undefined);
 
+/** The texts of a file that neither the rules nor this app left: on disk, and staged before it. */
+const editsOf = (view: FolderView, hashes: FileHashes, { path, own }: Overwritten) => {
+  const given = own.flatMap((sha) => (sha === undefined ? [] : [sha ?? INDEX_ABSENT]));
+  const known = [...ownStates(view, path), ...given];
+  const isOnDisk = (state: string) => holdsState(hashes, path, state);
+  const onDisk = known.some(isOnDisk) ? [] : [hashes.raw.get(path) ?? INDEX_ABSENT];
+  const staged = indexState(view.index.get(path));
+  const stagedSha = staged.split(" ")[1];
+  // A staged text can be older than the file, and is then lost with the index entry.
+  const isOwn =
+    stagedSha === undefined || known.some((state) => state.split(" ").at(-1) === stagedSha);
+  return isOwn || isOnDisk(staged) ? onDisk : [...onDisk, stagedSha];
+};
+
 /**
  * Names the edits that the caller is about to write over. `hashFiles` puts each text into git, and
- * its failure stops the caller before the first write.
+ * a failure here stops the caller before the first write. Returns what the files held.
  */
 const keepEdits = Effect.fn("ApplyDecisions.keepEdits")(function* (
   run: Run,
@@ -495,20 +511,14 @@ const keepEdits = Effect.fn("ApplyDecisions.keepEdits")(function* (
     run,
     files.map(({ path }) => path),
   );
-  const edits = files.flatMap(({ path, gitSha }) => {
-    const known = [...ownStates(view, path), ...(gitSha === undefined ? [] : [gitSha])];
-    const isOnDisk = (state: string) => holdsState(hashes, path, state);
-    const onDisk = known.some((state) => isOnDisk(state ?? INDEX_ABSENT))
+  // In its own turn AI's installs rewrite the lockfile, which is no edit to name.
+  const isInstall = (path: string) => path === LOCKFILE_PATH && run.ai?.state === "working";
+  const edits = files.flatMap((file) =>
+    isInstall(file.path)
       ? []
-      : [hashes.raw.get(path) ?? INDEX_ABSENT];
-    const staged = indexState(view.index.get(path));
-    const stagedSha = staged.split(" ")[1];
-    // A staged text can be older than the file, and is then lost with the index entry.
-    const isOwn = stagedSha === undefined || stagedSha === gitSha || known.includes(staged);
-    const inIndex = isOwn || isOnDisk(staged) ? [] : [stagedSha];
-    return [...onDisk, ...inIndex].map((sha) => describeEdit(path, sha));
-  });
-  if (edits.length === 0) return;
+      : editsOf(view, hashes, file).map((sha) => describeEdit(file.path, sha)),
+  );
+  if (edits.length === 0) return hashes;
   const at = DateTime.formatIso(yield* DateTime.now);
   const store = yield* RunStore;
   yield* store.change(run.runId, {}, (current) => {
@@ -519,6 +529,7 @@ const keepEdits = Effect.fn("ApplyDecisions.keepEdits")(function* (
       .map((text): Activity => ({ at, by: "app", text }));
     return { ...current, activity: trimActivity([...current.activity, ...added]) };
   });
+  return hashes;
 });
 
 export const applyResults = Effect.fn("ApplyDecisions.applyResults")(function* (
@@ -534,7 +545,11 @@ export const applyResults = Effect.fn("ApplyDecisions.applyResults")(function* (
       `${drifted.path} was changed in the merge folder by something else. Wait until AI is finished, then decide it again.`,
     );
   }
-  yield* keepEdits(run, view, loaded);
+  yield* keepEdits(
+    run,
+    view,
+    loaded.map(({ path, gitSha }) => ({ path, own: [gitSha] })),
+  );
   yield* writeBlobs(run, view.prepared.gitDir, loaded);
   const states = yield* updateIndex(run, loaded, view);
   yield* updateWorktree(run, loaded);
@@ -650,32 +665,26 @@ const checkoutSide = Effect.fn("ApplyDecisions.checkoutSide")(function* (
   yield* git(run.worktreePath, ["--literal-pathspecs", "checkout", side, "--", ...paths]);
 });
 
-/** For a decision that is taken back, whose file goes back to its state before. */
-export const undoDecision = Effect.fn("ApplyDecisions.undoDecision")(function* (
-  run: Run,
-  item: Item,
-) {
-  const result = yield* loadResult(run, folderResult(item));
-  yield* keepEdits(run, yield* readView(run), [result]);
-  yield* restorePrepared(run, [item.path]);
+/** An item's own texts: its result, and the release's lockfile, which a cut-off rebuild leaves. */
+const withOwnTexts = Effect.fn("ApplyDecisions.withOwnTexts")(function* (run: Run, item: Item) {
+  const [path, result] = yield* resultSha(run, item);
+  const release = path === LOCKFILE_PATH ? item.inputs.theirs : undefined;
+  return { path, own: [result, release] } satisfies Overwritten;
 });
 
-export const restorePrepared = Effect.fn("ApplyDecisions.restorePrepared")(function* (
+/** What the files held, by `hashWorktree`, next to the index of that moment. */
+interface Before {
+  readonly view: FolderView;
+  readonly files: ReadonlyMap<string, string>;
+}
+
+/** Writes over the files, so the caller has kept the edits in them. */
+const writePrepared = Effect.fn("ApplyDecisions.writePrepared")(function* (
   run: Run,
-  paths: ReadonlyArray<string>,
+  items: ReadonlyArray<Item>,
+  { view, files }: Before,
 ) {
-  if (paths.length === 0) return new Set<string>();
-  const byPath = new Map(run.items.map((item) => [item.path, item]));
-  const items = paths.flatMap((path) => {
-    const item = byPath.get(path);
-    return item === undefined ? [] : [item];
-  });
-  if (items.length !== paths.length) {
-    return yield* failure("invalid_state", "This merge has no such item.");
-  }
-  const prepared = yield* readPrepared(run);
-  const beforeIndex = yield* readIndex(run);
-  const beforeWorktree = yield* hashWorktree(run, paths);
+  const paths = items.map((item) => item.path);
   const oldNames = yield* readOldNames(run);
   const modes = yield* inputModes(run, items, oldNames);
   const lines = items.flatMap((item) => {
@@ -701,13 +710,41 @@ export const restorePrepared = Effect.fn("ApplyDecisions.restorePrepared")(funct
     [previousKey(path), JOURNAL_DROPPED] as const,
     [baselineKey(path), afterWorktree.get(path) ?? INDEX_ABSENT] as const,
   ]);
-  yield* writeApplied(run, prepared, Object.fromEntries(journal));
+  yield* writeApplied(run, view.prepared, Object.fromEntries(journal));
   const changed = paths.filter(
     (path) =>
-      indexSignature(beforeIndex.get(path)) !== indexSignature(afterIndex.get(path)) ||
-      beforeWorktree.get(path) !== afterWorktree.get(path),
+      indexSignature(view.index.get(path)) !== indexSignature(afterIndex.get(path)) ||
+      files.get(path) !== afterWorktree.get(path),
   );
   return new Set(changed);
+});
+
+/** Puts the files back as the rules left them, and names every edit first. */
+export const restorePrepared = Effect.fn("ApplyDecisions.restorePrepared")(function* (
+  run: Run,
+  paths: ReadonlyArray<string>,
+) {
+  if (paths.length === 0) return new Set<string>();
+  const byPath = new Map(run.items.map((item) => [item.path, item]));
+  const items = paths.flatMap((path) => {
+    const item = byPath.get(path);
+    return item === undefined ? [] : [item];
+  });
+  if (items.length !== paths.length) {
+    return yield* failure("invalid_state", "This merge has no such item.");
+  }
+  const view = yield* readView(run);
+  const own = yield* Effect.forEach(items, (item) => withOwnTexts(run, item));
+  const { filtered } = yield* keepEdits(run, view, own);
+  return yield* writePrepared(run, items, { view, files: filtered });
+});
+
+/** After a failed rebuild: `keepLockfileEdit` ran before it, and what it left is no edit. */
+export const restoreLockfile = Effect.fn("ApplyDecisions.restoreLockfile")(function* (run: Run) {
+  const items = run.items.filter((item) => item.path === LOCKFILE_PATH);
+  if (items.length === 0) return;
+  const files = yield* hashWorktree(run, [LOCKFILE_PATH]);
+  yield* writePrepared(run, items, { view: yield* readView(run), files });
 });
 
 const hashFiles = Effect.fn("ApplyDecisions.hashFiles")(function* (
@@ -776,6 +813,50 @@ const resultSha = Effect.fn("ApplyDecisions.resultSha")(function* (
   if (result === undefined || result === null) return [item.path, result];
   const store = yield* RunStore;
   return [item.path, blobSha(yield* store.getBlob(run.runId, result))];
+});
+
+/** Before a fix from the page is saved, which was typed over the run's result and not the file. */
+export const keepEditsUnderFix = Effect.fn("ApplyDecisions.keepEditsUnderFix")(function* (
+  run: Run,
+  fixes: ReadonlyArray<FixedFile>,
+) {
+  const files = yield* Effect.forEach(
+    fixes,
+    Effect.fnUntraced(function* ({ path, text }) {
+      const fixed = blobSha(new TextEncoder().encode(text));
+      const item = run.items.find((candidate) => candidate.path === path);
+      const [, given] = item === undefined ? [path, null] : yield* resultSha(run, item);
+      return { path, own: [fixed, given] };
+    }),
+  );
+  yield* keepEdits(run, yield* readView(run), files);
+});
+
+/** Before the app writes over files that are not on the list and that the rules leave as in HEAD. */
+export const keepUnlistedEdits = Effect.fn("ApplyDecisions.keepUnlistedEdits")(function* (
+  run: Run,
+  paths: ReadonlyArray<string>,
+) {
+  if (paths.length === 0) return;
+  const listing = yield* git(run.worktreePath, ["ls-tree", "-z", "HEAD", "--", ...paths]);
+  const committed = new Map(
+    listing.split("\0").map((record) => {
+      const [entry = "", path = ""] = record.split("\t");
+      return [path, entry.split(" ")[2]];
+    }),
+  );
+  const files = paths.map((path) => ({ path, own: [committed.get(path)] }));
+  yield* keepEdits(run, yield* readView(run), files);
+});
+
+/** Journals what the app wrote into such files, so that writing over it later names no edit. */
+export const recordUnlisted = Effect.fn("ApplyDecisions.recordUnlisted")(function* (
+  run: Run,
+  paths: ReadonlyArray<string>,
+) {
+  if (paths.length === 0) return;
+  const written = yield* hashWorktree(run, paths);
+  yield* writeApplied(run, yield* readPrepared(run), Object.fromEntries(written));
 });
 
 const indexKind = (
@@ -850,13 +931,12 @@ export const readFolder = Effect.fn("ApplyDecisions.readFolder")(function* (
   return states;
 });
 
-/** Apart from the rebuild, because what follows a failed rebuild writes over the lockfile too. */
-export const keepLockfileEdit = Effect.fn("ApplyDecisions.keepLockfileEdit")(function* (run: Run) {
-  // In its own turn AI's installs rewrite the lockfile, which is no edit to name.
-  if (run.ai?.state === "working") return;
-  const release = run.items.find((item) => item.path === LOCKFILE_PATH)?.inputs.theirs;
-  // A rebuild that was cut off leaves the release's lockfile.
-  yield* keepEdits(run, yield* readView(run), [{ path: LOCKFILE_PATH, gitSha: release }]);
+/** Apart from the rebuild, so that a failure to keep the edit restores nothing over it. */
+export const keepLockfileEdit = Effect.fn("ApplyDecisions.keepLockfileEdit")(function* (
+  run: Run,
+  lockfile: Item,
+) {
+  yield* keepEdits(run, yield* readView(run), [yield* withOwnTexts(run, lockfile)]);
 });
 
 export const rebuildLockfile = Effect.fn("ApplyDecisions.rebuildLockfile")(function* (run: Run) {
@@ -996,7 +1076,7 @@ export const dropRebuild = Effect.fn("ApplyDecisions.dropRebuild")(function* (
   path: string,
   activity: ReadonlyArray<Activity>,
 ) {
-  yield* restorePrepared(run, [path]);
+  yield* restoreLockfile(run);
   const store = yield* RunStore;
   const saved = yield* store.get(run.runId);
   const unchanged = saved.items.every(
@@ -1016,7 +1096,7 @@ export const refreshLockfile = Effect.fn("ApplyDecisions.refreshLockfile")(funct
     (item) => item.path === LOCKFILE_PATH && item.decision?.choice === "rebuild",
   );
   if (lockfile === undefined || waitsForManifest(run)) return run;
-  yield* keepLockfileEdit(run);
+  yield* keepLockfileEdit(run, lockfile);
   const result = yield* Effect.gen(function* () {
     const rebuilt = yield* rebuildLockfile(run);
     yield* applyResults(run, [{ path: lockfile.path, result: rebuilt }]);
@@ -1101,11 +1181,8 @@ const putBackForeign = Effect.fn("ApplyDecisions.putBackForeign")(function* (
 ) {
   if (run.ai?.state === "working" || items.length === 0) return;
   const loaded = yield* Effect.forEach(items, (item) => loadResult(run, folderResult(item)));
-  const view = yield* readView(run);
-  const results = foreignResults(run, loaded, view);
-  if (results.length === 0) return;
-  yield* keepEdits(run, view, results);
-  const foreign = results.map((result) => result.path);
+  const foreign = foreignResults(run, loaded, yield* readView(run)).map((result) => result.path);
+  if (foreign.length === 0) return;
   yield* restorePrepared(run, foreign);
   const at = DateTime.formatIso(yield* DateTime.now);
   const notes: ReadonlyArray<Activity> = foreign.map((path) => ({

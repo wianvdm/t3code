@@ -1873,13 +1873,33 @@ it.live("keeps the entries of the restores it did when a settle fails halfway", 
         const run = { ...world.run, items };
         writeFiles(world.folder, { "a.txt": "AI a\n", "b.txt": "AI b\n" });
         yield* Ref.set(world.current, run);
+        const cutAfterCheckout: World["driver"] = {
+          ...world.driver,
+          execute: (input) => {
+            const isCut = input.args.includes("checkout") && input.args.includes("b.txt");
+            const error = new GitCommandError({
+              operation: "test",
+              command: "git checkout",
+              cwd: input.cwd,
+              detail: "injected kill",
+            });
+            return world.driver
+              .execute(input)
+              .pipe(Effect.tap(() => (isCut ? Effect.fail(error) : Effect.void)));
+          },
+        };
         yield* provide(world, settleFromFolder(run)).pipe(
-          Effect.provideService(GitVcsDriver.GitVcsDriver, failingOnce(world, "b.txt")),
+          Effect.provideService(GitVcsDriver.GitVcsDriver, cutAfterCheckout),
           Effect.flip,
         );
         const stored = yield* Ref.get(world.current);
+        // The second restore wrote over its file and then failed.
+        expect(NodeFS.readFileSync(NodePath.join(world.folder, "b.txt"), "utf8")).not.toBe(
+          "AI b\n",
+        );
         expect(stored.activity.map((entry) => entry.text)).toEqual([
           expect.stringMatching(/^The app put its saved state back .*a\.txt/u),
+          expect.stringMatching(/^The app put its saved state back .*b\.txt/u),
           expect.stringContaining("a.txt"),
         ]);
       }),
@@ -2487,7 +2507,7 @@ it.live("writes the saved result over the clean merge a cut-off restore left", (
         const ai = { ...AI_RUN, purpose: "checks" as const };
         const run = { ...world.run, step: "checks" as const, ai, items: [item] };
         // What a restore of the decision leaves when it dies before writing the result.
-        yield* restorePrepared(run, ["a.txt"]);
+        yield* provide(world, restorePrepared(run, ["a.txt"]));
         expect(readA(world)).toBe(twoChanges("ours1", "up2"));
         const settled = yield* settle(world, run);
         expect(settled.items).toEqual(run.items);
@@ -2530,6 +2550,12 @@ it.live("names the edits it replaces for half a merge, a lost lock and a reopene
           const settled = yield* settle(world, { ...world.run, ...DURING.checked, items });
           expect(readA(world), row).toBe(MINE);
           expect(replacedText(world, settled), row).toBe(edit);
+
+          writeFiles(world.folder, { "a.txt": NEWER });
+          NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), MINE);
+          const undone = yield* settle(world, { ...settled, activity: [] });
+          expect(git(world.folder, "show", ":a.txt"), row).toBe(MINE.trim());
+          expect(replacedText(world, undone), row).toBe(NEWER);
         }
 
         const { world, item } = yield* makePartlyLocked(conflictsInTwoPlaces, "ours");
@@ -2618,9 +2644,12 @@ it.live.each(["locked", "decided", "yours"] as const)(
           const { world, item } = yield* makePartlyLocked(conflictsInTwoPlaces, "ours");
           const result = yield* put(world, MINE);
           yield* provide(world, applyResults(world.run, [{ path: "a.txt", result }]));
+          // Git then stores the edit without its carriage returns, unless asked for the exact bytes.
+          git(world.fork, "config", "core.autocrlf", "input");
           writeFiles(world.folder, { "a.txt": EDIT });
+          const byHand = `${EDIT}by hand\r\n`;
           // Not staged, as an editor leaves it.
-          NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), `${EDIT}by hand\n`);
+          NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), byHand);
           const items = [itemOfRow(row, item, { plain: world.run.items[0]!, result })];
           const run: Run = { ...world.run, step: "checks", checks: PASSED_ONCE, items };
 
@@ -2645,19 +2674,28 @@ it.live.each(["locked", "decided", "yours"] as const)(
           expect(refused.message).toBe(
             "Git could not read or update the merge folder. the disk is full",
           );
-          expect(readA(world)).toBe(`${EDIT}by hand\n`);
+          expect(readA(world)).toBe(byHand);
 
           const settled = yield* settle(world, run);
           expect(readA(world)).not.toContain("by hand");
           const lines = settled.activity.filter(({ text }) => isImportantActivity(text) !== null);
           expect(lines).toHaveLength(1);
-          const id = /a\.txt \(git show ([0-9a-f]+)\)/u.exec(lines[0]!.text)?.[1] ?? "none";
-          expect(lines[0]!.text).toBe(
-            activityText.editReplaced(`a.txt (git show ${id})`, world.fork),
-          );
-          expect(`${git(world.fork, "show", id)}\n`).toBe(`${EDIT}by hand\n`);
+          const shownIn = (text: string) =>
+            [...text.matchAll(/a\.txt \(git show ([0-9a-f]+)\)/gu)].map(([, id]) =>
+              NodeChildProcess.execFileSync("git", ["-C", world.fork, "show", id!], {
+                encoding: "utf8",
+              }),
+            );
+          // The staged text is an older one, and is lost with its index entry.
+          expect(shownIn(lines[0]!.text)).toEqual([byHand, EDIT]);
           const next = yield* settle(world, settled);
           expect(next.activity).toHaveLength(settled.activity.length);
+
+          const own = readA(world);
+          writeFiles(world.folder, { "a.txt": NEWER });
+          NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), own);
+          const undone = yield* settle(world, { ...next, activity: [] });
+          expect(shownIn(undone.activity[0]?.text ?? "")).toEqual([NEWER]);
         }),
       ),
     ),
@@ -2735,6 +2773,13 @@ it.live.each([
         expect(readLock(world)).toBe(lock);
         const saved = world.blobs.get(settled.items[1]?.decision?.result ?? "");
         expect(String(Buffer.from(saved ?? []))).toBe(lock);
+        const named = settled.activity.flatMap(
+          ({ text }) =>
+            /^The app put .*pnpm-lock\.yaml \(git show ([0-9a-f]+)\)/u.exec(text)?.[1] ?? [],
+        );
+        expect(named.map((id) => git(world.fork, "show", id))).toEqual(
+          column === "ai-items" ? ["AI lock"] : [],
+        );
       }),
     ),
   ),

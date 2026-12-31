@@ -16,6 +16,7 @@ import * as Struct from "effect/Struct";
 
 import { UPSTREAM_URL } from "../../../../../scripts/upstreamSync/core.ts";
 import { GitVcsDriver } from "../facade.server.ts";
+import { keepUnlistedEdits, recordUnlisted } from "./applyDecisions.ts";
 import { RunStore } from "./modules.ts";
 import { failureLines, ProcessRunner, spawnCause } from "./process.ts";
 
@@ -821,19 +822,36 @@ const i18nCommand = (mode: "check" | "generate", limits: Limits): Command => ({
   ...limits,
 });
 
+const readCatalogs = Effect.fn("upstreamMerge.checkList.readCatalogs")(function* (run: Run) {
+  const texts = new Map<string, string>();
+  for (const file of OVERLAY_CATALOGS) {
+    const text = yield* readText(run, file);
+    if (Option.isSome(text)) texts.set(file, text.value);
+  }
+  return texts;
+});
+
 const existingCatalogs = (run: Run) =>
-  Effect.filter(OVERLAY_CATALOGS, (file) => readText(run, file).pipe(Effect.map(Option.isSome)));
+  readCatalogs(run).pipe(Effect.map((texts) => [...texts.keys()]));
+
+const formatCommand = (...args: ReadonlyArray<string>): Command => ({
+  label: LABELS["i18n-regenerate"],
+  command: "vp",
+  args: ["fmt", ...args],
+  ...I18N_CHECK_LIMITS,
+});
+
+const areFormatted = Effect.fn("upstreamMerge.checkList.areFormatted")(function* (run: Run) {
+  const catalogs = yield* existingCatalogs(run);
+  if (catalogs.length === 0) return true;
+  return (yield* runCommand(run, formatCommand("--check", ...catalogs))).exitCode === 0;
+});
 
 /** The script writes its own layout, which the format check refuses. */
 const formatCatalogs = Effect.fn("upstreamMerge.checkList.formatCatalogs")(function* (run: Run) {
   const catalogs = yield* existingCatalogs(run);
   if (catalogs.length === 0) return passed;
-  return yield* judge(run, {
-    label: LABELS["i18n-regenerate"],
-    command: "vp",
-    args: ["fmt", ...catalogs],
-    ...I18N_CHECK_LIMITS,
-  });
+  return yield* judge(run, formatCommand(...catalogs));
 });
 
 /** Returns whether staging changed the index. */
@@ -858,20 +876,23 @@ const unstagedCatalogs = Effect.fn("upstreamMerge.checkList.unstagedCatalogs")(f
   return entries.filter((entry) => UNSTAGED_EDIT.test(entry)).map((entry) => entry.slice(3));
 });
 
-/** Formats and stages the catalogs, and names those that held a change the user had not staged. */
-const stageWithMerge = Effect.fn("upstreamMerge.checkList.stageWithMerge")(function* (
+/** Generates the catalogs unless they match the source, and formats them. */
+const writeCatalogs = Effect.fn("upstreamMerge.checkList.writeCatalogs")(function* (
   run: Run,
-  unstaged: ReadonlyArray<string>,
+  { matchSource }: { readonly matchSource: boolean },
 ) {
-  const formatted = yield* formatCatalogs(run);
-  if (formatted.state === "failed") return { ...formatted, changed: false };
-  const changed = yield* stageCatalogs(run);
-  const findings = unstaged.map((path) => ({
-    path,
-    message: "It had an unstaged change, which is now part of the merge.",
-    userOnly: true,
-  }));
-  return { state: "passed" as const, findings: capFindings(findings), changed };
+  const before = yield* readCatalogs(run);
+  yield* keepUnlistedEdits(run, [...before.keys()]);
+  const generate = i18nCommand("generate", I18N_GENERATE_LIMITS);
+  const generated = matchSource ? passed : yield* judge(run, generate);
+  const end = generated.state === "failed" ? generated : yield* formatCatalogs(run);
+  const after = yield* readCatalogs(run);
+  const written = [...after].filter(([file, text]) => before.get(file) !== text);
+  yield* recordUnlisted(
+    run,
+    written.map(([file]) => file),
+  );
+  return end;
 });
 
 export const regenerateTranslations: (
@@ -880,11 +901,21 @@ export const regenerateTranslations: (
   Effect.fn("upstreamMerge.regenerateTranslations")(function* (run: Run) {
     if (Option.isNone(yield* readText(run, I18N_SCRIPT))) return { ...skipped, changed: false };
     const unstaged = yield* unstagedCatalogs(run);
+    const before = yield* readCatalogs(run);
     const current = yield* runCommand(run, i18nCommand("check", I18N_CHECK_LIMITS));
-    // Catalogs an earlier pass generated may not be staged yet: it can be cut off in between.
-    if (current.exitCode === 0) return yield* stageWithMerge(run, unstaged);
-    const generate = i18nCommand("generate", I18N_GENERATE_LIMITS);
-    const end = yield* judge(run, generate);
+    const matchSource = current.exitCode === 0;
+    const isReady = matchSource && (yield* areFormatted(run));
+    const end = isReady ? passed : yield* writeCatalogs(run, { matchSource });
     if (end.state === "failed") return { ...end, changed: false };
-    return yield* stageWithMerge(run, unstaged);
+    // Catalogs an earlier pass generated may not be staged yet: it can be cut off in between.
+    const changed = yield* stageCatalogs(run);
+    const after = yield* readCatalogs(run);
+    const findings = unstaged
+      .filter((path) => before.get(path) === after.get(path))
+      .map((path) => ({
+        path,
+        message: "It had an unstaged change, which is now part of the merge.",
+        userOnly: true,
+      }));
+    return { state: "passed" as const, findings: capFindings(findings), changed };
   });

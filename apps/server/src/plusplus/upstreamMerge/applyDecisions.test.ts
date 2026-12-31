@@ -580,7 +580,7 @@ it.live("restores conflict, clean, renamed and deleted entries with their origin
           after.set(path, bytes);
         }
         expect(commands.filter((args) => args[0] === "ls-tree")).toHaveLength(3);
-        expect(commands.filter((args) => args[0] === "hash-object")).toHaveLength(2);
+        expect(commands.filter((args) => args[0] === "hash-object")).toHaveLength(3);
         expect(yield* provide(world, restorePrepared(world.run, paths))).toEqual(new Set());
         for (const path of paths) {
           expect(NodeFS.readFileSync(NodePath.join(world.folder, path))).toEqual(after.get(path));
