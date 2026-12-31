@@ -914,16 +914,13 @@ function FailedChecksActions({ run, view, openPage }: ActionsProps) {
     <>
       <ButtonRow>
         {fixable ? (self ? [here, askAi] : [askAi, here]) : null}
-        {/* With no file to edit here, the other way is the merge folder and a new run. */}
-        {onlyYours > 0 || editable === 0 ? (
-          <RunChecksButton
-            run={run}
-            view={view}
-            size="sm"
-            variant={fixable ? "outline" : "default"}
-            label={gt`Run the checks again`}
-          />
-        ) : null}
+        <RunChecksButton
+          run={run}
+          view={view}
+          size="sm"
+          variant={fixable ? "outline" : "default"}
+          label={gt`Run the checks again`}
+        />
       </ButtonRow>
       {fixable && run.ai === undefined ? (
         <Note>

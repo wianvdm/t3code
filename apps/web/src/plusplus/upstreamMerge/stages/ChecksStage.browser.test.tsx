@@ -217,6 +217,13 @@ async function setup(
       return Effect.succeed({ runId: server.runId, revision: 1 });
     }),
   );
+  const runChecks: unknown[] = [];
+  stack.use(
+    answerRpc(UPSTREAM_MERGE_WS_METHODS.runChecks, (input: unknown) => {
+      runChecks.push(input);
+      return Effect.succeed({ runId: server.runId, revision: 1 });
+    }),
+  );
   stack.use(
     await render(
       <AppAtomRegistryProvider>
@@ -224,7 +231,7 @@ async function setup(
       </AppAtomRegistryProvider>,
     ),
   );
-  return { server, commits, [Symbol.asyncDispose]: () => stack.disposeAsync() };
+  return { server, commits, runChecks, [Symbol.asyncDispose]: () => stack.disposeAsync() };
 }
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -430,11 +437,28 @@ it("counts one file and two files in their own sentences", async () => {
   await expect.element(button("Fix it here")).toBeVisible();
 });
 
-it("offers to run the checks again when no file here can be edited", async () => {
+it("offers to run the checks again after any failure and replaces earlier results", async () => {
   const lockfile = { ...twoFailures[0]!, findings: [{ message: "The lockfile is stale." }] };
-  await using _app = await setup({ checks: { state: "failed", results: [lockfile] } });
+  const passing: Check = { id: "tests", label: "Tests", state: "passed", findings: [] };
+  await using app = await setup({ checks: { state: "failed", results: [lockfile] } });
 
   await expect.element(button("Run the checks again")).toBeEnabled();
+
+  app.server.publish({ checks: { state: "failed", results: [twoFailures[0]!, passing] } });
+  await expect.element(button("Run the checks again")).toBeEnabled();
+  await button("Run the checks again").click();
+  await vi.waitFor(() => expect(app.runChecks).toEqual([{ runId: app.server.runId }]));
+
+  const finishChecks = app.server.runChecksAgain([
+    { id: "types", label: "Types and lint", state: "passed", findings: [] },
+    { id: "tests", label: "Tests", state: "failed", findings: [{ message: "A test failed." }] },
+  ]);
+  await expect.element(button("Cancel")).toBeVisible();
+  finishChecks();
+
+  await expect.element(text("1 new finding from the checks")).toBeVisible();
+  await expect.element(text("A test failed.")).toBeVisible();
+  await expect.element(text(`${PACKAGE} still has conflict lines`)).not.toBeInTheDocument();
 });
 
 it("names an item whose choice the server never got", async () => {

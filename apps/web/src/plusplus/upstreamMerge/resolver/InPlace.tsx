@@ -85,7 +85,7 @@ export function InPlace(props: ViewProps) {
       {resolved.changes.map((change) => (
         <section key={change.id} className="space-y-2" aria-label={change.label}>
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-medium">
+            <h3 className="min-w-0 text-sm font-medium wrap-anywhere">
               {change.label}{" "}
               <span className="text-muted-foreground">{gt`line ${{ line: change.line }}`}</span>
             </h3>

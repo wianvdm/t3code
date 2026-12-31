@@ -130,6 +130,10 @@ const expectedPrompts = new Map([
     buildUpstreamMergePrompt(makeRun("items"), { continued: false }),
   ],
   [
+    "upstream-sync-leaves-foreign-process-running",
+    buildUpstreamMergePrompt(makeRun("items"), { continued: false }),
+  ],
+  [
     "upstream-sync-resolved-after-add-refused",
     buildUpstreamMergePrompt(makeRun("items"), { continued: false }),
   ],

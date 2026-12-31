@@ -13,6 +13,7 @@ import {
 import { FORK_HOST, FORK_REPOSITORY } from "@t3tools/plusplus/forkRepository";
 import { type MergeCommit, type Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -777,6 +778,92 @@ it.live("required checks are exact-head, complete, and not green for any unsucce
     expect(
       duplicate.checks.known && duplicate.checks.value?.otherFailed.map((check) => check.label),
     ).toEqual(["Advisory"]);
+  }).pipe(Effect.provide(layerGit), Effect.scoped),
+);
+
+interface RecordedJob {
+  readonly run: number;
+  readonly name: string;
+  readonly end: PullRequestCheck["status"];
+  readonly from: string;
+  readonly to: string;
+}
+
+// Recorded on GitHub from one commit: opening its pull request and each label started CI again.
+const [CI_1, CI_2, BUDGET, CI_3] = [50716671844, 50716673560, 50716754522, 50716754729] as const;
+const RECORDED_JOBS: ReadonlyArray<RecordedJob> = [
+  { run: CI_1, name: "Check", end: "failure", from: "02:47:31", to: "02:47:38" },
+  { run: CI_1, name: "Fork Boundaries", end: "cancelled", from: "02:47:26", to: "02:47:26" },
+  { run: CI_2, name: "Changes", end: "success", from: "02:47:44", to: "02:47:50" },
+  { run: CI_2, name: "Release Smoke", end: "cancelled", from: "02:47:56", to: "02:48:12" },
+  { run: CI_2, name: "Fork Boundaries", end: "cancelled", from: "02:48:24", to: "02:48:24" },
+  { run: CI_2, name: "Check", end: "failure", from: "02:48:41", to: "02:48:49" },
+  { run: BUDGET, name: "Agent context budget", end: "success", from: "02:48:12", to: "02:48:20" },
+  { run: CI_3, name: "Changes", end: "success", from: "02:48:57", to: "02:49:06" },
+  { run: CI_3, name: "Release Smoke", end: "failure", from: "02:49:23", to: "02:51:42" },
+  { run: CI_3, name: "Fork Boundaries", end: "cancelled", from: "02:52:08", to: "02:53:45" },
+  { run: CI_3, name: "Check", end: "failure", from: "02:54:14", to: "02:54:25" },
+];
+
+/** What the pull request listed at that time, through the real removal of repeated checks. */
+const checksAt = (time: string, jobs = RECORDED_JOBS): ReadonlyArray<PullRequestCheck> =>
+  dedupeChecks(
+    jobs
+      .filter((job) => job.from <= time)
+      .map((job) => {
+        const isOver = job.to <= time;
+        const url = `https://${FORK_HOST}/${FORK_REPOSITORY}/actions/runs/${job.run}/job/1`;
+        return {
+          check: { ...providerCheck(job.name, isOver ? job.end : "pending"), url },
+          workflowName: job.name === "Agent context budget" ? "Agent Context Budget" : "CI",
+          at: isOver ? `2026-12-21T${job.to}Z` : "9999-12-31T23:59:59Z",
+        };
+      }),
+  );
+
+it.live("only the newest CI run of a commit counts, also before it has its own Check", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld();
+    let returned: ReadonlyArray<PullRequestCheck> = [];
+    const reader = yield* readerFor(world, {
+      detail: () => Effect.succeed(detail(world, { checks: returned })),
+    });
+    const read = Effect.fnUntraced(function* (checks: ReadonlyArray<PullRequestCheck>) {
+      returned = checks;
+      const observation = yield* reader.observe(prRun(world), "now");
+      const reading = observation.checks.known ? observation.checks.value : null;
+      return {
+        ci: factsOf(prRun(world), observation, AT)["ci-green"].state,
+        required: reading?.required.map((check) => check.state),
+        otherFailed: reading?.otherFailed.map((check) => check.label),
+      };
+    });
+
+    const waiting = { ci: "no", required: ["queued", "passed", "queued"], otherFailed: [] };
+    expect(yield* read(checksAt("02:49:10"))).toEqual(waiting);
+    const olderPassed = RECORDED_JOBS.map((job) =>
+      job.run === CI_2 ? { ...job, end: "success" as const } : job,
+    );
+    expect(yield* read(checksAt("02:49:10", olderPassed))).toEqual(waiting);
+
+    const failed = {
+      ci: "failed",
+      required: ["failed", "passed", "failed"],
+      otherFailed: ["Release Smoke"],
+    };
+    expect(yield* read(checksAt("02:54:30"))).toEqual(failed);
+    const newerBudget = RECORDED_JOBS.map((job) =>
+      job.run === BUDGET ? { ...job, run: CI_3 + 1 } : job,
+    );
+    expect(yield* read(checksAt("02:54:30", newerBudget))).toEqual(failed);
+
+    const rerun = [
+      ...RECORDED_JOBS,
+      { run: CI_3, name: "Fork Boundaries", end: "success", from: "03:00:00", to: "03:01:00" },
+      { run: CI_3, name: "Check", end: "success", from: "03:02:00", to: "03:03:00" },
+    ] as const;
+    expect((yield* read(checksAt("03:02:30", rerun))).ci).toBe("no");
+    expect((yield* read(checksAt("03:03:30", rerun))).ci).toBe("yes");
   }).pipe(Effect.provide(layerGit), Effect.scoped),
 );
 

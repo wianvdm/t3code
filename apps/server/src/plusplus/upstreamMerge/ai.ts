@@ -24,6 +24,7 @@ import {
   type Step,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -57,6 +58,8 @@ import { AiModule, type AgentRequest, DecisionsModule, RunStore } from "./module
 import { applyOutcome } from "./runMachine.ts";
 
 const TURN_WAIT = "60 seconds";
+/** A detach is queued work, so the turn ends a moment after it. */
+const DETACH_WAIT = "10 seconds";
 const POLL = Schedule.spaced("1 second");
 const CHOOSE_MODEL = "Choose a model for the AI merge thread first.";
 const SET_DEFAULT_MODEL =
@@ -670,12 +673,16 @@ const make = Effect.gen(function* () {
         ),
       );
 
-    const turnActive = () => read(thread.id).pipe(Effect.map(isTurnActive));
-    yield* turnActive().pipe(
-      Effect.repeat({ schedule: POLL, while: (active) => active }),
-      Effect.timeoutOption(TURN_WAIT),
-      Effect.asVoid,
-    );
+    const turnEndsWithin = (limit: Duration.Input) =>
+      read(thread.id).pipe(
+        Effect.map(isTurnActive),
+        Effect.repeat({ schedule: POLL, while: (active) => active }),
+        Effect.timeoutOption(limit),
+        Effect.map(Option.isSome),
+      );
+    if (!(yield* turnEndsWithin(TURN_WAIT))) {
+      yield* Effect.logWarning("The AI turn did not end in time; detaching its sessions");
+    }
     const stopped = yield* saveStopped(run);
 
     const sessions = yield* threads
@@ -705,6 +712,13 @@ const make = Effect.gen(function* () {
     );
     const detachError = errors.find((error) => error !== null);
     if (detachError !== undefined) return yield* detachError;
+    // A detach ends the background work of some providers only, and no subagent T3 Code started.
+    if (!(yield* turnEndsWithin(DETACH_WAIT))) {
+      return yield* failure(
+        "operation_failed",
+        "AI is still working after it was told to stop; the merge folder is still in use. Stop it in its thread, then try again. If it still counts as working, delete that thread, but not its worktree: that is the merge folder.",
+      );
+    }
     return stopped;
   });
 

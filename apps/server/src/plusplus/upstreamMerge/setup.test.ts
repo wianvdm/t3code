@@ -394,6 +394,24 @@ it.layer(layerSetup, { excludeTestServices: true })("createMergeFolder", (it) =>
     }),
   );
 
+  it.effect("says in its own words that a folder deleted by hand is still registered", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { run, fork, folder } = yield* makeDriftedFork;
+      yield* git(fork, "worktree", "add", "--no-checkout", "--detach", folder, "main");
+      yield* fs.remove(folder, { recursive: true });
+
+      const stop = yield* createMergeFolder(run);
+      expect(stop).toMatchObject({ code: "folder", action: "rebuild" });
+      expect(stop?.lines[0]).toBe(
+        `An earlier merge folder is still registered at '${folder}', but the folder is gone.`,
+      );
+      expect(stop?.lines.join("\n")).toContain("Discard this merge");
+      expect(stop?.lines.join("\n")).not.toContain("prune");
+      expect(yield* git(fork, "worktree", "list", "--porcelain")).toContain("prunable");
+    }),
+  );
+
   it.effect("still owns the folder that git leaves when a hook fails", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

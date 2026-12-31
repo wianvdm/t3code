@@ -1090,6 +1090,28 @@ it.each(Object.entries(PANEL_ACTIONS) as Array<[RunScreen, PanelExpectation]>)(
   },
 );
 
+it.each([
+  { name: "main-moved", press: "Rebuild the merge", folder: "old folder" },
+  { name: "merged", press: "Close this merge", folder: "merge folder" },
+  // The folder is already gone, so closing deletes nothing.
+  { name: "discard-gone", press: "Close this merge", folder: null },
+] as const)(
+  "says what the click deletes beside $press on $name",
+  async ({ name, press, folder }) => {
+    await using panel = await livePanel(snapshotOf(name, `loss-${name}`));
+    await panel.shows(name);
+    await page.viewport(420, 800);
+    await expect.element(button(press)).toBeVisible();
+    const sentence = page.getByText(/Files that \.gitignore hides, such as \.env\.local/);
+    if (folder === null) {
+      await expect.element(sentence).not.toBeInTheDocument();
+      return;
+    }
+    await expect.element(sentence).toMatchTextContent(`are deleted with the ${folder}.`);
+    await expect.element(sentence).toBeInViewport({ ratio: 1 });
+  },
+);
+
 it.each(["checks", "merged", "outside", "discard-gone"] as const)(
   "names the branch with saved work above the buttons on %s",
   async (name) => {
@@ -1355,12 +1377,29 @@ it("counts problems for AI and editable files for the user", async () => {
   await using panel = await livePanel(
     snapshotOf("checks-failed", "run-counts", () => ({ checks: { state: "failed", results } })),
   );
-  await expect.poll(panel.actions).toStrictEqual(["Ask AI to fix all 3", "Fix it here"]);
+  await expect
+    .poll(panel.actions)
+    .toStrictEqual(["Ask AI to fix all 3", "Fix it here", "Run the checks again"]);
+
+  publish(
+    snapshotOf("checks-failed", "run-counts", () => ({
+      checks: {
+        state: "failed",
+        results: [{ ...results[0]!, findings: [results[0]!.findings[0]!] }],
+      },
+      revision: 2,
+    })),
+  );
+  await expect
+    .poll(panel.actions)
+    .toStrictEqual(["Ask AI to fix it", "Fix it here", "Run the checks again"]);
+  await button("Run the checks again").click();
+  await expect.poll(() => panel.sent).toStrictEqual([["runChecks", { runId: "run-counts" }]]);
 
   publish(
     snapshotOf("checks-failed", "run-counts", () => ({
       checks: { state: "failed", results: [results[1]!] },
-      revision: 2,
+      revision: 3,
     })),
   );
   await expect.poll(panel.actions).toStrictEqual(["Ask AI to fix it", "Run the checks again"]);
@@ -1381,7 +1420,9 @@ it("leads with the editable files when the user decided everything", async () =>
   await using panel = await livePanel(
     snapshotOf("self-checks", "run-self-fix", () => ({ checks: { state: "failed", results } })),
   );
-  await expect.poll(panel.actions).toStrictEqual(["Fix both here", "Ask AI to fix both"]);
+  await expect
+    .poll(panel.actions)
+    .toStrictEqual(["Fix both here", "Ask AI to fix both", "Run the checks again"]);
   await button("Fix both here").click();
   await vi.waitFor(() =>
     expect(panel.screen.router?.state.location.pathname).toBe("/upstream-merge"),

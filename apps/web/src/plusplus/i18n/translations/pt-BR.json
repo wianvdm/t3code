@@ -136,6 +136,7 @@
   "f1458edb28069089": "O upstream excluiu este arquivo",
   "81d91c92ceef3b20": "Sua própria edição de teste",
   "ca8cb1097ea3baa3": "Arquivo gerado",
+  "3e9771584f84c486": [["decided"], " de ", ["total"], " decididos por você"],
   "45b05f021d050598": "Seleção de linhas personalizada",
   "5e605435d482d393": "Usar upstream",
   "9ac01f43add5439a": "Use a versão do upstream para esta mudança.",
@@ -332,6 +333,8 @@
   "4559cdcafac8e5c8": ["A verificação ", ["name"], " não informou um resultado."],
   "f0760b48743394eb": ["A verificação ", ["name"], " foi ignorada."],
   "0474eb6b3d2a9055": ["A verificação ", ["name"], " falhou."],
+  "eb66f19dff6b3838": "Os arquivos que o .gitignore oculta, como .env.local, são excluídos junto com a pasta antiga.",
+  "7ca64d551128fdab": "Os arquivos que o .gitignore oculta, como .env.local, são excluídos junto com a pasta de merge.",
   "1e4ffdc25fe7eba1": "Tentar novamente não ajuda aqui. Refazer mantém suas escolhas; descartar recomeça do zero.",
   "b24d8d7d27078ebe": "Tentar novamente não ajuda aqui. Refaça o merge ou conclua-o fora do app; o resultado é lido do repositório.",
   "247163f1533c6e71": "A branch mudou. Esta página mostra o novo estado.",
@@ -839,8 +842,8 @@
   "cbe0a0efc24be642": [["decided"], " de ", ["total"], " decididos"],
   "c9aae24fd4741240": "Você",
   "142a3bea18012c84": "Regra",
-  "2d73953823ca7484": [["position"], " de ", ["total"]],
   "abbc4bf3d8c5aec6": [["decided"], " de ", ["total"], " mudanças decididas"],
+  "2d73953823ca7484": [["position"], " de ", ["total"]],
   "fad31d8861abe682": "Este arquivo não tem etapa de regeração. Faça o merge à mão ou deixe a IA fazer.",
   "49c6777ac4ece335": "Não há dois lados para escolher. Escolha o que deve acontecer com este arquivo.",
   "dabe3b528411192f": "Seleção de linhas personalizada. Edite o resultado ou mude as linhas selecionadas.",
@@ -1168,6 +1171,22 @@
         "other": [
           ["count"],
           " itens que você começou à mão não estão concluídos. Eles vão para a IA."
+        ]
+      }
+    ]
+  ],
+  "6d156bb0071a3942": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " item está decidido em parte. Ele vai para a IA com suas mudanças bloqueadas."
+        ],
+        "other": [
+          ["count"],
+          " itens estão decididos em parte. Eles vão para a IA com suas mudanças bloqueadas."
         ]
       }
     ]

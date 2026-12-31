@@ -9,6 +9,7 @@ import {
   MergeFailure,
   type Progress,
   type Run,
+  type Stop,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
 import * as DateTime from "effect/DateTime";
@@ -21,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Struct from "effect/Struct";
 
+import type { REBUILD_ADVICE as ScriptRebuildAdvice } from "../../../../../scripts/upstreamSync/mergeState.ts";
 import { GitVcsDriver, type ProcessRunner } from "../facade.server.ts";
 import {
   capFindings,
@@ -91,6 +93,8 @@ const NEEDS_INSTALL: ReadonlySet<CheckId> = new Set<CheckId>([
 const HEAVY_CHECKS: ReadonlyArray<CheckId> = ["typecheck", "release-smoke", "check", "tests"];
 const INSTALL_FAILED = "Not run: the dependencies could not be installed.";
 const STATE_FAILED = "Not run: the merge state checks did not pass.";
+// Only the type is shared: importing the script would load the TypeScript compiler into the server.
+const REBUILD_ADVICE: typeof ScriptRebuildAdvice = "Rebuild the merge.";
 const NO_RESULT = "The script ended without a result for this check.";
 const TEMPORARY_SUFFIX = ".upstream-merge-tmp";
 const CHECKING: Allowed = { step: ["checks"], status: ["running"] };
@@ -316,22 +320,48 @@ const regenerate = Effect.fn("ChecksModule.regenerate")(function* (run: Run) {
   return end.changed;
 });
 
-interface Prepared {
-  readonly installed: boolean;
+interface MergeState {
   readonly merged: boolean;
+  /** Set when nothing but a rebuild can give the merge its missing files back. */
+  readonly stopped?: Stop;
 }
+
+interface Prepared extends MergeState {
+  readonly installed: boolean;
+}
+
+const checkMergeState = Effect.fn("ChecksModule.checkMergeState")(function* (run: Run) {
+  if (yield* runStage(run, "state")) return { merged: true } satisfies MergeState;
+  const store = yield* RunStore;
+  const { checks } = yield* store.get(run.runId);
+  const lines = checks.results
+    .filter(({ id, state }) => id === "merge-state" && state === "failed")
+    .flatMap(({ findings }) => findings.map(({ message }) => message))
+    .filter((message) => message.endsWith(REBUILD_ADVICE));
+  if (lines.length === 0) return { merged: false } satisfies MergeState;
+  const stopped: Stop = {
+    step: "checks",
+    code: "git",
+    lines,
+    action: "rebuild",
+    hasOutput: true,
+  };
+  return { merged: false, stopped } satisfies MergeState;
+});
 
 /** Everything that may write in the folder, one after the other. */
 const prepare = Effect.fn("ChecksModule.prepare")(function* (run: Run) {
   const install = yield* runOne(run, "install", installDependencies(run));
   const installed = install.state === "passed";
-  const merged = yield* runStage(run, "state");
+  const state = yield* checkMergeState(run);
+  const prepared: Prepared = { installed, ...state };
+  if (state.stopped !== undefined) return prepared;
   if (!installed) {
     yield* skipCheck(run, "i18n-regenerate", INSTALL_FAILED);
-    return { installed, merged } satisfies Prepared;
+    return prepared;
   }
-  if (!(yield* regenerate(run))) return { installed, merged } satisfies Prepared;
-  return { installed, merged: yield* runStage(run, "state") } satisfies Prepared;
+  if (!(yield* regenerate(run))) return prepared;
+  return { installed, ...(yield* checkMergeState(run)) } satisfies Prepared;
 });
 
 const gates = (run: Run, { installed, merged }: Prepared) => {
@@ -410,6 +440,7 @@ const putBack = Effect.fn("ChecksModule.putBack")(function* (run: Run) {
 const runPass = Effect.fn("ChecksModule.runPass")(function* (run: Run, subject: Subject) {
   yield* savePass(run);
   const prepared = yield* prepare(run);
+  if (prepared.stopped !== undefined) return prepared.stopped;
   yield* judge(run, { subject, prepared });
 });
 
@@ -426,7 +457,8 @@ const runChecks = Effect.fn("ChecksModule.run")(function* (
   const subject = yield* readSubject(locked);
   if (typeof subject !== "string") return subject;
 
-  yield* runPass(locked, subject).pipe(Effect.onError(() => putBack(locked)));
+  const stopped = yield* runPass(locked, subject).pipe(Effect.onError(() => putBack(locked)));
+  if (stopped !== undefined) return { stopped } satisfies Outcome;
 
   const { checks } = yield* store.get(run.runId);
   const passed = checks.results.every(

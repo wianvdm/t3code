@@ -38,7 +38,8 @@ import { type Allowed, RunStore, ShipModule } from "./modules.ts";
 import { adopt, adoptable, landedPatch, outsideNotes } from "./outsideMerge.ts";
 import { pullRequestBody, pullRequestTitle, replaceMergeRecord } from "./pullRequestBody.ts";
 
-const PUSH_LIMIT = Duration.minutes(5);
+// A release can push about 100 MiB, and a push that is cut off starts again from zero.
+const PUSH_LIMIT = Duration.minutes(30);
 const GITHUB_WRITE_LIMIT = Duration.minutes(2);
 const LOG_LIMIT = Duration.minutes(1);
 const GITHUB_READ_LIMIT = Duration.minutes(1);
@@ -67,7 +68,6 @@ const ERROR_LINE_NUMBER = /(?:^|,)line=(\d+)/;
 const ERROR_MARK = "##[error]";
 const EXIT_NOISE = "Process completed with exit code";
 const UNREADABLE_LOG = "Could not read the log of";
-const OUT_OF_DATE = /out of date|up to date|up-to-date|behind/i;
 const OVER: ReadonlyArray<Status> = ["done", "removing", "discarded", "closed"];
 
 type ShipServices =
@@ -781,7 +781,7 @@ const withPushedHead = (run: Shipping): Shipping => {
   return { ...run, ship: { ...run.ship, pushedSha: run.commit.sha, requiredChecks } };
 };
 
-/** GitHub refused it as out of date, and nothing since shows that this changed. */
+/** GitHub refused it on a moved base, and nothing since shows that this changed. */
 const isStillBehind = (run: Shipping, observation: Observation) =>
   run.ship.stage === "main-moved" &&
   run.ship.pushedSha === run.commit.sha &&
@@ -948,17 +948,18 @@ const recordDerived = Effect.fn("upstreamMerge.ship.recordDerived")(function* (
 const failMerge = Effect.fn("upstreamMerge.ship.failMerge")(function* (
   run: Run,
   observation: Observation,
-  message: string,
+  problem: string | null,
 ) {
   const reading = observation.pullRequest;
   const open = reading.known && reading.value?.state === "open" ? reading.value : null;
   const { baseSha } = observation;
-  const behind = OUT_OF_DATE.test(message) && baseSha.known && baseSha.value !== run.pins.baseSha;
+  // The ruleset of main refuses every branch that is behind, in words GitHub does not document.
+  const behind = problem !== null && baseSha.known && baseSha.value !== run.pins.baseSha;
   const moved = open !== null && (open.conflicting || behind);
   const ship: Ship | undefined =
     moved && run.ship !== undefined ? { ...run.ship, stage: "main-moved" } : undefined;
   yield* record(run, observation, ship === undefined ? {} : { ship });
-  return yield* operationFailed(message);
+  return yield* operationFailed(problem ?? "GitHub does not show the merge yet.");
 });
 
 const readMergeBack = Effect.fn("upstreamMerge.ship.readMergeBack")(function* (
@@ -977,7 +978,7 @@ const readMergeBack = Effect.fn("upstreamMerge.ship.readMergeBack")(function* (
     return yield* finishLanded(run, after, { patch, allowed: COMMAND_STATE });
   }
   if (isMerged(after)) return yield* recordDerived(run, after);
-  return yield* failMerge(run, after, problem ?? "GitHub does not show the merge yet.");
+  return yield* failMerge(run, after, problem);
 });
 
 const runMerge = Effect.fn("upstreamMerge.ship.runMerge")(function* (

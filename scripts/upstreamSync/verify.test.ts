@@ -11,6 +11,7 @@ import { Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
+  parseSeamRegistry,
   SEAM_REGISTRY_PATH,
   type SeamRegistry,
   serializeRegistry,
@@ -46,9 +47,13 @@ const RELEASE_COMMAND = `gh workflow disable release.yml -R ${EXPECTED_REMOTES.o
 type Files = Readonly<Record<string, string>>;
 
 interface MergeSides {
+  /** What both sides start from. */
+  readonly base?: Files;
   readonly upstream?: Files;
+  readonly deletedUpstream?: ReadonlyArray<string>;
   readonly fork?: Files;
   readonly workflows?: SeamRegistry["workflows"];
+  readonly rows?: SeamRegistry["files"];
 }
 
 const writeFiles = Effect.fn("verify.test.writeFiles")(function* (cwd: string, files: Files) {
@@ -74,15 +79,16 @@ const makePendingMerge = Effect.fn("verify.test.makePendingMerge")(function* (si
   const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "upstream-sync-verify-" });
   yield* git(cwd, ["init", "--initial-branch=main"]);
   yield* fs.writeFileString(`${cwd}/.git/config`, REPOSITORY_CONFIG);
-  const mergeBaseSha = yield* commitFiles(cwd, { "shared.txt": "base\n" });
+  const mergeBaseSha = yield* commitFiles(cwd, { "shared.txt": "base\n", ...sides.base });
   yield* git(cwd, ["switch", "--create", "release"]);
+  for (const file of sides.deletedUpstream ?? []) yield* fs.remove(`${cwd}/${file}`);
   const upstreamSha = yield* commitFiles(cwd, { "upstream.txt": "upstream\n", ...sides.upstream });
   yield* git(cwd, ["switch", "--create", "fork", mergeBaseSha]);
   const registry: SeamRegistry = {
     version: 2,
     upstreamRef: mergeBaseSha,
-    features: {},
-    files: {},
+    features: { fix: { title: "Fix" } },
+    files: sides.rows ?? {},
     siblings: [],
     ...(sides.workflows === undefined ? {} : { workflows: sides.workflows }),
   };
@@ -588,6 +594,284 @@ describe("upstream-sync verify recovery", () => {
         found.map((finding) => finding.path),
         ["marked.txt"],
       );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+const KEPT_ROW = "lib/one.txt";
+const filesIn = (folder: string, count: number, text: string): Files =>
+  Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [`${folder}/${index}.txt`, `${text}\n`]),
+  );
+
+// Only upstream changed these: 51 files in app, two in lib, one deleted, and upstream.txt added.
+const releaseSides = {
+  base: {
+    ...filesIn("app", 51, "old"),
+    [KEPT_ROW]: "old\n",
+    "lib/two.txt": "old\n",
+    "gone.txt": "old\n",
+  },
+  upstream: { ...filesIn("app", 51, "new"), [KEPT_ROW]: "new\n", "lib/two.txt": "new\n" },
+  deletedUpstream: ["gone.txt"],
+} satisfies MergeSides;
+
+const rowOf = (mechanism: "hook" | "override"): SeamRegistry["files"][string] => ({
+  delta: [1, 1],
+  seams: [
+    {
+      id: "fix.one",
+      feature: "fix",
+      mechanism,
+      op: { kind: "replaceText", lines: ["old"] },
+      anchor: { file: true },
+      reason: "The fork keeps the old text.",
+      fingerprint: "sha256:0000000000000000",
+    },
+  ],
+});
+
+const stageRow = Effect.fn("verify.test.stageRow")(function* (
+  cwd: string,
+  mechanism: "hook" | "override",
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* fs.readFileString(`${cwd}/${SEAM_REGISTRY_PATH}`);
+  const registry = yield* parseSeamRegistry(text);
+  yield* writeFiles(cwd, {
+    [SEAM_REGISTRY_PATH]: serializeRegistry({
+      ...registry,
+      files: { [KEPT_ROW]: rowOf(mechanism) },
+    }),
+  });
+  yield* git(cwd, ["add", SEAM_REGISTRY_PATH]);
+});
+
+const checkState = (cwd: string) => runVerify(cwd, ["--stage", "state"]);
+
+// Answers the git commands that hold this argument with a script of ours.
+const answeringGit = Effect.fn("verify.test.answeringGit")(function* (
+  argument: string,
+  script: string,
+) {
+  const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+  return ChildProcessSpawner.make((command) => {
+    const isAnswered = ChildProcess.isStandardCommand(command) && command.args.includes(argument);
+    if (!isAnswered) return native.spawn(command);
+    return native.spawn(ChildProcess.make(process.execPath, ["-e", script], { extendEnv: true }));
+  });
+});
+
+describe("upstream-sync verify, upstream's changes missing from the merge", () => {
+  it.live.each([
+    {
+      name: "a merge that was aborted and then marked as in progress again",
+      lose: Effect.fnUntraced(function* (cwd: string, upstreamSha: string) {
+        yield* git(cwd, ["merge", "--abort"]);
+        yield* writeFiles(cwd, { ".git/MERGE_HEAD": `${upstreamSha}\n` });
+      }),
+      // Every file, and upstream.txt too.
+      counts: "55 of 55",
+    },
+    {
+      name: "the fork's files checked out over the merge",
+      lose: (cwd: string) => git(cwd, ["checkout", "HEAD", "--", "."]),
+      counts: "54 of 55",
+    },
+    {
+      name: "one folder checked out over the merge",
+      lose: (cwd: string) => git(cwd, ["checkout", "HEAD", "--", "app"]),
+      counts: "51 of 55",
+    },
+    {
+      name: "a commit made elsewhere with the right parents and the fork's tree",
+      lose: Effect.fnUntraced(function* (cwd: string, upstreamSha: string) {
+        const parents = ["-p", "HEAD", "-p", upstreamSha];
+        const args = ["commit-tree", "HEAD^{tree}", ...parents, "-m", "merge"];
+        yield* git(cwd, ["reset", "--hard", (yield* git(cwd, args)).trim()]);
+      }),
+      counts: "55 of 55",
+    },
+  ])("stops at $name", ({ lose, counts }) =>
+    Effect.gen(function* () {
+      const { cwd, upstreamSha } = yield* makePendingMerge(releaseSides);
+      yield* lose(cwd, upstreamSha);
+
+      const run = yield* checkState(cwd);
+
+      const mergeState = checkOf(run.checks, "merge-state");
+      assert.strictEqual(mergeState.state, "failed");
+      const [finding, ...rest] = mergeState.findings;
+      assert.ok(finding !== undefined);
+      assert.deepStrictEqual(rest, []);
+      assert.match(finding.message, new RegExp(`^${counts} files that upstream changed`));
+      assert.match(finding.message, /Rebuild the merge\.$/);
+      assert.strictEqual(checkOf(run.checks, "seam-refresh").state, "skipped");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("names a file that upstream deleted and the merge still holds, and passes", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge(releaseSides);
+      yield* git(cwd, ["checkout", "HEAD", "--", "gone.txt"]);
+
+      const run = yield* checkState(cwd);
+
+      assert.deepStrictEqual(
+        run.checks.map((check) => check.state),
+        ["passed", "passed"],
+      );
+      const [finding, ...rest] = checkOf(run.checks, "merge-state").findings;
+      assert.ok(finding !== undefined);
+      assert.deepStrictEqual(rest, []);
+      assert.strictEqual(finding.path, "gone.txt");
+      assert.strictEqual(finding.userOnly, true);
+      assert.include(finding.message, "Upstream deleted this file");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("names many hand edits, and stops only for files as they were before the merge", () =>
+    Effect.gen(function* () {
+      const folders = (text: string) => ({
+        ...filesIn("app", 60, text),
+        ...filesIn("edited", 60, text),
+      });
+      const { cwd } = yield* makePendingMerge({ base: folders("old"), upstream: folders("new") });
+      const mergeStateOf = Effect.fnUntraced(function* () {
+        return checkOf((yield* checkState(cwd)).checks, "merge-state");
+      });
+      yield* writeFiles(cwd, filesIn("edited", 60, "ported"));
+      yield* git(cwd, ["add", "edited"]);
+
+      const edited = yield* mergeStateOf();
+      assert.strictEqual(edited.state, "passed");
+      assert.lengthOf(edited.findings, 50);
+      assert.isTrue(edited.findings.every(({ path }) => path?.startsWith("edited/")));
+      assert.include(edited.findings.at(-1)?.message, "10 more files");
+
+      // The names must not push what fails the check out of the row.
+      yield* writeFiles(cwd, { "marked.txt": "<<<<<<< ours\n=======\n>>>>>>> theirs\n" });
+      yield* git(cwd, ["add", "marked.txt"]);
+      const marked = yield* mergeStateOf();
+      assert.strictEqual(marked.state, "failed");
+      assert.strictEqual(marked.findings[0]?.path, "marked.txt");
+      yield* git(cwd, ["rm", "--quiet", "--force", "marked.txt"]);
+
+      yield* git(cwd, ["checkout", "HEAD", "--", "app"]);
+      const lost = yield* mergeStateOf();
+      assert.strictEqual(lost.state, "failed");
+      assert.lengthOf(lost.findings, 1);
+      assert.match(lost.findings[0]?.message ?? "", /^60 of 121 files .* Rebuild the merge\.$/);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("takes only a row that replaces upstream's text for the old version of a file", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge(releaseSides);
+      yield* git(cwd, ["checkout", "HEAD", "--", "lib"]);
+      const named = Effect.fnUntraced(function* () {
+        const { findings } = checkOf((yield* checkState(cwd)).checks, "merge-state");
+        return findings.map((finding) => finding.path);
+      });
+
+      assert.deepStrictEqual(yield* named(), [KEPT_ROW, "lib/two.txt"]);
+      yield* stageRow(cwd, "hook");
+      assert.deepStrictEqual(yield* named(), [KEPT_ROW, "lib/two.txt"]);
+      yield* stageRow(cwd, "override");
+      assert.deepStrictEqual(yield* named(), ["lib/two.txt"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("counts a file with a legacy row that still holds the fork's version from before", () =>
+    Effect.gen(function* () {
+      const legacy = "legacy.txt";
+      const lines = Array.from({ length: 20 }, (_, index) => `line ${index}\n`).join("");
+      const { cwd } = yield* makePendingMerge({
+        base: { ...filesIn("app", 50, "old"), [legacy]: lines },
+        upstream: { ...filesIn("app", 50, "new"), [legacy]: `${lines}upstream\n` },
+        fork: { [legacy]: `fork\n${lines}` },
+        rows: { [legacy]: { delta: [1, 0], legacy: true } },
+      });
+      const mergeStateOf = Effect.fnUntraced(function* () {
+        return checkOf((yield* checkState(cwd)).checks, "merge-state");
+      });
+      assert.deepStrictEqual((yield* mergeStateOf()).findings, []);
+
+      yield* git(cwd, ["checkout", "HEAD", "--", legacy]);
+      const named = yield* mergeStateOf();
+      assert.strictEqual(named.state, "passed");
+      assert.deepStrictEqual(
+        named.findings.map((finding) => finding.path),
+        [legacy],
+      );
+      // Taking upstream's file would drop the fork's own change.
+      assert.notInclude(named.findings[0]?.commands?.join("\n"), "checkout");
+
+      yield* git(cwd, ["checkout", "HEAD", "--", "app"]);
+      const lost = yield* mergeStateOf();
+      assert.strictEqual(lost.state, "failed");
+      assert.match(lost.findings[0]?.message ?? "", /^51 of 52 files .* Rebuild the merge\.$/);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("finds nothing in a merge that moved a fork edit to upstream's new name", () =>
+    Effect.gen(function* () {
+      const lines = Array.from({ length: 20 }, (_, index) => `line ${index}`);
+      const text = `${lines.join("\n")}\n`;
+      const { cwd } = yield* makePendingMerge({
+        base: { "before.txt": text },
+        upstream: { "after.txt": text },
+        deletedUpstream: ["before.txt"],
+        fork: { "before.txt": `${text}fork\n` },
+        rows: { "before.txt": { delta: [1, 0], legacy: true } },
+      });
+      assert.include(yield* git(cwd, ["show", ":after.txt"]), "fork");
+
+      const run = yield* checkState(cwd);
+
+      assert.deepStrictEqual(
+        run.checks.map((check) => [check.state, check.findings]),
+        [
+          ["passed", []],
+          ["passed", []],
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.each([
+    {
+      name: "fails",
+      script: 'process.stderr.write("fatal: bad object"); process.exitCode = 128;',
+      reason: "fatal: bad object",
+    },
+    {
+      name: "is cut off in a path",
+      script: `process.stdout.write(":100644 100644 ${"1".repeat(40)} ${"2".repeat(40)} M\\0app/1"); process.exitCode = 1;`,
+      reason: "cut off",
+    },
+    {
+      name: "is cut off before its first line",
+      script: "process.exitCode = 1;",
+      reason: "cut off",
+    },
+  ])("fails with the reason when a comparison $name", ({ script, reason }) =>
+    Effect.gen(function* () {
+      const { cwd } = yield* makePendingMerge(releaseSides);
+      for (const command of ["merge-base", "diff-tree", "diff-index"]) {
+        const run = yield* checkState(cwd).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            yield* answeringGit(command, script),
+          ),
+        );
+
+        const mergeState = checkOf(run.checks, "merge-state");
+        assert.strictEqual(mergeState.state, "failed", command);
+        const text = mergeState.findings.map((finding) => finding.message).join("\n");
+        assert.include(text, "Could not compare the merge with v9.9.9", command);
+        if (command !== "merge-base") assert.include(text, reason, command);
+      }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

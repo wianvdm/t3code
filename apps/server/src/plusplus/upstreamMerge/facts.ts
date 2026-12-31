@@ -358,8 +358,8 @@ const readRemoteSha = Effect.fn("RepositoryReader.readRemoteSha")(function* (run
   return yield* gitReading("Could not read the branch on origin", effect);
 });
 
-const readBaseSha = Effect.fn("RepositoryReader.readBaseSha")(function* (
-  run: Run,
+export const readBaseSha = Effect.fn("RepositoryReader.readBaseSha")(function* (
+  run: Pick<Run, "forkCheckoutPath">,
   baseBranch: string,
 ) {
   const baseRef = `refs/remotes/origin/${baseBranch}`;
@@ -531,9 +531,31 @@ const asCheck = (check: PullRequestCheck): Check => ({
 const mergeDuplicate = (left: Check, right: Check) =>
   CHECK_RANK[right.state] > CHECK_RANK[left.state] ? right : left;
 
+// A CI run creates `Check` and `Fork Boundaries` last. `Changes` is there from its start.
+const CI_JOBS: ReadonlySet<string> = new Set(["Changes", "Check", "Fork Boundaries"]);
+const ACTIONS_RUN = /\/actions\/runs\/(\d+)(?:\/|$)/;
+
+const actionsRunOf = ({ url }: PullRequestCheck) => {
+  const id = ACTIONS_RUN.exec(url ?? "")?.[1];
+  return id === undefined ? null : Number(id);
+};
+
+/**
+ * A second CI run on the same commit cancels the first, whose `Check` then ends as failed. The
+ * list holds each name of a workflow once, so the two runs have no name in common to compare.
+ */
+const withoutOlderCi = (checks: ReadonlyArray<PullRequestCheck>) => {
+  const ciRuns = new Set(checks.filter(({ name }) => CI_JOBS.has(name)).map(actionsRunOf));
+  const newest = Math.max(...[...ciRuns].filter((id) => id !== null));
+  return checks.filter((check) => {
+    const id = actionsRunOf(check);
+    return id === null || id === newest || !ciRuns.has(id);
+  });
+};
+
 const summarizeChecks = (headSha: string, read: ReadonlyArray<PullRequestCheck>): ChecksReading => {
   const grouped = new Map<string, Check>();
-  for (const candidate of read) {
+  for (const candidate of withoutOlderCi(read)) {
     if (candidate.placeholder === true) continue;
     const check = asCheck(candidate);
     const previous = grouped.get(check.label);

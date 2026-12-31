@@ -136,7 +136,7 @@ export function OneAtATime(props: OneAtATimeProps) {
       />
       {resolved.changes.map((change) => (
         <section key={change.id} className="space-y-2" aria-label={change.label}>
-          <h3 className="text-sm font-medium">
+          <h3 className="text-sm font-medium wrap-anywhere">
             {change.label}{" "}
             <span className="text-muted-foreground">{gt`line ${{ line: change.line }}`}</span>
           </h3>

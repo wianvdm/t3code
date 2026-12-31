@@ -33,7 +33,13 @@ const CLEAN = {
   SYNC_DESIGNATION_ERROR: undefined,
   SYNC_MERGE_RESULT: undefined,
   UPSTREAM_SYNC_FINISH_TAG: undefined,
+  VITEST_MAX_WORKERS: undefined,
+  UPDATE_SNAPSHOT: undefined,
+  NODE_ENV: undefined,
+  T3_RUN_DIVERGENT_TESTS: undefined,
 };
+const RAN_OUT_OF_TIME =
+  "It ran out of time. That can be a busy computer or a real hang. Close other programs and run the checks again. If it repeats, it is a real fault.";
 const SYNC = {
   UPSTREAM_SYNC: "true",
   SYNC_DESIGNATION_ERROR: "false",
@@ -79,6 +85,7 @@ const BASE_FILES: Readonly<Record<string, string>> = {
   "apps/server/src/a.ts": "a\n",
   "apps/server/src/a.test.ts": "a\n",
   "apps/server/src/ab.test.ts": "a\n",
+  "apps/server/src/b.test.ts": "a\n",
   "apps/server/src/rule.ts": "a\n",
   "apps/server/src/rule.test.ts": "a\n",
   "apps/server/src/x.plusplus.test.ts": "a\n",
@@ -282,7 +289,7 @@ describe("commandChecks", () => {
           ["", `vp exec node ${BOUNDARIES} ${test.baseSha}`],
           [
             "",
-            "vp test run --passWithNoTests --maxWorkers=2 apps/server/src/a.test.ts apps/server/src/x.plusplus.test.ts",
+            "vp test run --passWithNoTests --maxWorkers=2 --reporter=verbose apps/server/src/a.test.ts apps/server/src/x.plusplus.test.ts",
           ],
           ["", "vp exec node --test .github/scripts/gate.test.cjs"],
           ["", "vp exec node scripts/release-smoke.ts"],
@@ -510,6 +517,49 @@ describe("commandChecks", () => {
     ),
   );
 
+  it.live("says that a test over its time limit may be a busy computer", () =>
+    withFixture(
+      Effect.fnUntraced(function* (test) {
+        const browser =
+          " FAIL  |@t3tools/web (browser) (chromium)| src/Panel.browser.test.tsx > offers the actions";
+        // Vitest names tests with the same error one under another, above that error.
+        const first = " FAIL  |t3| src/a.test.ts > a rebuild killed after deregistration";
+        const second = " FAIL  |t3| src/a.test.ts > a rebuild killed before the write";
+        const hook = " FAIL  |t3| src/b.test.ts [ src/b.test.ts ]";
+        const testLimit = "TestTimeoutError: Test timed out in 120000ms.";
+        const hookLimit = "Error: Hook timed out in 60000ms.";
+        test.behave(
+          failing([
+            // A passed or skipped test's name is not a location.
+            " ✓  |t3| src/a.test.ts > reads src/quiet.ts:3:7 12ms",
+            " ↓  |t3| src/a.test.ts > reads src/skipped.ts:4:1",
+            browser,
+            "Error: Test timed out in 15000ms.",
+            first,
+            second,
+            testLimit,
+            hook,
+            hookLimit,
+          ]),
+        );
+
+        const { findings } = yield* test.check("tests");
+
+        expect(findings).toEqual(
+          [
+            ["src/Panel.browser.test.tsx", browser, "Error: Test timed out in 15000ms."],
+            ["apps/server/src/a.test.ts", first, testLimit],
+            ["apps/server/src/a.test.ts", second, testLimit],
+            ["apps/server/src/b.test.ts", hook, hookLimit],
+          ].map(([path, line, limit]) => ({
+            path,
+            message: `${line!.trim()}\n${limit}\n${RAN_OUT_OF_TIME}`,
+          })),
+        );
+      }),
+    ),
+  );
+
   it.live("says that a test browser that could not start is no failing test", () =>
     withFixture(
       Effect.fnUntraced(function* (test) {
@@ -722,8 +772,17 @@ describe("commandChecks", () => {
         const late = yield* test.check("check");
         expect(late.state).toBe("failed");
         expect(late.findings[0]!.message).toBe(
-          "vp run check exceeded its idle time limit of 20m.\nstill waiting",
+          `vp run check exceeded its idle time limit of 20m. ${RAN_OUT_OF_TIME}\nstill waiting`,
         );
+
+        test.behave(() =>
+          Effect.fail(
+            new Process.ProcessTimeoutError({ limit: "total", stderrTail: [], errorLines: [] }),
+          ),
+        );
+        expect((yield* test.check("check")).findings).toEqual([
+          { message: `vp run check exceeded its total time limit of 45m. ${RAN_OUT_OF_TIME}` },
+        ]);
 
         test.behave(() =>
           Effect.fail(new Process.ProcessSpawnError({ command: "vp", cause: "missing" })),
@@ -779,7 +838,7 @@ describe("commandChecks", () => {
 
         expect(test.calls.length).toBeGreaterThan(1);
         expect(test.calls.every((call) => call.name.length < 32_000)).toBe(true);
-        const ran = test.calls.flatMap((call) => call.name.split(" ").slice(5));
+        const ran = test.calls.flatMap((call) => call.name.split(" ").slice(6));
         expect(ran.toSorted()).toEqual([...files, "apps/server/src/x.plusplus.test.ts"].toSorted());
       }),
     ),

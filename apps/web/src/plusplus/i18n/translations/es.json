@@ -136,6 +136,7 @@
   "f1458edb28069089": "Upstream eliminó este archivo",
   "81d91c92ceef3b20": "Tu propio cambio en un test",
   "ca8cb1097ea3baa3": "Archivo generado",
+  "3e9771584f84c486": [["decided"], " de ", ["total"], " decididos por ti"],
   "45b05f021d050598": "Selección de líneas personalizada",
   "5e605435d482d393": "Usar upstream",
   "9ac01f43add5439a": "Usar la versión de upstream para este cambio.",
@@ -332,6 +333,8 @@
   "4559cdcafac8e5c8": ["La comprobación ", ["name"], " no ha informado."],
   "f0760b48743394eb": ["La comprobación ", ["name"], " se omitió."],
   "0474eb6b3d2a9055": ["La comprobación ", ["name"], " falló."],
+  "eb66f19dff6b3838": "Los archivos que .gitignore oculta, como .env.local, se eliminan con la carpeta antigua.",
+  "7ca64d551128fdab": "Los archivos que .gitignore oculta, como .env.local, se eliminan con la carpeta de fusión.",
   "1e4ffdc25fe7eba1": "Reintentar no ayuda aquí. Reconstruir conserva tus elecciones; descartar empieza de nuevo.",
   "b24d8d7d27078ebe": "Reintentar no ayuda aquí. Reconstruye la fusión o termínala fuera de la aplicación; el resultado se lee del repositorio.",
   "247163f1533c6e71": "La rama cambió. Esta página muestra el nuevo estado.",
@@ -840,8 +843,8 @@
   "cbe0a0efc24be642": [["decided"], " de ", ["total"], " decididos"],
   "c9aae24fd4741240": "Tú",
   "142a3bea18012c84": "Regla",
-  "2d73953823ca7484": [["position"], " de ", ["total"]],
   "abbc4bf3d8c5aec6": [["decided"], " de ", ["total"], " cambios decididos"],
+  "2d73953823ca7484": [["position"], " de ", ["total"]],
   "fad31d8861abe682": "Este archivo no tiene paso de regeneración. Fusiónalo a mano o deja que lo haga la IA.",
   "49c6777ac4ece335": "No hay dos lados entre los que elegir. Elige qué hacer con este archivo.",
   "dabe3b528411192f": "Selección de líneas personalizada. Edita el resultado o cambia las líneas seleccionadas.",
@@ -1174,6 +1177,22 @@
       {
         "one": [["count"], " elemento que empezaste a mano no está terminado. Pasa a la IA."],
         "other": [["count"], " elementos que empezaste a mano no están terminados. Pasan a la IA."]
+      }
+    ]
+  ],
+  "6d156bb0071a3942": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " elemento está decidido en parte. Pasa a la IA con tus cambios bloqueados."
+        ],
+        "other": [
+          ["count"],
+          " elementos están decididos en parte. Pasan a la IA con tus cambios bloqueados."
+        ]
       }
     ]
   ],

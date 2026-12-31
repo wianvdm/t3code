@@ -1164,11 +1164,12 @@ it("disables Clear decision when one change is locked", async () => {
   const partlyLocked = {
     ...twoSided,
     changes: twoSided.changes.map((change, index) =>
-      index === 0 ? { ...change, locked: true as const } : change,
+      index === 0 ? { ...change, choice: "upstream" as const, locked: true as const } : change,
     ),
   };
   await using _app = await setup([partlyLocked], "run-change-locked", "in-place");
   await expect.element(button("Clear decision")).toBeDisabled();
+  await expect.element(page.getByText("1 of 2 decided by you")).toBeVisible();
 });
 
 it("keeps locked results visible and decision controls disabled", async () => {

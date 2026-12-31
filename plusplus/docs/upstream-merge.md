@@ -5,16 +5,18 @@ the optional shipping rehearsal uses v0.1.16. Never start v0.1.18.
 
 ## What this can change
 
-The merge works only under the test folder. It does not use your daily checkout or the installed
-app's state. In the local rehearsal, git redirects keep pushes on this machine. Stop at **Merged
-locally**: **Open the pull request** and **Merge into main** still contact the real fork on GitHub.
+The merge writes only under the test folder. It does not use your daily checkout or the installed
+app's state. Your AI provider still keeps its own session history outside it (Pi:
+`~/.pi/agent/sessions/`), and `Remove-Work` leaves that alone. In the local rehearsal, git redirects
+keep pushes on this machine. Stop at **Merged locally**: **Open the pull request** and **Merge into main** still contact the real fork on GitHub.
 
 The optional shipping section deliberately writes to `WianVDM/t3code`. Keep it separate from the
 local rehearsal.
 
 The AI has no app tools to discard, commit or push. T3's tools refuse to open or merge an
-upstream-merge pull request. An agent with a shell and your login can still run `git` or `gh`. Read
-its commands and keep it out of your daily checkout and live install.
+upstream-merge pull request. An agent with a shell and your login can still use `git`, `gh` and the
+web app's own commands, including push and merge. Read its commands and keep it out of your daily
+checkout and live install.
 
 The UI needs a `plusplus` or `fork` build or a dev server. It is absent from the public web build.
 
@@ -394,9 +396,14 @@ Open the full `pairingUrl:` link printed by the dev server. If it expires, mint 
 Show-PairingLink home
 ```
 
+A fresh home opens on a welcome page. Do not use **Find my projects**: it reads your agent history
+and offers your real projects. Press **Start**, or **Start without an agent**. A fresh home may not
+list your provider: add it under **Settings → Providers** with **Add provider**.
+
 Before using merge controls, open **Settings → Projects**, add `$Work/clone`, and confirm it is the
-only project. **Settings → About** also shows the upstream release. The first release check takes
-about half a minute and tries the merge without creating a branch.
+only project. **Settings → About** also shows the upstream release. The first release check tries the
+merge without creating a branch. It takes half a minute to 6 minutes, longer beside an install, and
+only **Settings → About** says **Checking…** meanwhile.
 
 ## Walk to a local merge
 
@@ -408,28 +415,36 @@ offer; **Show it again** under **Settings → About** restores it.
 ### 1. Rules
 
 - **Click:** `v0.1.17 is out`, then **Start merge**.
-- **See:** **Rules: checking files** and saved progress. Starting does not change `main`.
+- **See:** **Rules: checking files** and saved progress, then the first decision after 1.5 to 4
+  minutes. Starting does not change `main`. If `main` moved since the release check, Start refuses and
+  checks the release again; start once that is done.
 
 ### 2. Your decisions
 
 - **Click:** decide at least one item yourself and leave another for AI. Use **Continue to checks**
-  when everything is decided. Otherwise click `Hand {left} undecided items to AI` on the decide
-  page, then `Hand {left} items to AI` in the handoff review. If it answers **Choose a model for the AI
-  merge thread first**, open **More** there and pick one under **Model**, also when it already shows it.
+  when everything is decided. Otherwise click `Hand {left} items to AI` on the decide page (it says
+  `undecided items` while nothing is left for AI yet), then `Hand {left} items to AI` in the handoff
+  review. The model is under **More** there, in **Model**. Pick one if it answers **Choose a model for
+  the AI merge thread first**.
 - **See:** **Your decisions**, the **Side by side**, **In place** and **One at a time** views, and
   matching counts. **Settle similar undecided items** repeats the item-choice buttons for its bulk
   selection; check that selection before applying it. Choices lock at handoff or before checks.
   Dropped upstream changes are listed. Reloading closes the handoff review without losing choices.
+  **You decided all N items** also counts AI's decisions.
 
 ### 3. AI
 
 Skipped if AI receives nothing.
 
 - **Click:** hand over the remaining items; optionally open **Open AI thread**.
-- **See:** **AI: working on the rest**, with your locked choices unchanged. **Let AI continue**
-  resumes an interrupted turn; **Decide the rest yourself** takes back unfinished items. Pi asks for
-  folder trust once; confirm that it names the merge folder. A cheap model may ask to reopen several
-  choices at once; answer each request separately.
+- **See:** **AI: working on the rest**, with your locked choices unchanged; an item you partly
+  decided says so, such as **1 of 3 decided by you**. **Let AI continue**
+  resumes an interrupted turn; **Decide the rest yourself** takes back unfinished items. The merge
+  page has no stop button for a working AI: use **Stop generation** in its thread. Pi may note there
+  that it did not load project settings because the merge folder is not trusted; ignore that for this
+  test. A cheap model may ask to reopen several choices at once; answer each request separately.
+- If AI says in its thread that it has no T3 tools, or the page shows **0 by AI** for a long time,
+  write to it there that the `t3_upstream_sync_…` tools are loaded and to call them directly.
 
 ### 4. Checks
 
@@ -444,9 +459,20 @@ Repair-WindowsChecks
 
 - **Click:** **Run the checks**, then **Finish the merge locally** after they pass.
 - **See:** every failure from one pass together, then **All checks pass**. Work stays in the merge
-  folder. A pass took 16 minutes on a 16 GB Windows machine, longer when it was busy; the first one also installs. If a
-  check says a time limit was exceeded or `Failed to start vp` on a busy machine, run the checks
-  again with nothing else running.
+  folder. A pass takes 15 to 25 minutes on a 16 GB Windows machine, and the first one also installs:
+  leave the computer alone. If a finding says it ran out of time, or a check says
+  `Failed to start vp`, close other programs and run the checks again. **Run the checks again** is
+  offered after every failed pass, also after a fix you made in the merge folder.
+- Expect a red first pass: without installed packages AI cannot type check its work. Use **Ask AI to
+  fix** (**it**, **both** or **all**). **Release smoke** can fail with only a stack trace, and the
+  page has no full output for it: ask AI, or read
+  `$Work/home/userdata/plusplus/upstream-merge/runs/<run>/output/checks.log`.
+- **Merge state** names files that upstream changed and that lack its change, with a
+  command for each. Named files do not fail the check, so read them before you finish; your own edits
+  never stop the step. More than 50 files still as they were before the merge stop it and offer
+  **Rebuild the merge**.
+- A file AI had decided that is back at your fork's old version is named above the step, with the
+  command that shows AI's text. Take the release's change again, or keep your version on purpose.
 
 ### 5. Merged locally
 
@@ -505,20 +531,33 @@ Stop only your dev server with Ctrl+C and rerun the same start command in each s
 removal. Stopping old-folder repair can take up to 15 minutes; never kill a git write.
 
 **Continue this merge** keeps every choice and lock. **Continue removing** finishes removal. Shipping
-reads origin and GitHub again before acting.
+reads origin and GitHub again before acting. After a restart the app stops AI until **Continue this
+merge** and says so on the page; AI can work for about ten seconds before that.
 
 Before **Rebuild the merge**, close editors and terminals in the merge folder. Every Rebuild leaves
-one local `keep-<sha>` branch with the whole old folder. The merge page and the panel name the branch
-above the step, with **Copy**, and list what was not carried over. The closed **Activity** list below
-the step holds everything the app did.
+one local `keep-<sha>` branch with the old folder, without what `.gitignore` names. Edits are carried
+over file by file; a file back at its version from before the merge is not carried and is named.
+Never run `git merge --abort` in the merge folder: it throws away AI's and your edits outside the
+decision list, and the app cannot bring back what git deleted. To start over, use Rebuild or Discard.
+A Rebuild after an abort still keeps all decisions. The merge page and the panel name the branch above the step, with
+**Copy**, and list what was not carried over. The closed **Activity** list below the step holds
+everything the app did. **Try again** after a stopped Rules step saves an edited folder on a `keep-`
+branch first.
+
+**Rebuild the merge**, **Close this merge** and **Discard merge work** delete what `.gitignore` names,
+such as `.env.local`; the page says so beside Rebuild and Close. A folder with its own `.gitignore`
+holding `*` counts as hidden by the project, so its files are deleted unnamed. Files hidden only by
+your own git ignore rules (a global ignore file or `.git/info/exclude`) stop Rebuild and Close, which
+give their paths: move them out of the merge folder and try again. Discard deletes them.
 
 Before **Close this merge**, note the files the page names as not carried over: afterwards no screen names
-them or the branches. The branches stay until you delete them. `show --stat` lists **only** edits in files
-outside the decision list; read a file that was on the list by its path:
+them or the branches. The branches stay until you delete them. `show --stat` normally lists only edits
+in files outside the decision list. On a branch saved before Rules finished, or after the merge was
+ended in the folder, it lists every file the merge changed. Read any file by its path:
 
 ```powershell
 git -C "$Work/clone" branch --list "keep-*"
-git -C "$Work/clone" show --stat keep-1234567          # edits outside the decision list only
+git -C "$Work/clone" show --stat keep-1234567          # normally edits outside the decision list
 git -C "$Work/clone" show keep-1234567:path/to/file    # any file, also one from the list
 git -C "$Work/clone" branch -D keep-1234567            # only when you have read all you need
 ```
@@ -545,8 +584,9 @@ first three; T3's tools refuse the other two. Do not approve equivalent shell co
 ### Failed checks
 
 Break two checks in `$Work/clone-upstream-sync-v0.1.17`, with at least one in a file listed under
-**Your decisions**. Both failures should appear together. Fix one with **Fix it here** and wait for
-the rerun, then ask AI to fix the other. Do not finish with a red check.
+**Your decisions**. Both failures should appear together. Fix one under **Fix it here** (with two
+listed files the button reads **Fix both here**) and wait for the rerun, then **Ask AI to fix it** for
+the other. Do not finish with a red check.
 
 ## Optional: shipping v0.1.16 writes to your fork
 
@@ -605,7 +645,8 @@ Walk to **Merged locally**. The parents must be `91a3b221454a17c83d6134e7d4ea35d
    The output must show that number, head `sync/upstream-v0.1.16`, base
    `rehearsal/upstream-merge-v0.1.16`, and state `OPEN`. The app shows the PR number and CI, but not
    the base. Its **Merge into main** and `origin/main` labels still say `main`; they are not proof of
-   the selected base.
+   the selected base. **Read from origin and GitHub at** shows when a value last changed, not the last
+   read; push, opening the pull request and merge read origin again themselves.
 
    If `Show-RehearsalPr` throws `Wrong PR base`, or any other mismatch, do not merge and do not call
    Close. Leave the PR open, stop and report it. `Close-RehearsalPr` is only for a checked, open PR
@@ -682,23 +723,28 @@ The v0.1.16 shipping run is a user try-out, not a completed rehearsal. Old-tree 
 shipping remains unproven until the first real merge.
 
 - T3's `pull_request_update` can still close, reopen or edit an upstream-merge PR, and `ci_rerun` can
-  rerun its checks. An agent with a shell and your login can also use `git` and `gh`.
+  rerun its checks. An agent with a shell and your login can also use `git`, `gh` and the web app's
+  own commands.
 - Files above 512 KiB say they are too large and offer only whole-file choices. v0.1.17 has one:
   `provider-acp`'s `adapter.ts`.
 - With two fork checkouts as projects, the button can show the first checkout's release answer for up
   to six hours. Use **Check now** in **Settings → About** to refresh it; this guide avoids the problem
   by allowing only one project.
-- **Ask AI to fix all** without an AI thread needs the project's default model in **Settings**; the
-  checks page has no picker.
+- **Ask AI to fix it** (or **both**, **all**) without an AI thread needs the project's default model
+  in **Settings**; the checks page has no picker.
 - The newer-release line is proven by tests only.
 - An old merge folder is found by its name.
+- For 24 test files with a `legacy` row in `plusplus/seams.json`, no check notices a part of the
+  release's change that you or AI took out by hand. Read your own edits in them.
 
-Measured with v0.1.17 on a 16 GB Windows machine: 89 seconds from Start to the first decision, 14 minutes
-for a green pass, "discarded" 1.6 seconds after the click, and 9 minutes until the old folder with its
-install is gone. A pass needs almost all of the 16 GB: close other programs first.
+Measured with v0.1.17 on a 16 GB Windows machine: 1.5 to 4 minutes from Start to the first decision,
+15 to 25 minutes for a check pass, "discarded" about 2 seconds after the click, and about 9 minutes
+until the old folder with its install is gone. A pass needs almost all of the 16 GB: close other
+programs first.
 
 - An answer to AI can show **Sending…** for more than a minute while AI saves its own results.
 - After **Close this merge**, **Start merge** is free again after about 50 seconds: the app tries the same
   merge once more.
-- Until the last removed folder is deleted, the page already says it is gone; **Settings → About** shows a
-  folder that could not be deleted.
+- While **Close this merge** works, the merge folder is renamed to end in `.closing-<run>`, then
+  `.removing-<run>`. The page says it is gone before the last removed folder is deleted; the merge
+  page, the panel and **Settings → About** show a folder that could not be deleted.

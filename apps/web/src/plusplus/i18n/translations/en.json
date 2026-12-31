@@ -128,6 +128,7 @@
   "f1458edb28069089": "Upstream deleted this file",
   "81d91c92ceef3b20": "Your own test edit",
   "ca8cb1097ea3baa3": "Generated file",
+  "3e9771584f84c486": [["decided"], " of ", ["total"], " decided by you"],
   "45b05f021d050598": "Custom line selection",
   "5e605435d482d393": "Take upstream",
   "9ac01f43add5439a": "Use upstream's version for this change.",
@@ -324,6 +325,8 @@
   "4559cdcafac8e5c8": ["The check ", ["name"], " has not reported."],
   "f0760b48743394eb": ["The check ", ["name"], " was skipped."],
   "0474eb6b3d2a9055": ["The check ", ["name"], " failed."],
+  "eb66f19dff6b3838": "Files that .gitignore hides, such as .env.local, are deleted with the old folder.",
+  "7ca64d551128fdab": "Files that .gitignore hides, such as .env.local, are deleted with the merge folder.",
   "1e4ffdc25fe7eba1": "Trying again does not help here. Rebuilding keeps your choices; discarding starts over.",
   "b24d8d7d27078ebe": "Trying again does not help here. Rebuild the merge, or finish it outside the app; the result is read from the repository.",
   "247163f1533c6e71": "The branch moved. This page shows the new state.",
@@ -831,8 +834,8 @@
   "cbe0a0efc24be642": [["decided"], " of ", ["total"], " decided"],
   "c9aae24fd4741240": "You",
   "142a3bea18012c84": "Rule",
-  "2d73953823ca7484": [["position"], " of ", ["total"]],
   "abbc4bf3d8c5aec6": [["decided"], " of ", ["total"], " changes decided"],
+  "2d73953823ca7484": [["position"], " of ", ["total"]],
   "fad31d8861abe682": "This file has no rebuild step. Merge it by hand or let AI merge it.",
   "49c6777ac4ece335": "There are no two sides to pick from. Choose what should happen to this file.",
   "dabe3b528411192f": "Custom line selection. Edit the result or change the selected lines.",
@@ -1145,6 +1148,16 @@
       {
         "one": [["count"], " item you started by hand is not finished. It goes to AI."],
         "other": [["count"], " items you started by hand are not finished. They go to AI."]
+      }
+    ]
+  ],
+  "6d156bb0071a3942": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item is partly decided. It goes to AI with your changes locked."],
+        "other": [["count"], " items are partly decided. They go to AI with your changes locked."]
       }
     ]
   ],

@@ -54,7 +54,7 @@ const INSTALL = "vp i --ignore-scripts --frozen-lockfile";
 const REBUILD = "vp pm rebuild esbuild node-pty sharp";
 const RELEASE_SMOKE = "vp exec node scripts/release-smoke.ts";
 const I18N = "vp exec node scripts/plusplus-i18n.ts";
-const TESTS = "vp test run --passWithNoTests --maxWorkers=2";
+const TESTS = "vp test run --passWithNoTests --maxWorkers=2 --reporter=verbose";
 const BOUNDARIES = "scripts/check-fork-boundaries.ts";
 const COMPAT = "check-shared-persistence-compat.cjs";
 const HEAVY_IDS = ["check", "typecheck", "tests", "release-smoke"];
@@ -84,6 +84,8 @@ interface Behaviour {
   readonly failingGates?: ReadonlyArray<string>;
   /** How many findings a failing gate has; 1 without it. */
   readonly gateFindings?: number;
+  /** What each finding of a failing gate says, in place of the name of the gate. */
+  readonly gateMessage?: string;
   readonly saved?: (results: ReadonlyArray<Check>) => Effect.Effect<unknown>;
 }
 
@@ -210,7 +212,7 @@ const withChecks = <A, E, R>(
     const findingsOf = (id: string) =>
       Array.from({ length: behaviour.gateFindings ?? 1 }, (_, index) => ({
         path: "fork.txt",
-        message: `${id} broke ${index + 1}`,
+        message: behaviour.gateMessage ?? `${id} broke ${index + 1}`,
       }));
 
     const layerFakes = Layer.mergeAll(
@@ -568,6 +570,31 @@ describe("run", () => {
         }
         expect(idsIn(results, "passed")).toHaveLength(ALL_CHECKS - LAST_GATES.length - 2);
         expect(idsIn(results, "skipped")).toEqual(["typecheck", "i18n-regenerate"]);
+      }),
+    ),
+  );
+
+  it.live("stops for a rebuild when the merge lacks what upstream changed", () =>
+    withChecks(({ checks, create, behave, calls }) =>
+      Effect.gen(function* () {
+        const gateMessage = `60 of 61 files that only upstream changed in ${TAG} are still as they were before the merge. Rebuild the merge.`;
+        behave({ failingGates: ["merge-state"], gateMessage });
+        const run = yield* create();
+
+        const outcome = yield* checks.run(run);
+
+        expect(outcome).toEqual({
+          stopped: {
+            step: "checks",
+            code: "git",
+            lines: [gateMessage],
+            action: "rebuild",
+            hasOutput: true,
+          },
+        });
+        const stopped = applyOutcome(run, outcome, AT);
+        expect(checkRunCommand({ name: "rebuild", input: { runId: RUN_ID } }, stopped)).toBeNull();
+        expect(calls).toEqual([NODE_VERSION, INSTALL, REBUILD, "verify state"]);
       }),
     ),
   );

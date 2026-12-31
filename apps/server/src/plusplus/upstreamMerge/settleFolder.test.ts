@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeCryptoServices from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { GitCommandError, ProjectId } from "@t3tools/contracts";
+import { GitCommandError, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
   type Item,
   MergeFailure,
@@ -15,7 +15,7 @@ import {
   type Sha,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
-import { isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
+import { activityText, isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -654,6 +654,55 @@ it.live("records clean AI results by side, handles deletion, and leaves markers 
         }
         expect(byPath.get("markers.txt")?.revision).toBe(0);
         expect(byPath.get("untouched.txt")?.revision).toBe(0);
+      }),
+    ),
+  ),
+);
+
+it.live.each([
+  { name: "without an AI turn", state: "finished", step: "checks" },
+  { name: "in AI's own turn", state: "working", step: "ai" },
+] as const)("names a decided file that is back at the fork's version $name", ({ state, step }) =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settle-back-" });
+        const paths = ["changed.txt", "first.txt", "kept.txt", "removed.txt"];
+        const filled = (text: string) => Object.fromEntries(paths.map((path) => [path, text]));
+        const world = yield* makeWorld(
+          root,
+          filled("base\n"),
+          filled("ours\n"),
+          filled("upstream\n"),
+          (fork) => paths.map((path) => itemAt(fork, path)),
+        );
+        writeFiles(world.folder, {
+          "changed.txt": "AI's text\n",
+          "first.txt": "ours\n",
+          "kept.txt": "AI's text\n",
+          "removed.txt": null,
+        });
+        const first = yield* settle(world, world.run);
+        expect(first.items.every(({ decision }) => decision?.by === "ai")).toBe(true);
+        expect(first.activity).toEqual([]);
+
+        git(world.folder, "checkout", "HEAD", "--", "changed.txt", "removed.txt");
+        const ai = { threadId: ThreadId.make("thread-1"), purpose: "items", requests: [] } as const;
+        const settled = yield* settle(world, { ...first, step, ai: { ...ai, state } });
+        const choices = settled.items.map(({ decision }) => decision?.choice);
+        expect(choices).toEqual(["ours", "ours", "custom", "ours"]);
+        const [line, ...others] = settled.activity.map(({ text }) => text);
+        expect(others).toEqual([]);
+        if (state === "working") {
+          expect(line).toBe(activityText.nowOurs("changed.txt, removed.txt"));
+          return;
+        }
+        const id = /changed\.txt \(git show ([0-9a-f]+)\)/u.exec(line ?? "")?.[1] ?? "none";
+        const files = `changed.txt (git show ${id}), removed.txt (AI had removed it)`;
+        expect(line).toBe(activityText.backAtOurs(files, world.fork));
+        expect(git(world.fork, "show", id)).toBe("AI's text");
+        expect((yield* settle(world, settled)).activity).toHaveLength(1);
       }),
     ),
   ),

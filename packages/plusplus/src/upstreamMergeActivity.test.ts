@@ -9,7 +9,47 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
   folderSaved: [
     "always",
     activityText.folderSaved(BRANCH, "/work/app"),
-    "The old merge folder is saved on branch keep-08bd351 in /work/app. To see one file of it, run there: git show keep-08bd351:<path>",
+    "The old merge folder is saved on branch keep-08bd351 in /work/app. To see one file of it, run there: git show keep-08bd351:<path>. Files that the project's own .gitignore names are not on it.",
+  ],
+  editsSaved: [
+    "always",
+    activityText.editsSaved(BRANCH, "/work/app"),
+    "Before the rules went on, the merge folder was saved on branch keep-08bd351 in /work/app, because it may hold your changes. To see one file of it, run there: git show keep-08bd351:<path>",
+  ],
+  oldVersions: [
+    "always",
+    activityText.oldVersions(BRANCH, 2, "a.ts, b.ts"),
+    "Not carried over: 2 files whose version in the old merge folder was the one from before the merge: a.ts, b.ts. The new folder holds the merged version. The old state is on branch keep-08bd351.",
+  ],
+  editsMoved: [
+    "always",
+    activityText.editsMoved(BRANCH, 2, "a.ts, b.ts"),
+    "Your edits in 2 files may have stood on the version from before the merge, so they were merged with the release again. Check them: a.ts, b.ts. Your version is on branch keep-08bd351.",
+  ],
+  checkRelease: [
+    "always",
+    activityText.checkRelease(BRANCH, "a.ts, b.ts"),
+    "Check that the release's change is in: a.ts, b.ts. Your version is on branch keep-08bd351.",
+  ],
+  backAtOurs: [
+    "always",
+    activityText.backAtOurs("a.ts (git show 368da00e1234)", "/work/app"),
+    "Found at your fork's version from before the merge, which skips the release's change: a.ts (git show 368da00e1234). AI had decided otherwise. To change that, edit the file in the merge folder and run the checks again. A command behind a name shows AI's earlier text; run it in /work/app. Git keeps that text until it cleans up.",
+  ],
+  nowOurs: [
+    "always",
+    activityText.nowOurs("a.ts, b.ts"),
+    "AI's decision is now your fork's version, which skips the release's change: a.ts, b.ts.",
+  ],
+  commitKept: [
+    "always",
+    activityText.commitKept(BRANCH, "/work/app"),
+    "A commit that only the missing merge folder held is saved on branch keep-08bd351 in /work/app.",
+  ],
+  changesUnread: [
+    "always",
+    activityText.changesUnread(),
+    "The changes inside the files could not be read, so a file on the list may offer only whole versions. Choose one of them, or discard this merge and start it again to read the changes.",
   ],
   changesLeft: [
     "always",
@@ -19,7 +59,7 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
   unfinishedWork: [
     "always",
     activityText.unfinishedWork(BRANCH, "a.ts, b.ts"),
-    "Not carried over, because you decide them again: a.ts, b.ts. Your version is on branch keep-08bd351.",
+    "Not carried over, because a file on the list gets its text from its decision: a.ts, b.ts. This changes no decision. The old folder's text of them is on branch keep-08bd351.",
   ],
   carriedOver: [
     "always",
@@ -65,6 +105,16 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
     "always",
     activityText.folderLeft("/work/app-rebuilding-1"),
     "An old merge folder is still at '/work/app-rebuilding-1'. The app leaves it alone. Delete it when you no longer need it.",
+  ],
+  aiStopped: [
+    "always",
+    activityText.aiStopped(),
+    "The app stopped AI, which had gone on by itself after a restart. What it did is still in the merge folder. It goes on when you continue the merge.",
+  ],
+  aiNotStopped: [
+    "step",
+    activityText.aiNotStopped("The AI thread did not respond."),
+    "The app could not stop AI, which went on by itself after a restart, and keeps trying: The AI thread did not respond.",
   ],
   tagMoved: [
     "always",

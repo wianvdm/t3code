@@ -169,3 +169,12 @@ it("breaks the long path of a folder that could not be deleted", async () => {
     expect(range.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
   }
 });
+
+it("shows a tools blocker without a tag and lets the user try again", async () => {
+  const original = mergeFixtures["blocked-tools"].snapshot;
+  const { tag: _tag, ...release } = original.release;
+  await using _app = await setup({ ...original, release });
+
+  await expect.element(page.getByText("Install the missing merge tools.")).toBeVisible();
+  await expect.element(button("Try again")).toBeEnabled();
+});

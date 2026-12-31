@@ -160,6 +160,7 @@ interface WorldOptions {
   readonly interruptLater?: boolean;
   readonly cancelError?: boolean;
   readonly detachError?: "missing" | "fatal";
+  readonly detachEndsTurn?: boolean;
   readonly headSha?: string;
   readonly remoteSha?: string;
   readonly driver?: GitVcsDriver.GitVcsDriver["Service"];
@@ -364,6 +365,9 @@ const makeWorld = Effect.fn("test.ai.makeWorld")(function* (
           }
           if (detachError === "fatal") {
             return yield* fakeFailure("detach failed");
+          }
+          if (options.detachEndsTurn === true) {
+            yield* updateShell(id, { status: "idle", activeRunId: null });
           }
           if (!(yield* Ref.get(keepSessions))) {
             yield* Ref.update(sessions, (all) => {
@@ -1254,10 +1258,33 @@ it.effect("a queued cancel failure still detaches the session", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("an interrupt timeout is not a failure after every session is detached", () =>
+it.effect.each([
+  { name: "a turn", active: { status: "running", activeRunId: "turn-1" } },
+  { name: "a subagent", active: { runningSubagentCount: 1 } },
+] as const)("$name that goes on after the detach fails the stop until the thread is gone", (row) =>
   Effect.gen(function* () {
     const initial = workingRun();
     const world = yield* makeWorld(initial, { interruptError: true });
+    yield* world.putShell(shellOf(THREAD_ID, row.active));
+    yield* Ref.set(world.sessions, new Map([[THREAD_ID, [session("session-1")]]]));
+    const stopping = yield* world.ai.stop(initial).pipe(Effect.flip, Effect.forkChild);
+    yield* TestClock.adjust("60 seconds");
+    yield* TestClock.adjust("10 seconds");
+    const { message } = yield* Fiber.join(stopping);
+    expect(message).toContain("the merge folder is still in use");
+    expect(message).toContain("delete that thread, but not its worktree");
+    expect((yield* Ref.get(world.commands)).map((command) => command.type)).toEqual([
+      "provider-session.detach",
+    ]);
+    yield* world.putShell(shellOf(THREAD_ID, { ...row.active, deletedAt: NOW }));
+    expect((yield* world.ai.stop(yield* Ref.get(world.saved))).ai?.state).toBe("stopped");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("an interrupt timeout is not a failure after every session is detached", () =>
+  Effect.gen(function* () {
+    const initial = workingRun();
+    const world = yield* makeWorld(initial, { interruptError: true, detachEndsTurn: true });
     yield* world.putShell(shellOf(THREAD_ID, { status: "running", activeRunId: "turn-1" }));
     yield* Ref.set(world.runs, new Map([[THREAD_ID, [threadRun("turn-1", "running")]]]));
     yield* Ref.set(world.sessions, new Map([[THREAD_ID, [session("session-1")]]]));

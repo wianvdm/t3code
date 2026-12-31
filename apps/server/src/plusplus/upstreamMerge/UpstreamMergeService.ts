@@ -25,6 +25,7 @@ import {
   type SubscriptionEvent,
   Tag,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -50,6 +51,9 @@ import * as Stream from "effect/Stream";
 import { ProjectService } from "../facade.ts";
 import { GitVcsDriver } from "../facade.server.ts";
 import { UpstreamMergeAccessState } from "../UpstreamMergeAccess.ts";
+import { isMergeTurnActive } from "./aiWatch.ts";
+import { trimActivity } from "./applyDecisions.ts";
+import { readBaseSha } from "./facts.ts";
 import * as KeptWork from "./keptWork.ts";
 import { MergeConfig } from "./mergeConfig.ts";
 import {
@@ -176,6 +180,25 @@ export class UpstreamMergeService extends Context.Service<
   }
 >()("t3/plusplus/upstreamMerge/UpstreamMergeService") {}
 
+/** The thread calls of a merge that waits for the user after a restart. */
+export interface PausedTurn<R> {
+  readonly isActive: (run: Run) => Effect.Effect<boolean, MergeFailure, R>;
+  readonly stop: ThreadCall<R>;
+}
+
+/** Apart from `UpstreamMergeService`, because no client or agent may call it. */
+export class PausedMerges extends Context.Service<
+  PausedMerges,
+  {
+    /**
+     * Stops every turn in the thread of a merge that a restart interrupted, however late it starts.
+     * It does so too for a merge that was being removed, and retries that removal once no turn runs.
+     * Ends when none of these merges waits any more.
+     */
+    readonly keepPaused: <R>(turn: PausedTurn<R>) => Effect.Effect<void, never, R>;
+  }
+>()("t3/plusplus/upstreamMerge/UpstreamMergeService/PausedMerges") {}
+
 const WATCH_INTERVAL = Duration.seconds(10);
 /** Counted in watch intervals: 30 seconds while CI runs, else 60. */
 const CI_REFRESH_TICKS = 3;
@@ -222,6 +245,11 @@ const stopAt = (run: Run, code: Stop["code"], message: string): Outcome => ({
 const isRefreshed = (run: Run) =>
   run.status !== "removing" && run.status !== "discarded" && run.status !== "closed";
 const isActive = (run: Run) => isRefreshed(run) && run.status !== "done";
+const needsQuietThread = (run: Run) =>
+  run.ai !== undefined && (run.status === "interrupted" || run.status === "removing");
+const isAiStopped = (text: string) => text === activityText.aiStopped();
+const isAiNotStopped = (text: string) => text.startsWith(activityText.aiNotStopped(""));
+const isAboutResumedTurn = (text: string) => isAiStopped(text) || isAiNotStopped(text);
 const isInCi = (run: Run) => run.ship?.stage === "ci";
 const isWatched = (run: Run) =>
   (run.status === "running" || run.status === "waiting") &&
@@ -351,7 +379,7 @@ const make = Effect.gen(function* () {
     });
 
   /** A call nobody asked for. Its failure is logged once per module and changes nothing. */
-  const selfMade = <A>(module: string, call: Effect.Effect<A, MergeFailure>) =>
+  const selfMade = <A, R>(module: string, call: Effect.Effect<A, MergeFailure, R>) =>
     withoutDefects(call).pipe(
       Effect.asSome,
       Effect.catch((error) => reportOnce(module, error).pipe(Effect.as(Option.none<A>()))),
@@ -620,7 +648,10 @@ const make = Effect.gen(function* () {
 
   const runCommit = Effect.fn("UpstreamMergeService.runCommit")(function* (run: Run) {
     yield* state.clearOutput(run.runId, "commit");
-    return yield* settle(run, yield* outcomeOf(run, checks.commit(run)));
+    const outcome = yield* outcomeOf(run, checks.commit(run));
+    const settled = yield* settle(run, outcome);
+    if (!("stopped" in outcome)) yield* refreshAfterCommit(run.runId);
+    return settled;
   });
 
   const callChecks = Effect.fn("UpstreamMergeService.callChecks")(function* (
@@ -890,6 +921,29 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
+  /**
+   * The offer can be hours old, and GitHub refuses a merge on an old base only at the very end. So
+   * nothing starts either while origin cannot say where the base is.
+   */
+  const requireCurrentBase = Effect.fn("UpstreamMergeService.requireCurrentBase")(function* (
+    project: MergeProject,
+    checkedSha: string,
+  ) {
+    const { baseBranch } = config;
+    const base = yield* readBaseSha(project, baseBranch).pipe(
+      Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+    );
+    if (!base.known) {
+      return yield* failure("operation_failed", `${base.reason}\nNo merge was started.`);
+    }
+    if (base.value === checkedSha) return;
+    yield* background("release check", checkReleaseUnasked(project));
+    return yield* failure(
+      "stale",
+      `origin/${baseBranch} moved since the release was checked. The release is being checked again. Start the merge when that is done.`,
+    );
+  });
+
   const readPins = Effect.fn("UpstreamMergeService.readPins")(function* (
     project: MergeProject,
     offered: Release,
@@ -898,6 +952,7 @@ const make = Effect.gen(function* () {
       return yield* failure("invalid_state", "Check the release again first.");
     }
     const { baseSha, upstreamSha } = offered.trial;
+    yield* requireCurrentBase(project, baseSha);
     const result = yield* git
       .execute({
         operation: "UpstreamMergeService.readPins",
@@ -1010,6 +1065,13 @@ const make = Effect.gen(function* () {
 
   const refreshRun = (runId: RunId) =>
     background(`refresh of ${runId}`, runLocks.withLock(runId, refreshLocked(runId)));
+
+  /** Under its own key, because a refresh that already runs may have read before the commit. */
+  const refreshAfterCommit = (runId: RunId) =>
+    background(
+      `refresh after the commit of ${runId}`,
+      runLocks.withLock(runId, refreshLocked(runId)),
+    );
 
   const rerunChecksAfterAi = (run: Run) => {
     // The same start as a fix the user saved.
@@ -1131,13 +1193,19 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** These wait for `keepPaused`, because T3 may resume a turn in the folder they delete. */
+  const heldRemovals = new Set<RunId>();
+  const launchRetry = (run: Run) => launch(withoutOldError(run), retryRemoval);
+
   const recover = Effect.gen(function* () {
     const runs = yield* state.runs;
     yield* Effect.forEach(runs, interruptRun, { discard: true });
     if (config.error !== null) return;
+    const removals = runs.filter((run) => run.status === "removing");
+    for (const { runId } of removals.filter(needsQuietThread)) heldRemovals.add(runId);
     yield* Effect.forEach(
-      runs.filter((run) => run.status === "removing"),
-      (run) => launch(withoutOldError(run), retryRemoval),
+      removals.filter((run) => !heldRemovals.has(run.runId)),
+      launchRetry,
       { discard: true },
     );
   });
@@ -1150,6 +1218,83 @@ const make = Effect.gen(function* () {
     yield* background("leftover deletion", selfMade("cleanup", cleanup.resumeDeletes()));
     yield* Effect.forkIn(ticker, scope);
   }
+
+  // After a restart
+
+  /** The page shows at most one line about a resumed turn, the one that is true now. */
+  const replaceAiLine = Effect.fn("UpstreamMergeService.replaceAiLine")(function* (
+    runId: RunId,
+    text?: string,
+  ) {
+    const at = yield* currentTime;
+    const added = text === undefined ? [] : [{ at, by: "app" as const, text }];
+    yield* store.change(runId, {}, (current) => {
+      const others = current.activity.filter(({ text }) => !isAboutResumedTurn(text));
+      return { ...current, activity: trimActivity([...others, ...added]) };
+    });
+  });
+
+  const keepPaused = Effect.fn("UpstreamMergeService.keepPaused")(function* <R>(
+    turn: PausedTurn<R>,
+  ) {
+    if (config.error !== null) return;
+    /** Seen without a turn once. T3 needs some seconds after a restart to resume one. */
+    const quiet = new Set<RunId>();
+
+    const stopTurn = Effect.fnUntraced(function* (run: Run) {
+      const shows = (isLine: (text: string) => boolean) =>
+        run.activity.some(({ text }) => isLine(text));
+      quiet.delete(run.runId);
+      yield* callThread(turn.stop(run)).pipe(
+        Effect.tapError(({ message }) =>
+          shows(isAiNotStopped)
+            ? Effect.void
+            : replaceAiLine(run.runId, activityText.aiNotStopped(message)),
+        ),
+      );
+      if (run.status === "interrupted" && !shows(isAiStopped)) {
+        yield* replaceAiLine(run.runId, activityText.aiStopped());
+      }
+    });
+
+    const retryHeldRemoval = Effect.fnUntraced(function* (run: Run) {
+      if (run.status !== "removing" || !heldRemovals.has(run.runId)) return;
+      if (!quiet.has(run.runId)) {
+        quiet.add(run.runId);
+        return;
+      }
+      heldRemovals.delete(run.runId);
+      // "Try again" may have started it already.
+      if (!(yield* FiberMap.has(steps, run.runId))) yield* launchRetry(run);
+    });
+
+    /** Whether the merge still has to be looked at. */
+    const look = Effect.fnUntraced(function* (runId: RunId) {
+      const run = yield* store.get(runId);
+      const waits = needsQuietThread(run);
+      if (waits && (yield* turn.isActive(run))) {
+        yield* stopTurn(run);
+        return true;
+      }
+      const isStale = run.status === "interrupted" ? isAiNotStopped : isAboutResumedTurn;
+      if (run.activity.some(({ text }) => isStale(text))) yield* replaceAiLine(runId);
+      if (waits) yield* retryHeldRemoval(run);
+      return waits;
+    });
+
+    let waiting = (yield* state.runs).filter(needsQuietThread).map(({ runId }) => runId);
+    while (waiting.length > 0) {
+      waiting = yield* Effect.filter(
+        waiting,
+        (runId) =>
+          selfMade("paused AI", runLocks.withLock(runId, look(runId))).pipe(
+            Effect.map(Option.getOrElse(() => true)),
+          ),
+        { concurrency: "unbounded" },
+      );
+      if (waiting.length > 0) yield* Effect.sleep(WATCH_INTERVAL);
+    }
+  });
 
   // Agents
 
@@ -1174,7 +1319,7 @@ const make = Effect.gen(function* () {
   const refuseReplacement = () =>
     Effect.fail(failure("run_active", "This project already has a merge."));
 
-  return UpstreamMergeService.of({
+  const service = UpstreamMergeService.of({
     subscribe,
     checkRelease,
     setOffer,
@@ -1343,6 +1488,18 @@ const make = Effect.gen(function* () {
       ),
     },
   });
+  return Context.make(UpstreamMergeService, service).pipe(
+    Context.add(PausedMerges, PausedMerges.of({ keepPaused })),
+  );
 });
 
-export const layer = Layer.effect(UpstreamMergeService, make);
+export const layer = Layer.effectContext(make);
+
+/** T3 resumes a cut-off turn after a restart. Belongs above the thread runtime, which can stop it. */
+export const layerPausedMerges = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const { keepPaused } = yield* PausedMerges;
+    const { stop } = yield* AiModule;
+    yield* Effect.forkScoped(keepPaused({ isActive: isMergeTurnActive, stop }));
+  }),
+);

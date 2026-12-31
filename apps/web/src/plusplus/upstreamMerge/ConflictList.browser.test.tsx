@@ -190,6 +190,23 @@ it("mutes the text of unselected filter chips", async () => {
   expect(color("All")).not.toBe(muted);
 });
 
+it("keeps the user's choices in sight on an item AI got partly decided", async () => {
+  const [feature] = decideItems;
+  const [first, second] = feature!.changes;
+  const item = {
+    ...feature!,
+    assigned: "ai" as const,
+    changes: [{ ...first!, choice: "custom" as const, locked: true as const }, second!],
+  };
+  await using app = await setup(makeDecideRun({ runId: "run-partly", step: "ai", items: [item] }));
+
+  const row = app.screen.getByRole("button", { name: /Choose the feature defaults/ });
+  await expect.element(row).toMatchTextContent("For AI1 of 2 decided by you");
+  await userEvent.click(row);
+  await expect.element(app.screen.getByText("1 of 2 decided by you").nth(1)).toBeVisible();
+  await expect.element(app.screen.getByText(/No choice yet/)).not.toBeInTheDocument();
+});
+
 it("shows a short path whole in the narrow list", async () => {
   const path = "packages/provider-core/result.ts";
   const item = { ...decideItems[0]!, path };

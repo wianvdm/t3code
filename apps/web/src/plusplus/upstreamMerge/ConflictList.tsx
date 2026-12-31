@@ -7,7 +7,7 @@ import { Button, cn, Tooltip, TooltipPopup, TooltipTrigger } from "../facade";
 import { Badge } from "../facade.upstreamMerge";
 import { useMerge } from "./mergeState";
 import type { ConflictSelection } from "./mergeView.logic";
-import { ItemBadge } from "./resolver/ItemHeader";
+import { ItemBadge, lockedChoicesText } from "./resolver/ItemHeader";
 import {
   ALL_ITEMS,
   bulkPaths,
@@ -235,6 +235,8 @@ function ConflictRow({
   readonly peek: boolean | undefined;
   readonly onActivate: () => void;
 }) {
+  const gt = useGT();
+  const lockedChoices = lockedChoicesText(item, gt);
   return (
     <button
       type="button"
@@ -253,6 +255,7 @@ function ConflictRow({
       <span className="flex shrink-0 flex-col items-end gap-1">
         <Badge variant="secondary">{item.area}</Badge>
         <ItemBadge resolved={resolved} />
+        {lockedChoices === null ? null : <Badge variant="info">{lockedChoices}</Badge>}
       </span>
     </button>
   );
@@ -266,7 +269,7 @@ function Peek({ item, onClose }: { readonly item: Item; readonly onClose: () => 
     decision?.by === "ai"
       ? gt`AI decided this item.`
       : choice === null
-        ? gt`No choice yet.`
+        ? (lockedChoicesText(item, gt) ?? gt`No choice yet.`)
         : gt`Choice: ${{ label: choice }}`;
   return (
     <div className="space-y-2 border-b bg-accent/50 p-2 text-xs">

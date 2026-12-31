@@ -447,7 +447,7 @@ const makeHarness = Effect.fnUntraced(function* (fixture: Fixture, options: Harn
         return result(0, `${mark}\n`);
       }
       if (args[0] === "rev-parse" && args.includes("--show-prefix")) return result(0);
-      if (args[0] === "ls-files") return result(0);
+      if (args.includes("ls-files")) return result(0);
       if (args[0] === "checkout-index") return result(0);
       if (args.includes("status") && args.includes("--porcelain=v1")) {
         if (
@@ -2423,13 +2423,13 @@ it.live("close offers deletion for an unmerged path and retries after the folder
   ),
 );
 
-it.live("close ignores ignored files and paths below junctions", () =>
+it.live("close ignores what the project's .gitignore names and paths below junctions", () =>
   withHarness(
     ({ fixture, harness }) =>
       Effect.gen(function* () {
         const history = addRealMergedWorktree(fixture);
-        const exclude = NodePath.join(fixture.checkout, ".git", "info", "exclude");
-        NodeFS.appendFileSync(exclude, "ignored.txt\n");
+        const rules = NodePath.join(fixture.folder, ".gitignore");
+        NodeFS.writeFileSync(rules, ".gitignore\nignored.txt\n");
         NodeFS.writeFileSync(NodePath.join(fixture.folder, "ignored.txt"), "ignored");
         yield* makeCloseRun(harness, history.merged);
         const cleanup = yield* CleanupModule;
@@ -3555,7 +3555,7 @@ it.live.each(["branch", "amended", "detached"] as const)(
           expect(refused).toHaveProperty("stopped");
           const lines = "stopped" in refused ? refused.stopped.lines.join("\n") : "";
           expect(lines).toContain(loose);
-          expect(lines).toContain(`git branch keep-1 ${loose}`);
+          expect(lines).toContain(`git branch keep-${loose.slice(0, 7)} ${loose}`);
           expect(NodeFS.existsSync(fixture.folder)).toBe(true);
           expect(realGit(fixture.folder, "rev-parse", "HEAD")).toBe(loose);
           expect(realGit(fixture.checkout, "rev-parse", BRANCH)).not.toBe("");
@@ -3605,7 +3605,7 @@ it.live("rebuild preserves an unrecorded commit with exactly the pinned parents"
         const refused = yield* cleanup.remove(yield* Ref.get(harness.current), "rebuild");
         const lines = "stopped" in refused ? refused.stopped.lines.join("\n") : "";
         expect(lines).toContain(unrecorded);
-        expect(lines).toContain(`git branch keep-1 ${unrecorded}`);
+        expect(lines).toContain(`git branch keep-${unrecorded.slice(0, 7)} ${unrecorded}`);
         expect(lines).not.toContain("Try again");
         expect(lines).not.toContain("Run the checks");
         expect(realGit(fixture.folder, "rev-parse", "HEAD")).toBe(unrecorded);

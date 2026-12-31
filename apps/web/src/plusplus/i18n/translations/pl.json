@@ -136,6 +136,7 @@
   "f1458edb28069089": "Upstream usunął ten plik",
   "81d91c92ceef3b20": "Twoja własna zmiana w teście",
   "ca8cb1097ea3baa3": "Plik generowany",
+  "3e9771584f84c486": ["Przez Ciebie: ", ["decided"], " z ", ["total"]],
   "45b05f021d050598": "Własny wybór linii",
   "5e605435d482d393": "Weź upstream",
   "9ac01f43add5439a": "Użyj wersji z upstream dla tej zmiany.",
@@ -341,6 +342,8 @@
   "4559cdcafac8e5c8": ["Sprawdzenie ", ["name"], " nie zgłosiło wyniku."],
   "f0760b48743394eb": ["Sprawdzenie ", ["name"], " zostało pominięte."],
   "0474eb6b3d2a9055": ["Sprawdzenie ", ["name"], " nie powiodło się."],
+  "eb66f19dff6b3838": "Pliki ukryte przez .gitignore, na przykład .env.local, zostaną usunięte razem ze starym folderem.",
+  "7ca64d551128fdab": "Pliki ukryte przez .gitignore, na przykład .env.local, zostaną usunięte razem z folderem scalania.",
   "1e4ffdc25fe7eba1": "Ponowna próba tu nie pomoże. Odbudowanie zachowuje twoje wybory; odrzucenie zaczyna od nowa.",
   "b24d8d7d27078ebe": "Ponowna próba tu nie pomoże. Odbuduj scalanie albo dokończ je poza aplikacją; wynik zostanie odczytany z repozytorium.",
   "247163f1533c6e71": "Gałąź się zmieniła. Ta strona pokazuje nowy stan.",
@@ -892,8 +895,8 @@
   "cbe0a0efc24be642": ["Zdecydowano ", ["decided"], " z ", ["total"]],
   "c9aae24fd4741240": "Ty",
   "142a3bea18012c84": "Reguła",
-  "2d73953823ca7484": [["position"], " z ", ["total"]],
   "abbc4bf3d8c5aec6": ["Zdecydowano o ", ["decided"], " z ", ["total"], " zmian"],
+  "2d73953823ca7484": [["position"], " z ", ["total"]],
   "fad31d8861abe682": "Ten plik nie ma kroku ponownego generowania. Scal go ręcznie lub pozwól zrobić to AI.",
   "49c6777ac4ece335": "Nie ma dwóch stron do wyboru. Wybierz, co ma się stać z tym plikiem.",
   "dabe3b528411192f": "Własny wybór linii. Edytuj wynik lub zmień zaznaczone linie.",
@@ -1244,6 +1247,30 @@
         "few": [["count"], " elementy rozpoczęte ręcznie nie są skończone. Trafią do AI."],
         "many": [["count"], " elementów rozpoczętych ręcznie nie jest skończonych. Trafią do AI."],
         "other": [["count"], " elementu rozpoczętego ręcznie nie skończono. Trafi do AI."]
+      }
+    ]
+  ],
+  "6d156bb0071a3942": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " element jest rozstrzygnięty częściowo. Trafi do AI, a Twoje zmiany będą zablokowane."
+        ],
+        "other": [
+          ["count"],
+          " elementu rozstrzygnięto częściowo. Trafi do AI, a Twoje zmiany będą zablokowane."
+        ],
+        "few": [
+          ["count"],
+          " elementy są rozstrzygnięte częściowo. Trafią do AI, a Twoje zmiany będą zablokowane."
+        ],
+        "many": [
+          ["count"],
+          " elementów jest rozstrzygniętych częściowo. Trafią do AI, a Twoje zmiany będą zablokowane."
+        ]
       }
     ]
   ],

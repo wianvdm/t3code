@@ -2,7 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { FactName, Run } from "@t3tools/contracts/plusplus/upstreamMerge";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useLocale } from "gt-react";
-import { useContext, useEffect, type ComponentProps } from "react";
+import { useContext, useEffect, type ComponentProps, type ReactNode } from "react";
 
 import { Button, cn } from "../facade";
 import { useCopyToClipboard } from "../facade.upstreamMerge";
@@ -271,29 +271,61 @@ export function TakeBackButton(props: ActionProps) {
   );
 }
 
+/** In a wrapping row of buttons it takes its own line below them. */
+function FolderLossNote({
+  size,
+  children,
+}: {
+  readonly size: ActionProps["size"];
+  readonly children: ReactNode;
+}) {
+  return (
+    <p
+      className={cn(
+        "order-last basis-full text-muted-foreground",
+        size === "sm" ? "text-xs" : "text-sm",
+      )}
+    >
+      {children}
+    </p>
+  );
+}
+
 export function RebuildButton(props: ActionProps) {
   const gt = useGT();
   return (
-    <ActionButton
-      {...props}
-      name="rebuild"
-      input={{ runId: props.run.runId }}
-      label={gt`Rebuild the merge`}
-      pendingLabel={gt`Rebuilding the merge…`}
-    />
+    <>
+      <ActionButton
+        {...props}
+        name="rebuild"
+        input={{ runId: props.run.runId }}
+        label={gt`Rebuild the merge`}
+        pendingLabel={gt`Rebuilding the merge…`}
+      />
+      <FolderLossNote size={props.size}>
+        <T>Files that .gitignore hides, such as .env.local, are deleted with the old folder.</T>
+      </FolderLossNote>
+    </>
   );
 }
 
 export function CloseMergeButton(props: ActionProps) {
   const gt = useGT();
   return (
-    <ActionButton
-      {...props}
-      name="close"
-      input={{ runId: props.run.runId }}
-      label={gt`Close this merge`}
-      pendingLabel={gt`Closing the merge…`}
-    />
+    <>
+      <ActionButton
+        {...props}
+        name="close"
+        input={{ runId: props.run.runId }}
+        label={gt`Close this merge`}
+        pendingLabel={gt`Closing the merge…`}
+      />
+      {props.view.screen === "discard-gone" ? null : (
+        <FolderLossNote size={props.size}>
+          <T>Files that .gitignore hides, such as .env.local, are deleted with the merge folder.</T>
+        </FolderLossNote>
+      )}
+    </>
   );
 }
 

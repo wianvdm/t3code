@@ -5,12 +5,15 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import { Flag } from "effect/cli";
 
+import type { Finding } from "@t3tools/contracts/plusplus/upstreamMerge";
+
 import {
   SEAM_REGISTRY_PATH,
   readFileAt,
   readFilesAt,
   parseSeamRegistry,
   type SeamRegistry,
+  type RegistryFile,
   refreshRegistry,
   SYNC_HISTORY_PATH,
   parseSyncHistory,
@@ -32,6 +35,8 @@ import {
   indentLines,
   GATE_FAILED_STOP,
   runGit,
+  runProcess,
+  shellQuote,
   upstreamReleaseRef,
   GitCommandError,
   UPSTREAM_URL,
@@ -445,6 +450,229 @@ const whitespaceGate = Effect.fn("upstream-sync.whitespaceGate")(function* (
   };
 });
 
+/** Ends the message of a stop that only a rebuild clears; the app offers Rebuild for it. */
+export const REBUILD_ADVICE = "Rebuild the merge.";
+// As many as the page names in one row.
+const MAX_NAMED_FILES = 50;
+const EXAMPLE_FILES = 3;
+const RAW_CHANGE_PATTERN = /^:(\d{6}) (\d{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) [A-Z]\d*$/;
+const ABSENT_MODE = "000000";
+// A replace ref or a grafts line could move the merge base, and with it hide what is missing.
+const REAL_HISTORY = { GIT_GRAFT_FILE: "/dev/null" };
+
+/** Mode and blob of a path on both sides. */
+interface TreeChange {
+  readonly from: string;
+  readonly to: string;
+}
+
+interface MissingFile {
+  readonly path: string;
+  /** Whether the fork changed it too. */
+  readonly isForked: boolean;
+  /** What the fork held before the merge. */
+  readonly old: string;
+  readonly upstream: string;
+  readonly held: string;
+}
+
+const isAbsent = (entry: string) => entry.startsWith(ABSENT_MODE);
+
+const runOnRealHistory = (cwd: string, args: ReadonlyArray<string>) =>
+  runProcess(cwd, {
+    command: "git",
+    args: ["--no-replace-objects", ...args],
+    env: REAL_HISTORY,
+  });
+
+// Undefined when the listing does not end with a whole record.
+function parseRawChanges(listing: string): Map<string, TreeChange> | undefined {
+  const fields = listing.split("\0");
+  if (fields.pop() !== "" || fields.length % 2 !== 0) return undefined;
+  const changes = new Map<string, TreeChange>();
+  for (let index = 0; index < fields.length; index += 2) {
+    const match = RAW_CHANGE_PATTERN.exec(fields[index]!);
+    if (match === null) return undefined;
+    const [, fromMode, toMode, fromSha, toSha] = match;
+    changes.set(fields[index + 1]!, {
+      from: `${fromMode} ${fromSha}`,
+      to: `${toMode} ${toSha}`,
+    });
+  }
+  return changes;
+}
+
+const readTreeChanges = Effect.fn("upstream-sync.readTreeChanges")(function* (
+  cwd: string,
+  [command, ...sides]: readonly [string, ...ReadonlyArray<string>],
+) {
+  const args = [command, "-r", "--raw", "--no-renames", "--exit-code", "-z", ...sides];
+  const { stdout, stderr, exitCode } = yield* runOnRealHistory(cwd, args);
+  if (exitCode !== 0 && exitCode !== 1) {
+    return yield* new GitCommandError({ args, exitCode, stdout: "", stderr });
+  }
+  const changes = parseRawChanges(stdout);
+  const isEmpty = changes?.size === 0;
+  // Exit 1 says there are changes, so an empty listing was cut off as well.
+  if (changes === undefined || isEmpty !== (exitCode === 0)) {
+    return yield* new UpstreamSyncError({
+      message: `The output of git ${args.join(" ")} was cut off.`,
+    });
+  }
+  return changes;
+});
+
+const mergeBaseOf = Effect.fn("upstream-sync.realMergeBaseOf")(function* (
+  cwd: string,
+  { baseSha, upstreamSha }: MergeShas,
+) {
+  const args = ["merge-base", baseSha, upstreamSha];
+  const result = yield* runOnRealHistory(cwd, args);
+  const sha = result.stdout.trim();
+  if (result.exitCode === 0 && FULL_OBJECT_SHA_PATTERN.test(sha)) return sha;
+  return yield* new GitCommandError({ args, ...result });
+});
+
+/**
+ * Whether a registry row accounts for the file. None does for a file missing on either side: rows
+ * describe edits of upstream files. At the old version, only overrides with ops say that the fork
+ * replaces upstream's text.
+ */
+function isExplained(row: RegistryFile | undefined, { old, upstream, held }: MissingFile): boolean {
+  if (row === undefined || isAbsent(upstream) || isAbsent(held)) return false;
+  if (held !== old) return true;
+  return (
+    "seams" in row &&
+    row.seams.every((seam) => seam.mechanism === "override" && seam.op !== undefined)
+  );
+}
+
+// The replay of the ops covers a file that both sides changed, except one with a legacy row.
+const isMissing = (row: RegistryFile | undefined, file: MissingFile): boolean =>
+  file.isForked ? row !== undefined && "legacy" in row : !isExplained(row, file);
+
+// Compares the index, which is what gets committed or amended.
+const missingFromMerge = Effect.fn("upstream-sync.missingFromMerge")(function* (
+  cwd: string,
+  shas: MergeShas,
+) {
+  const { baseSha, upstreamSha } = shas;
+  const mergeBase = yield* mergeBaseOf(cwd, shas);
+  const [byUpstream, byFork, differing] = yield* Effect.all(
+    [
+      readTreeChanges(cwd, ["diff-tree", mergeBase, upstreamSha]),
+      readTreeChanges(cwd, ["diff-tree", mergeBase, baseSha]),
+      readTreeChanges(cwd, ["diff-index", "--cached", upstreamSha]),
+    ],
+    { concurrency: 3 },
+  );
+  const files = [...byUpstream].flatMap(([path, { from, to }]): Array<MissingFile> => {
+    const held = differing.get(path)?.to;
+    if (held === undefined) return [];
+    const forked = byFork.get(path)?.to;
+    // A merged file holds more than the fork's version.
+    if (forked !== undefined && forked !== held) return [];
+    return [{ path, isForked: forked !== undefined, old: forked ?? from, upstream: to, held }];
+  });
+  const total = byUpstream.size;
+  if (files.length === 0) return { mergeBase, total, files };
+  const registry = yield* rekeyRenamedRows(cwd, {
+    registry: yield* readStagedRegistry(cwd),
+    mergeHead: upstreamSha,
+  });
+  const missing = files.filter((file) => isMissing(registry.files[file.path], file));
+  return { mergeBase, total, files: missing };
+});
+
+const stateOfMissing = ({ old, upstream, held }: MissingFile): string => {
+  if (isAbsent(upstream)) return "still holds it";
+  if (isAbsent(held)) return "lacks it";
+  return held === old ? "still holds the old version" : "holds another version";
+};
+
+interface MergePlace {
+  readonly cwd: string;
+  readonly tag: string;
+  readonly mergeBase: string;
+  readonly upstreamSha: string;
+}
+
+const repairOf = ({ mergeBase, upstreamSha }: MergePlace, file: MissingFile) => {
+  // Upstream's file would drop the fork's own change, so the command only shows what is missing.
+  if (file.isForked) {
+    return {
+      command: `diff ${mergeBase} ${upstreamSha}`,
+      advice: "The command shows upstream's change: put it in by hand, or leave it out on purpose.",
+    };
+  }
+  return {
+    command: isAbsent(file.upstream) ? "rm" : `checkout ${upstreamSha}`,
+    advice: "Take upstream's side with the command, or keep it on purpose.",
+  };
+};
+
+const missingFileFinding = (place: MergePlace, file: MissingFile): Finding => {
+  const change = isAbsent(file.upstream) ? "deleted" : "changed";
+  const forkSide = file.isForked
+    ? "the fork has its own changes in it"
+    : "the fork never changed it";
+  const { command, advice } = repairOf(place, file);
+  return {
+    path: file.path,
+    message: `Upstream ${change} this file in ${place.tag}, ${forkSide}, and the merge ${stateOfMissing(file)}. ${advice}`,
+    userOnly: true,
+    commands: [`git -C ${shellQuote(place.cwd)} ${command} -- ${shellQuote(file.path)}`],
+  };
+};
+
+// The page cannot open the full output of a check that passed, so the rest is counted here.
+function shownFindings(findings: ReadonlyArray<Finding>): ReadonlyArray<Finding> {
+  const shown = findings.slice(0, MAX_NAMED_FILES);
+  const last = shown.at(-1);
+  const more = findings.length - shown.length;
+  if (last === undefined || more === 0) return shown;
+  const message = `${last.message}\n${more} more files differ from upstream in the same way and are not named here.`;
+  return [...shown.slice(0, -1), { ...last, message }];
+}
+
+const failedOutcome = (message: string): GateOutcome => ({
+  findings: [{ message }],
+  halt: new UpstreamSyncError({
+    message,
+    detail: message,
+    stops: [{ stop: GATE_FAILED_STOP, reason: message }],
+  }),
+});
+
+/**
+ * Finds what upstream changed and the merge does not hold. Git counts a release as merged from its
+ * parents alone and never offers those changes again.
+ */
+const missingUpstreamGate = Effect.fn("upstream-sync.missingUpstreamGate")(
+  function* (cwd: string, tag: string, shas: MergeShas) {
+    const { mergeBase, total, files } = yield* missingFromMerge(cwd, shas);
+    if (files.length === 0) return CLEAR;
+    // A rebuild repairs these and carries every edit, so edits alone must never ask for one.
+    const outdated = files.filter((file) => file.held === file.old);
+    const edited = files.filter((file) => file.held !== file.old);
+    if (outdated.length > MAX_NAMED_FILES) {
+      const examples = outdated.slice(0, EXAMPLE_FILES).map((file) => file.path);
+      return failedOutcome(
+        `${outdated.length} of ${total} files that upstream changed in ${tag} are still as they were before the merge, for example: ${examples.join(", ")}. A commit of this folder would mark ${tag} as merged without them. ${REBUILD_ADVICE}`,
+      );
+    }
+    const place = { cwd, tag, mergeBase, upstreamSha: shas.upstreamSha };
+    const findings = [...outdated, ...edited].map((file) => missingFileFinding(place, file));
+    const lines = findings.map(({ path, message }) => `${path}: ${message}`);
+    return { findings: shownFindings(findings), note: lines.join("\n") } satisfies GateOutcome;
+  },
+  (gate, _cwd, tag) => {
+    const failed = (error: { readonly message: string }) =>
+      Effect.succeed(failedOutcome(`Could not compare the merge with ${tag}: ${error.message}`));
+    return gate.pipe(Effect.catchTags({ GitCommandError: failed, UpstreamSyncError: failed }));
+  },
+);
+
 const leftoversBeside = Effect.fn("upstream-sync.leftoversBeside")(function* (
   cwd: string,
   unmerged: GateOutcome,
@@ -475,11 +703,20 @@ export const mergeStateGate = Effect.fn("upstream-sync.mergeStateGate")(function
   const leftovers = cutRefreshFiles(cwd, tag, subject).pipe(
     Effect.flatMap((ours) => leftoversBeside(cwd, unmerged, ours)),
   );
-  return combinedOutcome(
-    yield* Effect.all([leftovers, markerGate(cwd, subject), whitespaceGate(cwd, subject)], {
-      concurrency: 3,
-    }),
+  const [missing, ...others] = yield* Effect.all(
+    [
+      missingUpstreamGate(cwd, tag, subject),
+      leftovers,
+      markerGate(cwd, subject),
+      whitespaceGate(cwd, subject),
+    ],
+    { concurrency: 3 },
   );
+  // A row shows a limited number of findings: what fails the check comes before what is only named.
+  const outcome = combinedOutcome(
+    missing.halt === undefined ? [...others, missing] : [missing, ...others],
+  );
+  return missing.note === undefined ? outcome : { ...outcome, note: missing.note };
 });
 
 // The pending subject of `verify` and `finish` without SHAs, stopping at the first problem.
@@ -498,13 +735,17 @@ export const verifyMergeState = Effect.fn("upstream-sync.verifyMergeState")(func
   yield* requireClear({}, untrackedGate(cwd));
   yield* requireClear({}, markerGate(cwd, subject));
   yield* requireClear({}, whitespaceGate(cwd, subject));
+  // Callers may owe their stdout to a machine reader, so the names go to stderr.
+  yield* requireClear({ events: "jsonl" }, missingUpstreamGate(cwd, tag, subject));
 
   const tree = yield* writeTree(cwd);
   return { head: subject.baseSha, mergeHead: subject.upstreamSha, tree, seamProblems };
 });
 
+const UNREGISTERED_DELTA = "unregistered fork delta: ";
+
 export const seamProblemPath = (problem: string): string | undefined => {
-  for (const prefix of ["unregistered fork delta: ", "registry entry without a fork delta: "]) {
+  for (const prefix of [UNREGISTERED_DELTA, "registry entry without a fork delta: "]) {
     if (problem.startsWith(prefix)) return problem.slice(prefix.length);
   }
   const sibling =
@@ -515,26 +756,29 @@ export const seamProblemPath = (problem: string): string | undefined => {
   return /^[^ ]+ \((.*?)\)(?: \{|:)/.exec(problem)?.[1];
 };
 
+const seamAdviceFor = (problem: string) =>
+  problem.startsWith(UNREGISTERED_DELTA)
+    ? `Take upstream's version of the file. Only if the fork needs the change, register the fork delta in ${SEAM_REGISTRY_PATH}; stage the edit`
+    : `Fix the anchor in ${SEAM_REGISTRY_PATH}; stage the edit`;
+
 function seamProblemsOutcome(tag: string, seamProblems: ReadonlyArray<string>): GateOutcome {
   if (seamProblems.length === 0) return CLEAR;
   const message = `The seam registry cannot be refreshed for ${tag}. Fix each anchor, or register each fork delta, then run verify again:\n${indentLines(seamProblems)}`;
+  // Installed older apps read this text in the stops, so it stays as it is.
+  const text = `Fix the anchor, or register the fork delta in ${SEAM_REGISTRY_PATH}; stage the edit`;
   const problems = seamProblems.map((problem) => {
     const path = seamProblemPath(problem);
-    return {
-      ...(path === undefined ? {} : { path }),
-      text: `Fix the anchor, or register the fork delta in ${SEAM_REGISTRY_PATH}; stage the edit`,
-      problem,
-    };
+    return { location: path === undefined ? {} : { path }, problem };
   });
   return {
-    findings: problems.map(({ text, problem, ...location }) => ({
+    findings: problems.map(({ location, problem }) => ({
       ...location,
-      message: `${text}: ${problem}`,
+      message: `${seamAdviceFor(problem)}: ${problem}`,
     })),
     halt: new UpstreamSyncError({
       message,
       detail: message,
-      stops: problems.map(({ text, problem, ...location }) => ({
+      stops: problems.map(({ location, problem }) => ({
         stop: GATE_FAILED_STOP,
         ...location,
         reason: `${text}, then Re-run: ${problem}`,
@@ -655,7 +899,7 @@ const planSeamRefresh = Effect.fn("upstream-sync.planSeamRefresh")(function* (
   }).pipe(Effect.mapError(asSyncError));
   const problems = [
     ...refreshed.broken,
-    ...refreshed.unregistered.map((unregistered) => `unregistered fork delta: ${unregistered}`),
+    ...refreshed.unregistered.map((unregistered) => `${UNREGISTERED_DELTA}${unregistered}`),
   ];
   if (problems.length > 0) return { problems, writes: new Map<string, string>() };
 

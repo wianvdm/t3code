@@ -14,6 +14,30 @@ export const KEEP_BRANCH = /\b(keep-[0-9a-f]{7}(?:-\d+)?)\b/u;
 // A sentence is built from the same words it is recognised by, so rewording it cannot hide it.
 const WORDS = {
   folderSaved: { scope: "always", opening: "The old merge folder is saved on branch " },
+  editsSaved: {
+    scope: "always",
+    opening: "Before the rules went on, the merge folder was saved on branch ",
+  },
+  editsMoved: {
+    scope: "always",
+    opening: "Your edits in ",
+    middle: " may have stood on the version from before the merge, ",
+  },
+  checkRelease: { scope: "always", opening: "Check that the release's change is in: " },
+  backAtOurs: {
+    scope: "always",
+    opening:
+      "Found at your fork's version from before the merge, which skips the release's change: ",
+  },
+  nowOurs: {
+    scope: "always",
+    opening: "AI's decision is now your fork's version, which skips the release's change: ",
+  },
+  commitKept: {
+    scope: "always",
+    opening: "A commit that only the missing merge folder held is saved on branch ",
+  },
+  changesUnread: { scope: "always", opening: "The changes inside the files could not be read, " },
   changesLeft: {
     scope: "always",
     opening: "The changes on branch ",
@@ -21,7 +45,7 @@ const WORDS = {
   },
   unfinishedWork: {
     scope: "always",
-    opening: "Not carried over, because you decide them again: ",
+    opening: "Not carried over, because a file on the list gets its text from its decision: ",
   },
   carriedOver: { scope: "always", opening: "Carried over your and AI's changes in " },
   unclearFiles: { scope: "always", opening: "Not carried over, check it: " },
@@ -29,6 +53,15 @@ const WORDS = {
   filesLeft: { scope: "always", opening: "Not carried over: " },
   branchGone: { scope: "always", opening: "Nothing was carried over: branch " },
   folderLeft: { scope: "always", opening: "An old merge folder is still at '" },
+  aiStopped: {
+    scope: "always",
+    opening: "The app stopped AI, which had gone on by itself after a restart. ",
+  },
+  aiNotStopped: {
+    scope: "step",
+    opening:
+      "The app could not stop AI, which went on by itself after a restart, and keeps trying: ",
+  },
   tagMoved: {
     scope: "always",
     opening: "The upstream tag ",
@@ -77,11 +110,27 @@ const ALL_WORDS: ReadonlyArray<FixedWords> = Object.values(WORDS);
 /** The run's activity lines a user must see. `files` is a list already joined for reading. */
 export const activityText = {
   folderSaved: (branch: string, checkout: string) =>
-    `${WORDS.folderSaved.opening}${branch} in ${checkout}. To see one file of it, run there: git show ${branch}:<path>`,
+    `${WORDS.folderSaved.opening}${branch} in ${checkout}. To see one file of it, run there: git show ${branch}:<path>. Files that the project's own .gitignore names are not on it.`,
+  editsSaved: (branch: string, checkout: string) =>
+    `${WORDS.editsSaved.opening}${branch} in ${checkout}, because it may hold your changes. To see one file of it, run there: git show ${branch}:<path>`,
+  oldVersions: (branch: string, fileCount: number, files: string) =>
+    `${WORDS.filesLeft.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`} whose version in the old merge folder was the one from before the merge: ${files}. The new folder holds the merged version. The old state is on branch ${branch}.`,
+  editsMoved: (branch: string, fileCount: number, files: string) =>
+    `${WORDS.editsMoved.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`}${WORDS.editsMoved.middle}so they were merged with the release again. Check them: ${files}. Your version is on branch ${branch}.`,
+  checkRelease: (branch: string, files: string) =>
+    `${WORDS.checkRelease.opening}${files}. Your version is on branch ${branch}.`,
+  /** The app cannot know who put the files back, so the line names nobody. */
+  backAtOurs: (files: string, checkout: string) =>
+    `${WORDS.backAtOurs.opening}${files}. AI had decided otherwise. To change that, edit the file in the merge folder and run the checks again. A command behind a name shows AI's earlier text; run it in ${checkout}. Git keeps that text until it cleans up.`,
+  nowOurs: (files: string) => `${WORDS.nowOurs.opening}${files}.`,
+  commitKept: (branch: string, checkout: string) =>
+    `${WORDS.commitKept.opening}${branch} in ${checkout}.`,
+  changesUnread: () =>
+    `${WORDS.changesUnread.opening}so a file on the list may offer only whole versions. Choose one of them, or discard this merge and start it again to read the changes.`,
   changesLeft: (branch: string) =>
     `${WORDS.changesLeft.opening}${branch}${WORDS.changesLeft.middle}nothing tells them from what the rules did.`,
   unfinishedWork: (branch: string, files: string) =>
-    `${WORDS.unfinishedWork.opening}${files}. Your version is on branch ${branch}.`,
+    `${WORDS.unfinishedWork.opening}${files}. This changes no decision. The old folder's text of them is on branch ${branch}.`,
   carriedOver: (branch: string, fileCount: number, files: string) =>
     `${WORDS.carriedOver.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`} from branch ${branch}: ${files}.`,
   unclearFiles: (branch: string, files: string) =>
@@ -104,6 +153,9 @@ export const activityText = {
     `${WORDS.branchGone.opening}${branch} is gone or no longer holds commit ${commit}, which the app saved there.`,
   folderLeft: (folder: string) =>
     `${WORDS.folderLeft.opening}${folder}'. The app leaves it alone. Delete it when you no longer need it.`,
+  aiStopped: () =>
+    `${WORDS.aiStopped.opening}What it did is still in the merge folder. It goes on when you continue the merge.`,
+  aiNotStopped: (reason: string) => `${WORDS.aiNotStopped.opening}${reason}`,
   tagMoved: (tag: string, sha: string) =>
     `${WORDS.tagMoved.opening}${tag}${WORDS.tagMoved.middle}${sha}.`,
   landedWithoutMerge: () =>

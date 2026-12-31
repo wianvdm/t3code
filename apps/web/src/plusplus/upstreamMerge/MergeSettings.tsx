@@ -29,6 +29,13 @@ function releaseLine({ release, view }: ReleaseRowProps, gt: Translate): string 
 
 function checkProblem(release: Release, commandError: string | undefined, gt: Translate) {
   if (commandError !== undefined) return gt`Could not reach GitHub. ${{ reason: commandError }}`;
+  if (
+    release.state === "blocked" &&
+    release.blocker?.kind === "tools" &&
+    release.tag === undefined
+  ) {
+    return release.blocker.message;
+  }
   if (release.state !== "failed" || release.error === undefined) return undefined;
   // With a tag the release was found, so the failure is the trial merge's and GitHub answered.
   return release.tag === undefined

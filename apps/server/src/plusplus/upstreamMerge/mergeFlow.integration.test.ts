@@ -881,6 +881,15 @@ it.live("a restart during discard finishes it and the same tag can start again",
       yield* Fiber.await(removing);
       yield* settled(app);
       expect(yield* current(app)).toMatchObject({ runId: discardedId, status: "discarded" });
+
+      const checkedBase = (yield* app.state.release).trial?.baseSha;
+      git(app.host.checkout, "commit", "--quiet", "--allow-empty", "-m", "move main");
+      git(app.host.checkout, "push", "--quiet", "origin", "main:main");
+      expect(yield* Effect.flip(start(app))).toMatchObject({ code: "stale" });
+      expect(yield* current(app)).toMatchObject({ runId: discardedId });
+      const checked = yield* app.service.checkRelease({ projectId: PROJECT_ID });
+      expect(checked.trial?.baseSha).not.toBe(checkedBase);
+
       const again = yield* start(app);
       expect(again.runId).not.toBe(discardedId);
       expect(again.tag).toBe(TAG);

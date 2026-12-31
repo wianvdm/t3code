@@ -10,6 +10,7 @@ import {
   type Run,
   type Stop,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -168,6 +169,8 @@ interface WorldOptions {
   readonly access?: Access;
   readonly configError?: string;
   readonly mergeBase?: string;
+  /** What origin holds as the base branch now, or null when origin cannot be reached. */
+  readonly originBase?: string | null;
   /** What a check saves right after the service reads the release for the first time. */
   readonly releaseAfterFirstRead?: Release;
   /** Exit code of the lookup for the merge branch. */
@@ -432,6 +435,13 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
     stdoutTruncated: false,
     stderrTruncated: false,
   });
+  const gitAnswer = (command: string | undefined) => {
+    if (command === "fetch") {
+      return options.originBase === null ? gitResult(128, "", "fatal: no route") : gitResult(0, "");
+    }
+    if (command === "rev-parse") return gitResult(0, `${options.originBase ?? "base"}\n`);
+    return gitResult(options.mergeBase === "" ? 1 : 0, options.mergeBase ?? "merge-base\n");
+  };
   const branchLookup = Effect.map(options.branch ?? Effect.succeed(1), (exitCode) =>
     gitResult(exitCode, "", exitCode > 1 ? "fatal: no repository\n" : ""),
   );
@@ -455,11 +465,7 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
         Layer.succeed(ProjectService.ProjectService, projectsAt("/checkout")),
         Layer.succeed(GitVcsDriver.GitVcsDriver, {
           execute: ({ args }) =>
-            args[0] === "show-ref"
-              ? branchLookup
-              : Effect.succeed(
-                  gitResult(options.mergeBase === "" ? 1 : 0, options.mergeBase ?? "merge-base\n"),
-                ),
+            args[0] === "show-ref" ? branchLookup : Effect.succeed(gitAnswer(args[0])),
         } as Pick<
           GitVcsDriver.GitVcsDriver["Service"],
           "execute"
@@ -470,13 +476,15 @@ const makeWorld = Effect.fn("test.makeWorld")(function* (options: WorldOptions =
     ),
     Layer.provideMerge(layerLogger),
   );
-  const service = Context.get(yield* Layer.build(layer), Service.UpstreamMergeService);
+  const services = yield* Layer.build(layer);
+  const service = Context.get(services, Service.UpstreamMergeService);
 
   const until = <A>(ref: SubscriptionRef.SubscriptionRef<A>, holds: (value: A) => boolean) =>
     SubscriptionRef.changes(ref).pipe(Stream.filter(holds), Stream.runHead, Effect.asVoid);
   const allCalls = SubscriptionRef.get(calls);
   return {
     service,
+    paused: Context.get(services, Service.PausedMerges),
     logs,
     /** A command logs through its caller's logger, a timer through the service's. */
     layerLogger,
@@ -631,6 +639,30 @@ it.effect("start is stale when another release is offered by now", () =>
     const refusal = yield* Effect.flip(world.service.start(START, removalThreads(world)));
 
     expect(refusal.code).toBe("stale");
+    expect(yield* world.runs).toEqual([DONE]);
+    expect(yield* world.calls).not.toContain("ai.stop");
+  }),
+);
+
+it.effect("start on a moved base is stale, starts nothing and checks the release again", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ run: DONE, originBase: "moved" });
+    const refusal = yield* Effect.flip(world.service.start(START, removalThreads(world)));
+
+    expect(refusal.code).toBe("stale");
+    yield* world.called("release.check");
+    expect(yield* world.runs).toEqual([DONE]);
+    expect(yield* world.calls).not.toContain("ai.stop");
+  }),
+);
+
+it.effect("start makes no run while origin cannot say where the base is", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ run: DONE, originBase: null });
+    const refusal = yield* Effect.flip(world.service.start(START, removalThreads(world)));
+
+    expect(refusal.code).toBe("operation_failed");
+    expect(refusal.message).toContain("no route");
     expect(yield* world.runs).toEqual([DONE]);
     expect(yield* world.calls).not.toContain("ai.stop");
   }),
@@ -797,6 +829,9 @@ it.effect.each(removals)("$name keeps its order", ({ name, run, invoke, expected
     );
     const world = yield* makeWorld({ run, behaviour: { remove } });
     if (run.status === "removing") {
+      const { turn } = yield* pausedThread(world);
+      yield* Effect.forkChild(world.paused.keepPaused(turn));
+      yield* TestClock.adjust("10 seconds");
       yield* world.called("remove close");
       yield* world.reached((saved) => saved.removal?.error !== undefined);
     }
@@ -1381,6 +1416,25 @@ it.effect("with every stub a rebuild ends stopped, also one that boot retries", 
   }),
 );
 
+it.effect("a commit shows in the facts at once, and a failed read does not undo it", () =>
+  Effect.gen(function* () {
+    const run = runOf({ step: "checks", status: "waiting", ...checksOf("passed") });
+    const facts: Run["facts"] = {
+      ...run.facts,
+      "merge-commit": { state: "yes", evidence: SHA, checkedAt: NOW },
+    };
+    const world = yield* makeWorld({ run, behaviour: { facts: Effect.succeed(facts) } });
+    yield* world.service.commit(INPUT);
+    yield* world.reached((saved) => saved.facts["merge-commit"].state === "yes");
+    expect(yield* world.count("facts.read")).toBe(1);
+
+    const offline = yield* makeWorld({ run, behaviour: { facts: Effect.fail(failed("offline")) } });
+    yield* offline.service.commit(INPUT);
+    yield* offline.called("facts.read");
+    expect(yield* offline.run).toMatchObject({ step: "commit", status: "waiting", commit: COMMIT });
+  }),
+);
+
 // Timers
 
 it.effect("a subscribe refreshes once, and a tick waits for a running command", () =>
@@ -1431,6 +1485,159 @@ it.effect("timers keep their intervals and stay quiet for a run that is done", (
     yield* world.put(runOf({ step: "ai", ai: aiOf() }));
     yield* TestClock.adjust("30 seconds");
     expect(yield* world.count("ai.watch")).toBe(3);
+  }),
+);
+
+const PAUSED = runOf({
+  step: "ai",
+  status: "interrupted",
+  items: [itemOf("a.ts", DECIDED), itemOf("b.ts", { assigned: "ai" })],
+  ai: aiOf(),
+});
+
+/** The AI thread of a paused merge, whose turn `isActive` holds. */
+const pausedThread = Effect.fn("test.pausedThread")(function* (world: World) {
+  const isActive = yield* Ref.make(false);
+  const work = (run: Run) =>
+    Ref.set(isActive, true).pipe(Effect.andThen(world.put({ ...run, status: "running" })));
+  return {
+    isActive,
+    turn: {
+      isActive: () => Ref.get(isActive),
+      stop: world.thread("ai.stop", (run) => Effect.as(Ref.set(isActive, false), run)),
+    },
+    threads: { ...removalThreads(world), resume: world.thread("ai.resume", work) },
+  };
+});
+
+it.effect("a turn resumed after a restart is stopped, however late, until the user continues", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ run: PAUSED });
+    const { isActive, turn, threads } = yield* pausedThread(world);
+    const guard = yield* Effect.forkChild(world.paused.keepPaused(turn));
+    yield* TestClock.adjust("1 minute");
+    expect(yield* world.count("ai.stop")).toBe(0);
+
+    yield* Ref.set(isActive, true);
+    yield* TestClock.adjust("1 minute");
+    expect(yield* world.count("ai.stop")).toBe(1);
+    yield* TestClock.adjust("3 hours");
+    yield* Ref.set(isActive, true);
+    yield* TestClock.adjust("1 minute");
+    expect(yield* world.count("ai.stop")).toBe(2);
+    const { activity, revision: _revision, ...kept } = yield* world.run;
+    const { activity: _none, revision: _first, ...before } = PAUSED;
+    expect(kept).toEqual(before);
+    expect(activity.map(({ text }) => text)).toEqual([activityText.aiStopped()]);
+
+    yield* world.service.continueRun(INPUT, threads);
+    yield* TestClock.adjust("1 minute");
+    yield* Fiber.join(guard);
+    expect(yield* world.count("ai.stop")).toBe(2);
+    expect(yield* world.count("ai.resume")).toBe(1);
+    expect(yield* world.run).toMatchObject({ status: "running", activity: [] });
+  }),
+);
+
+it.effect("Continue during the stop waits for it and then starts one turn", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ run: PAUSED });
+    const { isActive, turn, threads } = yield* pausedThread(world);
+    yield* Ref.set(isActive, true);
+    const ended = yield* Deferred.make<void>();
+    const stop = (run: Run) => turn.stop(run).pipe(Effect.tap(() => Deferred.await(ended)));
+    const guard = yield* Effect.forkChild(world.paused.keepPaused({ ...turn, stop }));
+    yield* TestClock.adjust("1 second");
+    expect(yield* world.count("ai.stop")).toBe(1);
+
+    const command = yield* Effect.forkChild(world.service.continueRun(INPUT, threads));
+    yield* TestClock.adjust("1 second");
+    expect(yield* world.count("ai.resume")).toBe(0);
+    yield* Deferred.succeed(ended, undefined);
+    yield* Fiber.join(command);
+    yield* TestClock.adjust("1 minute");
+    yield* Fiber.join(guard);
+    expect([yield* world.count("ai.stop"), yield* world.count("ai.resume")]).toEqual([1, 1]);
+    expect((yield* world.run).status).toBe("running");
+  }),
+);
+
+it.effect("a look during Continue leaves the turn alone that Continue took over", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ run: PAUSED });
+    const { isActive, turn, threads } = yield* pausedThread(world);
+    const guard = yield* Effect.forkChild(world.paused.keepPaused(turn));
+    yield* TestClock.adjust("1 second");
+    const started = yield* Deferred.make<void>();
+    const resume = (run: Run) => Deferred.await(started).pipe(Effect.andThen(threads.resume(run)));
+    const command = yield* Effect.forkChild(
+      world.service.continueRun(INPUT, { ...threads, resume }),
+    );
+    yield* Ref.set(isActive, true);
+    yield* TestClock.adjust("30 seconds");
+    yield* Deferred.succeed(started, undefined);
+    yield* Fiber.join(command);
+    yield* TestClock.adjust("1 minute");
+    yield* Fiber.join(guard);
+    expect([yield* world.count("ai.stop"), yield* world.count("ai.resume")]).toEqual([0, 1]);
+    expect((yield* world.run).status).toBe("running");
+  }),
+);
+
+it.effect("a stop that fails is said once, is tried again, and leaves the merge paused", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ run: PAUSED });
+    const { isActive, turn } = yield* pausedThread(world);
+    yield* Ref.set(isActive, true);
+    const stop = failingThread(world, "ai.stop");
+    yield* Effect.forkChild(world.paused.keepPaused({ ...turn, stop }));
+    yield* TestClock.adjust("25 seconds");
+    expect(yield* world.count("ai.stop")).toBe(3);
+    const { status, activity } = yield* world.run;
+    expect(status).toBe("interrupted");
+    expect(activity.map(({ text }) => text)).toEqual([
+      activityText.aiNotStopped(threadFailure.message),
+    ]);
+
+    yield* Ref.set(isActive, false);
+    yield* TestClock.adjust("10 seconds");
+    expect(yield* world.run).toMatchObject({ status: "interrupted", activity: [] });
+  }),
+);
+
+it.effect.each(["0 seconds", "5 seconds"] as const)(
+  "boot retries a removal only after the turn resumed %s later is stopped",
+  (later) =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ run: { ...removingFor("discard"), ai: aiOf() } });
+      const { isActive, turn } = yield* pausedThread(world);
+      const ended = yield* Deferred.make<void>();
+      const stop = (run: Run) => Deferred.await(ended).pipe(Effect.andThen(turn.stop(run)));
+      if (later === "0 seconds") yield* Ref.set(isActive, true);
+      const guard = yield* Effect.forkChild(world.paused.keepPaused({ ...turn, stop }));
+      yield* TestClock.adjust("5 seconds");
+      yield* Ref.set(isActive, true);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* world.count("remove discard")).toBe(0);
+
+      yield* Deferred.succeed(ended, undefined);
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.join(guard);
+      const order = ["ai.stop", "remove discard"];
+      expect((yield* world.calls).filter((call) => order.includes(call))).toEqual(order);
+      expect(yield* world.run).toMatchObject({ status: "discarded", activity: [] });
+    }),
+);
+
+it.effect.each([
+  { name: "without an AI thread", run: runOf({ step: "checks", status: "interrupted" }) },
+  { name: "that is over", run: DONE },
+])("no thread is read for a merge $name", ({ run }) =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({ run });
+    const unread = () => Effect.die("read");
+    yield* world.paused.keepPaused({ isActive: unread, stop: unread });
+    expect((yield* world.run).activity).toEqual([]);
   }),
 );
 
