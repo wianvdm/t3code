@@ -2650,6 +2650,35 @@ it.live("an old folder that cannot be proven stays where it is and is named", ()
   }),
 );
 
+it.live("a rebuild after an undone merge names only listed files with work, and counts them", () =>
+  Effect.gen(function* () {
+    const names = Array.from({ length: 13 }, (_, index) => `many/${index + 10}.txt`);
+    const filled = (text: string, of = names) => Object.fromEntries(of.map((name) => [name, text]));
+    const world = yield* makeRebuildWorld(
+      { ...filled("old\n"), "gone.txt": "old\n" },
+      { ...filled("released\n"), "gone.txt": null, "new.txt": "released\n" },
+    );
+    const { fixture, harness, during } = world;
+    const listed = [...names, "gone.txt", "new.txt"].map((path) => ({ ...PREPARED_ITEM, path }));
+    yield* during(
+      Effect.fnUntraced(function* (services) {
+        yield* rebuildAgain(harness, services);
+        git(fixture.folder, "merge", "--abort");
+        const edited = names.slice(1);
+        writeFiles(fixture.folder, filled("by hand\n", edited));
+        const run = yield* rebuildAgain(harness, services);
+        const [branch] = keepBranches(fixture);
+        expect(importanceOf(run)).toContainEqual([
+          "always",
+          activityText.unfinishedWork(branch!, `${edited.slice(0, 10).join(", ")} and 2 more`),
+        ]);
+        yield* harness.asidesGone;
+      }),
+      { rules: { items: () => listed } },
+    );
+  }),
+);
+
 it.live("open conflicts of a carry-over block, refuse a rebuild, and do not come back", () =>
   Effect.gen(function* () {
     const base = { "lines.txt": KEEPER_LINES, "binary.dat": "base\0", "gone.txt": "base\n" };
@@ -2824,10 +2853,9 @@ it.live.each(LIST_FILES)("a rebuild with $state names the file: $named", (row) =
           (branch) => git(fixture.checkout, "show", `${branch}:a.txt`) === row.text.trim(),
         );
         expect(branches).toHaveLength(1);
-        const unfinished = `Not carried over, because you decide them again: a.txt. Your version is on branch ${branches[0]}.`;
-        expect(importanceOf(run).filter(([, text]) => text.includes("decide them again"))).toEqual(
-          row.named ? [["always", unfinished]] : [],
-        );
+        const unfinished = ["always", activityText.unfinishedWork(branches[0]!, "a.txt")];
+        if (row.named) expect(importanceOf(run)).toContainEqual(unfinished);
+        else expect(importanceOf(run)).not.toContainEqual(unfinished);
         yield* harness.asidesGone;
       }),
       {
@@ -3889,10 +3917,15 @@ it.live.each([
   Effect.gen(function* () {
     const { fixture, harness, during } = yield* makeRebuildWorld();
     let oldBase = "none yet";
+    // The save itself compares with the old base too, but names a tree and not this commit.
+    const savedCommit = () => {
+      const [branch] = keepBranches(fixture);
+      return branch === undefined ? "none yet" : git(fixture.checkout, "rev-parse", branch);
+    };
     const isCarry = (args: ReadonlyArray<string>) =>
       row.hook === "failsGit"
         ? args.some((arg) => arg.startsWith("--merge-base="))
-        : args.includes("diff-tree") && args.at(-2) === oldBase;
+        : args.includes("diff-tree") && args.at(-2) === oldBase && args.at(-1) === savedCommit();
     yield* during(
       Effect.fnUntraced(function* (services) {
         yield* rebuildAgain(harness, services);
@@ -4176,13 +4209,14 @@ it.live("a failing activity write leaves the old folder where its text says", ()
         expect(NodeFS.readFileSync(NodePath.join(aside, "a.txt"), "utf8")).toBe("half done\n");
         isFull = false;
         const run = yield* rebuildAgain(harness, services);
-        expect(activityOf(run)).toContain("Not carried over, because you decide them again");
+        expect(activityOf(run)).toContain("a file on the list gets its text from its decision");
         expectCarried(fixture);
         yield* harness.asidesGone;
       }),
       {
         hooks: {
-          refusesSave: (run) => isFull && activityOf(run).includes("because you decide them again"),
+          refusesSave: (run) =>
+            isFull && activityOf(run).includes("gets its text from its decision"),
         },
       },
     );

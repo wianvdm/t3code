@@ -365,6 +365,7 @@ const rulesSectionLines = (purpose: AiPurpose): ReadonlyArray<string> => [
 
 const toolsSectionLines = (run: Run, purpose: AiPurpose): ReadonlyArray<string> => [
   `Tools (use runId "${run.runId}"):`,
+  "These tools are already loaded, possibly with a prefix such as `mcp__t3-code__t3_upstream_sync_status`; call them directly without searching, and if a call really fails, say so in the thread.",
   `- \`t3_upstream_sync_status\` (runId: "${run.runId}"): see what is open.`,
   `- \`t3_upstream_sync_item\` (runId: "${run.runId}", path): read the sides and state of one path.`,
   `- \`t3_upstream_sync_resolved\` (runId: "${run.runId}", path): name a finished path from the folder.`,

@@ -8,11 +8,14 @@ import {
 import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Struct from "effect/Struct";
 
+import { GitVcsDriver } from "../facade.server.ts";
 import {
   applyResults,
+  blobSha,
   dropRebuild,
   type FolderResult,
   folderResult,
@@ -50,6 +53,7 @@ import {
   upstreamLabels,
 } from "./mergeResult.ts";
 import { readUserCommit } from "./commit.ts";
+import { nameFiles } from "./keptWork.ts";
 import { RunStore } from "./modules.ts";
 
 type Decision = NonNullable<Item["decision"]>;
@@ -92,6 +96,8 @@ interface Outcome {
   readonly update?: Item;
   readonly note?: Activity;
   readonly folder?: FolderResult;
+  /** AI's decision that this one turned into the fork's side, with the result it had. */
+  readonly back?: { readonly path: string; readonly earlier: Sha | null };
 }
 
 /** The activity of the settle so far, kept for a settle that fails halfway. */
@@ -609,7 +615,46 @@ const settleResult = Effect.fn("SettleFolder.settleResult")(function* (
   yield* stageEdit(run, state);
   const decision = { choice, result, at, ...(skipped === undefined ? {} : { skipped }) };
   const update = yield* aiDecision(run.runId, item, decision);
-  return { update, folder: folderResult(update) };
+  const before = item.decision;
+  const isBack = before?.by === "ai" && before.choice !== "ours" && choice === "ours";
+  const back = isBack ? { back: { path: item.path, earlier: before.result } } : {};
+  return { update, folder: folderResult(update), ...back };
+});
+
+/** A command that shows AI's earlier text, which git holds since the app staged it. */
+const describeEarlier = Effect.fn("SettleFolder.describeEarlier")(function* (
+  run: Run,
+  { path, earlier }: NonNullable<Outcome["back"]>,
+) {
+  if (earlier === null) return `${path} (AI had removed it)`;
+  const store = yield* RunStore;
+  const driver = yield* GitVcsDriver.GitVcsDriver;
+  const id = blobSha(yield* store.getBlob(run.runId, earlier));
+  const lookup = yield* driver
+    .execute({
+      operation: "SettleFolder.describeEarlier",
+      cwd: run.forkCheckoutPath,
+      args: ["cat-file", "-e", id],
+      allowNonZeroExit: true,
+    })
+    .pipe(Effect.option);
+  const isThere = Option.isSome(lookup) && lookup.value.exitCode === 0;
+  return `${path} (${isThere ? `git show ${id.slice(0, 12)}` : "git cannot show AI's earlier text"})`;
+});
+
+/** Nothing tells who put a file back, but outside a turn of AI it was hardly AI's change of mind. */
+const noteBack = Effect.fn("SettleFolder.noteBack")(function* (
+  run: Run,
+  outcomes: ReadonlyArray<Outcome>,
+  at: string,
+) {
+  const back = outcomes.flatMap((outcome) => outcome.back ?? []);
+  if (back.length === 0) return [];
+  if (run.ai?.state === "working" || run.ai?.state === "waiting") {
+    return [note(at, "app", activityText.nowOurs(nameFiles(back.map(({ path }) => path))))];
+  }
+  const files = yield* Effect.forEach(back, (each) => describeEarlier(run, each));
+  return [note(at, "app", activityText.backAtOurs(nameFiles(files), run.forkCheckoutPath))];
 });
 
 const record = (entries: Entries, { note: entry }: Outcome) =>
@@ -743,6 +788,7 @@ const settleItems = Effect.fn("SettleFolder.settleItems")(function* (run: Run, e
     planned.filter(({ action }) => action === "record" || action === "record-keeping-locks"),
     entries,
   );
+  yield* addEntries(entries, yield* noteBack(current, resolved, at));
   const settled = [...inPlace, ...resolved];
   const rebuilt = yield* rebuildPlanned(current, planned, settled);
   yield* Effect.forEach(rebuilt, (outcome) => record(entries, outcome));

@@ -24,6 +24,15 @@ const WORDS = {
     middle: " may have stood on the version from before the merge, ",
   },
   checkRelease: { scope: "always", opening: "Check that the release's change is in: " },
+  backAtOurs: {
+    scope: "always",
+    opening:
+      "Found at your fork's version from before the merge, which skips the release's change: ",
+  },
+  nowOurs: {
+    scope: "always",
+    opening: "AI's decision is now your fork's version, which skips the release's change: ",
+  },
   commitKept: {
     scope: "always",
     opening: "A commit that only the missing merge folder held is saved on branch ",
@@ -36,7 +45,7 @@ const WORDS = {
   },
   unfinishedWork: {
     scope: "always",
-    opening: "Not carried over, because you decide them again: ",
+    opening: "Not carried over, because a file on the list gets its text from its decision: ",
   },
   carriedOver: { scope: "always", opening: "Carried over your and AI's changes in " },
   unclearFiles: { scope: "always", opening: "Not carried over, check it: " },
@@ -110,6 +119,10 @@ export const activityText = {
     `${WORDS.editsMoved.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`}${WORDS.editsMoved.middle}so they were merged with the release again. Check them: ${files}. Your version is on branch ${branch}.`,
   checkRelease: (branch: string, files: string) =>
     `${WORDS.checkRelease.opening}${files}. Your version is on branch ${branch}.`,
+  /** The app cannot know who put the files back, so the line names nobody. */
+  backAtOurs: (files: string, checkout: string) =>
+    `${WORDS.backAtOurs.opening}${files}. AI had decided otherwise. To change that, edit the file in the merge folder and run the checks again. A command behind a name shows AI's earlier text; run it in ${checkout}. Git keeps that text until it cleans up.`,
+  nowOurs: (files: string) => `${WORDS.nowOurs.opening}${files}.`,
   commitKept: (branch: string, checkout: string) =>
     `${WORDS.commitKept.opening}${branch} in ${checkout}.`,
   changesUnread: () =>
@@ -117,7 +130,7 @@ export const activityText = {
   changesLeft: (branch: string) =>
     `${WORDS.changesLeft.opening}${branch}${WORDS.changesLeft.middle}nothing tells them from what the rules did.`,
   unfinishedWork: (branch: string, files: string) =>
-    `${WORDS.unfinishedWork.opening}${files}. Your version is on branch ${branch}.`,
+    `${WORDS.unfinishedWork.opening}${files}. This changes no decision. The old folder's text of them is on branch ${branch}.`,
   carriedOver: (branch: string, fileCount: number, files: string) =>
     `${WORDS.carriedOver.opening}${fileCount === 1 ? "1 file" : `${fileCount} files`} from branch ${branch}: ${files}.`,
   unclearFiles: (branch: string, files: string) =>

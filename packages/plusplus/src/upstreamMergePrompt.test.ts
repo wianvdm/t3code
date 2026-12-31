@@ -113,6 +113,8 @@ const SHARED_RULES: ReadonlyArray<string> = [
 
 const CHECK_RULE =
   "Never raise a time limit, or skip or weaken a test or check, to make it pass. Only exception: an upstream test that fails because of a fork change we keep goes on `divergentTests` in plusplus/seams.json. Put the fork's assertion in a `.plusplus.test.ts` beside it; skip nothing else. If a failure looks like a busy computer, say so and leave the file alone.";
+const TOOLS_NOTE =
+  "These tools are already loaded, possibly with a prefix such as `mcp__t3-code__t3_upstream_sync_status`; call them directly without searching, and if a call really fails, say so in the thread.";
 
 describe("buildUpstreamMergePrompt", () => {
   it("states every rule for the purpose it belongs to and orders sections cleanly", () => {
@@ -141,6 +143,7 @@ describe("buildUpstreamMergePrompt", () => {
       for (const rule of SHARED_RULES) {
         expect(prompt).toContain(rule);
       }
+      expect(prompt).toContain(TOOLS_NOTE);
       for (const tool of [
         "t3_upstream_sync_status",
         "t3_upstream_sync_item",

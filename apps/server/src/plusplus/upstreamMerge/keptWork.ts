@@ -146,7 +146,7 @@ const listFiles = (place: Place | string, args: ReadonlyArray<string>, options: 
     Effect.map(({ stdout }) => stdout.split("\0").filter((part) => part !== "")),
   );
 
-const nameFiles = (paths: ReadonlyArray<string>) => {
+export const nameFiles = (paths: ReadonlyArray<string>) => {
   const names = paths.slice(0, MAX_NAMES).join(", ");
   return paths.length <= MAX_NAMES ? names : `${names} and ${paths.length - MAX_NAMES} more`;
 };
@@ -345,6 +345,11 @@ const readChanges = Effect.fn("KeptWork.readChanges")(function* (
   }
   return changes;
 });
+
+const changedPaths = (place: Place, from: string, to: string) =>
+  readChanges(place, from, to).pipe(
+    Effect.map((changes) => new Set(changes.map(({ path }) => path))),
+  );
 
 const Seams = Schema.Array(Schema.Struct({ mechanism: Schema.String }));
 const GeneratedRegistry = Schema.Struct({
@@ -587,17 +592,22 @@ export const saveEdits = Effect.fn("KeptWork.saveEdits")(function* (run: Run) {
   yield* writeJson(leftFile(place), { tree: null });
 });
 
-/** The files on the list whose text in the folder the run does not hold. */
+/**
+ * The files on the list whose text in the folder the run does not hold. One that stands as the fork
+ * had it before the merge holds no work, and an undone merge leaves nearly all of them so.
+ */
 const unfinishedFiles = Effect.fn("KeptWork.unfinishedFiles")(function* (
   run: Run,
   changes: ReadonlyArray<Change>,
+  differsFromFork: ReadonlySet<string>,
 ) {
   const store = yield* RunStore;
   const byPath = new Map(changes.map((change) => [change.path, change]));
   const unfinished: string[] = [];
   for (const { path, decision, draft } of run.items) {
     const change = byPath.get(path);
-    if (change === undefined || REGENERATED_PATHS.has(path)) continue;
+    if (change === undefined || !differsFromFork.has(path)) continue;
+    if (REGENERATED_PATHS.has(path)) continue;
     const texts = [decision?.result, draft].filter((sha) => typeof sha === "string");
     const held = yield* Effect.forEach(texts, (sha) => store.getBlob(run.runId, sha));
     const isGone = change.mode === NO_MODE && decision?.result === null;
@@ -651,8 +661,9 @@ export const save = Effect.fn("KeptWork.save")(function* (run: Run, place: Place
     baseSha: run.pins.baseSha,
     scriptFiles: { rules: marker.rules.tree, changed: scripted.map(({ path }) => path) },
   });
-  const files = yield* unfinishedFiles(run, changes);
-  const left = activityText.unfinishedWork(saved.branch, files.join(", "));
+  const differsFromFork = yield* changedPaths(place, run.pins.baseSha, tree);
+  const files = yield* unfinishedFiles(run, changes, differsFromFork);
+  const left = activityText.unfinishedWork(saved.branch, nameFiles(files));
   return { branch: saved.branch, left: files.length === 0 ? [] : [left] };
 });
 
@@ -691,11 +702,6 @@ const carryLines = (branch: string, carried: Effect.Success<ReturnType<typeof me
 };
 
 type FullRecord = CarryRecord & { readonly baseSha: string };
-
-const changedPaths = (place: Place, from: string, to: string) =>
-  readChanges(place, from, to).pipe(
-    Effect.map((changes) => new Set(changes.map(({ path }) => path))),
-  );
 
 /** The lines of a file, or null when they cannot be compared because it is no UTF-8 text. */
 const readLines = (place: Place, tree: string, path: string) =>

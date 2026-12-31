@@ -31,6 +31,16 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
     activityText.checkRelease(BRANCH, "a.ts, b.ts"),
     "Check that the release's change is in: a.ts, b.ts. Your version is on branch keep-08bd351.",
   ],
+  backAtOurs: [
+    "always",
+    activityText.backAtOurs("a.ts (git show 368da00e1234)", "/work/app"),
+    "Found at your fork's version from before the merge, which skips the release's change: a.ts (git show 368da00e1234). AI had decided otherwise. To change that, edit the file in the merge folder and run the checks again. A command behind a name shows AI's earlier text; run it in /work/app. Git keeps that text until it cleans up.",
+  ],
+  nowOurs: [
+    "always",
+    activityText.nowOurs("a.ts, b.ts"),
+    "AI's decision is now your fork's version, which skips the release's change: a.ts, b.ts.",
+  ],
   commitKept: [
     "always",
     activityText.commitKept(BRANCH, "/work/app"),
@@ -49,7 +59,7 @@ const LINES: Record<keyof typeof activityText, readonly ["always" | "step", stri
   unfinishedWork: [
     "always",
     activityText.unfinishedWork(BRANCH, "a.ts, b.ts"),
-    "Not carried over, because you decide them again: a.ts, b.ts. Your version is on branch keep-08bd351.",
+    "Not carried over, because a file on the list gets its text from its decision: a.ts, b.ts. This changes no decision. The old folder's text of them is on branch keep-08bd351.",
   ],
   carriedOver: [
     "always",

@@ -430,6 +430,7 @@ offer; **Show it again** under **Settings → About** restores it.
   matching counts. **Settle similar undecided items** repeats the item-choice buttons for its bulk
   selection; check that selection before applying it. Choices lock at handoff or before checks.
   Dropped upstream changes are listed. Reloading closes the handoff review without losing choices.
+  **You decided all N items** also counts AI's decisions.
 
 ### 3. AI
 
@@ -442,6 +443,8 @@ Skipped if AI receives nothing.
   page has no stop button for a working AI: use **Stop generation** in its thread. Pi may note there
   that it did not load project settings because the merge folder is not trusted; ignore that for this
   test. A cheap model may ask to reopen several choices at once; answer each request separately.
+- If AI says in its thread that it has no T3 tools, or the page shows **0 by AI** for a long time,
+  write to it there that the `t3_upstream_sync_…` tools are loaded and to call them directly.
 
 ### 4. Checks
 
@@ -460,10 +463,16 @@ Repair-WindowsChecks
   leave the computer alone. If a finding says it ran out of time, or a check says
   `Failed to start vp`, close other programs and run the checks again. **Run the checks again** is
   offered after every failed pass, also after a fix you made in the merge folder.
+- Expect a red first pass: without installed packages AI cannot type check its work. Use **Ask AI to
+  fix** (**it**, **both** or **all**). **Release smoke** can fail with only a stack trace, and the
+  page has no full output for it: ask AI, or read
+  `$Work/home/userdata/plusplus/upstream-merge/runs/<run>/output/checks.log`.
 - **Merge state** names files that upstream changed and that lack its change, with a
   command for each. Named files do not fail the check, so read them before you finish; your own edits
   never stop the step. More than 50 files still as they were before the merge stop it and offer
   **Rebuild the merge**.
+- A file AI had decided that is back at your fork's old version is named above the step, with the
+  command that shows AI's text. Take the release's change again, or keep your version on purpose.
 
 ### 5. Merged locally
 
@@ -527,8 +536,10 @@ merge** and says so on the page; AI can work for about ten seconds before that.
 
 Before **Rebuild the merge**, close editors and terminals in the merge folder. Every Rebuild leaves
 one local `keep-<sha>` branch with the old folder, without what `.gitignore` names. Edits are carried
-over file by file; a file back at its version from before the merge (after `git merge --abort`, for
-one) is not carried and is named. The merge page and the panel name the branch above the step, with
+over file by file; a file back at its version from before the merge is not carried and is named.
+Never run `git merge --abort` in the merge folder: it throws away AI's and your edits outside the
+decision list, and the app cannot bring back what git deleted. To start over, use Rebuild or Discard.
+A Rebuild after an abort still keeps all decisions. The merge page and the panel name the branch above the step, with
 **Copy**, and list what was not carried over. The closed **Activity** list below the step holds
 everything the app did. **Try again** after a stopped Rules step saves an edited folder on a `keep-`
 branch first.
@@ -634,7 +645,8 @@ Walk to **Merged locally**. The parents must be `91a3b221454a17c83d6134e7d4ea35d
    The output must show that number, head `sync/upstream-v0.1.16`, base
    `rehearsal/upstream-merge-v0.1.16`, and state `OPEN`. The app shows the PR number and CI, but not
    the base. Its **Merge into main** and `origin/main` labels still say `main`; they are not proof of
-   the selected base.
+   the selected base. **Read from origin and GitHub at** shows when a value last changed, not the last
+   read; push, opening the pull request and merge read origin again themselves.
 
    If `Show-RehearsalPr` throws `Wrong PR base`, or any other mismatch, do not merge and do not call
    Close. Leave the PR open, stop and report it. `Close-RehearsalPr` is only for a checked, open PR
