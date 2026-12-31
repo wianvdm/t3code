@@ -41,7 +41,7 @@ import {
 import { commitMerge, readSubject, readUserCommit } from "./commit.ts";
 import { ensureInstalled, isInstallSettled } from "./install.ts";
 import { headChangesStop } from "./outsideMerge.ts";
-import { isManifest, withDueLockfile } from "./applyDecisions.ts";
+import { isManifest, keepEditsUnderFix, withDueLockfile } from "./applyDecisions.ts";
 import { loadItems, skippedIn } from "./itemContent.ts";
 import {
   type Allowed,
@@ -704,6 +704,8 @@ const saveFix = Effect.fn("ChecksModule.saveFix")(function* (
     yield* requireUtf8(run, file);
   }
   yield* requireSettled(run, files);
+  // Before the save too: after a cut, the next lock writes the fix over the edit.
+  yield* keepEditsUnderFix(run, files);
   const results = yield* storeResults(run, files);
   const at = yield* currentTime;
   const store = yield* RunStore;

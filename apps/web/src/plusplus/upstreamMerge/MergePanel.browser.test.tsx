@@ -1125,13 +1125,12 @@ it.each(["checks", "merged", "outside", "discard-gone"] as const)(
     await using app = await livePanel(snapshot);
     await page.viewport(420, 800);
 
-    const line = page
-      .getByRole("note")
-      .getByText(/old merge folder is saved/)
-      .first();
+    // The newest line leads, so it needs no scroll to be seen.
+    const line = page.getByRole("note").getByRole("listitem").first();
+    await expect.element(line).toMatchTextContent(text.split(newest)[0]!);
     await expect.element(line).toBeInViewport({ ratio: 1 });
     await expect
-      .element(line.getByRole("button", { name: `Copy ${keptBranch}` }))
+      .element(line.getByRole("button", { name: `Copy ${newest}` }))
       .toBeInViewport({ ratio: 1 });
     const actions = app.screen.container.querySelector('[data-slot="merge-panel-actions"]')!;
     expect(line.element().compareDocumentPosition(actions)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);

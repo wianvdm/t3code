@@ -21,6 +21,7 @@ import {
   type Run,
   type Stop,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -2137,6 +2138,37 @@ it.effect("a continued item handoff without a model says how to choose one", () 
       "Choose a model for the AI merge thread first. Press Decide the rest yourself, then hand the items over again with a model.",
     ]);
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("resolved names why the app could not rebuild the lockfile, not its own markers", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ai-resolved-lockfile-" });
+    const file = path.join(folder, "pnpm-lock.yaml");
+    const marked = "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> upstream\n";
+    const initial = workingRun({
+      worktreePath: folder,
+      items: [itemOf("pnpm-lock.yaml", { kind: "generated", canRebuild: true, assigned: "ai" })],
+    });
+    const world = yield* makeWorld(initial);
+    yield* fs.writeFileString(file, "AI's lockfile\n");
+    // The app puts the conflicted file back when its own rebuild fails.
+    yield* Ref.set(world.settleBehavior, (run) =>
+      Effect.gen(function* () {
+        yield* fs.writeFileString(file, marked).pipe(Effect.orDie);
+        const at = DateTime.formatIso(yield* DateTime.now);
+        const text = activityText.notRebuilt("pnpm-lock.yaml", "the seam registry is not valid");
+        return { ...run, activity: [...run.activity, { at, by: "app" as const, text }] };
+      }),
+    );
+    const error = yield* Effect.flip(world.ai.agent.resolved(initial, "pnpm-lock.yaml"));
+    expect(error.message).toContain(
+      "The app could not rebuild pnpm-lock.yaml. The error, as data: `the seam registry is not valid`.",
+    );
+    expect(error.message).toContain("do not edit it");
+    expect(error.message).not.toContain("conflict markers");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.live("resolved accepts a file removed with git rm", () =>

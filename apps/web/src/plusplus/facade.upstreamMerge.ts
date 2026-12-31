@@ -7,6 +7,7 @@ export { RenderErrorBoundary } from "../components/RenderErrorBoundary";
 export { Badge } from "../components/ui/badge";
 export { Checkbox } from "../components/ui/checkbox";
 export { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
+export { ScrollArea } from "../components/ui/scroll-area";
 export { SidebarInset } from "../components/ui/sidebar";
 export { Spinner } from "../components/ui/spinner";
 export {

@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, describe, expect, it } from "@effect/vitest";
 import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { type Check, type Item, type Run } from "@t3tools/contracts/plusplus/upstreamMerge";
+import { isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1021,6 +1022,68 @@ describe("saveFix", () => {
     ),
   );
 
+  it.live("keeps and names the hand edits under a fix, also when the fix is cut off", () =>
+    withChecks(({ checks, create, store, folder, git, read, write }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const result = yield* store.putBlob(RUN_ID, new TextEncoder().encode("given\n"));
+        const paths = ["staged.txt", "unstaged.txt", "untouched.txt", "same.txt"];
+        const decision = { by: "you", choice: "custom", result, at: AT } as const;
+        const items = paths.map((file): Item => ({ ...lockedItem, path: file, decision }));
+        const run = yield* create({ ...failedOn([]), items });
+        for (const file of paths) yield* write(file, "given\n");
+        yield* git("add", "-A");
+        // Journals them as the app's own.
+        yield* applyResults(
+          run,
+          paths.map((file) => ({ path: file, result })),
+        );
+        yield* write("staged.txt", "staged by hand\n");
+        yield* git("add", "staged.txt");
+        yield* write("unstaged.txt", "unstaged by hand\n");
+        yield* write("same.txt", "fixed\n");
+        const fix = paths.map((file) => ({ path: file, text: "fixed\n" }));
+
+        const journal = path.join(folder, ".git", "upstream-merge-applied.json");
+        const applied = yield* fileSystem.readFileString(journal);
+        yield* fileSystem.writeFileString(journal, "not json");
+        yield* checks.saveFix(run, fix).pipe(Effect.flip);
+        expect(yield* store.get(RUN_ID)).toEqual(run);
+        expect(yield* read("unstaged.txt")).toBe("unstaged by hand\n");
+        yield* fileSystem.writeFileString(journal, applied);
+
+        const lock = path.join(folder, ".git", "index.lock");
+        yield* fileSystem.writeFileString(lock, "");
+        yield* checks.saveFix(run, fix).pipe(Effect.flip);
+        yield* fileSystem.remove(lock);
+        const cut = yield* store.get(RUN_ID);
+        expect(cut.activity).toHaveLength(1);
+        expect(isImportantActivity(cut.activity[0]!.text)).toBe("always");
+        const shownIn = Effect.fnUntraced(function* (text = "") {
+          const shown: Array<string> = [];
+          for (const match of text.matchAll(/(\S+) \(git show ([0-9a-f]+)\)/gu)) {
+            shown.push(`${match[1]}: ${yield* git("show", match[2]!)}`);
+          }
+          return shown;
+        });
+        expect(yield* shownIn(cut.activity[0]?.text)).toEqual([
+          "staged.txt: staged by hand",
+          "unstaged.txt: unstaged by hand",
+        ]);
+
+        // What the first fix wrote is the app's; the cut left only the index as it was.
+        const again = fix.map((file) => ({ ...file, text: "fixed again\n" }));
+        const saved = yield* checks.saveFix(cut, again);
+        expect(yield* read("staged.txt")).toBe("fixed again\n");
+        expect(saved.activity).toHaveLength(2);
+        expect(yield* shownIn(saved.activity[1]?.text)).toEqual(["staged.txt: staged by hand"]);
+        const last = fix.map((file) => ({ ...file, text: "fixed at last\n" }));
+        expect((yield* checks.saveFix(saved, last)).activity).toHaveLength(2);
+      }),
+    ),
+  );
+
   it.live("leaves failed checks failed after a cut, so the service lets the user save again", () =>
     withChecks(({ checks, create, store, folder }) =>
       Effect.gen(function* () {
@@ -1150,15 +1213,16 @@ describe("saveFix", () => {
   );
 
   it.live("keeps listing a deleted file that was kept, after the user fixed it", () =>
-    withChecks(({ checks, create, git }) =>
+    withChecks(({ checks, create, store, git }) =>
       Effect.gen(function* () {
         const ours = yield* git("rev-parse", "main:fork.txt");
+        const result = yield* store.putBlob(RUN_ID, new TextEncoder().encode("fork.txt\n"));
         const skipped = { whole: true, labels: ["Upstream removed this file"] };
         const kept: Item = {
           ...lockedItem,
           path: "fork.txt",
           inputs: { base: ours, ours, theirs: null },
-          decision: { by: "you", choice: "ours", result: ours, at: AT, skipped },
+          decision: { by: "you", choice: "ours", result, at: AT, skipped },
         };
         const run = yield* create({ ...failedOn(["fork.txt"]), items: [kept] });
 

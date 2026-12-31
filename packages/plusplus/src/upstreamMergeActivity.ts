@@ -31,7 +31,16 @@ const WORDS = {
   },
   nowOurs: {
     scope: "always",
-    opening: "AI's decision is now your fork's version, which skips the release's change: ",
+    opening:
+      "A file that AI had decided otherwise is now at your fork's version, which skips the release's change: ",
+  },
+  decidedChanged: {
+    scope: "always",
+    opening: "The result of your decision was changed while checks were being fixed: ",
+  },
+  editReplaced: {
+    scope: "always",
+    opening: "The app put its saved state back over an edit in the merge folder: ",
   },
   commitKept: {
     scope: "always",
@@ -123,6 +132,14 @@ export const activityText = {
   backAtOurs: (files: string, checkout: string) =>
     `${WORDS.backAtOurs.opening}${files}. AI had decided otherwise. To change that, edit the file in the merge folder and run the checks again. A command behind a name shows AI's earlier text; run it in ${checkout}. Git keeps that text until it cleans up.`,
   nowOurs: (files: string) => `${WORDS.nowOurs.opening}${files}.`,
+  /** Not even a turn proves the author: the user can edit the folder at any time. */
+  decidedChanged: (
+    files: string,
+    { checkout, inAiTurn }: { readonly checkout: string; readonly inAiTurn: boolean },
+  ) =>
+    `${WORDS.decidedChanged.opening}${files}. ${inAiTurn ? "The app found this during or right after a turn of AI." : "The app found this while AI was not working, so it cannot tell who made it."} A command behind a name shows the text from before this change; run it in ${checkout}. Git keeps that text until it cleans up.`,
+  editReplaced: (files: string, checkout: string) =>
+    `${WORDS.editReplaced.opening}${files}. It cannot tell whose edit it was. To change a file you decided, use the page ("Fix it here") or let AI fix the check. A command behind a name shows the text that was there; run it in ${checkout}. Git keeps that text until it cleans up.`,
   commitKept: (branch: string, checkout: string) =>
     `${WORDS.commitKept.opening}${branch} in ${checkout}.`,
   changesUnread: () =>

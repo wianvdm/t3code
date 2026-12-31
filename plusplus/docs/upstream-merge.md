@@ -462,7 +462,13 @@ Repair-WindowsChecks
   folder. A pass takes 15 to 25 minutes on a 16 GB Windows machine, and the first one also installs:
   leave the computer alone. If a finding says it ran out of time, or a check says
   `Failed to start vp`, close other programs and run the checks again. **Run the checks again** is
-  offered after every failed pass, also after a fix you made in the merge folder.
+  offered after every failed pass, also after a fix you made in the merge folder to a file that is
+  not on the decision list. Change a file you decided on the page, under **Fix it here**: over an edit
+  in the folder the app puts its own version back, names the file and gives a command that shows your
+  text. The app does the same when it locks your choices, and for a decided file that was edited
+  while AI worked on the rest. It keeps the edit instead, and says so above the step, for a locked
+  file once AI was asked to fix a check, and for the lockfile after a check pass unless a manifest
+  changed too.
 - Expect a red first pass: without installed packages AI cannot type check its work. Use **Ask AI to
   fix** (**it**, **both** or **all**). **Release smoke** can fail with only a stack trace, and the
   page has no full output for it: ask AI, or read
@@ -473,6 +479,8 @@ Repair-WindowsChecks
   **Rebuild the merge**.
 - A file AI had decided that is back at your fork's old version is named above the step, with the
   command that shows AI's text. Take the release's change again, or keep your version on purpose.
+- If a check fix changes a file you had decided, a line above the step names it, with the command
+  that shows the text from before. Read AI's changes to migrations before you merge into `main`.
 
 ### 5. Merged locally
 
@@ -736,6 +744,15 @@ shipping remains unproven until the first real merge.
 - An old merge folder is found by its name.
 - For 24 test files with a `legacy` row in `plusplus/seams.json`, no check notices a part of the
   release's change that you or AI took out by hand. Read your own edits in them.
+- Edit `pnpm-lock.yaml` only when AI is not working: at the end of its turn the app can rebuild the
+  file over your edit. Or ask AI to make the change.
+- The page can drop the earliest commands that show your texts, though git still holds them: past about
+  500 edited files when you lock your choices in one go, past about 50 when the app puts files back at
+  the checks or after a turn of AI. Keep your own copies when you edit that many.
+- If you delete a `.gitignore` in the merge folder without staging it, **Close this merge** can restore
+  the file and remove the folder, so the deletion is lost. Stage it, and Close stops.
+- `resolve` on the command line (the app never runs it) can regenerate a stopped `pnpm-lock.yaml` over
+  your edits. Copy your version first.
 
 Measured with v0.1.17 on a 16 GB Windows machine: 1.5 to 4 minutes from Start to the first decision,
 15 to 25 minutes for a check pass, "discarded" about 2 seconds after the click, and about 9 minutes

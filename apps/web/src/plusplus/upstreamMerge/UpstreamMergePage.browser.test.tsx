@@ -1139,7 +1139,7 @@ it("shows what a rebuild saved without a click, and the whole history by keyboar
   const texts = rebuiltActivity.map(({ text }) => text);
 
   await expect.element(important().getByText(/Not carried over, check it/)).toBeInTheDocument();
-  expect(linesIn(important())).toEqual([...texts.slice(1, 5), texts[12]]);
+  expect(linesIn(important())).toEqual([texts[12], ...texts.slice(1, 5).toReversed()]);
   const box = important().element();
   const stage = page.getByRole("heading", { name: "Your decisions" });
   expect(box.compareDocumentPosition(stage.element())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -1189,7 +1189,7 @@ it("copies a selected line as the one line it is, also around the branch", async
   });
 
   const texts = rebuiltActivity.map(({ text }) => text);
-  expect(selected).toEqual([...texts.slice(1, 5), texts[12], command]);
+  expect(selected).toEqual([command, texts[12], ...texts.slice(1, 5).toReversed()]);
 });
 
 it("drops a line about a step once the step is over, and shows a repeated one once", async () => {

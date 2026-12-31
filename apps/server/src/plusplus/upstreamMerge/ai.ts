@@ -13,6 +13,7 @@ import {
   buildUpstreamMergePrompt,
   checksForAi,
   itemsForAi,
+  rebuildFailure,
 } from "@t3tools/plusplus/upstreamMergePrompt";
 import {
   type AiPurpose,
@@ -820,10 +821,14 @@ const make = Effect.gen(function* () {
     }
     yield* requireInside(run, itemPath);
     if (ai.purpose === "items") yield* stageResolved(run, itemPath);
+    const startedAt = yield* timestamp;
     const settled = yield* decisions.settleFromFolder(run);
     if (ai.purpose !== "items") return settled;
     const after = settled.items.find((candidate) => candidate.path === itemPath);
     if (after?.decision !== undefined) return settled;
+    // The app then put the file with markers back itself.
+    const rebuild = after?.canRebuild === true ? rebuildFailure(settled, itemPath) : null;
+    if (rebuild !== null && rebuild.at >= startedAt) return yield* invalid(rebuild.text);
     const bytes = yield* fileSystem
       .readFile(path.join(run.worktreePath, itemPath))
       .pipe(Effect.option);

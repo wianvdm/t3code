@@ -22,11 +22,13 @@ import {
   type FolderState,
   isManifest,
   isRebuildDue,
+  keepLockfileEdit,
   lockItems,
   readFolder,
   rebuildLockfile,
   refreshLockfile,
   restoreLeftovers,
+  restoreLockfile,
   restorePrepared,
   stagePaths,
   withDueLockfile,
@@ -96,8 +98,16 @@ interface Outcome {
   readonly update?: Item;
   readonly note?: Activity;
   readonly folder?: FolderResult;
-  /** AI's decision that this one turned into the fork's side, with the result it had. */
-  readonly back?: { readonly path: string; readonly earlier: Sha | null };
+  /** AI's decision that this one turned into the fork's side. */
+  readonly back?: Replaced;
+  /** The user's decision whose result a check fix changed. */
+  readonly overruled?: Replaced;
+}
+
+/** A file and the result it had before. */
+interface Replaced {
+  readonly path: string;
+  readonly earlier: Sha | null;
 }
 
 /** The activity of the settle so far, kept for a settle that fails halfway. */
@@ -335,7 +345,8 @@ type RebuildAttempt =
   | { readonly result: Sha; readonly failure: null }
   | { readonly result: null; readonly failure: MergeFailure };
 
-const tryRebuild = Effect.fn("SettleFolder.tryRebuild")(function* (run: Run) {
+const tryRebuild = Effect.fn("SettleFolder.tryRebuild")(function* (run: Run, lockfile: Item) {
+  yield* keepLockfileEdit(run, lockfile);
   return yield* rebuildLockfile(run).pipe(
     Effect.map((result): RebuildAttempt => ({ result, failure: null })),
     Effect.catchTags({
@@ -519,21 +530,16 @@ const acceptFix = Effect.fn("SettleFolder.acceptFix")(function* (
   const { decision } = item;
   if (decision === undefined || decision.result === result) return { note: entry, folder };
   const update = yield* withFix(run, { ...item, decision }, { bytes: state.bytes, result });
-  return { update, note: entry, folder };
+  const replaced = { path: item.path, earlier: decision.result };
+  const overruled = decision.by === "you" ? { overruled: replaced } : {};
+  return { update, note: entry, folder, ...overruled };
 });
 
-const restoreAssigned = Effect.fn("SettleFolder.restoreAssigned")(function* (
-  run: Run,
-  { item }: Reading,
-  at: string,
-) {
-  const restored = yield* restorePrepared(run, [item.path]);
-  if (!restored.has(item.path)) return {};
-  return { note: note(at, "app", `Restored ${item.path}; it is assigned to you.`) };
-});
-
+/** Without a decision there is nothing more to say than the line that names the edit. */
 const putBack = (run: Run, planned: PlannedReading, at: string) =>
-  planned.row === "yours" ? restoreAssigned(run, planned, at) : restoreLocked(run, planned, at);
+  planned.row === "yours"
+    ? restorePrepared(run, [planned.item.path]).pipe(Effect.as({}))
+    : restoreLocked(run, planned, at);
 
 const writeSaved = (run: Run, { item }: Reading) => restoreDecision(run, item).pipe(Effect.as({}));
 
@@ -621,12 +627,12 @@ const settleResult = Effect.fn("SettleFolder.settleResult")(function* (
   return { update, folder: folderResult(update), ...back };
 });
 
-/** A command that shows AI's earlier text, which git holds since the app staged it. */
+/** A command that shows the earlier text, which git holds since the app staged it. */
 const describeEarlier = Effect.fn("SettleFolder.describeEarlier")(function* (
   run: Run,
-  { path, earlier }: NonNullable<Outcome["back"]>,
+  { path, earlier }: Replaced,
 ) {
-  if (earlier === null) return `${path} (AI had removed it)`;
+  if (earlier === null) return `${path} (there was no file before)`;
   const store = yield* RunStore;
   const driver = yield* GitVcsDriver.GitVcsDriver;
   const id = blobSha(yield* store.getBlob(run.runId, earlier));
@@ -639,7 +645,24 @@ const describeEarlier = Effect.fn("SettleFolder.describeEarlier")(function* (
     })
     .pipe(Effect.option);
   const isThere = Option.isSome(lookup) && lookup.value.exitCode === 0;
-  return `${path} (${isThere ? `git show ${id.slice(0, 12)}` : "git cannot show AI's earlier text"})`;
+  return `${path} (${isThere ? `git show ${id.slice(0, 12)}` : "git cannot show the text from before"})`;
+});
+
+const isAiTurn = ({ ai }: Run) => ai?.state === "working" || ai?.state === "waiting";
+
+const noteOverruled = Effect.fn("SettleFolder.noteOverruled")(function* (
+  run: Run,
+  outcomes: ReadonlyArray<Outcome>,
+  at: string,
+) {
+  const overruled = outcomes.flatMap((outcome) => outcome.overruled ?? []);
+  if (overruled.length === 0) return [];
+  const files = yield* Effect.forEach(overruled, (each) => describeEarlier(run, each));
+  const text = activityText.decidedChanged(nameFiles(files), {
+    checkout: run.forkCheckoutPath,
+    inAiTurn: run.ai?.state === "working",
+  });
+  return [note(at, "app", text)];
 });
 
 /** Nothing tells who put a file back, but outside a turn of AI it was hardly AI's change of mind. */
@@ -650,7 +673,7 @@ const noteBack = Effect.fn("SettleFolder.noteBack")(function* (
 ) {
   const back = outcomes.flatMap((outcome) => outcome.back ?? []);
   if (back.length === 0) return [];
-  if (run.ai?.state === "working" || run.ai?.state === "waiting") {
+  if (isAiTurn(run)) {
     return [note(at, "app", activityText.nowOurs(nameFiles(back.map(({ path }) => path))))];
   }
   const files = yield* Effect.forEach(back, (each) => describeEarlier(run, each));
@@ -688,9 +711,9 @@ const settleRebuild = Effect.fn("SettleFolder.settleRebuild")(function* (
   item: Item,
   at: string,
 ) {
-  const rebuilt = yield* tryRebuild(run);
+  const rebuilt = yield* tryRebuild(run, item);
   if (rebuilt.failure !== null) {
-    yield* restorePrepared(run, [item.path]);
+    yield* restoreLockfile(run);
     const text = activityText.notRebuilt(item.path, rebuilt.failure.message);
     const entry = note(at, "app", text);
     if (item.decision === undefined) return { note: entry };
@@ -788,6 +811,7 @@ const settleItems = Effect.fn("SettleFolder.settleItems")(function* (run: Run, e
     planned.filter(({ action }) => action === "record" || action === "record-keeping-locks"),
     entries,
   );
+  yield* addEntries(entries, yield* noteOverruled(current, inPlace, at));
   yield* addEntries(entries, yield* noteBack(current, resolved, at));
   const settled = [...inPlace, ...resolved];
   const rebuilt = yield* rebuildPlanned(current, planned, settled);
@@ -831,8 +855,10 @@ export const settleFromFolder = Effect.fn("SettleFolder.settleFromFolder")(funct
   const activity = yield* Ref.get(entries);
   const unchanged = updates.size === 0 && activity.length === 0 && !manifestChanged;
   const finish = manifestChanged ? { finish: withDueLockfile } : {};
+  const store = yield* RunStore;
   const { run: saved, moved } = unchanged
-    ? { run: current, moved: new Set<string>() }
+    ? // A restore may have named an edit in the run.
+      { run: yield* store.get(run.runId), moved: new Set<string>() }
     : yield* saveRun(current, { updates, activity, ...finish });
   // After the save: cut off before it, the folder must not look like a lock of the user's.
   yield* applyResults(
@@ -850,10 +876,11 @@ export const settleFromFolder = Effect.fn("SettleFolder.settleFromFolder")(funct
 const applyRebuild = Effect.fn("SettleFolder.applyRebuild")(function* (run: Run, item: Item) {
   const at = yield* timestamp;
   if (!manifestsSettled(run.items)) {
+    yield* keepLockfileEdit(run, item);
     const text = `${item.path} is rebuilt only after every manifest is decided.`;
     return yield* dropRebuild(run, item.path, [note(at, "app", text)]);
   }
-  const rebuilt = yield* tryRebuild(run);
+  const rebuilt = yield* tryRebuild(run, item);
   if (rebuilt.failure !== null) {
     const text = activityText.notRebuilt(item.path, rebuilt.failure.message);
     return yield* dropRebuild(run, item.path, [note(at, "app", text)]);

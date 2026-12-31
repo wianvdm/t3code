@@ -15,7 +15,7 @@ import {
   type Sha,
 } from "@t3tools/contracts/plusplus/upstreamMerge";
 import type { ScriptEvent } from "@t3tools/contracts/plusplus/upstreamMergeScript";
-import { activityText } from "@t3tools/plusplus/upstreamMergeActivity";
+import { activityText, isImportantActivity } from "@t3tools/plusplus/upstreamMergeActivity";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -580,7 +580,7 @@ it.live("restores conflict, clean, renamed and deleted entries with their origin
           after.set(path, bytes);
         }
         expect(commands.filter((args) => args[0] === "ls-tree")).toHaveLength(3);
-        expect(commands.filter((args) => args[0] === "hash-object")).toHaveLength(2);
+        expect(commands.filter((args) => args[0] === "hash-object")).toHaveLength(3);
         expect(yield* provide(world, restorePrepared(world.run, paths))).toEqual(new Set());
         for (const path of paths) {
           expect(NodeFS.readFileSync(NodePath.join(world.folder, path))).toEqual(after.get(path));
@@ -1134,6 +1134,17 @@ it.live("locks a CRLF result under text=auto without it looking changed", () =>
         const states = yield* provide(world, readFolder(locked, locked.items));
         expect(states.get("a.txt")).toMatchObject({ index: "result", worktreeChanged: false });
         expect(states.get("a.txt")?.bytes).toEqual(Buffer.from(bytes));
+        expect(locked.activity).toEqual([]);
+        // Decided on the page during a turn of AI, over a file that somebody has begun to edit.
+        NodeFS.writeFileSync(NodePath.join(world.folder, "a.txt"), "half done\r\n");
+        const working = { ...run, ai: { ...aiWork, state: "working" as const } };
+        const over = yield* provide({ ...world, run }, lockItems(working, ["a.txt"]));
+        expect(over.activity.map(({ text }) => text)).toEqual([
+          activityText.editReplaced(
+            `a.txt (git show ${gitSha(Buffer.from("half done\r\n")).slice(0, 12)})`,
+            world.fork,
+          ),
+        ]);
       }),
     ),
   ),
@@ -1345,6 +1356,110 @@ it.live("locks the user's choice over a result AI staged, once AI is not working
         expect(read(world, "a.txt")).toBe("mine\n");
         expect(git(world.folder, "show", ":a.txt")).toBe("mine");
         expect(locked.activity.map((entry) => entry.text).join()).toContain("a.txt");
+      }),
+    ),
+  ),
+);
+
+/** Texts that are lost with the file unless the lock keeps them; `null` deletes the file. */
+const HAND_EDITS: Readonly<Record<string, { readonly text: string | null; readonly how: string }>> =
+  {
+    "big.txt": { text: "a long line of text\n".repeat(40_000), how: "unstaged" },
+    "binary.bin": { text: "\u0000\u0001by hand", how: "unstaged" },
+    "crlf.txt": { text: "by hand\r\n", how: "staged" },
+    "deleted.txt": { text: null, how: "unstaged" },
+    "equal.txt": { text: "decided\n", how: "unstaged" },
+    "staged.txt": { text: "staged\n", how: "staged" },
+    "twice.txt": { text: "newer\n", how: "staged, then edited" },
+    "unstaged.txt": { text: "unstaged\n", how: "unstaged" },
+    "untouched.txt": { text: null, how: "not at all" },
+  };
+
+const editByHand = (folder: string) => {
+  for (const [path, { text, how }] of Object.entries(HAND_EDITS)) {
+    if (how === "not at all") continue;
+    const target = NodePath.join(folder, path);
+    if (text === null) NodeFS.rmSync(target);
+    else NodeFS.writeFileSync(target, how === "staged, then edited" ? "older\n" : text);
+    if (how !== "unstaged") git(folder, "add", "--", path);
+    if (how === "staged, then edited") NodeFS.writeFileSync(target, text!);
+  }
+};
+
+it.live("keeps and names every edit that a lock writes over, and nothing else", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const paths = Object.keys(HAND_EDITS);
+        const filesOf = (text: string) => Object.fromEntries(paths.map((path) => [path, text]));
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-lock-over-edits-" });
+        const world = yield* makeWorld(
+          root,
+          filesOf("base\n"),
+          filesOf("ours\n"),
+          filesOf("upstream\n"),
+          (fork) => paths.map((path) => itemAt(fork, path)),
+        );
+        const result = yield* put(world, "decided\n");
+        const run = { ...world.run, items: world.run.items.map((item) => decided(item, result)) };
+        yield* Ref.set(world.current, run);
+        editByHand(world.folder);
+
+        const locked = yield* provide(world, lockItems(run, "all"));
+        expect(locked.items.every((item) => item.locked)).toBe(true);
+        for (const path of paths) expect(read(world, path), path).toBe("decided\n");
+        const lines = locked.activity.filter(({ text }) => isImportantActivity(text) !== null);
+        const named = lines.flatMap(({ text }) => [
+          ...text.matchAll(/([a-z]+\.(?:txt|bin)) \(([^)]+)\)/gu),
+        ]);
+        const shown = named.map(([, path, command]) => {
+          if (!command!.startsWith("git show ")) return `${path}: ${command}`;
+          const id = command!.slice("git show ".length);
+          const kept = NodeChildProcess.execFileSync("git", ["-C", world.fork, "show", id]);
+          return `${path}: ${kept.toString("utf8")}`;
+        });
+        expect(shown.toSorted()).toEqual([
+          `big.txt: ${HAND_EDITS["big.txt"]!.text}`,
+          "binary.bin: \u0000\u0001by hand",
+          "crlf.txt: by hand\r\n",
+          "deleted.txt: there was no file",
+          "staged.txt: staged\n",
+          "twice.txt: newer\n",
+          "twice.txt: older\n",
+          "unstaged.txt: unstaged\n",
+        ]);
+
+        const again = { ...locked, items: run.items };
+        yield* Ref.set(world.current, again);
+        const relocked = yield* provide(world, lockItems(again, "all"));
+        expect(relocked.activity).toEqual(locked.activity);
+      }),
+    ),
+  ),
+);
+
+it.live("stops before a lock writes over a file that git cannot keep", () =>
+  live(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* conflictedWorld("t3-lock-unreadable-");
+        const target = NodePath.join(world.folder, "a.txt");
+        NodeFS.rmSync(target);
+        NodeFS.mkdirSync(target);
+        const run = {
+          ...world.run,
+          items: [decided(world.run.items[0]!, yield* put(world, "mine\n"))],
+        };
+        yield* Ref.set(world.current, run);
+        const refused = yield* provide(world, lockItems(run, "all")).pipe(Effect.flip);
+        // The rest is git's own reason, which differs between systems.
+        expect(refused.message).toMatch(
+          /^Git could not read or update the merge folder\. .*a\.txt/u,
+        );
+        expect(NodeFS.statSync(target).isDirectory()).toBe(true);
+        expect(indexState(world.folder, "a.txt")).toBe("unmerged");
+        expect(yield* Ref.get(world.current)).toEqual(run);
       }),
     ),
   ),
