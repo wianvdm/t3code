@@ -6,3 +6,4 @@ export {
   EnvironmentAuthorizationError,
 } from "../auth.ts";
 export { ProjectId, ThreadId } from "../baseSchemas.ts";
+export { ModelSelection } from "../modelSelection.ts";

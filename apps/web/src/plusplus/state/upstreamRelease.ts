@@ -1,131 +1,29 @@
-import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { getMessages, msg } from "gt-react";
-import { useEffect } from "react";
+import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { UPSTREAM_MERGE_WS_METHODS } from "@t3tools/contracts/plusplus/upstreamMerge";
 
-import {
-  isUpstreamCacheEntryFresh,
-  isUpstreamReleaseNotificationBuild,
-  pickForkProject,
-  readCachedUpstreamRelease,
-  refreshUpstreamReleaseIfStale,
-  refreshUpstreamReleaseNow,
-  shouldDeferUpstreamMerge,
-  UPSTREAM_POLL_INTERVAL_MS,
-  type UpstreamReleaseResult,
-} from "../upstreamRelease.logic";
-import {
-  stackedThreadToast,
-  toastManager,
-  useLiveRefresh,
-  appAtomRegistry,
-  readDesktopUpdateState,
-  readProjects,
-  useProjects,
-} from "../facade";
-import { openUpstreamSyncDialog } from "../upstreamSync/upstreamSyncState";
-import {
-  noUpstreamMergeAccessAtom,
-  readUpstreamMergeAccess,
-  upstreamMergeAccess,
-} from "./upstreamMergeAccess";
+import { appAtomRegistry, connectionAtomRuntime, readProjects } from "../facade";
+import { pickUpstreamMergeProject } from "../upstreamRelease.logic";
 
-function getInitialUpstreamReleaseState(): UpstreamReleaseResult | null {
-  if (!isUpstreamReleaseNotificationBuild) {
-    return null;
-  }
-  const cached = readCachedUpstreamRelease();
-  if (!cached || !isUpstreamCacheEntryFresh(cached, Date.now())) {
-    return null;
-  }
-  return cached.result;
-}
-
-export const upstreamReleaseStateAtom = Atom.make<UpstreamReleaseResult | null>(
-  getInitialUpstreamReleaseState(),
-).pipe(Atom.keepAlive, Atom.withLabel("upstream-release:state"));
-
-async function refreshAndPublishIfStale(): Promise<void> {
-  const result = await refreshUpstreamReleaseIfStale();
-  appAtomRegistry.set(upstreamReleaseStateAtom, result);
-}
-
-/** Only the fork checkout's environment can authorize its upstream-merge UI. */
-export function useUpstreamMergeEligible(): boolean {
-  const projects = useProjects();
-  const projectRef = isUpstreamReleaseNotificationBuild ? pickForkProject(projects) : null;
-  const access = useAtomValue(
-    projectRef === null
-      ? noUpstreamMergeAccessAtom
-      : upstreamMergeAccess({ environmentId: projectRef.environmentId, input: {} }),
-  );
-  return projectRef !== null && AsyncResult.getOrElse(access, () => false);
-}
-
-export function useUpstreamReleasePolling(): void {
-  const eligible = useUpstreamMergeEligible();
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks GitHub once when a matching fork checkout appears
-  useEffect(() => {
-    if (!eligible) {
-      return;
-    }
-    void refreshAndPublishIfStale();
-  }, [eligible]);
-
-  useLiveRefresh(eligible ? () => void refreshAndPublishIfStale() : null, {
-    enabled: eligible,
-    key: "upstream-release",
-    intervalMs: UPSTREAM_POLL_INTERVAL_MS,
-  });
-}
-
-export function useUpstreamRelease(): UpstreamReleaseResult | null {
-  return useAtomValue(upstreamReleaseStateAtom);
-}
+const checkRelease = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:plusplus:check-upstream-release",
+  tag: UPSTREAM_MERGE_WS_METHODS.checkRelease,
+});
 
 export async function runManualUpstreamCheck(): Promise<void> {
-  const projectRef = isUpstreamReleaseNotificationBuild ? pickForkProject(readProjects()) : null;
-  if (projectRef === null || !(await readUpstreamMergeAccess(projectRef.environmentId))) {
-    return;
-  }
+  const projectRef = pickUpstreamMergeProject(readProjects());
+  if (projectRef === null) return;
 
-  const result = await refreshUpstreamReleaseNow();
-  appAtomRegistry.set(upstreamReleaseStateAtom, result);
-
-  const m = await getMessages();
-
-  if (result.kind === "unknown") {
-    toastManager.add(
-      stackedThreadToast({
-        type: "error",
-        title: m(msg("Could not check upstream releases")),
-        description: result.reason,
-      }),
-    );
-    return;
-  }
-
-  if (result.kind === "unmerged") {
-    const shouldDeferMerge = shouldDeferUpstreamMerge(readDesktopUpdateState());
-    const toastId = toastManager.add(
-      stackedThreadToast({
-        type: "info",
-        title: m(msg`Upstream ${{ tag: result.tag }} is ready to merge`),
-        ...(shouldDeferMerge
-          ? {
-              description: m(msg("Update the fork first, then merge upstream.")),
-            }
-          : {
-              actionProps: {
-                children: m(msg("Merge upstream")),
-                onClick: () => {
-                  toastManager.close(toastId);
-                  openUpstreamSyncDialog();
-                },
-              },
-            }),
-      }),
-    );
-  }
+  await runAtomCommand(
+    appAtomRegistry,
+    checkRelease,
+    {
+      environmentId: projectRef.environmentId,
+      input: { projectId: projectRef.projectId },
+    },
+    {
+      label: "check upstream release",
+      reportFailure: false,
+      reportDefect: false,
+    },
+  );
 }

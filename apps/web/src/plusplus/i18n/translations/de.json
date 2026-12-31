@@ -113,127 +113,1229 @@
     },
     ". Standardmäßig deaktiviert."
   ],
-  "69901da3440a7a01": "Upstream-Release",
-  "9f1cbd6d2bf3002d": [["tag"], "-Merge: ", ["status"]],
-  "d6b728fc071adc65": "Der Merge läuft in einem eigenen Worktree. Es wird nichts gepusht.",
-  "d75d79c7676b5101": "Der Status des Upstream-Release ist nicht verfügbar.",
-  "60bce0f4465f3c6b": "Die Release-Prüfung ist fehlgeschlagen. Versuche es erneut.",
-  "145c46493a97ca8e": [["tag"], " kann gemergt werden"],
-  "e9df662299c05b31": "Aktualisiere zuerst die Fork-App und starte dann den Merge.",
-  "a1c059f5f68e2fa2": "Führt das Release in einem eigenen Worktree zusammen. Es wird nichts gepusht.",
-  "cbec521b8e13f91d": "Upstream-Basis",
-  "425b7f80152a3d25": "Zur Prüfung angehalten",
-  "baf3ee23e4a91961": "Bereit zum Abschließen",
-  "153dca26049e2574": "Abgeschlossen",
+  "cc61c0e08d01bcfe": "Alle",
+  "4c86204b50608099": "Unentschieden",
+  "e1a9aced12e88551": "KI",
+  "a4cd9d9132538977": "Jede Art",
+  "e9d1b90a9c66d781": "Jeder Bereich",
+  "408171f93cda5fb6": "Die KI hat dieses Element entschieden.",
+  "3fbc4b928e63ad16": "Noch keine Auswahl.",
+  "0ebfd6b7bd046260": ["Auswahl: ", ["label"]],
+  "a80584b6f3bc986f": " Gesperrt.",
+  "74f3d74f4f27ffb0": [["shown"], " von ", ["total"], " Elementen"],
+  "668a029f101b3c7b": "Beide Seiten geändert",
+  "3504551575163a28": "Deine Änderung braucht einen neuen Platz",
+  "f1458edb28069089": "Upstream hat diese Datei gelöscht",
+  "81d91c92ceef3b20": "Deine eigene Teständerung",
+  "ca8cb1097ea3baa3": "Generierte Datei",
+  "3e9771584f84c486": [["decided"], " von ", ["total"], " von dir entschieden"],
+  "45b05f021d050598": "Eigene Zeilenauswahl",
+  "5e605435d482d393": "Upstream übernehmen",
+  "9ac01f43add5439a": "Die Upstream-Version für diese Änderung verwenden.",
+  "446e626a59bbf7ff": "Unsere behalten",
+  "6e4f4f6b35e59219": "Dein Fork behält seine Version. Git verzeichnet trotzdem das ganze Release als gemergt und bietet diese übersprungene Upstream-Änderung nicht erneut an.",
+  "54a6cd24a0d5ab76": "Beide behalten",
+  "0b455f40d1a359b7": "Beide Änderungen ins Ergebnis übernehmen und dann die Zeilen prüfen.",
+  "b600e5e0833d739d": "Meine Änderung selbst einfügen",
+  "7f720866f3a43a2a": "Die Zeilen deines Forks bearbeiten und in den neu geschriebenen Upstream-Code einfügen.",
+  "41ff1e55f7370413": "Meine Änderung verwerfen, Upstream-Code nutzen",
+  "5a19b3bf3f9aa73e": "Den neu geschriebenen Upstream-Code verwenden und die Änderung deines Forks verwerfen.",
+  "143265aa6d6e12af": "KI meine Änderung einfügen lassen",
+  "77d67c7b1b711bc5": "Die KI fügt die Änderung deines Forks ein und kann dich bitten, eine Entscheidung erneut zu öffnen.",
+  "bc567e010e458924": "Meine Änderung erneut anwenden",
+  "b833a745a47c027d": "Deine bewusste Teständerung auf die Upstream-Datei erneut anwenden.",
+  "6b191bc1d25a56a3": "Upstream-Datei nutzen, meine Änderung verwerfen",
+  "7ebdb32486e9625a": "Die Upstream-Datei verwenden und deine bewusste Teständerung verwerfen.",
+  "e2b4f3ff766fd7e3": "Neu erzeugen",
+  "529d49c807c2f19c": "Diese generierte Datei aus den geklärten Quellen neu erzeugen.",
+  "b79104d85bcd9b4a": "Meine Datei unverändert lassen",
+  "3f7869de8f921f9f": "Die aktuelle generierte Datei behalten und die generierten Upstream-Änderungen überspringen. Git verzeichnet trotzdem das ganze Release als gemergt und bietet diese übersprungene Upstream-Änderung nicht erneut an.",
+  "018d1d3f1a7e8a42": "Selbst zusammenführen",
+  "c832ffd1da75524a": "Für diese Datei gibt es keinen Neuerzeugungsschritt. Gib die zusammengeführten Zeilen selbst ein.",
+  "55da23259f97f501": "KI zusammenführen lassen",
+  "61d3d8342708df04": "Die KI führt beide Versionen zusammen und kann dich bitten, eine Entscheidung erneut zu öffnen.",
+  "bcc126fed1055970": "Meine Datei behalten",
+  "26def1874433b30d": "Die Datei und deine Änderungen behalten und die Löschung durch Upstream überspringen. Git verzeichnet trotzdem das ganze Release als gemergt und bietet diese übersprungene Upstream-Änderung nicht erneut an.",
+  "c7d7c7a751d67f3f": "Auch löschen, meine Änderungen verwerfen",
+  "740a2310003a6e33": "Die Löschung durch Upstream annehmen und die Änderungen deines Forks verwerfen.",
+  "f39b21532e6a5cbb": "KI meine Änderungen in den neuen Code übertragen lassen",
+  "52024a2f53f3a986": "Die KI überträgt deine Änderungen und kann dich bitten, eine Entscheidung erneut zu öffnen.",
+  "3e5edb3c70869b10": "Git verzeichnet trotzdem das ganze Release als gemergt und bietet diese übersprungene Upstream-Änderung nicht erneut an.",
+  "a1afb4ef157c0ebf": "Der KI überlassen",
+  "f21004b0d1851bbe": "Die KI bearbeitet dieses Element und kann dich bitten, eine Entscheidung erneut zu öffnen.",
+  "f8e18a72aedf4f94": "Alle der KI überlassen",
+  "fad47558656bd005": "Alle angezeigten offenen Elemente:",
+  "e26f0c9b1a738c51": "Weniger Filter",
+  "2587d509ab533f80": "Mehr Filter",
+  "538a7439b6b10f41": "Nichts passt zu diesen Filtern.",
+  "c98bf558c4ff405c": "Aus dem Repository gelesen",
+  "8d237c21512045de": "Nein",
+  "e0cd8da1b19a11bb": "Noch nicht",
+  "85c6fc000e373efc": "Für diesen Merge nicht gefunden.",
+  "c346049e473b5127": "Keine Konflikte mehr",
+  "28f960f10eccdde2": "Prüfungen bestanden",
+  "623f1af6870159ee": "Der zweite Elternteil des Merge-Commits ist das Upstream-Tag",
+  "dcb161bc17fcd7df": "Branch gepusht",
+  "96d6e664ee9ed6b3": "PR offen",
+  "4ebd6f217417201f": "CI grün",
+  "725492ce06defc06": "Tag von origin/main erreichbar",
+  "01f5ee762cb57fa6": "Wird gezählt, sobald die Regeln jede Datei geprüft haben.",
+  "f5d6a125ffd95b32": [
+    ["undecided"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "ist",
+        "other": "sind"
+      }
+    ],
+    " unentschieden. ",
+    ["forAi"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "ist",
+        "other": "sind"
+      }
+    ],
+    " für die KI."
+  ],
+  "dea51e67a3a4c2c3": ["Für die KI übrig oder warten auf dich: ", ["left"], "."],
+  "111ff593229d9960": "Das Ergebnis jeder Prüfung wird gelesen.",
+  "14f94abc71407f4c": [
+    ["checks"],
+    " sind fehlgeschlagen. Sie werden zusammen angezeigt, damit sie in einem Durchlauf behoben werden können."
+  ],
+  "cf1dec186dbbaba5": "Beide Eltern werden aus git gelesen, sobald der Merge-Commit existiert.",
+  "d916ea6c5b97b9bf": "Der Merge-Branch wird von origin gelesen.",
+  "f9de8e64a0fa601d": "Die Pull-Request-Liste wird gelesen.",
+  "5cddcf82c169e6e5": "Die Prüfungen des Pull Requests werden gelesen.",
+  "bede2c6a0ad1153a": ["Es wird gelesen, ob origin/main ", ["tag"], " erreicht."],
+  "76022d064da7e7d3": "Die vollständige Prüfliste ist erfolgreich.",
+  "5a07bbe12745bf08": [["sha"], " hat die Eltern ", ["forkSha"], " und ", ["upSha"], "."],
+  "e451dea33d9a76ba": "Der Merge-Branch ist auf origin.",
+  "7db09bd5999acbcc": ["PR #", ["pr"], " wurde geöffnet."],
+  "1429c98c2ef6af77": ["PR #", ["pr"], " ist offen."],
+  "980d5a64b8a3d250": "Die erforderlichen Prüfungen des Pull Requests sind erfolgreich.",
+  "239ac9e769d16a1d": ["Git erreicht ", ["tag"], " von origin/main."],
+  "82b2e67bfc0a5494": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Element hat ein erfasstes Ergebnis."],
+        "other": ["Für alle ", ["count"], " Elemente ist ein Ergebnis erfasst."]
+      }
+    ]
+  ],
+  "6488a89429ce671f": "Ja",
+  "1168d0b54232a485": "Fehlgeschlagen",
+  "216cb13e51775c2c": "Noch nicht",
+  "85f11a02707e14fa": ["Zeile ", ["line"]],
+  "251d16c3adfe2fa1": ["Inhalt von ", ["path"]],
+  "6241d0f12b0f377d": "Dies ist eine Binärdatei, daher kann sie hier nicht bearbeitet werden.",
+  "138dd53ba33c7d67": "Diese Datei ist zu groß, um sie hier zu bearbeiten.",
+  "44d4daceb5112eeb": "Es gibt keinen Dateitext, der hier bearbeitet werden könnte.",
+  "5eaca96f6c8b7914": "Das kannst nur du tun.",
+  "a807c540eadaca0f": "Behebe dieses Problem zuerst.",
+  "cea7bdea4a0796d0": "Behebe es unten.",
+  "befbb80a964c650c": "Bitte die KI, es zu beheben.",
+  "8145ea3f7a01b052": "In Warteschlange",
+  "75a497b90e7a8b35": "Wird ausgeführt",
+  "327258fbc950daa0": "Bestanden",
+  "a9c43694bcaed5c3": "Fehlgeschlagen",
+  "65e58e63603ef60c": "Übersprungen",
+  "b08d76138a9ffcfe": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Sekunde"],
+        "other": [["count"], " Sekunden"]
+      }
+    ]
+  ],
+  "cf569fa5c17be3bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Minute"],
+        "other": [["count"], " Minuten"]
+      }
+    ]
+  ],
+  "86df38dc79ddadb3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Stunde"],
+        "other": [["count"], " Stunden"]
+      }
+    ]
+  ],
+  "cf7c178b824576a8": "Keine Prüfung nennt diese Datei jetzt. Dein Text bleibt erhalten.",
+  "c3ca2bccdc0ba62c": "Diese Datei hat sich geändert, nachdem du zu tippen begonnen hast. Dein Text bleibt erhalten; beim Speichern ersetzt er die Datei.",
+  "185df133509b421e": "Datei im aktuellen Zustand anzeigen",
+  "d2b1c9df903062e9": "Datei im aktuellen Zustand verwenden",
+  "15720e6af3063557": "Die Datei konnte nicht geladen werden.",
+  "04e0d033d62c665e": "Datei wird geladen…",
+  "22f8e277d8037af4": "Bitte die KI, es zu beheben.",
+  "8ea7ea40f61d0310": "Dein Text bleibt hier erhalten, wird aber nicht gespeichert.",
+  "011730dc89413451": "Diese Datei gehört nicht zu den gemergten Elementen und kann hier daher nicht bearbeitet werden.",
+  "0d3b3b85cf66401f": "Protokoll öffnen",
+  "d5e7eb773d1561a4": "Fix pushen",
+  "a6a96c759ce5c9fc": "Branch pushen",
+  "feb0d1422cd559af": "Fix wird gepusht…",
+  "166c7e94df7b1cb6": "Branch wird gepusht…",
+  "22a1561e97bdd750": "Pull Request öffnen",
+  "c4669bfdb40ba8d1": "Pull Request wird geöffnet…",
+  "4b6f20b50be0e4d7": "In main mergen",
+  "1bde6b4f304692f6": "Merge nach main läuft…",
+  "aaa9b8709450cb4d": "Merge lokal abschließen",
+  "2df319f1717f1299": "Merge wird abgeschlossen…",
+  "d48c5111e4e1e36e": "Weiter zu Push und PR",
+  "d4a6dda40fa4038d": "Wird fortgesetzt…",
+  "c2945c279877b037": "Prüfungen ausführen",
+  "37d8dc07a198e836": "Prüfungen werden gestartet…",
+  "5d4b16777d8d0444": "Wird abgebrochen…",
+  "c97bc020771aefac": "KI wird gefragt…",
+  "8ab071d10c3f2b82": "Rest selbst entscheiden",
+  "e40380d27c80490f": "Wird zurückübernommen…",
+  "055fd8f6555afc7e": "Merge neu erstellen",
+  "be9195b368e24871": "Merge wird neu erstellt…",
+  "63b7bff1aef9c1b2": "Diesen Merge schließen",
+  "bdeda96a11a3c51a": "Merge wird geschlossen…",
+  "8af93916990d4716": "Merge-Arbeit verwerfen",
+  "9a55179b52dd022d": "Wird verworfen…",
+  "3f26df4c4183171b": "Neuer Versuch…",
+  "025495e2f7728329": ["Von origin und GitHub um ", ["time"], " SAST gelesen."],
+  "8c3ef1166ef00d87": "Nachricht kopieren",
+  "5463f4111daacdc0": "Der Pull Request ist gemergt. origin/main wird als Nächstes gelesen.",
+  "fb47920767b7e236": "Merge wird erst angeboten, wenn CI grün ist.",
+  "7defafaba0f5469d": "Der gepushte Commit ist nicht der lokale Merge-Commit.",
+  "af2ffb8f3b9af6be": "KI bitten, es zu beheben",
+  "dfa68a20b0133582": "KI bitten, beide zu beheben",
+  "b9ee750a4f4d4056": ["KI bitten, alle ", ["count"], " zu beheben"],
+  "4559cdcafac8e5c8": ["Die Prüfung ", ["name"], " hat nichts gemeldet."],
+  "f0760b48743394eb": ["Die Prüfung ", ["name"], " wurde übersprungen."],
+  "0474eb6b3d2a9055": ["Die Prüfung ", ["name"], " ist fehlgeschlagen."],
+  "eb66f19dff6b3838": "Dateien, die .gitignore ausblendet, etwa .env.local, werden mit dem alten Ordner gelöscht.",
+  "7ca64d551128fdab": "Dateien, die .gitignore ausblendet, etwa .env.local, werden mit dem Merge-Ordner gelöscht.",
+  "1e4ffdc25fe7eba1": "Ein neuer Versuch hilft hier nicht. Neu erstellen behält deine Entscheidungen; verwerfen beginnt von vorn.",
+  "b24d8d7d27078ebe": "Ein neuer Versuch hilft hier nicht. Erstelle den Merge neu oder schließe ihn außerhalb der App ab; das Ergebnis wird aus dem Repository gelesen.",
+  "247163f1533c6e71": "Der Branch hat sich verändert. Diese Seite zeigt den neuen Zustand.",
+  "a03e9995af0c2907": ["Upstream-Merge öffnen: ", ["label"], ", ", ["detail"]],
+  "0475363ab0dea4b0": "Neu",
+  "5dc761fa370c125b": "Upstream-Merge",
+  "7ac65b9a40747f1d": [["tag"], " mergen"],
+  "77e7cde5dc60a337": "Merge-Seite öffnen",
+  "9bc91a58c65a716c": "Merge wird geladen…",
+  "12d0f1579b612103": "Upstream-Projekt",
+  "018ec6d247e63086": "Upstream-Merge ist für diesen Checkout nicht verfügbar.",
+  "1613b8b43efac5f4": "GitHub-Zugriff konnte nicht geprüft werden.",
+  "c423ecbff4e483a4": [
+    "Du hast ",
+    ["tag"],
+    " übersprungen. Es bleibt still, bis ein neueres Release erscheint."
+  ],
+  "3027850b514979e3": "Verwerfen?",
+  "8add5702a29e5e5a": "Diesen Merge verwerfen? Es wird nichts entfernt, bis du bestätigst.",
+  "eacc440a8fa7df3d": "Gestoppt: Schließen",
+  "e84a2c80e7879cd7": "Gestoppt: Entfernung",
+  "fe9eeb222ebca418": "Der Ordner konnte nicht entfernt werden.",
+  "8d57e22ac3f8a3e6": "Merge wird neu erstellt",
+  "10a836f8b4b65e53": "Der Merge wird neu erstellt. Deine Auswahl bleibt erhalten.",
+  "6d787d9d93584b79": "Ordner wird entfernt",
+  "b30e2db3051c18a1": "Der Merge-Ordner wird entfernt.",
   "3cbc97f9fabbdbea": "Verworfen",
-  "1246d89cdbe55891": "Merge-Fortschritt ansehen",
-  "db45f37877b96919": "Upstream mergen",
-  "90b92fa05da10841": ["Upstream ", ["tag"], " Merge: ", ["status"]],
-  "b6cb06ab555cfa55": ["Upstream ", ["tag"], " bereit, zuerst Fork-Update installieren"],
-  "6578805b67ea8c5e": ["Upstream ", ["tag"], " kann gemergt werden"],
-  "5ffa515abf321945": [
-    "Öffne den Merge von Upstream ",
+  "38da0a9a31428de0": "Der Merge wurde verworfen. Main wurde nie geändert.",
+  "51343ab00f101e71": "Gestoppt, bereit zum Fortsetzen",
+  "7a07acc8ff4ed932": "Dort fortfahren, wo er gestoppt wurde",
+  "26816359581a73fa": "Regeln werden ausgeführt",
+  "d644e135d19539f5": "Merge wird lokal abgeschlossen",
+  "e381dae8c8329b19": "Lokal gemergt",
+  "9cfd89f47a2a2fae": [
     ["tag"],
-    ", um den Fortschritt zu sehen. Es wird nichts gepusht."
+    " wurde auf diesem Rechner gemergt. Main wurde noch nicht geändert."
   ],
-  "35f83cdcda94fca9": [
-    "Upstream-Release ",
-    ["tag"],
-    " ist noch nicht in main gemergt. Installiere das ausstehende Fork-Update, bevor du Upstream mergst."
+  "a196ba7991d2b348": "Pushe den Merge und öffne einen Pull Request.",
+  "4679f37b636e1eb5": [
+    ["you"],
+    " von dir · ",
+    ["ai"],
+    " von KI · ",
+    ["forAi"],
+    " für KI · ",
+    ["undecided"],
+    " unentschieden"
   ],
-  "56fabc255c8c3374": [
-    "Upstream-Release ",
-    ["tag"],
-    " ist noch nicht in main gemergt. Klicke, um es in einem eigenen Worktree zu mergen. Es wird nichts gepusht."
+  "1be068252d14076c": [["you"], " von dir · ", ["ai"], " von KI · ", ["forAi"], " für KI"],
+  "504a9b0e08261d6f": [" · Warten auf dich: ", ["waiting"]],
+  "196456fc8c04123b": [" · Unentschieden: ", ["undecided"]],
+  "fdd84b7633150ae6": "Regeln",
+  "00bbfdf5e258e2a7": "Deine Entscheidungen",
+  "400332c710cab6ac": "Prüfungen",
+  "dcf3017c7b2e7acd": "Pushen und PR",
+  "f7513e9f9417793c": ["Es wird geprüft, ob ", ["tag"], " gemergt werden kann."],
+  "520f3f306cdb41c7": [["tag"], " konnte nicht geprüft werden."],
+  "19ca3dc9a3ba45cb": [["tag"], " ist erschienen, kann aber noch nicht gestartet werden."],
+  "b2e3dc5ed20d576c": [["tag"], " ist da, wenn du bereit bist."],
+  "7b1e5d0d84aab480": [["tag"], " ist erschienen."],
+  "7a0ced604faefbc4": "Die App wurde neu gestartet, während der Merge geschlossen wurde.",
+  "44820c1092cdf376": "Die App wurde während der Entfernung neu gestartet.",
+  "b42186145daec77f": "Die App wurde neu gestartet, während die KI gearbeitet hat. Alle bisherigen Entscheidungen sind gespeichert.",
+  "7eef607700d432dd": ["Die App wurde beim Schritt ", ["step"], " neu gestartet."],
+  "954b156a06125487": ["Gestoppt: ", ["step"]],
+  "486c656388ba945a": ["KI hat gestoppt. Noch offen: ", ["items"], "."],
+  "e290961a06d058a6": ["Gestoppt: ", ["step"], "."],
+  "f023e4e734122b4b": "In main gemergt",
+  "b0a96f157d182669": [["tag"], " wurde außerhalb der App in main gemergt."],
+  "22a8252681b82d12": [["tag"], " ist in main gemergt."],
+  "258779203fd4a3e9": "Regeln prüfen Dateien.",
+  "a7b3858e5a301183": [
+    "Regeln prüfen ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Datei."],
+        "other": [["count"], " Dateien."]
+      }
+    ]
   ],
-  "1c8e94ea372a4c96": "Upstream-Releases konnten nicht geprüft werden",
-  "b0136af10704ba73": ["Upstream ", ["tag"], " kann gemergt werden"],
-  "0e15ab79796d2289": "Aktualisiere zuerst den Fork und merge dann Upstream.",
-  "f9ef06813e910c7c": "Upstream mergen",
-  "fb07544e6bc4977f": "Phasen",
-  "98f35a7d90093a57": "Der Befehl konnte nicht kopiert werden.",
-  "3e4009e52983e6cb": [["command"], " kopieren"],
-  "3d5d3e2d3807c206": "Deine Aktion",
-  "db467b3318f50e01": "Automatische Korrekturen",
-  "427e373d8b467a49": "Stopps",
-  "43f8f0febd3dbdd4": ["Stopp ", ["number"]],
-  "177eb2f8e2f3bb41": "Hinweise",
-  "05c06a4963ce27e6": [["count"], " sauber gemergt"],
-  "275b9e6d7d5615e8": [["count"], " mit Konflikten"],
-  "a7d0593e66941331": "Prüfschritte",
-  "168a604ac4e44e63": [["gate"], " bestanden"],
-  "44b49f1572d51eba": [["gate"], " fehlgeschlagen"],
-  "747c5a37471f5d29": "Der Befehl ist fehlgeschlagen.",
-  "9d9990afedcb46b7": "Fortsetzen",
-  "ee79c28a95bfc0c2": "Erneut ausführen",
-  "2a8bdfb38cebb2ae": [
-    "„Abschließen“ committet den geprüften Merge auf ",
-    ["branch"],
-    ". Es wird nichts gepusht."
+  "dcb66fb784d5f48e": "Bereit zur Übergabe",
+  "b903992a2fd6931e": ["Prüfe, was an die KI geht: ", ["items"], "."],
+  "557031fe35b7e4d1": "Übergib sie oder gehe zurück und triff weitere Entscheidungen selbst.",
+  "54958dbffa270a06": "Bereit für die Prüfungen",
+  "76e3558cdb7d1133": ["Alles entschieden (", ["items"], ")."],
+  "c5dce7237fbeef96": "Als Nächstes folgen die Prüfungen. Deine Auswahl ist ab dann festgelegt.",
+  "4adbea47507d3032": ["Bereit: ", ["count"], " unentschieden"],
+  "2698da2df591c42b": ["Bereit: ", ["count"], " für KI"],
+  "f7a289dc791e4a0d": [
+    "Die Regeln sind fertig. ",
+    ["items"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "braucht",
+        "other": "brauchen"
+      }
+    ],
+    " eine Entscheidung."
   ],
-  "34155f88e7cfa9b1": [
-    "Verwerfen entfernt ",
-    ["branch"],
-    " und seinen Worktree aus diesem Checkout."
+  "d5aff2d442e7271e": "Entscheide die für dich wichtigen. Die KI kann den Rest übernehmen.",
+  "0ebe66afdde4ef16": ["Du hast ", ["you"], " von ", ["total"], " Elementen entschieden."],
+  "db209a3bb5b7e3a1": [
+    ["items"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "ist",
+        "other": "sind"
+      }
+    ],
+    " unentschieden."
   ],
-  "8034d62022697f99": [
-    "Verwerfen entfernt ",
-    ["branch"],
-    " und seinen Worktree aus diesem Checkout. Pushe ihn vorher."
+  "5ab3b377733a8b9f": ["Du hast ", ["items"], " für die KI vorgesehen."],
+  "2fb1eabf6c7bf2e1": "Übergib sie als Nächstes.",
+  "a5d75faed4256a37": [
+    "Du hast ",
+    ["you"],
+    " von ",
+    ["total"],
+    " Elementen entschieden und ",
+    ["forAi"],
+    " für die KI vorgesehen."
   ],
-  "c8da72c13348019d": "Der Merge konnte nicht gestartet werden.",
-  "05f8e469d0216cf0": [
-    "Upstream ",
-    ["tag"],
-    " ist noch nicht in main gemergt. Der Merge läuft in einem eigenen Worktree. Es wird nichts gepusht."
+  "b648a9ea50e44805": "Warten auf dich: 1 Frage",
+  "249e62b6d3e4c1fa": "Die KI hat eine Frage.",
+  "a8b773e508c6562d": "Warten auf dich: 1 Auswahl",
+  "ee950b85d77c3126": "Die KI möchte eine deiner Entscheidungen erneut öffnen.",
+  "b768a9f1b70f4b0c": [["reason"], " (", ["path"], ")"],
+  "304575dd541c1184": ["KI behebt ", ["checks"]],
+  "7be0698f538bc669": "Prüfungen werden ausgeführt",
+  "a85437ff6c2e58fc": "Alle Prüfungen bestanden.",
+  "6c7884150669510b": "Schließe den Merge auf diesem Rechner ab.",
+  "59a3609305e649fb": "Jedes Element ist entschieden.",
+  "d80a0d5f7e2adb32": "Führe als Nächstes die Prüfungen aus.",
+  "e3610934b01c1d58": ["Warten auf dich: ", ["items"]],
+  "26e1cca34758525b": "Die KI arbeitet weiter. Ein Element musst du entscheiden.",
+  "3e90354a08651544": "Ein Element musst du entscheiden.",
+  "d61c12f502011948": ["Drücke Fertig, wenn ", ["path"], " stimmt."],
+  "7e3adae087af0a94": ["Entscheide ", ["path"], "."],
+  "e306cf9a24eba2c6": [["count"], " für KI übrig"],
+  "7e480734218ea4ac": ["Die KI arbeitet. Noch für die KI: ", ["items"], "."],
+  "bc7e8bfb38e6583f": "Bereit für einen PR",
+  "63763fd9bc5fa44c": "Der Branch wurde gepusht.",
+  "e810fb96903b03be": "Öffne den Pull Request.",
+  "ffdc1868bb39d5a3": "CI läuft",
+  "0be560a21cf6e7bf": ["PR #", ["pr"], " ist offen und CI läuft."],
+  "06003ceeae37ef89": "PR geschlossen",
+  "d0a32d69a4ab2d68": ["PR #", ["pr"], " wurde geschlossen."],
+  "b96aa076206e5a41": "origin/main wird gelesen",
+  "04c86cb8227556be": ["PR #", ["pr"], " ist gemergt. origin/main wird gelesen."],
+  "cd5ecc149906cb2e": "Bereit zum Mergen",
+  "da89af6db10591a3": "CI ist grün.",
+  "bb95c058b29db124": ["Merge PR #", ["pr"], " in main."],
+  "41e9564e384c9ca4": "Bereit zum Pushen",
+  "73dbb8b6e9bff143": "Der Merge-Commit ist bereit.",
+  "4fc68ee6d4ef293c": "Pushe den Merge-Branch zu GitHub.",
+  "a7093f87e972efc7": "Nicht nötig, du hast alles entschieden",
+  "399682fdf28c6027": "Dateien werden geprüft",
+  "1983d5dd55db6fea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Datei geprüft"],
+        "other": [["count"], " Dateien geprüft"]
+      }
+    ]
   ],
-  "d193721ea5bd007a": ["Upstream ", ["tag"], " mergen"],
-  "54d7d2895e761a16": "Starte einen Merge des neuesten Upstream-Releases.",
-  "7272a5e752c5a98e": "Vorprüfung",
-  "48d886230149a138": "Vorbereiten",
-  "3b599db736884bc5": "Verifizieren",
-  "5a282fbbc2cb7882": "Abschließen",
-  "a4c15ac955c197d2": "Wartet",
-  "9f6c523d5c8281ea": "In Arbeit",
-  "161a28e59012f534": "Fertig",
-  "f07686e47a64a5ef": "Gestoppt",
-  "2b1cdfd5291000a8": "Auf dem Server-Host ausführen",
-  "b668e0bdb8cb1d21": "Deine Aktion erforderlich",
-  "6f7f1621ddd862a2": "Automatisch behoben",
-  "ef8cec5aa38d9e44": "Benötigt Inferenz",
-  "2410605cf8dd9e47": "Hinweise",
-  "97b0f18368d7f43b": "Der Merge ist lokal committet. Pushe und öffne den Pull Request selbst:",
-  "2b16be6c15c10b6d": "Öffne den Pull Request mit dem Label upstream-sync und merge ihn mit einem Merge-Commit.",
-  "689d66740b101d91": "Abschluss bestätigen",
-  "ce9cf2f7828f182e": "Verwerfen bestätigen",
-  "a1491b90ea3e921d": "Sync abbrechen",
-  "0f8202862d9d1fe7": "Merge abschließen",
-  "e985511120a850bd": "Kein Upstream-Release wartet auf den Merge.",
-  "243dea2ae3f5bf0c": "Aktualisiere zuerst die Fork-App und starte dann den Merge.",
-  "15adad76fe54f295": "Merge starten",
-  "ec66924c83966549": "Der Agent konnte nicht gestartet werden.",
-  "74bac68f8cea0303": [
-    "Der Agent wurde gestartet, aber die Synchronisierung konnte seinen Thread nicht speichern: ",
+  "b5d7d99775d1b5d5": [["you"], " von dir"],
+  "745049b5907419b8": [["ai"], " von KI, ", ["forAi"], " für KI übrig"],
+  "afbaa0c15c5884c9": "Alle bestanden",
+  "5e3f6d35a8bc3638": "Bereit zur Ausführung",
+  "3c915eab756904dd": ["PR #", ["pr"], ", CI läuft"],
+  "abe440421b74b331": ["PR #", ["pr"], ", CI ist grün"],
+  "a55ddc582e8fb994": ["PR Nr. ", ["pr"]],
+  "b4a19585a4d29312": [["tag"], " ist in main"],
+  "d2168a5a36c2513b": [["tag"], " verfügbar"],
+  "92f9f60957f285e0": [["tag"], " ist erschienen"],
+  "7a45de0998be3671": "Kann noch nicht gestartet werden",
+  "c4b6635d4d971f45": "Neues Release",
+  "b6d1f21e8c31a5fc": "Main hat sich geändert, daher kann der Pull Request nicht gemergt werden.",
+  "4d78eea9d826c759": "Der Schritt wurde gestoppt.",
+  "c5ed4ba1a8bc3db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Prüfung ist fehlgeschlagen"],
+        "other": [["count"], " Prüfungen sind fehlgeschlagen"]
+      }
+    ]
+  ],
+  "98d0b0a455891b76": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Prüfung ist fehlgeschlagen."],
+        "other": [["count"], " Prüfungen sind fehlgeschlagen."]
+      }
+    ]
+  ],
+  "567bebcda412d658": "Diese Schritte kannst nur du ausführen. Führe danach die Prüfungen erneut aus.",
+  "e27c4baab63adf88": "Behebe sie hier oder überlasse es der KI.",
+  "34288affcafbb1d7": "Lass sie von der KI beheben, oder behebe sie im Merge-Ordner und führe die Prüfungen erneut aus.",
+  "ca917a6951423f35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Prüfung ist im Pull Request fehlgeschlagen"],
+        "other": [["count"], " Prüfungen sind im Pull Request fehlgeschlagen"]
+      }
+    ]
+  ],
+  "cd139c8134b949ce": ["KI hat ", ["checks"], " korrigiert"],
+  "a300fe0940348c04": "KI behebt sie",
+  "ccf31c2f20a8563e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Commit",
+        "other": "Commits"
+      }
+    ]
+  ],
+  "c0271f22b974b008": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "von beiden geänderte Datei",
+        "other": "von beiden geänderte Dateien"
+      }
+    ]
+  ],
+  "717ac4093de61fff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "zu entscheidender Eintrag",
+        "other": "zu entscheidende Einträge"
+      }
+    ]
+  ],
+  "8712c0646b215f86": "Nein. Git findet keine gemeinsame Historie.",
+  "2772796011154f62": "Noch nicht. Ein alter Merge-Ordner ist im Weg.",
+  "2d062f74d168bdc6": "Ja. Gemeinsame Historie geprüft, kein alter Merge-Ordner.",
+  "8224143e2bd78ae5": [["date"], " (SAST). Du verwendest ", ["previousTag"], "."],
+  "110172f98a9d9384": [
+    "Seit ",
+    ["previousTag"],
+    ": ",
+    [
+      "commitCount",
+      "plural",
+      {
+        "one": [["commitLabel"], " Commit"],
+        "other": [["commitLabel"], " Commits"]
+      }
+    ],
+    ", ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileLabel"], " Datei"],
+        "other": [["fileLabel"], " Dateien"]
+      }
+    ],
+    " geändert"
+  ],
+  "95296b2901f02c03": ["Ebenfalls geändert: ", ["count"], " dieser Dateien"],
+  "acef778a4121d825": [
+    [
+      "commitCount",
+      "plural",
+      {
+        "one": [["commitCount"], " Commit existiert nur hier und würde verloren gehen."],
+        "other": [["commitCount"], " Commits existieren nur hier und würden verloren gehen."]
+      }
+    ]
+  ],
+  "8c1f6092f70c187c": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileCount"], " Datei ist noch im alten Ordner."],
+        "other": [["fileCount"], " Dateien sind noch im alten Ordner."]
+      }
+    ]
+  ],
+  "837c1b7c9f8e221f": [
+    "Schätzung aus einem Test-Merge: Git hat den Merge in etwa ",
+    ["duration"],
+    " versucht und nichts geschrieben. Die genaue Liste folgt nach dem Regellauf. Du kannst jeden Eintrag an die KI übergeben. Der Start ändert nichts auf main."
+  ],
+  "cb4af4486e8cdd1d": [
+    "Schätzung aus einem Test-Merge: Git hat den Merge in etwa ",
+    ["duration"],
+    " versucht und nichts geschrieben. Die genaue Liste folgt nach dem Regellauf. Du kannst jeden Eintrag an die KI übergeben."
+  ],
+  "9e410ca1fdcc5124": ["Inhalt von ", ["tag"], " ansehen"],
+  "7bff528653417534": "Merge starten",
+  "f62d447c61173b71": "Wird hier behalten…",
+  "9145a516edab8a43": "Nicht jetzt",
+  "2614ab7672770705": "Wird übersprungen…",
+  "723ad4d72ba60652": "Dieses Release überspringen",
+  "09cdd20ef79e5ff3": "Weniger",
+  "cf3d25aab107d28a": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": [["leftLabel"], " unentschiedenes Element an die KI geben"],
+        "other": [["leftLabel"], " unentschiedene Elemente an die KI geben"]
+      }
+    ]
+  ],
+  "d6af2b0dce622edf": [
+    [
+      "leftCount",
+      "plural",
+      {
+        "one": [["leftLabel"], " Element an die KI geben"],
+        "other": [["leftLabel"], " Elemente an die KI geben"]
+      }
+    ]
+  ],
+  "af02b694bded82de": "KI fortfahren lassen",
+  "9e4dae5b67d34307": "Prüfungen erneut ausführen",
+  "6bc60f6b338b150f": "KI bitten, sie zu beheben",
+  "530dcd9fdda2cbe3": "Deine Entscheidungen, die Arbeit der KI und der Merge-Ordner gehen verloren. main bleibt unverändert.",
+  "6ace583832bdace3": "Deine Entscheidungen und der Merge-Ordner gehen verloren. main bleibt unverändert.",
+  "b1301576431c5f15": ["Der lokale Merge-Commit ", ["sha"], " geht ebenfalls verloren."],
+  "642880ce60fbcc01": ["Schritt ", ["number"], " von 7: ", ["name"]],
+  "59b59c2eedcad43c": [["tag"], " ist ebenfalls verfügbar. Du kannst es nach diesem mergen."],
+  "12cf5f509ef4466c": "Ein Teil der gemeinsamen Historie mit Upstream fehlt hier, daher verweigert Git den Merge.",
+  "2483a4182f1385db": "Ein älterer Merge hat hier einen Ordner oder Branch hinterlassen. Er muss zuerst entfernt werden.",
+  "a8352ab558c40a3d": "Fehlende Historie wird abgerufen",
+  "2bc5607477e9be51": "Alter Ordner wird entfernt",
+  "b95e54f164c8e223": "Fehlende Historie abrufen",
+  "3053ddc9e5de43e9": "Alten Ordner entfernen",
+  "f887e96db8cc2906": "Hier beheben",
+  "f3d727789785394e": "Beide hier beheben",
+  "ab0ee5d40b430924": ["Alle ", ["count"], " hier beheben"],
+  "7df8621bbbe72b37": "Diesen Merge fortsetzen",
+  "64c760b379143601": "Schließen fortsetzen",
+  "7eb75299cd19f626": "Entfernen fortsetzen",
+  "43b6273a36bbbd78": "Verbindung wird wiederhergestellt…",
+  "163b7f60f07e16a1": "GitHub-Zugriff konnte nicht geprüft werden.",
+  "ee83046f685f2a5c": "Veröffentlicht",
+  "a8be41b9de3db0b0": "Größe",
+  "95b8bc601547a108": "Dein Fork",
+  "d99d6df7c6745803": "Beim Start",
+  "00a9c5a6da599f11": "Ein separater Ordner und Branch werden erstellt, und Regeln prüfen die Dateien. Es gibt keinen Thread, bis du Einträge an die KI übergibst.",
+  "06b0cb6f36dbf787": "Ist der Merge möglich?",
+  "069e0ccac0aff159": "Soll ich das jetzt mergen?",
+  "9403b3467f339ca4": "Ja, nichts steht im Weg",
+  "fb04df6d7a221347": "Der Start ändert nichts auf main.",
+  "82396afc477ba521": "Kopieren",
+  "989f38295a512fcb": "Führe den Befehl aus, um einen Commit zu behalten, und versuche es dann erneut.",
+  "15197227829be4df": "Der Inhalt hat sich geändert. Prüfe die neue Liste, bevor du erneut bestätigst.",
+  "7a528c7b6b3281ce": "Bestätige erneut, um den Ordner mit diesen Dateien und Commits zu entfernen.",
+  "e9130a9b3ff26baa": "Bestätige erneut, um den Ordner mit diesen Commits zu entfernen.",
+  "2989943cb20df510": "Bestätige erneut, um den Ordner mit diesen Dateien zu entfernen.",
+  "0bc38a22124851a3": "„Nicht jetzt“ behält alles hier. „Überspringen“ bleibt bis zu einem neueren Release still.",
+  "af83fa66360fb673": "„Überspringen“ bleibt bis zu einem neueren Release still.",
+  "89852cf4644f31a8": "Merge-Commit",
+  "b08d1ce813841a89": "Öffnet die Merge-Seite, auf der du ihn bestätigst.",
+  "86b4fc790e61f9a8": "Weiter zu den Prüfungen",
+  "82092da2a7252249": "Von dir zu entscheiden",
+  "7314ac90e0551793": "Auf der Seite entscheiden",
+  "21c6a6f1d9ae481b": "Dadurch wird ein Merge-Thread erstellt.",
+  "b0fa37a7c2900fc3": "Um jetzt zu stoppen, lösche den Branch auf GitHub.",
+  "cb0789dd348acb6e": "Um jetzt zu stoppen, schließe den Pull Request auf GitHub.",
+  "d86031df14db5943": "Hier beheben",
+  "2e6488b18729b33e": "Setzt den Button zurück und archiviert den Merge-Thread, falls vorhanden.",
+  "dfb480218048edef": "Diesen Merge behalten",
+  "2863d854a35ff41b": "Start bleibt nicht verfügbar, bis der Ordner entfernt ist.",
+  "5ae8880dc984dbb5": "Merge verwerfen",
+  "76c1ac49c69ef7f9": "KI-Thread öffnen",
+  "aeaff4a195d3748f": "Merge-Seite öffnen",
+  "733cd18990f7105e": "Verwerfen…",
+  "8a532ea41e93e764": "Merge wird geladen…",
+  "0c2929c8027270be": "Jetzt prüfen",
+  "69901da3440a7a01": "Upstream-Release",
+  "4b7bd049fac1bb01": "Übersprungene Releases",
+  "4fe26fc011745b3d": "Wird angezeigt…",
+  "0bc216d3d94631a2": "Erneut anzeigen",
+  "39655c602bd2a68f": [["tag"], " ist gemergt"],
+  "b6755c0d94f6f04b": ["GitHub ist nicht erreichbar. ", ["reason"]],
+  "446d681828f8ad80": [["tag"], " ist gemergt. Dein Fork ist auf dem neuesten Stand."],
+  "e5b6cc4e3b95ea69": ["Dein Fork ist auf dem Stand von ", ["tag"], "."],
+  "9cef90786d42419b": "Der Server hat nach der Wiederverbindung keinen Merge gesendet.",
+  "091da23daeee5193": "Die Antwort ging mit der Verbindung verloren. Der Status wird erneut gelesen.",
+  "176fe5038ccf3bd1": "Upstream-Merge öffnen",
+  "33f8ae6ae924b037": "Die KI hat eine Frage",
+  "afa3cc749d897a20": "Die KI bittet darum, eine deiner Entscheidungen erneut zu öffnen",
+  "0a36da2fb1553ed5": ["1 von ", ["total"]],
+  "1e2c5a4f9df9bebf": [
+    "Deine Antwort auf „",
+    ["question"],
+    "“ wurde nicht akzeptiert: ",
     ["message"]
   ],
-  "d2ec8e467783b97c": [["title"], " (läuft)"],
-  "ffd8e0b557c6f5af": "Übergabe an den Agenten",
-  "cd7536b734f3d2a0": "Übergeben an",
-  "ea1204f5401d6fc4": "Führe die Synchronisierung erneut aus, wenn der Agent fertig ist.",
-  "474db6b3668ca743": "Erneut übergeben",
-  "aed763efb0a6d555": "Neuer Thread",
-  "f1d27382a4b00891": "Der neue Thread arbeitet im Sync-Worktree.",
-  "199db36409551d85": "Der Prompt nennt den Sync-Worktree. Das Modell bleibt beim Anbieter dieses Threads.",
-  "3c6e7b02cb4c62de": "Prompt",
-  "4aecd3ebf2eb4f14": "An Agenten senden",
-  "e83575653ca1a85a": "Der Agent-Prompt konnte nicht geladen werden.",
-  "8d944812b7a037cd": "Agent-Prompt wird geladen.",
-  "9c8861160ce3ff95": "Stopps an einen Agenten übergeben",
+  "9a70883ac25d61fc": ["Anfrage zum erneuten Öffnen beantwortet: ", ["outcome"]],
+  "8add4081e25298b3": "Beantwortet",
+  "bff393ac9c6ec264": ["Überlasse ", ["file"], " mir"],
+  "25910e1cbdc2eb63": "KI darüber entscheiden lassen",
+  "671352b233df5244": "Meine Entscheidung behalten",
+  "abdbebadd78ae171": "Selbst erneut entscheiden",
+  "1e570877af75c31a": "Die KI entscheidet darüber",
+  "27b2fb5c42ba7a93": "deine Entscheidung bleibt gesperrt. Die KI arbeitet darum herum. Falls dabei etwas kaputtgeht, zeigen es die Prüfungen.",
+  "bcc049b329d748cb": "deine Entscheidung bleibt bestehen",
+  "a929d0274ed41849": "du hast selbst entschieden, erneut gesperrt",
+  "009fe56a51e308b2": "du entscheidest selbst darüber",
+  "0903b48fb1323e9d": "Im Thread antworten",
+  "43ecb94ff7112477": "Alle anderen Entscheidungen bleiben gesperrt.",
+  "425fe9f5c4e7e27c": "Fragen und Antworten der KI",
+  "c6a6b8fd16c8dd31": "Übersprungene Upstream-Änderungen",
+  "42680e9ecc63ed94": "Dein Ergebnis lässt die Upstream-Änderung weg.",
+  "056d3c23e2fc29cf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ganze Datei"],
+        "other": [["count"], " ganze Dateien"]
+      }
+    ]
+  ],
+  "e575e0b758ab07d4": [["count"], " teilweise"],
+  "40d6ad7075b599f3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Datei teilweise"],
+        "other": [["count"], " Dateien teilweise"]
+      }
+    ]
+  ],
+  "3884aed6452d553c": "Keine Dateien",
+  "13dda59490feccf0": "Deine Datei behalten, Löschung durch Upstream übersprungen.",
+  "95a41524f5d55ea2": "Deine generierte Datei behalten, generierte Upstream-Änderungen übersprungen.",
+  "c1ec4d6f72f24e89": "Version deines Forks behalten, Upstream-Änderung übersprungen.",
+  "113abcf76a1f9068": "Übersprungene Upstream-Änderungen",
+  "c54d62801d344495": "Es wurden keine Upstream-Änderungen übersprungen.",
+  "f47b1b81ea6bb712": "„Unsere behalten“ behält die Version deines Forks. Git verzeichnet das ganze Release als gemergt und bietet diese Upstream-Änderung nicht erneut an.",
+  "f1b3633c66af9ae1": "Merge-Schritte",
+  "62063d2276e4602c": "Schrittdetails ausblenden",
+  "ee5407ccd9498a3e": "Schrittdetails einblenden",
+  "25f0a986670a5f04": "aktuell",
+  "95cb323d0cbca788": "übersprungen",
+  "52bad44875e5f25d": [
+    "Schritt ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " von ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "885d2821b08b731f": "Schritte ausblenden",
+  "23553f5d808f82a7": "Alle Schritte",
+  "f760578595b9525d": "Schrittdetails ausblenden",
+  "64853758efae5411": "Schrittdetails einblenden",
+  "bd1b3ad128e7c566": "Jetzt:",
+  "e3bfda62f7e6dbd6": "Auf der Seite öffnen",
+  "dbfd7e995905268d": "Fragen werden im Panel, auf der Seite oder hier beantwortet.",
+  "5daaf3ff63fbd978": "Upstream-Merge-Navigationspfad",
+  "d1587e189544fa51": "Merge-Status",
+  "323615eb78ec9301": "Im Dateimanager öffnen",
+  "e1609479ef833e4e": "Konflikte",
+  "9a140350034e3b16": "Upstream-Merge",
+  "9128db4bc19102f9": "Zurück zur Phase",
+  "6d7ada707cae4c31": "Konflikte",
+  "56d6ba42219a954a": "Der Branch wurde bereits gepusht. Schließe ihn stattdessen auf GitHub.",
+  "2da45002bdd3dea9": "Starte zuerst den Merge. Es gibt noch nichts zu zeigen.",
   "0cab7100a4e11e16": [["amount"], " verbraucht"],
   "b2e726ef35875612": [["amount"], " übrig"],
   "749bae7955a62c45": [["amount"], " Limit"],
   "ff653167d755e11f": "Keine Rate-Limit-Zeitfenster gemeldet",
   "3919b19ce28ce6f9": "Verbraucht",
   "8a2170ce31943198": "Übrig",
-  "b2ed0922f23dae5a": "Limit"
+  "b2ed0922f23dae5a": "Limit",
+  "8d22f1b929cc6858": "Dein Fork",
+  "6d0ec7e21cac4427": ["Diese Änderung wählen: ", ["side"]],
+  "ce70357c2c0c78c4": "Unveränderte Zeilen darunter",
+  "a99951b96343d9be": ["Zeile ", ["line"]],
+  "7f48893c2beabb5b": "Entscheidung löschen",
+  "a069b8e067b76254": "Wartet auf dich",
+  "e76ad116e75878e1": "Begonnen, nicht fertig",
+  "270edf98298794d7": "Für die KI",
+  "cbe0a0efc24be642": [["decided"], " von ", ["total"], " entschieden"],
+  "c9aae24fd4741240": "Du",
+  "142a3bea18012c84": "Regel",
+  "abbc4bf3d8c5aec6": [["decided"], " von ", ["total"], " Änderungen entschieden"],
+  "2d73953823ca7484": [["position"], " von ", ["total"]],
+  "fad31d8861abe682": "Diese Datei hat keinen Neuerzeugungsschritt. Führe sie selbst zusammen oder lass die KI das tun.",
+  "49c6777ac4ece335": "Es gibt keine zwei Seiten zur Auswahl. Wähle, was mit dieser Datei geschehen soll.",
+  "dabe3b528411192f": "Eigene Zeilenauswahl. Bearbeite das Ergebnis oder ändere die ausgewählten Zeilen.",
+  "8fab59b744b3946b": "Du hast keine Berechtigung, diese Elemente zu entscheiden.",
+  "0d4814684b05d3ac": [
+    "Diese Schaltflächen entscheiden alle ",
+    ["count"],
+    " Änderungen in dieser Datei. Unten kannst du Änderung für Änderung entscheiden."
+  ],
+  "7dfce556ae161223": "Eine Auswahl hier ersetzt den Text, den du unten begonnen hast.",
+  "dd01809faf3684da": "Deine früheren Änderungen sind gesperrt. Entscheide nur die noch offenen.",
+  "a4ecd7a4bf76f3c5": "Mit diesem Element fertig",
+  "d3de3558225993bc": "Die KI hat dieses Element bereits gelöst.",
+  "33d5b0c95279abf8": "Deine Auswahl ist gesperrt. Sie kann sich nur ändern, wenn die KI bittet, sie erneut zu öffnen.",
+  "f96d0e7b9f502dcc": "Elemente können entschieden werden, sobald die Regeln fertig sind und bis die Prüfungen beginnen.",
+  "fffb9b22c2bbaa1c": ["Tasten: ", ["keys"], ", Pfeile wechseln zwischen Elementen."],
+  "1ae8371ff4f470f0": "Ähnliche unentschiedene Elemente klären",
+  "f78e1ec845540724": [
+    ["kind"],
+    ": ",
+    ["count"],
+    " unentschiedene Elemente können geändert werden. Entschiedene bleiben unberührt."
+  ],
+  "52a4b50b9d2bb178": "Ein Konflikt pro Ansicht, mit Tasten. Nach jeder Auswahl geht es weiter.",
+  "a7feef2620b0dac2": "Vorheriges Element",
+  "4b0fd90100b02f9e": "Nächstes Element",
+  "1299dac3a7f27025": "Ähnliche unentschiedene Elemente klären",
+  "7e28998e7537abaa": "Dieses Element konnte nicht geladen werden.",
+  "d4a1644b4efcb973": "Element wird geladen…",
+  "3b656203a5e3edf0": "von der KI gewählt",
+  "bd215e9d48f419f6": "durch eine Regel gewählt",
+  "bee132851aba5400": "von dir gewählt",
+  "054dc91c891fe677": "Wird gespeichert",
+  "894e0bd9c35c0043": "Der KI überlassen",
+  "bf891c2315928988": "Die KI entscheidet dieses Element. Hier ist noch nichts gespeichert.",
+  "45bea3a76d07c6be": "Noch nichts gewählt",
+  "4a913de98a95b904": "Diese Entscheidung liegt bei dir. Bis dahin wird hier nichts gespeichert.",
+  "accc332a550048df": "Wenn du das offen lässt, wird hier nichts gespeichert und die KI bekommt dieses Element.",
+  "7614a97175bb46ec": "Die Zeilen unten sind die Version, von der beide Seiten ausgegangen sind.",
+  "a723d7e341d3dab1": "Die Version, von der beide Seiten ausgegangen sind",
+  "6981983c7f63aa6a": "Hier stand vorher nichts",
+  "b56968f59f773b84": "Zeilen, die gespeichert werden",
+  "848472c8a4ac15f4": "Diese Zeilen verwenden",
+  "aa460fd6e752fdd6": ["Deine Änderung: ", ["label"]],
+  "22c1c94c51e1e34c": "Die Zeilen deines Forks im neu geschriebenen Code",
+  "5e93698843f60428": "Die zusammengeführten Zeilen",
+  "e068e6f3977b39b0": "Upstream hat den Code um deine Änderung neu geschrieben. Füge die Zeilen deines Forks in den neuen Code ein.",
+  "9ce6fe29d6812aca": "Gib den zusammengeführten Dateiinhalt ein.",
+  "026b1e918602b4a2": "Füge die Änderung deines Forks selbst in den neu geschriebenen Upstream-Code ein. Beim Bearbeiten dieser Zeilen bleibt der Rest der Upstream-Änderung erhalten.",
+  "5d6a45f8250823f4": "Es zählt erst, wenn du diese Zeilen verwendest oder eigene eingibst.",
+  "23abb851cff6fb85": "Wenn du eine Änderung wählst, ersetzt das diesen Text.",
+  "5447a3136c11d619": [["side"], ", Zeile ", ["line"], " von ", ["change"], " wählen"],
+  "52c6689700735f97": "Diese ganze Seite wählen",
+  "7070235ea2a5f4a6": "Das wurde nicht gespeichert. Versuche es erneut.",
+  "748a4e89aaaba003": "KI-Fortschritt, pausiert",
+  "87c763634f116448": "KI-Fortschritt",
+  "eb8415541c8d9d25": "Abgeschlossener Anteil der KI",
+  "b9b5a998dd3ceb2e": "Gespeicherte Entscheidungen lesen",
+  "fcd6a91b9d73ce6b": [["you"], " bleiben wie von dir festgelegt"],
+  "ae139c6ab07b8128": "Rest entscheiden",
+  "0727fd2c95435d88": "Zuletzt entschieden",
+  "e36e499d21c3eda0": "Wie es weitergeht",
+  "951e01ae5e0edbc9": ["Die KI entscheidet die verbleibenden ", ["items"]],
+  "1a2be055e430a08c": "Sie fragt hier, wenn sie eine Frage hat.",
+  "26e22bd81ee040d3": "Alle Prüfungen laufen gleichzeitig",
+  "f4778a8297aa2aab": "Alle Fehler werden zusammen angezeigt.",
+  "452460b679955d1f": "Merge committen, dann pushen und PR",
+  "21e2edf52fd38784": "Merge wird angeboten, sobald CI grün ist.",
+  "e9f09235ba442478": [["path"], " ist nicht gespeichert. Öffne es und versuche es erneut."],
+  "25c707d1606c124c": ["Fertig mit ", ["file"]],
+  "8f57af870f42ebb3": ["Entscheide ", ["file"]],
+  "107da3352b66689c": "Von dir zu entscheiden",
+  "ccc251946010f465": ["Öffnen ", ["path"]],
+  "1efb920411b567a1": [
+    ["path"],
+    " enthält nicht gespeicherten Text. Er bleibt hier erhalten: Prüfe ihn, wenn du die Elemente zurücknimmst."
+  ],
+  "46e954cf7e4ec256": "Vollständige Ausgabe",
+  "86b0f53716f720b2": "KI: wartet auf dich",
+  "c6ebf82a9b6f4f29": "KI: arbeitet am Rest",
+  "298c7fb779b39163": "Aus gespeichertem Stand fortgesetzt. Nichts wird erneut gemacht.",
+  "ad409f356e93201e": "Fragen und Anfragen zum erneuten Öffnen können hier beantwortet werden.",
+  "edbf83b9a7fbd5f8": "Du hast dieses Element behalten. Entscheide darüber, bevor die Prüfungen laufen.",
+  "9134a0c4957d9d5d": "Vollständige Ausgabe konnte nicht gelesen werden.",
+  "987ba459c4ef0af3": "Vollständige Ausgabe anzeigen",
+  "ec76d4ea1679d1db": "Alle Prüfungen laufen in einem Durchgang und alle Fehler werden gleichzeitig angezeigt.",
+  "2e2ade647c160af9": [["path"], " enthält nicht gespeicherten Text. Er bleibt hier erhalten."],
+  "bf379fbab71a3033": [["path"], " hat eine Auswahl, die nicht gespeichert ist."],
+  "a6fda38751532229": "Was ausgeführt wird",
+  "cec4ec7d0875a970": "Typen und Lint",
+  "6bf9e5baf12bbf57": "Jedes geänderte Paket.",
+  "b8a0c02f35d8ca60": "Test-Suite",
+  "f7eb1f4e8bfb6833": "Einschließlich der Tests, die dein Fork hinzugefügt hat.",
+  "ba4c845f228059b9": "Lockfile und generierte Dateien",
+  "9f6553881a5f0e83": "Aus den gemergten Quellen neu erstellt.",
+  "9bac6872eefe14d7": "Prüfergebnisse",
+  "b5ec1dababd82d22": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " neues Problem aus den Prüfungen"],
+        "other": [["count"], " neue Probleme aus den Prüfungen"]
+      }
+    ]
+  ],
+  "e7569d99f791817d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " Element ist entschieden. Dieser Befund stammt von den Prüfungen und ist nicht übrig geblieben."
+        ],
+        "other": [
+          "Alle ",
+          ["count"],
+          " Elemente sind entschieden. Diese Befunde stammen von den Prüfungen und sind nicht übrig geblieben."
+        ]
+      }
+    ]
+  ],
+  "e9a2697d396f29ca": "Fix wird gespeichert…",
+  "1b2be4857dbbc06a": "Alle Prüfungen bestehen",
+  "ae28469f1e753161": "Behebst du es, werden die Prüfungen erneut ausgeführt.",
+  "e1093a7c7f8df88d": "Behebst du beide, werden die Prüfungen erneut ausgeführt.",
+  "980eb039bea16c87": ["Behebst du alle ", ["count"], ", werden die Prüfungen erneut ausgeführt."],
+  "6c3f22169015485c": ["Die KI hat ", ["checks"], " behoben."],
+  "a3508a921b251522": ["Du hast ", ["checks"], " behoben."],
+  "cd24dc0dbcdd9bba": "Es gab nichts zu beheben.",
+  "78d4078ba47664a2": "Du kannst dies entscheiden, wenn der Turn der KI endet.",
+  "0730e04a778b09b5": "Der Merge hat den KI-Schritt bereits hinter sich, daher kann dies hier nicht entschieden werden.",
+  "0d8179d1cdcf78cc": [
+    "Vollständiger Commit ",
+    ["sha"],
+    " mit den Eltern ",
+    ["forkSha"],
+    " und ",
+    ["upSha"]
+  ],
+  "49e40152392351ad": [
+    "Eltern: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (dein Fork),",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ")."
+  ],
+  "f8ad182cb332d623": "Merge-Branch pushen",
+  "d7b79c0a5b9d94e8": "Pull Request öffnen",
+  "e5dc54c3495e8371": "CI des Pull Requests",
+  "994be238678d44f4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " von origin/main erreichbar"
+  ],
+  "4ea975e9b6be14b1": "Noch nicht.",
+  "43e502e352668a3a": "Lokal gemergt",
+  "897c0db5aae1bd0f": "Aus dem Repository gelesen.",
+  "ed9d5c34eecbb7ff": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["fileLabel"], " Datei geprüft"],
+        "other": [["fileLabel"], " Dateien geprüft"]
+      }
+    ]
+  ],
+  "48e1e281805689be": [
+    [
+      "notedCount",
+      "plural",
+      {
+        "one": [["notedLabel"], " weitere Änderung ist zur Information vermerkt"],
+        "other": [["notedLabel"], " weitere Änderungen sind zur Information vermerkt"]
+      }
+    ]
+  ],
+  "2c227a774ed8b361": [
+    "Die Schätzung von ",
+    ["estimate"],
+    " zählte nur Dateien, die Git nicht zusammenführen kann. Die Regeln listen auch zu prüfende Fork-Änderungen auf."
+  ],
+  "272c31b916ebbf98": "Nebeneinander",
+  "f3c1e1569d194fdb": "Direkt im Code",
+  "1632a8363b6f3ebb": "Einzeln",
+  "b05df641ed6ace5d": "Art der Entscheidung",
+  "30cbedc5bed263e2": "Entschiedene Elemente",
+  "06e926e81a6a45f0": [["decided"], " von ", ["total"]],
+  "fb6530b558d60744": [
+    [
+      "startedCount",
+      "plural",
+      {
+        "one": [
+          ["startedLabel"],
+          " von dir begonnenes Element ist nicht fertig. Es geht an die KI."
+        ],
+        "other": [
+          ["startedLabel"],
+          " von dir begonnene Elemente sind nicht fertig. Sie gehen an die KI."
+        ]
+      }
+    ]
+  ],
+  "851f2416f53d2710": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist nicht fertig. Verwende die Zeilen oder wähle erneut."
+  ],
+  "8eb33c154fcfe619": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " und ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " weitere sind nicht fertig. Verwende ihre Zeilen oder wähle erneut."
+  ],
+  "a729b9e85ec407a7": "Deine Auswahl wird gespeichert…",
+  "1bdc79c93ee90d95": "Deine Auswahl wird beim Fortfahren gesperrt.",
+  "26939cf98bac6cd2": "Deine Entscheidungen",
+  "55dfbb9dc58c15ea": "Was verloren geht",
+  "ec370fe53e4657dd": "Du müsstest sie erneut entscheiden.",
+  "cb971fbea232a7e8": "Der Merge-Ordner und sein Branch",
+  "42c475c828442faa": "Der lokale Merge-Commit",
+  "245f90f0cd51c2af": "Diesen Merge verwerfen?",
+  "92801931e19c49e5": "Die Arbeit an diesem Merge geht verloren",
+  "0594956a755761a1": "Dein Fork und Upstream bleiben unverändert.",
+  "d69191f88aa6fda0": "Das Entfernen wurde gestoppt.",
+  "dd761b3e8b808c17": "Merge wird geschlossen",
+  "0a3a60fb2b545ce6": "Merge wird entfernt",
+  "382d4e09f5cce812": [
+    ["done"],
+    " von 4 Schritten abgeschlossen. Der Merge-Ordner und der Branch werden entfernt. Start bleibt nicht verfügbar, bis beide geprüft und entfernt sind."
+  ],
+  "ea39e4eb10d28514": [
+    ["done"],
+    " von 4 Schritten abgeschlossen. Start bleibt nicht verfügbar, bis der Ordner geprüft und entfernt ist."
+  ],
+  "e04f13145dc71ca0": "Schritte",
+  "7723db54b2920cf2": "Der Merge ist entfernt",
+  "5564e26ce272ad2e": "Auf der Festplatte und in git geprüft.",
+  "3f23a197ee64795d": "Entfernung bestätigt",
+  "73449596328a6c6e": "Merge-Ordner nicht gefunden",
+  "7e6320f223f30127": "Merge-Branch nicht gefunden",
+  "42d49b81d98e6f9e": "Dein Fork ist unverändert",
+  "6ae6ca9e165f7c6e": "Durch das Entfernen wurde nichts gepusht.",
+  "ba0aa40c71da4a9e": "Merge verwerfen",
+  "d787f891a382e1eb": "Es wird nichts entfernt, bis du bestätigst.",
+  "4782ac66b7c7e352": "Start bleibt nicht verfügbar, bis der Ordner entfernt ist.",
+  "0a9a614cac0f9559": "Ordner und Branch sind entfernt, auf der Festplatte und in git geprüft.",
+  "9210092f160edff6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " von dir getroffene Entscheidung"],
+        "other": [["count"], " von dir getroffene Entscheidungen"]
+      }
+    ]
+  ],
+  "b594287e90634521": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " von der KI abgeschlossenes Element"],
+        "other": [["count"], " von der KI abgeschlossene Elemente"]
+      }
+    ]
+  ],
+  "5ef1273e708706f8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " war unentschieden."],
+        "other": [["count"], " waren unentschieden."]
+      }
+    ]
+  ],
+  "7abfd249482c2e20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " war noch für die KI übrig."],
+        "other": [["count"], " waren noch für die KI übrig."]
+      }
+    ]
+  ],
+  "06951e48ce09f819": "KI-Arbeit stoppen",
+  "f345dba7a3e37cec": "Merge-Arbeit stoppen",
+  "dbc9057bb9b7b844": "Merge-Ordner entfernen",
+  "e44f4166fb850f9a": "Merge-Branch entfernen",
+  "60d03c5e1ba88258": "Prüfen, ob beide entfernt sind",
+  "59316986da323e21": "Es werden keine weiteren Änderungen geschrieben.",
+  "1567268399b062da": "Das kann mehrere Minuten dauern.",
+  "f293bc0e04580674": "Nach dem Ordner.",
+  "75b380e3d762d952": "Von der Festplatte und aus git gelesen.",
+  "63ae373017c8c382": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " von dir begonnenes Element ist nicht fertig. Es geht an die KI."],
+        "other": [["count"], " von dir begonnene Elemente sind nicht fertig. Sie gehen an die KI."]
+      }
+    ]
+  ],
+  "6d156bb0071a3942": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " Element ist teilweise entschieden. Es geht an die KI, deine Änderungen sind gesperrt."
+        ],
+        "other": [
+          ["count"],
+          " Elemente sind teilweise entschieden. Sie gehen an die KI, deine Änderungen sind gesperrt."
+        ]
+      }
+    ]
+  ],
+  "a75ebd85a8ff72c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Element an die KI geben"],
+        "other": [["count"], " Elemente an die KI geben"]
+      }
+    ]
+  ],
+  "9bbb774bdc3a6b8b": "Die Projektliste konnte nicht geladen werden.",
+  "da9f19db2153bff5": "Die Modelle konnten nicht geladen werden.",
+  "191733cdbbea0571": "Mehr",
+  "4fec8660b25d17c5": "deine Auswahl",
+  "126faaeb5fdca7d2": "Elemente für die KI",
+  "8a40a8d8f266044f": "Dateien mit übersprungenen Upstream-Änderungen",
+  "35dfd187a3f73c68": "Art",
+  "e2f5a3551c85ac34": "Du",
+  "ecf6f61258387f0d": [
+    "Übersprungene Upstream-Änderungen: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "35b3daaa89928aa8": "„Unsere behalten“ heißt, dein Fork behält seine Version. Es ist trotzdem ein echter Git-Merge, also verzeichnet Git das ganze Release als gemergt und bietet die übersprungene Upstream-Änderung nicht erneut an.",
+  "debb65196ba7a496": "Deine Entscheidungen: den Rest an die KI geben",
+  "6ca29d95c9b7d0a4": "Deine Auswahl wird gesperrt, wenn die KI startet. Funktioniert eine nicht, bittet sie, dieses eine Element erneut zu öffnen. Sie überstimmt dich nie.",
+  "6335536b19b2e555": "Modelle werden geladen…",
+  "bb169627f95180dd": "Nicht jede Auswahl ist gespeichert. Entscheide weiter, um sie erneut zu senden.",
+  "db06b642b96e3965": "Weiter entscheiden",
+  "9724a0cacb1d57e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Entscheidung stammt von dir."],
+        "other": ["Alle ", ["count"], " Entscheidungen stammen von dir."]
+      }
+    ]
+  ],
+  "02ea9bb5de959fe6": "Abschlussprüfungen",
+  "ef7afce4d81e2a70": "Du hast alles selbst entschieden",
+  "1ceabf27fd160e00": "In main gemergt",
+  "497c71c3d46c2dee": "Im Repository gefunden. Dieselben sieben Prüfungen gelten für einen anderswo abgeschlossenen Merge.",
+  "4a05ab3c59ea2c23": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist von origin/main erreichbar. Aus dem Repository gelesen."
+  ],
+  "647532f01386ab23": "Außerhalb der App abgeschlossen",
+  "141adb4480bb235c": "Aus dem Repository erkannt, nicht aus einem Bericht.",
+  "b47db4752556024c": "Bereit zum Fortsetzen",
+  "8af9c591b62dfbb1": "Unterbrochener Schritt",
+  "5a5d77205a79efb1": "Entfernung",
+  "e535e8986586122c": "Entfernung ist pausiert",
+  "d8c5287d7ac35be1": "Sie wird fortgesetzt, wenn du fortfährst.",
+  "a767cc23811dbb44": "deine Entscheidungen bleiben erhalten",
+  "ae08025d07253efb": "Ergebnisse bleiben erhalten",
+  "87a237c706c51be8": "KI-Ergebnisse bleiben erhalten",
+  "36f35e2c1d576d2d": "für die KI übrig",
+  "dd393bc7aa2db169": "noch nicht entschieden",
+  "5b78dcc19051c14a": "Dein Merge ist auf dieser Seite gespeichert.",
+  "1fd12c161f4ca2f1": "Die App wurde hier neu gestartet. Gespeicherte Arbeit bleibt erhalten.",
+  "d64fb999476e0e5e": "Die Regeln starten erneut aus dem gespeicherten Zustand.",
+  "af4483d38f4100cd": "Merge-Ordner ist intakt",
+  "dc32e26df2fa15a9": "Entscheidungen und Sperren wiederhergestellt",
+  "ca4ee10c377aeae2": "Nichts wird erneut gemacht.",
+  "5e02b585df99417b": "KI-Arbeit ist pausiert",
+  "07c4cb884e0a3aba": "Bevor das Veröffentlichen fortgesetzt wird",
+  "b140b1fdb27dad2f": "Dieser Merge wird fortgesetzt…",
+  "ed78aff46f60fb4e": "Merge pausiert",
+  "6f14c493c64e8041": "Die App wurde während der KI-Arbeit neu gestartet.",
+  "ff5132ab4a9161de": "Die App wurde während der KI-Arbeit neu gestartet. Nichts geht verloren.",
+  "663f7c6660c29ca5": [
+    "Die App wurde während des Schritts ",
+    ["step"],
+    " neu gestartet. Nichts geht verloren."
+  ],
+  "942ebadd213a1dd1": "Origin und GitHub werden zuerst erneut gelesen.",
+  "f2f503305fd3e4ef": [["elapsed"], " Min."],
+  "0e29aa17df4f6eea": [["done"], " von ", ["total"], " Dateien geprüft"],
+  "341f4e7d42c9dc9b": ["von ", ["total"], " Dateien geprüft"],
+  "17152d416321cf84": "Regel-Fortschritt",
+  "64e8cc263803129d": "verstrichen",
+  "3189213cbd13e68b": "Merge wird neu erstellt",
+  "c39d9a5e4d925770": "Regeln: Dateien werden geprüft",
+  "c4e41392325947a0": "Nichts wartet auf dich. Du kannst diese Seite verlassen und später zurückkommen.",
+  "241c867be6ae7d6b": "Regeln übernehmen alles, was dein Fork nie geändert hat, und stellen deine aufgezeichneten Änderungen wieder her.",
+  "17c811e2c1975f60": "Aktueller Schritt",
+  "aa2ad90853635134": "Tag ist lokal.",
+  "80ac6c53dfa75b1f": "Merge-Ordner einrichten",
+  "45397d1d786b5fed": "Dateien mit Regeln prüfen",
+  "2b9843b0a636d593": "Fortschritt wird fortlaufend gespeichert.",
+  "0acf0405b4b0d472": "Fixes werden gespeichert…",
+  "6e5e4290f758924d": [["branch"], " wird zu origin gepusht."],
+  "bddc52c2282c9e4d": "Der Pull Request ist offen.",
+  "2eef7ece864d4a1a": ["PR #", ["pr"], " geöffnet."],
+  "5bfa8615a9392ca5": ["PR #", ["pr"], " um ", ["time"], " SAST geöffnet."],
+  "a08eebf9d74705d5": "Der Pull Request ist gemergt.",
+  "5eec9bdfbce3cdd9": ["Gemergt um ", ["time"], " SAST."],
+  "65d6263e80f0768f": ["Gemergt um ", ["time"], " SAST, ", ["duration"], " nach dem Öffnen."],
+  "d914569349a71e30": "Auf CI warten",
+  "f94c00d200e17492": "Pull Request mergen",
+  "04014687ccb0d308": "Nächster Schritt. Danach wird der Branch von origin gelesen.",
+  "10a9093209d60dfa": "Nächster Schritt. Danach wird der Pull Request von GitHub gelesen.",
+  "7421cea9475002b6": "Nächster Schritt. Prüfergebnisse werden gelesen; Merge wird erst angeboten, wenn CI grün ist.",
+  "df13bad41e12616c": [
+    "Nächster Schritt. Danach wird origin/main für ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " gelesen."
+  ],
+  "9be6ac8de6cf111b": "CI-Ergebnisse",
+  "93651d9d4d899c80": "Das Speichern eines Fixes führt die Prüfungen erneut aus.",
+  "4922e4aadd57f471": [
+    "Ersetzt ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " auf origin durch ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "3da6b4d67821f254": "Deine Entscheidungen bleiben erhalten.",
+  "74ed85882802b6dc": "Verwerfen ist wieder erlaubt.",
+  "7822922e77a64172": "In main mergen",
+  "5eab2498d6247cbe": "Push und PR",
+  "3faa80ad973c069c": "Jeder Schritt wird zurückgelesen, bevor der nächste angeboten wird.",
+  "4f730f6e0f077117": "Schritte",
+  "da0e92b34164f71e": "Fertig",
+  "2d2cf6071959af1e": "Fehlgeschlagen",
+  "da2078bdbb726ad5": "Verloren",
+  "e68059e8486305b5": "Wartet",
+  "0bc5b68eede403e5": "In Arbeit",
+  "ca339d818328f2a1": "Nicht gestartet",
+  "9e9d9d4664a5d001": "Kopieren"
 }

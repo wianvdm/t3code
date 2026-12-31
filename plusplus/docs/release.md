@@ -9,6 +9,13 @@ macOS arm64, and the GitHub Release is the only distribution point. Windows and 
 updates from the release feed; macOS arm64 is a manual download, and no other architecture ships
 (no macOS Intel, Linux ARM, or Windows ARM build).
 
+The workflow has been switched off on GitHub since 2026-12-21. Enable it before any release:
+
+```powershell
+gh workflow list --all -R WianVDM/t3code
+gh workflow enable plusplus-release.yml -R WianVDM/t3code
+```
+
 ## Channels
 
 Stable is the public channel: it is what users install, and the only channel this fork promises fixes
@@ -320,7 +327,9 @@ A dry run is reconnaissance, not the sync. It changes no ref, so it cannot land 
 `upstream-sync-dry-run-report` artifact is also what the protected sync PR's hotspot report is
 built from, so keep the schedule running while a sync is planned. The report carries a
 `schemaVersion` (4 today, the rates and signals) and the hotspot check rejects any other, so after a
-schema change run a fresh dry run on `main` before opening a sync PR.
+schema change run a fresh dry run on `main` before opening a sync PR. The **Upstream Sync PR**
+workflow that posts the hotspot report never starts at the moment (`startup_failure`), so no report
+comes.
 
 ### Measuring syncs against history
 
@@ -354,48 +363,82 @@ replay, and ④ 2 gate failures.
 
 ### Sync runbook
 
-#### Button flow
+#### Before the first real merge
 
-The release toast or the sidebar pill opens the merge progress dialog. The server runs preflight,
-setup, prepare, resolve and verify in its own worktree on `sync/upstream-<tag>`, so your checkout stays
-untouched. Prepare already applies the resolver, so resolve is a no-op after a clean prepare and
-matters on resume and re-run. Confirm the strict tag against the newest dry-run report first.
+1. Merge `epic/upstream-merge-flow` into `main` and wait for green CI there. Without it seven test
+   files fail on Windows in the merge folder, which holds only `main` and the upstream release.
+2. Install or start a build made from that `main`.
+3. In **Settings → About**, click **Check now**. Then click the sidebar's **vX.Y.Z is out** button and
+   **Start merge**.
 
-- **No stops.** The resolver decided every path. Review the result and click finish.
-- **Stops.** The run halts on a stop or failed gate, and each one is routed to whoever can clear it:
-  - **Service.** When verify fails the i18n overlay gate, the server regenerates the ++ overlay
-    catalogs, stages them and re-verifies once. The dialog lists the fix as applied. A gate that
-    still fails goes to an agent.
-  - **You.** Problems an agent cannot fix: a missing forge sign-in, active or new GitHub
-    workflows, a package the offline store lacks, an existing worktree or partial sync branch, a
-    drifted checkout at finish. The dialog shows the commands to run on the server host in the stated
-    directory, then the button the stop names: Resume, Re-run or Discard.
-  - **Agent.** Paths no rule can decide, and gate failures that need a code fix. The handoff panel
-    offers a new thread (created in the sync worktree, no setup script) or an existing fork
-    thread. Pick the provider and model, edit the generated prompt, and send it. The prompt lists the
-    stopped paths, the worktree and a `git diff` command per path. Its fixed rules: touch only the
-    listed paths, record seam changes in `plusplus/seams.json`, never finish, push, tag or open a
-    PR. The run links the thread.
+Leave the computer alone during the checks, 15 to 25 minutes on a 16 GB Windows machine. A new
+upstream release can bring new tests that fail on Windows; fix those in the merge folder.
 
-  A halt with only your stops offers no handoff. A mixed halt hands off only the agent's stops;
-  clear yours yourself.
+#### App flow
 
-- **Re-run.** After the agent reports, click re-run; after your commands, click the button the
-  action names. Re-run runs `resolve`, then `verify`, and never prepares again. A halt in `resolve` leaves `prepare` as
-  the last completed phase, so Resume returns to `resolve` before `verify`.
-- **Finish.** Finish stays a user action behind a confirmation. It reinstalls dependencies, runs the
-  fast checks (format check, fork boundaries, then `vp run check` for lint and types) and stops at the first failure, naming
-  it with its first error lines. It then commits the merge. CI on the sync PR runs the tests. Push and
-  open the sync PR yourself (step 4 below); the app never pushes.
+A new stable upstream release appears on the sidebar's **vX.Y.Z is out** button. Its panel and
+**Settings → About** show the offer and the release check. Confirm the strict tag against the newest
+dry-run report, then click **Start merge** to open the merge page. The server works in its own
+worktree on `sync/upstream-<tag>`, so your checkout stays untouched.
 
-Agents and scheduled tasks read each stop's action from `t3_upstream_sync_status` and fetch the
-same prompt with the `t3_upstream_sync_handoff_prompt` MCP tool, which fails when no agent stop
-remains.
+Before Start, the app fetches the base and tag and tries the merge without writing a branch. Missing
+shared history and an old merge folder block the start: **Get the missing history** repairs the
+history, and **Remove the old folder** clears the leftover folder after confirmation when it holds
+real files. A merge begun before this version cannot continue in the app; it appears only as the old
+merge folder. While its merge is pending, continue in that folder from step 2 of the manual fallback.
+Never run `prepare` there: it drops the resolver record, then refuses the pending merge. Once the merge
+is committed, go on from step 4. Removing the folder also deletes its branch and any merge work you
+have not committed; before you confirm, the app names the files and every commit that exists only
+there. Tool and app-version blockers offer another release check. Start refuses when the base
+branch moved since the check, and checks the release again.
+
+The page follows seven steps:
+
+1. **Rules** checks the upstream-touched files and applies the fork edits that the registry can replay.
+2. **Your decisions** lets you settle each remaining item yourself or leave it for AI. Choices lock
+   when you hand work over or continue to the checks.
+3. **AI** settles only the items handed to it, in one thread. It can ask a question or ask to reopen
+   a locked choice; this step is skipped when nothing needs AI.
+4. **Checks** runs the local gates and tests. Fix failures on the page, in the merge folder, or by
+   asking AI; **Run the checks again** is offered after every failed pass. **Merge state** names files
+   that upstream changed and that lack its change. Your own edits never stop the step;
+   more than 50 files still as they were before the merge do. Once every check passes, create the
+   local merge commit.
+5. **Merged locally** shows the commit and its fork and upstream parents. **Continue to push and PR**
+   opens the shipping step without changing a remote.
+6. **Push and PR** has separate **Push the branch** and **Open the pull request** actions. The app
+   applies the `upstream-sync` label when it opens the PR, then reads CI from GitHub.
+7. **Merge into main** becomes available only after `Check`, `Agent context budget`, and `Fork
+   Boundaries` pass. Your click creates a merge commit, never a squash, and the app reads
+   `origin/main` to confirm the result.
+
+Push, open the pull request, and merge into main are three separate user clicks. They are never
+automatic and no MCP tool performs them. An agent with a shell and your login still can, with `git`,
+`gh` or the web app's own commands. Tagging and releasing stay outside the app.
+
+A stopped step shows the tool's own error and offers **Try again** when it can continue safely or
+**Rebuild the merge** when the folder must be recreated. Rebuilding reapplies every saved choice,
+saves the old folder on a local `keep-<sha>` branch and carries your edits over, but no file that fell
+back to its state before the merge. Rebuild and Close delete what `.gitignore` names, such as
+`.env.local`, and stop for files that only your own git ignore rules hide. After an app restart,
+**Continue this merge** resumes saved state, and the app stops AI until then; shipping reads origin
+and GitHub again before continuing.
+
+**Discard** asks for confirmation, stops work, and removes the merge folder and branch. It is
+available until the branch is pushed, and again if the PR closes unmerged. After a push, clean up the
+remote branch or PR on GitHub instead. **Close this merge** retires a finished or discarded run;
+closing a merged run also removes its folder and branch and archives any AI thread.
+
+MCP exposes `t3_upstream_sync_start`, `t3_upstream_sync_current`, `t3_upstream_sync_status`,
+`t3_upstream_sync_item`, `t3_upstream_sync_resolved`, and `t3_upstream_sync_ask`. No agent tool can
+discard a run, create the local commit, push, open the pull request, or merge into main.
 
 #### Manual fallback
 
-Use the script when the dialog is unavailable. Work through the phases in order. Each phase refuses
-to run when the state the previous phase owes it is missing.
+Use the script when the app flow is unavailable or you prefer the terminal. Work through the phases
+in order. Each phase refuses to run when the state the previous phase owes it is missing. Never run
+`git fetch --depth` in a clone someone works in: a cut history makes git refuse the merge
+([why](development.md#merging-pull-requests)).
 
 ##### 1. Prepare
 
@@ -427,9 +470,8 @@ to run when the state the previous phase owes it is missing.
 ##### 2. Resolve stops
 
 - Take the stopped paths from the `prepare` output, and use the dry-run report's
-  `## ++ impact` section (and the sync PR's hotspot report once the PR exists) to decide each path.
-  For a seam whose region changed, take upstream and re-apply the hook, or drop the ++ change when
-  upstream now does the same. Stage each fixed path.
+  `## ++ impact` section to decide each path. For a seam whose region changed, take upstream and
+  re-apply the hook, or drop the ++ change when upstream now does the same. Stage each fixed path.
 - Run `node scripts/upstream-sync.ts resolve --tag vX.Y.Z`. It re-runs the resolver on the
   in-progress merge for paths still stopped and never touches a path you staged. Repeat until no
   stops remain.
@@ -461,22 +503,25 @@ node scripts/upstream-sync.ts finish --tag vX.Y.Z
 - A clean merge, or a rerere replay, is not semantic verification. Add focused behavior tests for
   the fork behavior the merge touches, and run the release-note, persistence, and desktop checks
   the change affects. By hand, `check:changed HEAD` (with the tag set, so the fork-boundaries step accepts
-  the merge) covers the fast lane. The app's Finish runs only its own fast checks, and CI covers the rest.
+  the merge) covers the fast lane. The app runs its Checks step before making the local merge commit,
+  and CI validates the pushed pull request.
 
 ##### 4. The sync PR
 
 - Push `sync/upstream-vX.Y.Z` and open a PR to `main` referencing the accepted sync issue.
-- A maintainer applies the protected `upstream-sync` label during triage. The issue form cannot
-  self-apply it, unauthorized additions are removed automatically, and an unauthorized removal
-  restores it. An invalid claim forces full CI and fails `Check`; it can never suppress work.
-- With a verified designation, CI runs the full pipeline including the Windows lane, the `Upstream
-  Sync Merge` job re-validates the exact two-parent merge identity against the payload, and the bot
-  publishes one hotspot report comment built from the newest matching trusted dry-run artifact.
+- The app applies the protected `upstream-sync` label when it opens the PR. For a manually opened PR,
+  a maintainer applies it during triage. The issue form cannot self-apply it. An invalid claim forces
+  full CI and fails `Check`; it can never suppress work.
+- With a verified designation, CI runs the full pipeline including the Windows lane, and the `Upstream
+  Sync Merge` job re-validates the exact two-parent merge identity against the payload.
+- The **Upstream Sync PR** workflow should undo unauthorized label changes and post one hotspot report
+  from the newest matching dry-run artifact. It never starts at the moment (`startup_failure`), so
+  neither happens.
 - When upstream grows the measured agent context, `Agent context budget` fails until a maintainer
   adds the `agent-context-increase` label; check the growth comes from upstream before adding it.
-- Require the full `Check`, the Windows lane, and `Agent context budget` green, and review every
-  entry under the report's `Unregistered conflicts` and `Unregistered fork deltas` lists before
-  merging.
+- Require the full `Check`, the Windows lane, and `Agent context budget` green before merging. With
+  no hotspot report, read the stops and any **Seam registry refresh** section of the newest dry-run
+  report instead.
 
 #### 5. Merge
 
@@ -494,6 +539,7 @@ node scripts/upstream-sync.ts finish --tag vX.Y.Z
 - Confirm `apps/desktop/package.json` names the upstream base you intend to release; a version
   change is an ordinary PR.
 - Confirm `Check` and `Agent context budget` are green on that exact `main` commit.
+- Enable the release workflow ([above](#release-runbook)).
 - Dispatch a nightly on the new base and verify it, then dispatch stable with an empty `version`
   (ships `-plusplus.1` on the new base) or an explicit `X.Y.Z-plusplus.N`. The Release workflow
   owns tag creation.

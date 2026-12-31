@@ -327,9 +327,8 @@ import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
-import * as UpstreamMergeAccess from "./plusplus/UpstreamMergeAccess.ts";
 import * as TokenEfficiencyRpcHandlers from "./plusplus/tokenEfficiency/rpcHandlers.ts";
-import * as UpstreamSyncRpcHandlers from "./plusplus/upstreamSync/rpcHandlers.ts";
+import * as UpstreamMergeRpcHandlers from "./plusplus/upstreamMerge/rpcHandlers.ts";
 import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
@@ -3461,7 +3460,6 @@ const layerWsRpc = (
         const sourceControlRepositories =
           yield* SourceControlRepositoryService.SourceControlRepositoryService;
         const sourceControlSignIn = yield* SourceControlSignIn.SourceControlSignIn;
-        const upstreamMergeAccess = yield* UpstreamMergeAccess.UpstreamMergeAccess;
         const withPullRequestViewer = pullRequests.withRoutingCredential;
         // The panel's reads for a pull request the user opened go out during a rate-limit pause.
         const openedPullRequestRead = Effect.provideService(
@@ -3621,7 +3619,7 @@ const layerWsRpc = (
 
         const handlers = RemainingWsRpcGroup.of({
           ...TokenEfficiencyRpcHandlers.handlers,
-          ...UpstreamSyncRpcHandlers.handlers,
+          ...UpstreamMergeRpcHandlers.handlers,
           [WS_METHODS.issuesList]: (input) => issues.list(input),
           [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
           [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -4536,7 +4534,6 @@ const layerWsRpc = (
           [WS_METHODS.sourceControlAppAccess]: (input) => sourceControlSignIn.access(input),
           [WS_METHODS.sourceControlStarred]: (input) => sourceControlSignIn.starred(input),
           [WS_METHODS.sourceControlStar]: (input) => sourceControlSignIn.star(input),
-          [WS_METHODS.plusplusUpstreamMergeAccess]: () => upstreamMergeAccess.check,
           [WS_METHODS.projectCloneStart]: (input) =>
             projectCloneTracker.start(input, {
               createProject: (project) =>

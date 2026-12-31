@@ -14,6 +14,9 @@ import {
   type SeamRegistry,
 } from "./seamRegistry.ts";
 import { replaySeams, type SeamResult } from "./seamReplay.ts";
+import { LOCKFILE_SCOPE_REASON, REGENERATED_PATHS } from "./upstreamSync/paths.ts";
+
+export { REGENERATED_PATHS } from "./upstreamSync/paths.ts";
 
 export type PathClass =
   | "plusplus-owned"
@@ -86,8 +89,6 @@ const PLUSPLUS_INFIX = ".plusplus";
 const SCRIPT_EXTENSION = /\.[cm]?[jt]sx?$/;
 const RELATIVE_SPECIFIER = /^\.\.?\//;
 const REASON_SEPARATOR = "; ";
-/** Generated files the sync can rebuild after taking upstream's text. */
-export const REGENERATED_PATHS: ReadonlySet<string> = new Set(["pnpm-lock.yaml"]);
 const SEAMED_RULE = "take upstream's text, replay the ++ ops in registry order";
 
 type SeamedRow = Extract<RegistryFile, { readonly seams: unknown }>;
@@ -471,7 +472,7 @@ export function lockfileStops(input: {
   const reasons = [
     ...(input.breaches.length === 0
       ? []
-      : [`install changed packages outside ++ scope: ${input.breaches.join(", ")}`]),
+      : [`${LOCKFILE_SCOPE_REASON}: ${input.breaches.join(", ")}`]),
     ...(input.missingFromStore.length === 0
       ? []
       : [

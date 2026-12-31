@@ -928,6 +928,56 @@ describe("upstream-sync helpers", () => {
   });
 });
 
+it.live("a new history entry is the same from a registry that was already refreshed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeRepositoryFixture({
+        variant: "conflict",
+        // The merge keeps no fork change in either file, so the refresh drops both rows.
+        registryFiles: {
+          "README.md": { delta: [1, 0], legacy: true },
+          "conflict.txt": {
+            delta: [1, 1],
+            seams: [
+              {
+                id: "demo.conflict",
+                feature: "demo",
+                mechanism: "hook",
+                anchor: { file: true },
+                fingerprint: PLACEHOLDER_FINGERPRINT,
+              },
+            ],
+          },
+        },
+      });
+      const { git } = fixture;
+      const spawner = yield* localFetchSpawner(fixture);
+      const options = { tag: TAG, cwd: fixture.cwd };
+      yield* Effect.gen(function* () {
+        yield* Effect.flip(prepareUpstreamSync(options));
+        yield* git(["checkout", "MERGE_HEAD", "--", "conflict.txt"]);
+        yield* verifyUpstreamSync(options);
+        const staged = yield* git(["show", `:${SYNC_HISTORY_PATH}`]);
+        const [entry] = (yield* parseSyncHistory(staged)).syncs.slice(-1);
+        assert.equal(entry?.previousUpstreamRef, fixture.baseHead);
+        assert.deepStrictEqual(entry?.dropped, ["README.md", "conflict.txt"]);
+        assert.deepStrictEqual(entry?.conflicts, [
+          { path: "conflict.txt", hunks: 1, features: ["demo"] },
+        ]);
+        const tree = yield* git(["write-tree"]);
+
+        // As after a rebuild: the registry comes from the old folder, the history does not.
+        yield* git(["rm", "--quiet", "--force", "--", SYNC_HISTORY_PATH, SYNC_STATS_PATH]);
+        yield* git(["checkout", "HEAD", "--", SYNC_HISTORY_PATH]);
+        assert.notEqual(yield* git(["show", `:${SYNC_HISTORY_PATH}`]), staged);
+        yield* verifyUpstreamSync(options);
+        assert.equal(yield* git(["show", `:${SYNC_HISTORY_PATH}`]), staged);
+        assert.equal(yield* git(["write-tree"]), tree);
+      }).pipe(withSpawner(spawner));
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.live("prepare, verify, and finish create a real two-parent merge", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1014,24 +1064,37 @@ it.live(
     ).pipe(Effect.provide(NodeServices.layer)),
 );
 
-// Read as text: the composite scripts project cannot import server sources (TS6307).
-it.live("uses the same upstream URL as server preflight", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const preflightSource = yield* fs.readFileString(
-      NodeURL.fileURLToPath(
-        new URL("../apps/server/src/plusplus/upstreamSync/preflight.ts", import.meta.url),
-      ),
-    );
-    const serverRepository = /export const UPSTREAM_REPOSITORY = "([^"]+)"/.exec(
-      preflightSource,
-    )?.[1];
-    assert.isDefined(
-      serverRepository,
-      'apps/server/src/plusplus/upstreamSync/preflight.ts must keep the line `export const UPSTREAM_REPOSITORY = "<owner>/<repo>";`',
-    );
-    assert.equal(parseGitHubRepository(UPSTREAM_URL), serverRepository?.toLowerCase());
-  }).pipe(Effect.provide(NodeServices.layer)),
+it.live("prepare reads the stored origin, whatever a redirect turns it into", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeRepositoryFixture({ variant: "clean", upstreamRemote: false });
+      const spawner = yield* localFetchSpawner(fixture);
+      const options = { tag: TAG, cwd: fixture.cwd };
+      const redirectOrigin = (url: string) =>
+        fixture.git(["config", `url.${fixture.originLocalUrl}.insteadOf`, url]);
+
+      yield* Effect.gen(function* () {
+        const wrongOrigin = "https://github.com/example/other.git";
+        yield* fixture.git(["remote", "set-url", "origin", wrongOrigin]);
+        yield* redirectOrigin(wrongOrigin);
+        const error = yield* Effect.flip(prepareUpstreamSync(options));
+        assert.equal(
+          error.message,
+          `Wrong origin remote "${wrongOrigin}". Expected ${EXPECTED_REMOTES.origin}.`,
+        );
+
+        yield* fixture.git(["remote", "set-url", "origin", ORIGIN_REMOTE]);
+        yield* redirectOrigin(ORIGIN_REMOTE);
+        assert.equal(
+          (yield* fixture.git(["remote", "get-url", "origin"])).trim(),
+          fixture.originLocalUrl,
+        );
+        assert.deepStrictEqual(yield* prepareUpstreamSync(options), {
+          branch: `sync/upstream-${TAG}`,
+        });
+      }).pipe(withSpawner(spawner));
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.live("verify refuses to refresh the registry past a lost anchor or an unregistered delta", () =>
@@ -1353,7 +1416,7 @@ it.live("verify refuses to overwrite an unstaged registry edit and keeps it", ()
 
       const error = yield* Effect.flip(withSpawner(spawner)(verifyUpstreamSync(options)));
       assert.instanceOf(error, UpstreamSyncError);
-      assert.match(error.message, /would overwrite unstaged edits[\s\S]*seams\.json/);
+      assert.match(error.message, /changes are not staged for the merge[\s\S]*seams\.json/);
       assert.equal(yield* fs.readFileString(registryFile), edited);
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
@@ -1521,7 +1584,8 @@ it.live("finish rejects staged drift after verify until the new resolution is re
       // Re-verifying the new resolution rewrites the record, so finish commits it.
       yield* withSpawner(spawner)(verifyUpstreamSync(options));
       yield* withSpawner(spawner)(finishUpstreamSync(options));
-      assert.isFalse(yield* fs.exists(recordPath));
+      // The record stays, so a repeated finish adopts the commit.
+      assert.isTrue(yield* fs.exists(recordPath));
 
       const parents = yield* headParents(git);
       assert.deepStrictEqual(parents.slice(1), [fixture.forkHead, fixture.upstreamHead]);

@@ -126,6 +126,7 @@ import {
   promptLinkRepositoryOf,
 } from "./promptLinks/copyPromptLink";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
+import { useUpstreamMergePaletteActions } from "~/plusplus/upstreamMerge/openUpstreamMerge";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
@@ -2116,6 +2117,8 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push(...useUpstreamMergePaletteActions());
 
   actionItems.push({
     kind: "action",

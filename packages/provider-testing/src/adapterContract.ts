@@ -1,4 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node creates directory junctions without elevated Windows rights.
+import * as NodeFSP from "node:fs/promises";
 import {
   type OrchestrationV2RuntimeRequest,
   type ProviderApprovalDecision,
@@ -160,7 +162,7 @@ const withSymlinkedWorkspace = <A, E, R>(
     const real = path.join(base, "real-workspace");
     const link = path.join(base, "linked-workspace");
     yield* fs.makeDirectory(real, { recursive: true });
-    yield* fs.symlink(real, link);
+    yield* Effect.promise(() => NodeFSP.symlink(real, link, "junction"));
     return yield* use(link);
   });
 
